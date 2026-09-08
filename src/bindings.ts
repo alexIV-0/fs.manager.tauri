@@ -2570,6 +2570,18 @@ async ffmpegExecWithProgress(args: string[], durationSec: number | null, nodeId:
 }
 },
 /**
+ * Что эта машина умеет ускорять аппаратно. Первый вызов гоняет ffmpeg (~1–3 с),
+ * дальше отдаётся кеш; `force` — перепробовать принудительно.
+ */
+async ffmpegHwProbe(force: boolean | null) : Promise<Result<HwCaps, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("ffmpeg_hw_probe", { force }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Расширенная версия read_media_preview: для видео запускает ffmpeg и возвращает кадр.
  * Если ffmpeg не найден — возвращает пустую строку.
  */
@@ -3105,6 +3117,55 @@ statusText?: string | null }
 export type HttpFetchArgs = { url: string; method?: string | null; headers?: ([string, string])[] | null; body?: string | null }
 export type HttpResponse = { status: number; ok: boolean; body: string }
 export type HttpUploadArgs = { url: string; headers?: ([string, string])[] | null; files?: UploadFile[] | null; fields?: UploadField[] | null }
+export type HwCaps = { 
+/**
+ * Бэкенд, у которого создалось устройство декода. `None` — железного декода нет.
+ * 
+ * Отдельно от энкодеров намеренно: устройство может быть, а энкодер не открыться
+ * (лимит сессий, урезанный чип), и наоборот.
+ */
+decode_backend: string | null; 
+/**
+ * Энкодеры, ПРОШЕДШИЕ smoke-тест. Не «перечисленные в -encoders».
+ */
+encoders: HwEncoder[]; ffmpeg_version: string; 
+/**
+ * Кандидаты, которые проба отвергла, с причиной — для UI и разбора полётов.
+ */
+rejected: string[]; probed_at: string; 
+/**
+ * Ответ отдан из кеша, ffmpeg не запускался.
+ */
+cached: boolean }
+export type HwEncoder = { 
+/**
+ * Значение для `-c:v`: `h264_nvenc`, `h264_videotoolbox`, …
+ */
+id: string; 
+/**
+ * Наш codec-id из `ffmpegCaps.ts` (`h264` | `h265`) — по нему ищет фронт.
+ */
+codec: string; 
+/**
+ * Бэкенд: `cuda` | `qsv` | `amf` | `videotoolbox` | `vaapi`.
+ */
+backend: string; quality_mode: HwQualityMode }
+/**
+ * Как энкодер принимает качество. Определяется пробой, а не таблицей.
+ */
+export type HwQualityMode = 
+/**
+ * Индекс качества, шкала совместима с crf (`-cq` у nvenc, `-global_quality` у qsv).
+ */
+"cq" | 
+/**
+ * Квантователь (`-qp_i/-qp_p/-qp_b` у amf).
+ */
+"qp" | 
+/**
+ * Качества нет вовсе, только битрейт (`h264_videotoolbox` на Intel-маке).
+ */
+"bitrate"
 export type JsonValue = null | boolean | number | string | JsonValue[] | Partial<{ [key in string]: JsonValue }>
 /**
  * Строка вкладки «локальные копии»: файл, который синхронизирован И лежит на диске.

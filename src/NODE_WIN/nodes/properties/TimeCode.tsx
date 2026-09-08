@@ -1,4 +1,4 @@
-import { TimeCodeProperty, CustomNodeData, CustomNode, Property, isDynamicProperty } from '@/NODE_WIN/definitions/types';
+import { TimeCodeProperty, CustomNodeData, CustomNode, Property, isDynamicProperty, isPropertyTextEditable } from '@/NODE_WIN/definitions/types';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { useCascadeValidation } from '@/NODE_WIN/hooks/useCascadeValidation';
 import { Stack, TextField } from '@mui/material';
@@ -80,7 +80,8 @@ export default function TimeCode({ property, onChange }: TimeCodeProps) {
 
 	const colorTypes = colorTypes_store((s) => s.colorTypes);
 
-	const editLabel = controlProps?.editLabel ?? false;
+	// Переименование: динамическим — как было, «сайтовым» контролам — новое (см. isPropertyTextEditable)
+	const canRename = isPropertyTextEditable(property);
 	const tooltip = controlProps?.tooltip ?? '';
 	const isDynamic = isDynamicProperty(property);
 
@@ -178,7 +179,7 @@ export default function TimeCode({ property, onChange }: TimeCodeProps) {
 			<Stack direction='row' alignItems='center' position='relative' gap={1}>
 				{property.isInput && <InputHandle property={property} />}
 
-				<PropertyLabelEditor label={controlProps?.label ?? ''} editLabel={editLabel} onSave={handleSaveLabel} />
+				<PropertyLabelEditor label={controlProps?.label ?? ''} canRename={canRename} onSave={handleSaveLabel} />
 
 				<TooltipOrDelete isDynamic={isDynamic} tooltip={tooltip} onDelete={handleDelete} property={property} />
 			</Stack>

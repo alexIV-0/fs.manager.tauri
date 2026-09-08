@@ -37,6 +37,10 @@ export async function sendFindItemToRegistrationProcessDatabase(_item: any): Pro
 				tags: Array.isArray(d.automationType) ? d.automationType : [],
 				year: String(d.year ?? ''),
 				findTime: String(d.findTime ?? ''),
+				// Метка прогона: без неё Rust считает временные маски путей статистики от
+				// своего `Utc::now()`, и на границе суток архив уезжает в чужой файл.
+				stampedAt: Number(d.stampedAt ?? 0) || null,
+				tzOffsetMin: Number(d.tzOffsetMin ?? 0) || 0,
 			},
 			plugins,
 		};

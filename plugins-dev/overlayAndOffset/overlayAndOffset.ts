@@ -114,7 +114,7 @@ async function processSinglePair(
 			'-t',
 			String(finalDuration),
 			// Дефолт (`standard`) — тот же libx264 -preset faster -crf 22, что был зашит здесь.
-			...buildEncodeArgs(overlaySettings.encode ?? encodeProfile('standard')),
+			...buildEncodeArgs(overlaySettings.encode ?? encodeProfile('standard'), ctx.hwCaps),
 			targetPath,
 		],
 	});

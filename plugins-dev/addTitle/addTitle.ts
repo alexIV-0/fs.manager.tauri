@@ -215,7 +215,7 @@ export async function addTitle(_item: any, _description: any, ctx: PluginContext
 				text: `${_description.infoText}: [add title] ${path.basename(fileFrom)} → ${path.basename(fileTo)}`,
 				duration: videoInfo.durationInSeconds || 10,
 				nodeId: _item.id,
-				command: ['-y', '-i', fileFrom, '-vf', assFilter, '-c:a', 'copy', ...buildEncodeArgs(enc), fileTo],
+				command: ['-y', '-i', fileFrom, '-vf', assFilter, '-c:a', 'copy', ...buildEncodeArgs(enc, ctx.hwCaps), fileTo],
 			});
 			finalFile.push(fileTo);
 		} catch (e) {

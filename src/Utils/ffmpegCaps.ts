@@ -9,6 +9,12 @@
 // Alpha-safety ФИЛЬТРОВ здесь НЕТ намеренно: «держит ли фильтр альфу» проверяется не
 // статической таблицей, а живым ffmpeg-превью кадра (как в keying) — результат, включая
 // потерю альфы, виден сразу. Статика тут была бы хрупкой и быстро устаревала.
+//
+// Аппаратные энкодеры (NVENC/VideoToolbox/QSV/AMF) в этих таблицах тоже отсутствуют, и
+// тоже намеренно: они принадлежат не формату, а МАШИНЕ. Их держит `hwaccel.ts`, который
+// наполняется живой пробой; здесь только флаг `EncodeSettings.hw` — намерение.
+
+import { buildHwEncodeArgs, pickHwEncoder, type HwCaps } from './hwaccel';
 
 // ── Кодеки ───────────────────────────────────────────────────────────────────
 
@@ -132,6 +138,17 @@ export interface EncodeSettings {
 	 * Необязательное: настройки, сохранённые до появления флага, его не знают.
 	 */
 	alpha?: boolean;
+	/**
+	 * Разрешено ли этому шагу аппаратное ускорение — НАМЕРЕНИЕ, а не энкодер.
+	 *
+	 * Конкретный `h264_nvenc` / `h264_videotoolbox` подставляет машина в момент запуска
+	 * по своей пробе (`hwaccel.ts`). Записать сюда имя энкодера нельзя: флоу собирают на
+	 * одной машине, а исполняют на другой, и `h264_nvenc` на маке — «Unknown encoder».
+	 * Машина без железа просто кодирует на CPU, это не ошибка.
+	 */
+	hw?: boolean;
+	/** Битрейт для энкодеров без индекса качества (VideoToolbox на Intel). Мбит/с. */
+	hwBitrateMbps?: number;
 }
 
 /**
@@ -209,16 +226,35 @@ export function parseEncodeSettings(raw: unknown, fallback: EncodeProfileId = 's
 		crf: typeof o.crf === 'number' && Number.isFinite(o.crf) ? o.crf : base.crf,
 		pixFmt: typeof o.pixFmt === 'string' ? o.pixFmt : base.pixFmt,
 		alpha: typeof o.alpha === 'boolean' ? o.alpha : base.alpha,
+		hw: typeof o.hw === 'boolean' ? o.hw : base.hw,
+		hwBitrateMbps:
+			typeof o.hwBitrateMbps === 'number' && Number.isFinite(o.hwBitrateMbps)
+				? o.hwBitrateMbps
+				: base.hwBitrateMbps,
 	};
 }
 
 /** Аргументы видео-энкода (`-c:v … [-preset] [-crf|-profile] [-format] [-pix_fmt]`). */
-export function buildEncodeArgs(enc: EncodeSettings): string[] {
+export function buildEncodeArgs(enc: EncodeSettings, hwCaps: HwCaps | null = null): string[] {
 	const caps = VIDEO_CODECS[enc.codec];
 	// Альфу просят только там, где кодек её несёт: `alpha` у mp4/h264 — не ошибка
 	// пользователя, а остаток от прежнего выбора кодека, и молча игнорировать его правильнее,
 	// чем ронять рендер.
 	const wantAlpha = Boolean(enc.alpha) && caps?.alpha === true;
+
+	// Аппаратный путь. Три условия, и каждое — отказ в пользу CPU, а не ошибка:
+	// железо разрешено настройкой, проба нашла энкодер под этот кодек, и кадр обычный
+	// 8-битный yuv420p. Последнее важнее, чем кажется: 10-битному yuv420p10le у nvenc
+	// соответствует p010le с другим профилем, а молча отдать 8 бит вместо десяти —
+	// это ухудшить картинку по инициативе программы. Дешевле не ускорять.
+	const hwEnc = enc.hw ? pickHwEncoder(enc.codec, wantAlpha, hwCaps) : null;
+	if (hwEnc && (!enc.pixFmt || enc.pixFmt === 'yuv420p')) {
+		return [
+			...buildHwEncodeArgs(hwEnc, { crf: enc.crf, preset: enc.preset, bitrateMbps: enc.hwBitrateMbps }),
+			'-pix_fmt', 'yuv420p',
+		];
+	}
+
 	const out: string[] = ['-c:v', caps?.ffmpeg ?? enc.codec];
 	if (caps?.preset) out.push('-preset', enc.preset);
 	if (caps?.quality === 'crf') out.push('-crf', String(enc.crf));

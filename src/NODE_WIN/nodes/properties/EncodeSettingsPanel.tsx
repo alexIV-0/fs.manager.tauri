@@ -5,6 +5,7 @@
 // — это настройка ВЫХОДА ноды, а не параметр картинки, поэтому в окне превью её нет.
 // Аргументы ffmpeg по этим настройкам строит buildEncodeArgs.
 
+import { useEffect, useState } from 'react';
 import { MenuItem, Select } from '@mui/material';
 import {
 	EncodeSettings,
@@ -16,6 +17,8 @@ import {
 	pixFmtsFor,
 	type VideoCodecId,
 } from '@/Utils/ffmpegCaps';
+import { pickHwEncoder, HW_DEFAULT_BITRATE_MBPS, type HwCaps } from '@/Utils/hwaccel';
+import { ensureHwCaps } from '@/Utils/hwCapsLoad';
 import { CheckRow, GearHint, LabeledRow, NumBox, gearSelSx } from './GearPopover';
 
 const CODEC_LABELS: Record<string, string> = {
@@ -32,6 +35,23 @@ export default function EncodeSettingsPanel({ value, onChange }: { value: Encode
 	const wantAlpha = canAlpha && Boolean(value.alpha);
 	const pixFmts = pixFmtsFor(value.codec, wantAlpha);
 	const selSx = { ...gearSelSx, minWidth: 150 };
+
+	// Возможности железа ЭТОЙ машины. Спрашиваем при открытии попапа: панель — редкий
+	// экран, а ответ кеширован в Rust по версии ffmpeg, так что это чтение файла.
+	//
+	// Показываем галочку только когда энкодер под выбранный кодек реально нашёлся: на
+	// маке без NVIDIA или при выборе ProRes предлагать «ускорить» нечестно — включение
+	// ничего бы не изменило, а выглядело бы как поломка.
+	const [hwCaps, setHwCapsLocal] = useState<HwCaps | null>(null);
+	useEffect(() => {
+		let alive = true;
+		ensureHwCaps().then((c) => alive && setHwCapsLocal(c));
+		return () => {
+			alive = false;
+		};
+	}, []);
+	const hwEnc = pickHwEncoder(value.codec, wantAlpha, hwCaps);
+	const hwOn = Boolean(value.hw) && Boolean(hwEnc);
 
 	return (
 		<>
@@ -126,6 +146,50 @@ export default function EncodeSettingsPanel({ value, onChange }: { value: Encode
 						))}
 					</Select>
 				</LabeledRow>
+			)}
+
+			{/* Аппаратный энкод. Хранится намерение (`hw: true`), а не имя энкодера: флоу
+			    собирают здесь, а исполняют и на воркере с другой картой, где `h264_nvenc`
+			    из файла обернулся бы «Unknown encoder». Машина без железа кодирует на CPU. */}
+			{hwEnc && (
+				<>
+					<CheckRow
+						label={`аппаратный энкод (${hwEnc.backend})`}
+						checked={hwOn}
+						onChange={(v) => onChange({ ...value, hw: v })}
+					/>
+					<GearHint>
+						{hwOn
+							? `// ${hwEnc.id}; выигрыш от 2+ параллельных ffmpeg, на одном файле его нет`
+							: '// GPU-энкод: та же скорость, но CPU свободен под другие задачи'}
+					</GearHint>
+					{/* Первый вопрос при виде этой галочки — «а если задача уедет на машину без
+					    железа?». Ответ должен стоять здесь, а не в документации: там его никто
+					    не найдёт в момент, когда решает. */}
+					{hwOn && (
+						<GearHint>// на машине без железа шаг кодируется на CPU; вес файла будет другим</GearHint>
+					)}
+					{hwOn && hwEnc.quality_mode === 'bitrate' && (
+						<>
+							<LabeledRow label='hw битрейт, Мбит/с'>
+								<NumBox
+									value={value.hwBitrateMbps ?? HW_DEFAULT_BITRATE_MBPS}
+									onChange={(v) => onChange({ ...value, hwBitrateMbps: v })}
+									integer
+									min={1}
+									max={200}
+								/>
+							</LabeledRow>
+							{/* Не прихоть: этот энкодер отвечает `qscale not available for
+							    encoder, use -b:v` — индекса качества у него нет вовсе, и crf
+							    выше на него не влияет. */}
+							<GearHint>// у этого энкодера нет crf — качество задаётся битрейтом</GearHint>
+						</>
+					)}
+					{hwOn && value.pixFmt !== 'yuv420p' && (
+						<GearHint>// hw-энкод идёт только в yuv420p; при другом pix_fmt рендер уйдёт на CPU</GearHint>
+					)}
+				</>
 			)}
 		</>
 	);

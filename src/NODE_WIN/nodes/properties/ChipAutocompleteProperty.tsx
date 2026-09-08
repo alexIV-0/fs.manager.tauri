@@ -1,4 +1,4 @@
-import { AutocompletePropertyControlProps, Property } from '@/NODE_WIN/definitions/types';
+import { AutocompletePropertyControlProps, CustomNodeData, Property, isPropertyTextEditable } from '@/NODE_WIN/definitions/types';
 import { commands, unwrap } from '@/Utils/specta';
 import { Box, Divider, IconButton, List, ListItem, ListItemButton, Paper, Popper, Stack, TextField, Typography } from '@mui/material';
 import { X } from 'lucide-react';
@@ -10,6 +10,9 @@ import InputHandle from '../components/InputHandle';
 import ChipAutocompleteContainer from './ChipAutocompleteContainer';
 import ControlledChip from './ControlledChip';
 import TooltipOrDelete from './TooltipOrDelete';
+import PropertyLabelEditor from './PropertyLabelEditor';
+import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
+import { useReactFlow } from '@xyflow/react';
 
 const WORD_SPLIT_REGEX = /[\s\[\]\{\}\(\)"'`.,\-_/\\:;!?]+/;
 const EMPTY_ARRAY: string[] = [];
@@ -45,6 +48,27 @@ interface ChipAutocompletePropertyProps {
 
 function ChipAutocompleteProperty(props: ChipAutocompletePropertyProps) {
 	const colorTypes = colorTypes_store((s) => s.colorTypes);
+	const nodeId = useNodeContext();
+	const reactFlow = useReactFlow();
+
+	// Имя параметра правит пользователь: autocomplete уходит на сайт, и авторское
+	// «Target Path» клиенту ничего не говорит. Ключ для плагина — `property.id`.
+	const canRename = !!props.property && isPropertyTextEditable(props.property);
+
+	const propertyId = props.property?.id;
+	const handleSaveLabel = useCallback(
+		(newLabel: string) => {
+			if (!propertyId) return;
+			reactFlow.updateNode(nodeId, (node) => {
+				const nodeData = node.data as CustomNodeData;
+				const updatedProperties = nodeData.properties.map((p) =>
+					p.id === propertyId ? { ...p, controlProps: { ...p.controlProps, label: newLabel } } : p,
+				) as Property[];
+				return { ...node, data: { ...nodeData, properties: updatedProperties } };
+			});
+		},
+		[nodeId, propertyId, reactFlow],
+	);
 
 	const settings = props.controlProps ?? (props.property?.controlProps as AutocompletePropertyControlProps);
 	// Поддерживает оба формата: #historyValue и #historyValue(customKey)
@@ -431,9 +455,11 @@ function ChipAutocompleteProperty(props: ChipAutocompletePropertyProps) {
 		<Stack direction='column' gap={1} px='12px' color={colorTypes.default as string}>
 			<Stack direction='row' alignItems='center' gap={1}>
 				{props.property?.isInput && <InputHandle property={props.property} />}
-				<Typography variant='subtitle2' noWrap>
-					{props.property?.controlProps?.label}
-				</Typography>
+				<PropertyLabelEditor
+					label={props.property?.controlProps?.label ?? ''}
+					canRename={canRename}
+					onSave={handleSaveLabel}
+				/>
 				<TooltipOrDelete isDynamic={false} tooltip={props.property?.controlProps?.tooltip || ''} onDelete={() => {}} property={props.property} />
 			</Stack>
 

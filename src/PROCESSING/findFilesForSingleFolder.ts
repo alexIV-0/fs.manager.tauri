@@ -12,10 +12,22 @@ import { joinPath } from '@/Utils/joinPath';
 import { basename } from '@/Utils/path';
 import { commands, unwrap } from '@/Utils/specta';
 import { injectMachineLocals } from './utils/machineLocals';
+import type { RunStampInfo } from '@/Utils/timeStamp';
 import { ensureLocal, pathInfo } from '@/Utils/storageSeam';
 import { checkVendorAccounts, describeProblem } from './utils/vendorAccountsGate';
 
-export async function findFilesForSingleFolder(projectPathOnGD: string, mainFolderPath: string, year: string, findDateName: string) {
+/**
+ * `runStamp` — метка прогона, снятая ОДИН раз в точке входа (`makeRunStampInfo`).
+ * Раньше сюда ехали два готовых куска строки (`year`, `findDateName`), а остальные
+ * временные маски считали время сами при каждом раскрытии. Теперь в description
+ * уезжает сам момент и смещение опорного пояса — и все маски элемента считаются
+ * от них, одинаково на любой машине.
+ */
+export async function findFilesForSingleFolder(
+	projectPathOnGD: string,
+	mainFolderPath: string,
+	runStamp: RunStampInfo,
+) {
 	const { localFolder } = localFolders_stor.getState();
 	const signal = getSignal();
 
@@ -110,8 +122,11 @@ export async function findFilesForSingleFolder(projectPathOnGD: string, mainFold
 	}
 
 	const description = getDescription(nodesProps);
-	description.year = year;
-	description.findTime = findDateName;
+	description.year = runStamp.year;
+	description.findTime = runStamp.findTime;
+	description.stampedAt = runStamp.stampedAt;
+	description.tzOffsetMin = runStamp.tzOffsetMin;
+	description.tz = runStamp.tz;
 	description.projectName = projectName;
 	description.projectPathGD = projectPathOnGD;
 	description.mainFolderName = mainFolderName;

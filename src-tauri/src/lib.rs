@@ -17,6 +17,7 @@ use commands::{
     window_state::*,
     exec_commands::*,
     ffmpeg_commands::*,
+    hwaccel_commands::*,
     ae_commands::*,
     settings_commands::*,
     docs_commands::*,
@@ -318,6 +319,8 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             ffprobe_get_info,
             ffmpeg_get_video_thumbnail,
             ffmpeg_exec_with_progress,
+            // Проба аппаратного ускорения: что умеет ИМЕННО ЭТА машина (не сборка).
+            ffmpeg_hw_probe,
             read_media_preview_with_ffmpeg,
             http_fetch,
             http_upload,

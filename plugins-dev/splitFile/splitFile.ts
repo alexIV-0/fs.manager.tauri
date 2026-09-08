@@ -139,7 +139,7 @@ export async function splitFileFunc(_item: any, _description: any, ctx: PluginCo
 					String(finalArrTimeStamp[scNumm].stTime),
 					'-i',
 					fileFrom,
-					...buildEncodeArgs(enc),
+					...buildEncodeArgs(enc, ctx.hwCaps),
 					'-c:a',
 					'aac',
 					'-t',

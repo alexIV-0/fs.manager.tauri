@@ -1,4 +1,4 @@
-import { CheckboxProperty, CustomNodeData, Property, isDynamicProperty } from '@/NODE_WIN/definitions/types';
+import { CheckboxProperty, CustomNodeData, Property, isDynamicProperty, isPropertyTextEditable } from '@/NODE_WIN/definitions/types';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { useCascadeValidation } from '@/NODE_WIN/hooks/useCascadeValidation';
 import { colorTypes_store } from '@/Store/Color/colorTypes_store';
@@ -25,7 +25,8 @@ export default function CheckboxPropertyComponent({ property, onChange }: Checkb
 	const initialValue = controlProps?.value ?? false;
 	const [checked, setChecked] = useState<boolean>(Boolean(initialValue));
 
-	const editLabel = (controlProps as any)?.editLabel ?? false;
+	// Переименование: динамическим — как было, «сайтовым» контролам — новое (см. isPropertyTextEditable)
+	const canRename = isPropertyTextEditable(property);
 	const tooltip = controlProps?.tooltip ?? '';
 	const isDynamic = isDynamicProperty(property);
 
@@ -74,7 +75,7 @@ export default function CheckboxPropertyComponent({ property, onChange }: Checkb
 		<Stack direction='row' alignItems='center' px='12px' className='nodrag' color={colorTypes.default as string}>
 			{property.isInput && <InputHandle property={property} />}
 
-			<PropertyLabelEditor label={controlProps?.label ?? ''} editLabel={editLabel} onSave={handleSaveLabel} />
+			<PropertyLabelEditor label={controlProps?.label ?? ''} canRename={canRename} onSave={handleSaveLabel} />
 
 			<Checkbox sx={{ ml: isDynamic ? 0 : 'auto' }} onChange={handleChange} checked={checked} />
 

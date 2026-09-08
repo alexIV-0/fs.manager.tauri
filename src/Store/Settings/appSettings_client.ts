@@ -7,6 +7,7 @@ import {
 	DEFAULT_COLOR_TYPES,
 } from '@/types/appSettings';
 import { commands, unwrap } from '@/Utils/specta';
+import { setReferenceTz } from '@/Utils/timeStamp';
 
 // Клиентский доступ к AppSettings и ColorTypes через IPC.
 // Кэшируем в Zustand, чтобы не дергать main на каждый чих.
@@ -25,6 +26,13 @@ type SettingsStore = {
 	setColorTypes: (t: ColorTypesFile) => Promise<void>;
 };
 
+// Опорный пояс живёт в чистом модуле `Utils/timeStamp` (без сторов — его копию
+// получает каждый бандл плагина), а сюда приходит из настроек. Прокидываем на каждом
+// изменении: смена пояса должна действовать со следующего же витка, без перезапуска.
+function applyReferenceTz(settings: AppSettings) {
+	setReferenceTz(settings.time?.zone ?? '');
+}
+
 export const appSettings_client = create<SettingsStore>((set, get) => ({
 	settings: { ...DEFAULT_APP_SETTINGS },
 	colorTypes: { ...DEFAULT_COLOR_TYPES, types: [] },
@@ -36,7 +44,9 @@ export const appSettings_client = create<SettingsStore>((set, get) => ({
 				commands.appSettingsGet(),
 				commands.colorTypesGet(),
 			]);
-			set({ settings: unwrap(s) as unknown as AppSettings, colorTypes: unwrap(ct) as unknown as ColorTypesFile, loaded: true });
+			const settings = unwrap(s) as unknown as AppSettings;
+			applyReferenceTz(settings);
+			set({ settings, colorTypes: unwrap(ct) as unknown as ColorTypesFile, loaded: true });
 		} catch (e) {
 			console.warn('[appSettings_client] load failed:', e);
 			set({ loaded: true });
@@ -45,11 +55,13 @@ export const appSettings_client = create<SettingsStore>((set, get) => ({
 
 	patch: async (p) => {
 		const next = unwrap(await commands.appSettingsPatch(p as any)) as unknown as AppSettings;
+		applyReferenceTz(next);
 		set({ settings: next });
 	},
 
 	setFull: async (s) => {
 		const next = unwrap(await commands.appSettingsSet(s as any)) as unknown as AppSettings;
+		applyReferenceTz(next);
 		set({ settings: next });
 	},
 

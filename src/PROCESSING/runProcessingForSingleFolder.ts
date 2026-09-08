@@ -15,7 +15,7 @@ import { findFilesForSingleFolder } from './findFilesForSingleFolder';
 import { startProcessing } from './startProcessing';
 import { startProcessContext, getSignal } from './utils/processingAbort';
 import { clearTgRoutes, addTgRouteFromProject, runTgCollect } from './tgCollect';
-import { formatNameByPattern } from '@/Utils/formatNameByPattern';
+import { makeRunStampInfo } from '@/Utils/timeStamp';
 import { dirname } from '@/Utils/path';
 
 export async function runProcessingForSingleFolder(folderPath: string) {
@@ -25,15 +25,11 @@ export async function runProcessingForSingleFolder(folderPath: string) {
 	startProcessContext();
 	clearWorkProjectState();
 
-	const dateTime = formatNameByPattern({
-		string: '$YYYY.$DD.$MM-$HH.$mm',
-	});
-	const year = dateTime.slice(0, 4);
-	const findDateName = dateTime.slice(5);
+	const runStamp = makeRunStampInfo();
 
 	const mainFolderPath = dirname(folderPath);
 
-	console.groupCollapsed(`[Single run] ${findDateName}`);
+	console.groupCollapsed(`[Single run] ${runStamp.findTime}`);
 
 	// ТГ-сбор для этой папки (если есть options/tgSearch.json): качаем в IN ДО скана,
 	// чтобы Play собрал из Telegram и обработал за один проход (await — одноразовый прогон).
@@ -41,7 +37,7 @@ export async function runProcessingForSingleFolder(folderPath: string) {
 	await addTgRouteFromProject(folderPath);
 	await runTgCollect(getSignal()).catch((e) => console.warn('[tgCollect] single-run:', e));
 
-	await findFilesForSingleFolder(folderPath, mainFolderPath, year, findDateName);
+	await findFilesForSingleFolder(folderPath, mainFolderPath, runStamp);
 
 	const found = useWorkProject_Store.getState().workProject.length;
 	console.log(`Found ${found} item(s) for processing`);

@@ -11,10 +11,11 @@ export interface PostRoute {
 	folder: string; // папка-источник (напр. VK_post)
 	searchType: string; // тип файлов (video/photo/...)
 	order: string; // by Time | by Name | Random
-	interval: number; // сек между постами (капля)
+	// Диапазон паузы между постами [min, max] в секундах. Конкретная величина
+	// разыгрывается на каждый промежуток (interval.ts); min === max = точный интервал.
+	interval: [number, number];
 	daysOfWeek: string[]; // ['Mon',...]; пусто = все дни
 	window: [number, number]; // [startSec, endSec] от полуночи (0…86400)
-	deleteAfter: boolean; // удалить исходник после успешного графа (читает processItem)
 	account: string; // аккаунт (из ноды Poster) — для тайминга интервала
 	platform: string; // площадка (vk|youtube|tg…) — ключ дедупа и тайминга интервала (дефолт 'vk')
 	pipeline: any[]; // скомпилированная очередь execution-объектов (createProcessQueue output)

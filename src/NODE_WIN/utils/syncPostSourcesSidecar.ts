@@ -18,6 +18,7 @@ import { ensureDir } from '@/Utils/storageSeam';
 import { createProcessQueue } from '@/PROCESSING/utils/createProcessQueue';
 import { getDescription } from '@/PROCESSING/utils/getDesription';
 import { findPoster } from '@/PROCESSING/autoPost/posters';
+import { normalizeIntervalRange } from '@/PROCESSING/autoPost/interval';
 
 const FINDER_TYPE = 'finder';
 
@@ -85,13 +86,14 @@ export async function syncPostSourcesSidecar(path: string, flow: any): Promise<v
 			const folder = resolveFinderFolder(node); // относит. субпуть или абсолют (CustomFolder)
 			const searchType = firstStr(propValue(node, 'searchType'), 'video') || 'video';
 			const order = firstStr(propValue(node, 'order'), 'by Time') || 'by Time';
-			const interval = Number(propValue(node, 'interval')) || 0;
+			// Интервал — ДИАПАЗОН [min, max] секунд (valueRange/timecode). Розыгрыш величины
+			// на каждый промежуток делает драйвер (см. autoPost/interval.ts).
+			const interval = normalizeIntervalRange(propValue(node, 'interval'));
 			const dv = propValue(node, 'daysOfWeek');
 			const daysOfWeek = Array.isArray(dv) ? dv : [];
 			const wv = propValue(node, 'window');
 			// Окно суток — в СЕКУНДАХ от полуночи (0…86400), как хранит таймкод-valueRange.
 			const windowVal = Array.isArray(wv) && wv.length >= 2 ? [Number(wv[0]), Number(wv[1])] : [0, 86400];
-			const deleteAfter = Boolean(propValue(node, 'deleteAfter'));
 
 			// Компиляция подграфа от этого Finder'а (Finder → Poster → downstream).
 			const pipeline = createProcessQueue(flow, node.id) as any[];
@@ -107,7 +109,6 @@ export async function syncPostSourcesSidecar(path: string, flow: any): Promise<v
 				interval,
 				daysOfWeek,
 				window: windowVal,
-				deleteAfter,
 				account,
 				pipeline,
 			};

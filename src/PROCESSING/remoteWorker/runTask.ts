@@ -17,7 +17,7 @@
 import { commands, unwrap } from '@/Utils/specta';
 import { basename, dirname } from '@/Utils/path';
 import { joinPath } from '@/Utils/joinPath';
-import { getFormattedDateTime } from '@/Utils/getFormattedDateTime';
+import { makeRunStampInfo } from '@/Utils/timeStamp';
 import { ensureLocal, flushUploads, pathInfo } from '@/Utils/storageSeam';
 import { clearFileNameAndID } from '../utils/clearFileNameAndID';
 import { injectMachineLocals } from '../utils/machineLocals';
@@ -40,15 +40,6 @@ import { refreshMirrorLayout, showTaskInColumns } from './showTaskInColumns';
  * пульс, независимо от режима воркера (`storage/daemon.rs`).
  */
 const LEASE_RENEW_MS = 5 * 60 * 1000;
-/**
- * Формат метки прогона, принятый в программе: `17.08-20.42` — день.месяц-часы.минуты.
- *
- * Тот же, что у локального прогона (`findAllFilesForProcess` берёт
- * `$YYYY.$DD.$MM-$HH.$mm` и срезает год) и тот же, что стоит дефолтом у маски
- * `$findTime` в `masks.ts`. Три места должны совпадать, иначе имена результатов
- * локального и распределённого прогонов будут выглядеть по-разному.
- */
-const FIND_TIME_PATTERN = '$DD.$MM-$HH.$mm';
 /** Сколько ждём, пока заливка результата опустеет, прежде чем отчитаться. */
 const UPLOAD_WAIT_MS = 10 * 60 * 1000;
 
@@ -300,22 +291,27 @@ export async function runTask(
 
 	// ── Метку прогона ставит МАШИНА, в момент взятия задачи ───────────────────
 	//
-	// `findTime` — не время события, а **компонент имени**: маска `$findTime` идёт в
-	// имена файлов и папок результата. Все остальные даты-маски (`$YYYY`, `$MM`,
-	// `$DD`, `$HH`, `$mm`, `$ss`) считаются от `new Date()` прямо при раскрытии, то
-	// есть от времени работы машины, — и `findTime` обязана быть с ними в одном
-	// времени, иначе имя файла и папка, в которую он лёг, разъедутся.
+	// МОМЕНТ берём свой, а не присланный сайтом. В поле `findTime` сайт кладёт
+	// `collectedAt` — когда его обход нашёл файл; задача может простоять в очереди
+	// часы, так что это время отвечает на другой вопрос, а маска в имени результата
+	// должна говорить «когда обработали». Плюс приезжает оно сырой ISO-строкой, и
+	// результат назывался `2026-08-17T20:42:18.165Z_…` — двоеточия хранилище отвергает.
 	//
-	// Сайт присылал в этом поле `collectedAt` — момент, когда его обход нашёл файл.
-	// Задача может простоять в очереди часы, поэтому это ЧУЖОЕ время и оно не годится
-	// даже после конвертации. Плюс приезжало оно сырой ISO-строкой, и результат
-	// назывался `2026-08-17T20:42:18.165Z_…` — двоеточия хранилище отвергает.
+	// ПОЯС при этом машинный НЕ используется: `makeRunStampInfo` печатает момент в
+	// опорном поясе из настроек (`time.zone`). Иначе воркер в другом часовом поясе
+	// раскладывал бы ту же партию по папке `17.08-09.42` вместо `17.08-20.42`, и по
+	// именам было бы не видно, что это один прогон.
 	//
-	// Ставим один раз здесь, а не даём маске упасть на свой дефолт: у неё тот же
-	// формат, но резолвится она на каждое обращение, и два имени в одном элементе
-	// разошлись бы на минуте.
+	// Ставим здесь один раз на всю задачу и кладём в description сам момент со
+	// смещением: `findTime`, `$YYYY`, `$HH` и остальные считаются из него, поэтому
+	// имя файла и папка, в которую он лёг, разойтись уже не могут.
 	description.collectedAt = description.findTime; // сырое время обхода — для сверки с очередью
-	description.findTime = getFormattedDateTime(FIND_TIME_PATTERN);
+	const runStamp = makeRunStampInfo();
+	description.findTime = runStamp.findTime;
+	description.year = description.year || runStamp.year;
+	description.stampedAt = runStamp.stampedAt;
+	description.tzOffsetMin = runStamp.tzOffsetMin;
+	description.tz = runStamp.tz;
 	description.projectName = description.projectName || projectName;
 	description.projectPathGD = projectPath;
 	description.mainFolderPath = mainFolderPath;

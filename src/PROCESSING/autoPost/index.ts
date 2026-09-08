@@ -3,7 +3,11 @@
 // Каждый виток (планировщик scheduler.ts): на каждый маршрут (Finder из postSources.json) →
 // гейт (день/окно/интервал из _post-лога) → листинг папки-источника → дедуп по _post-логу →
 // order → ОДИН файл → строим work-item с корнем на Finder из СКОМПИЛИРОВАННОГО пайплайна →
-// processItem (он гонит Finder→Poster→copyFile…, пишет log_win, удаляет исходник по deleteAfter).
+// processItem (он гонит Finder→Poster→copyFile…, пишет log_win).
+//
+// Судьбу оригинала (оставить/удалить/перенести) решает НОДА ПОСТЕРА своим свойством
+// `afterPost` — см. `afterPost.ts`. У Finder'а галочки `deleteAfter` больше нет, и
+// generic-механизм `deleteAfter` в processItem для постинга не задействован.
 //
 // Исполнение — ОБЩИЙ движок processItem (не дублируем). Драйвер делает только ВЫБОР файла
 // (Слой 1) + сборку item'а; постинг и downstream — настоящие ноды графа.
@@ -13,13 +17,14 @@ import { joinPath } from '@/Utils/joinPath';
 import { basename } from '@/Utils/path';
 import { typeOfFile_store, programPathPattern_store, folderPath_store, pathPattern_store } from '@/Store/MainWin/pathPattern_store';
 import { localFolders_stor } from '@/Store/MainWin/localFolders_store';
-import { formatNameByPattern } from '@/Utils/formatNameByPattern';
+import { makeRunStampInfo } from '@/Utils/timeStamp';
 import { usePosting_store } from '@/Store/Processing/usePosting_store';
 import { clearFileNameAndID } from '../utils/clearFileNameAndID';
 import { processItem } from '../processItem';
 import { RUN_POSTING } from '../runLanes';
 import { readAllRecords, lastPublishedAt, postedFileSet, readCooldownUntil } from './postLog';
 import { platformFromPipeline } from './posters';
+import { normalizeIntervalRange, pickInterval } from './interval';
 import type { PostRoute } from './types';
 
 const DEFAULT_VIDEO_EXTS = ['mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi'];
@@ -83,10 +88,9 @@ export async function addPostRouteFromProject(projectPath: string): Promise<void
 				folder: f.folder || 'VK_post',
 				searchType: f.searchType || 'video',
 				order: String(f.order ?? 'by Time'),
-				interval: Number(f.interval) || 0,
+				interval: normalizeIntervalRange(f.interval),
 				daysOfWeek: Array.isArray(f.daysOfWeek) ? f.daysOfWeek : [],
 				window: (Array.isArray(f.window) && f.window.length >= 2 ? [Number(f.window[0]), Number(f.window[1])] : [0, 86400]) as [number, number],
-				deleteAfter: Boolean(f.deleteAfter),
 				account: f.account || '',
 				platform: platformFromPipeline(Array.isArray(f.pipeline) ? f.pipeline : []),
 				pipeline: Array.isArray(f.pipeline) ? f.pipeline : [],
@@ -164,6 +168,11 @@ async function sortByOrder(files: string[], order: string): Promise<string[]> {
 }
 
 // ── Оценка маршрута (Слой 1: выбор файла + статус) ───────────────────────────
+function fmtHMS(sec: number): string {
+	const s = Math.max(0, Math.floor(sec));
+	return [Math.floor(s / 3600), Math.floor((s % 3600) / 60), s % 60].map((n) => String(n).padStart(2, '0')).join(':');
+}
+
 interface RouteEval {
 	candidates: string[];
 	queued: number;
@@ -185,12 +194,15 @@ async function evaluateRoute(route: PostRoute): Promise<RouteEval> {
 	const cdUntil = await readCooldownUntil(route.projectPath, route.account);
 	const inCooldown = cdUntil > nowSec;
 
-	// ДИАГНОСТИКА (в devtools-консоль): почему queued может быть 0 / почему не постим.
-	logWin('info', `[autoPost] ${route.projectName}: dir="${srcDir}" тип=${route.searchType} найдено=${all.length} к_постингу=${queued} запощено=${posted.size} folder="${route.folder}"${inCooldown ? ` · ⏳ пауза до ${new Date(cdUntil * 1000).toLocaleTimeString()}` : ''}`);
-
 	const scheduleOk = dayAllowed(now, route.daysOfWeek) && windowAllowed(now, route.window);
 	const last = lastPublishedAt(records, route.platform, route.account);
-	const intervalLeft = last ? Math.max(0, route.interval - Math.floor(Date.now() / 1000 - last)) : 0;
+	// Цель промежутка — случайная величина из диапазона, но ОДНА И ТА ЖЕ на всех тиках
+	// (сеется временем последнего поста, см. interval.ts). Первого поста ждать не заставляем.
+	const target = pickInterval(route.interval, `${route.finderId}|${route.platform}|${route.account}|${last}`);
+	const intervalLeft = last ? Math.max(0, target - Math.floor(Date.now() / 1000 - last)) : 0;
+
+	// ДИАГНОСТИКА (в devtools-консоль): почему queued может быть 0 / почему не постим.
+	logWin('info', `[autoPost] ${route.projectName}: dir="${srcDir}" тип=${route.searchType} найдено=${all.length} к_постингу=${queued} запощено=${posted.size} folder="${route.folder}" интервал=${fmtHMS(target)}${route.interval[0] === route.interval[1] ? '' : ` (розыгрыш ${fmtHMS(route.interval[0])}…${fmtHMS(route.interval[1])})`}${inCooldown ? ` · ⏳ пауза до ${new Date(cdUntil * 1000).toLocaleTimeString()}` : ''}`);
 
 	const dueIn = queued > 0 && scheduleOk && !inCooldown ? intervalLeft : null;
 	const due = queued > 0 && scheduleOk && intervalLeft === 0 && !inCooldown;
@@ -200,9 +212,9 @@ async function evaluateRoute(route: PostRoute): Promise<RouteEval> {
 // ── Сборка description для work-item'а (по образцу findFilesForSingleFolder) ──
 async function buildPostDescription(route: PostRoute, file: string): Promise<Record<string, any>> {
 	const localFolder = localFolders_stor.getState().localFolder;
-	const dateTime = formatNameByPattern({ string: '$YYYY.$DD.$MM-$HH.$mm' });
-	const year = dateTime.slice(0, 4);
-	const findDateName = dateTime.slice(5);
+	// Своя метка на каждый пост: раннер постинга крутится независимо от обработки,
+	// общего витка у них нет.
+	const runStamp = makeRunStampInfo();
 
 	const typeOfFile = Object.fromEntries(typeOfFile_store.getState().patternStore.map((t: any) => [t.name, t.path]));
 	const programmPath = Object.fromEntries(programPathPattern_store.getState().patternStore.map((t: any) => [t.name, t.path]));
@@ -224,8 +236,11 @@ async function buildPostDescription(route: PostRoute, file: string): Promise<Rec
 
 	return {
 		...route.baseDescription,
-		year,
-		findTime: findDateName,
+		year: runStamp.year,
+		findTime: runStamp.findTime,
+		stampedAt: runStamp.stampedAt,
+		tzOffsetMin: runStamp.tzOffsetMin,
+		tz: runStamp.tz,
 		projectName: route.projectName,
 		projectPathGD: route.projectPath,
 		mainFolderName: route.mainFolder,
@@ -259,7 +274,6 @@ async function runPipeline(route: PostRoute, file: string, signal: AbortSignal):
 	const item: any = { processingQueue: [route.finderId, ...rest.map((o) => o.id)] };
 	for (const o of route.pipeline) item[o.id] = structuredClone(o);
 	item[route.finderId].output = [file];
-	item[route.finderId].deleteAfter = route.deleteAfter;
 	item.description = await buildPostDescription(route, file);
 
 	const { status } = await processItem(item, signal, RUN_POSTING);

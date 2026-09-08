@@ -23,6 +23,7 @@
 // plugins-dev/tsconfig.json (плагины импортируют из него тип PluginContext),
 // а там алиасы не настроены.
 import { tauriAPI } from '../Utils/tauri-api';
+import type { HwCaps } from '../Utils/hwaccel';
 
 // ─── Низкоуровневый invoke ───────────────────────────────────────────────────
 
@@ -1220,6 +1221,16 @@ export interface PluginContext extends PluginHostServices {
 	log: (level: 'info' | 'warn' | 'error' | 'debug', text: string, meta?: any) => void;
 	send: SendFn;
 	sendToMW: SendFn;
+
+	/**
+	 * Что эта машина умеет кодировать аппаратно, или `null` — железа нет либо проба не
+	 * прошла. Передаётся в `buildEncodeArgs(enc, ctx.hwCaps)`.
+	 *
+	 * Именно полем контекста, а не импортом из `hwaccel.ts`: плагин бандлится esbuild'ом
+	 * вместе со своей копией того модуля, и модульное состояние приложения до него не
+	 * доходит — аппаратный путь тихо не включался бы вовсе.
+	 */
+	hwCaps: HwCaps | null;
 
 	/**
 	 * Узаконенный шов для команд СВОЕЙ площадки: `vk_groups_get`,

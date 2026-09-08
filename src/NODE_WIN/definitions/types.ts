@@ -127,6 +127,33 @@ export const EXPOSABLE_CONTROL_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Имя и подсказку свойства правит сам пользователь прямо на ноде?
+ *
+ * Два разных «переименования», которые легко перепутать:
+ *   - у динамического свойства (`editLabel: true`) label — это КЛЮЧ, по которому
+ *     плагин получает значение (`getNeededPropsFromNode`, `createProcessQueue`);
+ *     там переименование меняет контракт с плагином;
+ *   - у свойства из `ui.json` ключ — всегда `id`, а label только показывается.
+ *     Его правка нужна, чтобы на сайте параметр назывался понятно клиенту, поэтому
+ *     разрешена ровно тем контролам, которые сайт умеет рисовать
+ *     (`EXPOSABLE_CONTROL_TYPES`) — остальным переименование некуда девать.
+ *
+ * Правка живёт в `options.json` конкретного проекта: загруженный флоу не
+ * пере-мержится с `ui.json` (см. `NODE_WIN/CLAUDE.md`), поэтому обновление плагина
+ * ни имя не вернёт, ни новое авторское не привезёт. Авторский оригинал для
+ * «вернуть» берётся из определения ноды (`utils/authoredPropertyText.ts`), в
+ * проект он не дублируется.
+ */
+export function isPropertyTextEditable(property: {
+	controlType: string;
+	// label/tooltip тут не ради чтения, а ради TS: без общих полей `controlProps`
+	// становится «слабым типом» и контролы без `editLabel` (ddm, loop) не проходят.
+	controlProps?: { editLabel?: boolean; label?: string; tooltip?: string };
+}): boolean {
+	return !!property.controlProps?.editLabel || EXPOSABLE_CONTROL_TYPES.has(property.controlType);
+}
+
+/**
  * controlType'ы, у которых рядом с tooltip показывается шестерёнка «дефолтные
  * настройки» — per-flow override настроек уровня pluginBuilder (имя/label не меняется).
  * Числовые контролы: формат/границы/шаг (см. `Utils/numericFormat.ts`).

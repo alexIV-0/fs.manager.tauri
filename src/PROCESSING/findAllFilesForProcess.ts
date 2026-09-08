@@ -27,7 +27,7 @@ import { findFilesForSingleFolder } from './findFilesForSingleFolder';
 import { clearTgRoutes, addTgRouteFromProject } from './tgCollect';
 import { useProcessingStats_store } from '@/Store/Processing/useProcessingStats_store';
 import { getAppSettings } from '@/Store/Settings/appSettings_client';
-import { formatNameByPattern } from '@/Utils/formatNameByPattern';
+import { makeRunStampInfo } from '@/Utils/timeStamp';
 
 export async function findAllFilesForProcess(clearQueue = true) {
 	useProcessingStats_store.getState().incIteration();
@@ -36,12 +36,11 @@ export async function findAllFilesForProcess(clearQueue = true) {
 	const { setStatusBarState } = useStatusBar_Store.getState();
 	const signal = getSignal();
 
-	const dateTime = formatNameByPattern({
-		string: '$YYYY.$DD.$MM-$HH.$mm',
-	});
-	const year = dateTime.slice(0, 4);
-	const findDateName = dateTime.slice(5);
-	console.groupCollapsed(`File search (${findDateName}):`);
+	// Метка прогона — ОДНА на весь скан: момент + опорный пояс. Дальше все временные
+	// маски элементов этого витка считаются от неё, а не от `new Date()` на каждое
+	// обращение (см. `Utils/timeStamp.ts`).
+	const runStamp = makeRunStampInfo();
+	console.groupCollapsed(`File search (${runStamp.findTime}):`);
 
 	if (clearQueue) {
 		useWorkProject_Store.getState().clearWorkProjectState();
@@ -189,7 +188,7 @@ export async function findAllFilesForProcess(clearQueue = true) {
 			await addTgRouteFromProject(projectPathOnGD as string);
 
 			const beforeCount = useWorkProject_Store.getState().workProject.length;
-			await findFilesForSingleFolder(projectPathOnGD as string, curMainFolder.path as string, year, findDateName);
+			await findFilesForSingleFolder(projectPathOnGD as string, curMainFolder.path as string, runStamp);
 			const addedCount = useWorkProject_Store.getState().workProject.length - beforeCount;
 			if (addedCount > 0) {
 				console.log(`%c→ found ${addedCount} item(s)`, 'color: #d4a017');

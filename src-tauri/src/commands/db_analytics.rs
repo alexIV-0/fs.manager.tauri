@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use chrono::{Datelike, Timelike, Utc};
+use chrono::{DateTime, Datelike, FixedOffset, TimeZone, Timelike, Utc};
 use serde_json::{json, Value};
 use tauri::Manager;
 
@@ -24,6 +24,16 @@ pub struct DbItemRecord {
     pub tags: Vec<String>,
     pub year: String,
     pub find_time: String,
+    /// Момент прогона (epoch ms, UTC), снятый фронтом один раз на элемент.
+    /// `None` — запись из старого потока: тогда падаем на текущее время.
+    pub stamped_at: Option<i64>,
+    /// Смещение опорного пояса от UTC в этот момент, минуты на восток.
+    ///
+    /// Едет числом, а не именем пояса, намеренно: имя требовало бы здесь второй
+    /// копии базы часовых поясов и второго набора правил перехода на летнее время.
+    /// Смещение уже посчитано там, где эти правила есть (`src/Utils/timeStamp.ts`),
+    /// и на один конкретный момент — значит переходы учтены по определению.
+    pub tz_offset_min: i32,
     pub cur_item: String,
     pub size: i64,
     pub is_folder: bool,
@@ -128,8 +138,24 @@ fn month_name(month: u32) -> &'static str {
 /// $projectPathGD = корень GD-папки проекта (абсолютный путь). Позволяет писать
 /// статистику ВНУТРЬ самого проекта, напр. ["$projectPathGD", "options", "__stat", "$YYYY.$MM"]
 /// → {project}/options/__stat/2026.06.jsonl — децентрализованно, рядом с проектом.
+/// Момент, от которого печатаются временные маски этой записи.
+///
+/// Раньше здесь стоял `Utc::now()`, и это был отдельный от фронта источник времени:
+/// фронт печатал маски в локальном поясе машины, Rust — в UTC. Одна и та же маска
+/// `$YYYY` в имени результата и в пути архива статистики могла разойтись на год в
+/// новогоднюю ночь, а на границе месяца — расходилась регулярно. Теперь момент один
+/// и приходит вместе с записью.
+fn stamp_time(record: &DbItemRecord) -> DateTime<FixedOffset> {
+    let offset = FixedOffset::east_opt(record.tz_offset_min * 60)
+        .unwrap_or_else(|| FixedOffset::east_opt(0).expect("нулевое смещение всегда валидно"));
+    match record.stamped_at.and_then(|ms| Utc.timestamp_millis_opt(ms).single()) {
+        Some(at) => at.with_timezone(&offset),
+        None => Utc::now().with_timezone(&offset),
+    }
+}
+
 fn apply_vars(s: &str, record: &DbItemRecord) -> String {
-    let now = Utc::now();
+    let now = stamp_time(record);
     let clear_name = record.cur_item.rfind('.')
         .map(|i| &record.cur_item[..i])
         .unwrap_or(&record.cur_item);
@@ -203,21 +229,25 @@ fn write_json(path: &Path, value: &Value) -> Result<(), String> {
 
 // ── Period stats — ключи ─────────────────────────────────────────────────────
 
+// Ключи периодов — от метки записи, а не от `Utc::now()`: иначе на границе суток
+// путь файла (`$YYYY`/`$MM` через apply_vars) и ключ периода внутри него считались бы
+// по разным часам, и один прогон разъезжался бы по двум корзинам.
+
 /// "05 (21 May)"
-pub fn day_key() -> String {
-    let now = Utc::now();
+pub fn day_key(record: &DbItemRecord) -> String {
+    let now = stamp_time(record);
     format!("{:02} ({:02} {})", now.month(), now.day(), month_name(now.month()))
 }
 
 /// "05 May"
-pub fn month_key() -> String {
-    let now = Utc::now();
+pub fn month_key(record: &DbItemRecord) -> String {
+    let now = stamp_time(record);
     format!("{:02} {}", now.month(), month_name(now.month()))
 }
 
 /// "2026"
-pub fn year_key() -> String {
-    format!("{}", Utc::now().year())
+pub fn year_key(record: &DbItemRecord) -> String {
+    format!("{}", stamp_time(record).year())
 }
 
 // ── Запись статистики ─────────────────────────────────────────────────────────
@@ -285,19 +315,19 @@ fn upsert_period(existing: &mut Value, key: &str, record: &DbItemRecord, status:
 
 pub fn write_by_day(path: &Path, record: &DbItemRecord, status: &str, cost: f64, ended_at: &str, duration: &str) -> Result<(), String> {
     let mut data = read_json(path);
-    upsert_period(&mut data, &day_key(), record, status, cost, ended_at, duration);
+    upsert_period(&mut data, &day_key(record), record, status, cost, ended_at, duration);
     write_json(path, &data)
 }
 
 pub fn write_by_month(path: &Path, record: &DbItemRecord, status: &str, cost: f64, ended_at: &str, duration: &str) -> Result<(), String> {
     let mut data = read_json(path);
-    upsert_period(&mut data, &month_key(), record, status, cost, ended_at, duration);
+    upsert_period(&mut data, &month_key(record), record, status, cost, ended_at, duration);
     write_json(path, &data)
 }
 
 pub fn write_by_year(path: &Path, record: &DbItemRecord, status: &str, cost: f64, ended_at: &str, duration: &str) -> Result<(), String> {
     let mut data = read_json(path);
-    upsert_period(&mut data, &year_key(), record, status, cost, ended_at, duration);
+    upsert_period(&mut data, &year_key(record), record, status, cost, ended_at, duration);
     write_json(path, &data)
 }
 
@@ -625,10 +655,65 @@ mod project_stats_tests {
             tags: vec![],
             year: String::new(),
             find_time: String::new(),
+            stamped_at: None,
+            tz_offset_min: 0,
             cur_item: "123.mp4".into(),
             size: 0,
             is_folder: false,
         }
+    }
+
+    /// Запись с меткой прогона: возвращает `record`, но со снятым временем.
+    fn stamped(project_path_gd: &str, stamped_at_ms: i64, tz_offset_min: i32) -> DbItemRecord {
+        let mut r = record(project_path_gd);
+        r.stamped_at = Some(stamped_at_ms);
+        r.tz_offset_min = tz_offset_min;
+        r
+    }
+
+    /// 2026-08-17T21:30:00Z — момент, на котором пояс меняет ДАТУ, а не только часы.
+    const AT: i64 = 1_787_002_200_000;
+
+    /// Маски печатаются в опорном поясе записи, а не в UTC машины.
+    ///
+    /// Это и есть вся суть: два воркера в разных поясах, взявшие один момент, обязаны
+    /// написать одни и те же цифры — иначе результаты одного прогона расходятся по
+    /// разным папкам и по именам уже не собираются обратно.
+    #[test]
+    fn маски_времени_печатаются_в_опорном_поясе() {
+        let msk = stamped("/m/к/п", AT, 180); // UTC+3
+        assert_eq!(apply_vars("$YYYY.$MM.$DD-$HH.$mm", &msk), "2026.08.18-00.30");
+
+        let utc = stamped("/m/к/п", AT, 0);
+        assert_eq!(apply_vars("$YYYY.$MM.$DD-$HH.$mm", &utc), "2026.08.17-21.30");
+
+        // Западный пояс — смещение отрицательное, дата откатывается назад.
+        let ny = stamped("/m/к/п", AT, -240); // UTC-4
+        assert_eq!(apply_vars("$YYYY.$MM.$DD-$HH.$mm", &ny), "2026.08.17-17.30");
+    }
+
+    /// Ключ периода считается от ТОЙ ЖЕ метки, что и путь файла.
+    ///
+    /// Разойдись они — прогон в ночь на 18-е писал бы в файл за 18 августа корзину
+    /// «17 August», и суточная сводка была бы неверна ровно в те дни, когда работали
+    /// ночью, то есть чаще всего.
+    #[test]
+    fn ключ_периода_и_путь_считаются_от_одной_метки() {
+        let msk = stamped("/m/к/п", AT, 180);
+        assert_eq!(apply_vars("$DD", &msk), "18");
+        assert_eq!(day_key(&msk), "08 (18 August)");
+        assert_eq!(month_key(&msk), "08 August");
+        assert_eq!(year_key(&msk), "2026");
+    }
+
+    /// `$curMonthStr` — тоже из метки: он уходит в имена папок наравне с цифрами.
+    #[test]
+    fn название_месяца_из_метки() {
+        // 2026-01-01T00:30:00Z в UTC+3 — это уже 03:30 первого января,
+        // а в UTC-4 ещё 31 декабря прошлого года.
+        let ny_eve: i64 = 1_767_227_400_000;
+        assert_eq!(apply_vars("$curMonthStr $YYYY", &stamped("/m/к/п", ny_eve, 180)), "January 2026");
+        assert_eq!(apply_vars("$curMonthStr $YYYY", &stamped("/m/к/п", ny_eve, -240)), "December 2025");
     }
 
     /// Встроенный путь обязан разворачиваться в файл внутри проекта — иначе

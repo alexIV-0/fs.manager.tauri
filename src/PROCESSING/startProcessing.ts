@@ -10,6 +10,7 @@ import { processItem } from './processItem';
 import { createRunPools, disposeRunPools } from './ResourcePool';
 import { RUN_PROCESSING } from './runLanes';
 import { prefetchNextItems } from './utils/prefetchSources';
+import { ensureHwCaps } from '@/Utils/hwCapsLoad';
 
 export async function startProcessing() {
 	const signal = getSignal();
@@ -41,6 +42,14 @@ export async function startProcessing() {
 		console.warn('[startProcessing] cannot read plugin resourcePools:', e);
 	}
 	createRunPools(RUN_PROCESSING, settings.resourcePools ?? {}, pluginPools);
+
+	// Возможности железа — снимок на прогон, как и лимиты пулов. Проба живёт в Rust и
+	// кешируется по версии ffmpeg, так что здесь это чтение файла, а не запуск ffmpeg.
+	//
+	// Отказ пробы не останавливает прогон: `null` означает «железа нет», и
+	// `buildEncodeArgs` спокойно кодирует на CPU. Настройка `hw` у ноды — намерение, а
+	// не требование, и сорвать ночной прогон из-за отвалившегося драйвера она не должна.
+	await ensureHwCaps();
 
 	// Processing events are now routed to logWindow in main process.
 	// Only handle aborted/error here for status bar feedback.

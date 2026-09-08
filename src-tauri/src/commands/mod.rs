@@ -11,6 +11,7 @@ pub mod dialog_commands;
 pub mod window_state;
 pub mod exec_commands;
 pub mod ffmpeg_commands;
+pub mod hwaccel_commands;
 pub mod ae_commands;
 pub mod settings_commands;
 pub mod docs_commands;
