@@ -1,5 +1,6 @@
 import { AutocompletePropertyControlProps, Property } from '@/NODE_WIN/definitions/types';
 import { commands, unwrap } from '@/Utils/specta';
+import { listFolder } from '@/Utils/storageSeam';
 import { basename, dirname } from '@/Utils/path';
 import { List, ListItem, ListItemButton, Paper, Popper, Stack, TextField, Typography } from '@mui/material';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
@@ -60,11 +61,11 @@ function AutocompletePath(props: AutocompletePathProps) {
 				return;
 			}
 
-			// Получаем содержимое папки
-			const result: any = unwrap(await commands.getSomeFromFolder(path, [
+			// Получаем содержимое папки — через шов, путь может быть в зеркале.
+			const result: any = await listFolder(path, [
 				{ type: 'folders', ext: [] },
 				{ type: 'files', ext: [] },
-			]));
+			]);
 
 			if (!result || !Array.isArray(result)) {
 				setFilteredOptions([]);

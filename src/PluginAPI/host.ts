@@ -23,6 +23,7 @@
 // plugins-dev/tsconfig.json (плагины импортируют из него тип PluginContext),
 // а там алиасы не настроены.
 import { tauriAPI } from '../Utils/tauri-api';
+import { listFolder } from '../Utils/storageSeam';
 import type { HwCaps } from '../Utils/hwaccel';
 
 // ─── Низкоуровневый invoke ───────────────────────────────────────────────────
@@ -256,6 +257,31 @@ async function hydrate(p: string): Promise<string> {
 	}
 }
 
+/**
+ * Гидратировать ВХОДЫ ffmpeg — аргументы сразу после `-i`.
+ *
+ * Внешняя программа откроет файл сама, и наш код этого открытия уже не увидит:
+ * плагин просто соберёт команду с путём в зеркале, а ffmpeg скажет «No such file».
+ * Раньше это не всплывало, потому что исходник элемента приезжал на диск нодой
+ * копирования; путь на файл из СОСЕДНЕЙ облачной папки (логотип, подложка, шрифт)
+ * такой ноды не проходит.
+ *
+ * Только после `-i`, а не все пути подряд: последний аргумент — выход, и гидрация
+ * скачала бы файл ровно затем, чтобы тут же его перезаписать.
+ */
+async function hydrateInputs(args: string[]): Promise<string[]> {
+	if (!Array.isArray(args)) return args;
+	const out = [...args];
+	for (let i = 0; i < out.length - 1; i++) {
+		if (out[i] !== '-i') continue;
+		const src = String(out[i + 1] ?? '');
+		// stdin и пайпы файлами не являются.
+		if (!src || src === '-' || src.startsWith('pipe:')) continue;
+		out[i + 1] = await hydrate(src);
+	}
+	return out;
+}
+
 // ─── fs ──────────────────────────────────────────────────────────────────────
 
 function hashRaw(p: string, algo: 'sha256' | 'sha1' | 'md5' = 'sha256'): Promise<string> {
@@ -298,6 +324,30 @@ export const fs = {
 		} catch {
 			return false;
 		}
+	},
+
+	/**
+	 * Отдать путь, по которому байты ТОЧНО лежат на диске.
+	 *
+	 * Нужен ровно в одном случае: путь уходит внешней программе (AE, Moho, whisper,
+	 * свой бинарь), которая откроет файл сама — наш код этого открытия не увидит и
+	 * гидратировать за неё не сможет. Для ffmpeg/ffprobe это уже сделано внутри
+	 * `ctx.ffmpeg`, там входы известны по форме команды (`-i`).
+	 *
+	 * Вне зеркала и для уже скачанного — no-op, поэтому вызов можно ставить не
+	 * разбираясь. Гадать за плагин, какой из аргументов `exec` вход, а какой выход,
+	 * host не может: гидрация выхода скачала бы файл ровно затем, чтобы его тут же
+	 * перезаписали.
+	 */
+	local(p: string): Promise<string> {
+		return hydrate(p);
+	},
+
+	/** То же для списка — по одному, чтобы не отбирать полосу друг у друга. */
+	async localAll(paths: string[]): Promise<string[]> {
+		const out: string[] = [];
+		for (const p of paths) out.push(await hydrate(p));
+		return out;
 	},
 
 	/** Чтение содержимого: здесь нужны байты, поэтому облачный файл скачивается. */
@@ -427,15 +477,19 @@ export const fs = {
 		}
 	},
 
-	/** { files, folders } — имена в папке. Rust поддерживает только ключи
-	 * 'files' и 'folders'; кастомные типы фильтруйте через fs.filesByExt. */
+	/** { files, folders } — имена в папке.
+	 *
+	 * Идёт через шов состава: у папки в облачном зеркале файлы есть в каталоге, но
+	 * ещё не на диске, а самой папки на диске может не быть вовсе — чтение
+	 * `read_dir` показало бы пустоту или упало бы с «Invalid directory».
+	 * Вне зеркала — то же чтение диска, что и раньше, включая его ошибки. */
 	someFromFolder(folder: string, search?: SearchPattern[]): Promise<{ files: string[]; folders: string[] }> {
-		return invokeHost('get_some_from_folder', { path: folder, search: search ?? null });
+		return listFolder(folder, search ?? null, false) as Promise<{ files: string[]; folders: string[] }>;
 	},
 
-	/** Рекурсивный поиск по фильтру. Те же ограничения по ключам. */
+	/** Рекурсивный поиск по фильтру — тот же шов, обход по каталогу зеркала. */
 	recursiveFind(folder: string, search?: SearchPattern[]): Promise<{ files: string[]; folders: string[] }> {
-		return invokeHost('recursive_find_files', { path: folder, search: search ?? null });
+		return listFolder(folder, search ?? null, true) as Promise<{ files: string[]; folders: string[] }>;
 	},
 
 	/** Имена файлов в папке, отфильтрованные по расширениям. Пустой exts — без фильтра. */
@@ -685,9 +739,11 @@ export function withFaststart(args: string[]): string[] {
 
 
 export const ffmpeg = {
-	/** Запускает ffprobe и возвращает массив streams. */
+	/** Запускает ffprobe и возвращает массив streams.
+	 *
+	 * Читает контейнер, то есть нужны байты: облачный файл сначала скачивается. */
 	async probe(filePath: string): Promise<FfprobeStream[]> {
-		const jsonStr = (await invokeHost('ffprobe_get_info', filePath)) as string;
+		const jsonStr = (await invokeHost('ffprobe_get_info', await hydrate(filePath))) as string;
 		try {
 			return JSON.parse(jsonStr).streams ?? [];
 		} catch (e) {
@@ -779,10 +835,12 @@ export const ffmpeg = {
 		};
 	},
 
-	/** Запускает ffmpeg с переданными аргументами. Прогресс эмитится в лог-окно. */
-	exec(args: string[], opts: FfmpegExecOptions = {}): Promise<FfmpegExecResult> {
+	/** Запускает ffmpeg с переданными аргументами. Прогресс эмитится в лог-окно.
+	 *
+	 * Входы (`-i`) по дороге гидратируются — см. `hydrateInputs`. */
+	async exec(args: string[], opts: FfmpegExecOptions = {}): Promise<FfmpegExecResult> {
 		return invokeHost('ffmpeg_exec_with_progress', {
-			args: withFaststart(args),
+			args: withFaststart(await hydrateInputs(args)),
 			durationSec: opts.durationSec,
 			nodeId: opts.nodeId,
 			statusText: opts.statusText,

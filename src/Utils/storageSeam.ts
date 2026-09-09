@@ -24,15 +24,29 @@ import type { EnsureOutcome } from '@/bindings';
 /** `undefined` — ещё не спрашивали. `''` — облака нет. */
 let mirrorRoot: string | undefined;
 let probing: Promise<void> | null = null;
+/** Когда получили ответ «облака нет». */
+let negativeAt = 0;
+
+/**
+ * Ответ «облака нет» живёт 10 секунд, ответ с корнем — до сброса.
+ *
+ * Кэш сбрасывает `resetStorageSeam`, но зовёт его только `storage_store`, то есть
+ * MAIN_WIN. Пайплайн запускается и из NODE_WIN (`runProcessingForSingleFolder`), а
+ * это ДРУГОЙ realm со своим экземпляром модуля: спроси он до подключения — весь шов
+ * молча выключился бы на всю сессию, и облачные файлы перестали бы находиться.
+ */
+const NEGATIVE_TTL_MS = 10_000;
 
 /** Сбросить кэш — после смены настроек или подключения. */
 export function resetStorageSeam(): void {
 	mirrorRoot = undefined;
 	probing = null;
+	negativeAt = 0;
 }
 
 async function ensureProbed(): Promise<void> {
-	if (mirrorRoot !== undefined) return;
+	const stale = mirrorRoot === '' && Date.now() - negativeAt > NEGATIVE_TTL_MS;
+	if (mirrorRoot !== undefined && !stale) return;
 	if (!probing) {
 		probing = (async () => {
 			try {
@@ -41,6 +55,9 @@ async function ensureProbed(): Promise<void> {
 			} catch {
 				mirrorRoot = '';
 			}
+			if (!mirrorRoot) negativeAt = Date.now();
+			// Обнуляем, иначе повторная проверка вечно ждала бы этот же промис.
+			probing = null;
 		})();
 	}
 	await probing;
@@ -157,6 +174,121 @@ export async function browseMirror(p: string): Promise<MirrorItem[] | null> {
 		// вместо пустого экрана.
 		return null;
 	}
+}
+
+// ─── Состав папки: ЧЕТВЁРТЫЙ вид шва ─────────────────────────────────────────
+//
+// Три исходных вида отвечали на вопросы про КОНКРЕТНЫЙ путь: дай байты, дай
+// метаданные, скажи, есть ли. Четвёртый отвечает на «что в этой папке лежит».
+//
+// Без него онлайн-папка выглядит пустой: `get_some_from_folder` читает `read_dir`,
+// а структура зеркала на диске не материализуется намеренно (см. `ensureMirrorDir`).
+// Хуже того, самой папки на диске может не быть — и тогда обход падает с
+// «Invalid directory», хотя в каталоге файлы есть.
+//
+// Ответ — ИМЕНА, а не пути: ровно та форма, которую отдаёт чтение диска, чтобы
+// вызывающий код не отличал одно от другого.
+
+/** Элемент фильтра — та же форма, что у `getSomeFromFolder`, но поля обязательны.
+ *  Одноимённый тип из `@/bindings` объявляет их необязательными, отчего каждый
+ *  вызов приходилось глушить `as any`. */
+export interface ListFilter {
+	type: string;
+	ext: string[];
+}
+
+/** Дефолты фильтра повторяют Rust: у рекурсивного обхода они другие. */
+function defaultSearch(recursive: boolean): ListFilter[] {
+	return recursive
+		? [{ type: 'files', ext: [] }]
+		: [
+				{ type: 'files', ext: [] },
+				{ type: 'folders', ext: [] },
+			];
+}
+
+function extOf(name: string): string {
+	const dot = name.lastIndexOf('.');
+	const slash = name.lastIndexOf('/');
+	return dot > slash ? name.slice(dot + 1).toLowerCase() : '';
+}
+
+function extMatches(ext: string, list: string[]): boolean {
+	if (!list || list.length === 0) return true;
+	return list.some((e) => String(e).replace(/^\./, '').toLowerCase() === ext);
+}
+
+/**
+ * Разложить имена по ключам фильтра — ручной дубль логики `fs_commands.rs`.
+ *
+ * Дубль осознанный и обязан совпадать: одна и та же папка, попав в зеркало,
+ * не должна начать отдавать другой состав. Правила там ровно два — папки идут
+ * только в ключ `folders`, файлы в каждый остальной ключ, чей фильтр расширений
+ * подошёл.
+ */
+function groupNames(entries: { name: string; isFolder: boolean }[], search: ListFilter[] | null, recursive: boolean) {
+	const list = search && search.length > 0 ? search : defaultSearch(recursive);
+	const out: Record<string, string[]> = {};
+	for (const s of list) out[s.type] = out[s.type] ?? [];
+
+	for (const e of entries) {
+		if (e.isFolder) {
+			// Единственный ключ, куда Rust кладёт папки, — `folders`.
+			if (out.folders && !out.folders.includes(e.name)) out.folders.push(e.name);
+			continue;
+		}
+		const ext = extOf(e.name);
+		for (const s of list) {
+			if (s.type === 'folders') continue;
+			if (extMatches(ext, s.ext) && !out[s.type].includes(e.name)) out[s.type].push(e.name);
+		}
+	}
+
+	// Рекурсивный обход в Rust сортирует результат, обычный отдаёт порядок `read_dir`.
+	if (recursive) for (const arr of Object.values(out)) arr.sort();
+	return out;
+}
+
+/**
+ * Состав папки: каталог зеркала плюс то, что уже лежит на диске.
+ *
+ * Вне зеркала — обычное чтение диска, включая его ошибку «Invalid directory»:
+ * для локальной папки «её нет» по-прежнему обязано быть ошибкой.
+ *
+ * Каталог недоступен → тоже падаем вниз, на диск: показать то, что есть,
+ * лучше, чем не показать ничего.
+ */
+export async function listFolder(
+	path: string,
+	search: ListFilter[] | null = null,
+	recursive = false,
+): Promise<Record<string, string[]>> {
+	await ensureProbed();
+	if (maybeMirror(path)) {
+		try {
+			const r = await commands.storageListNames(path, recursive);
+			if (r.status === 'ok' && r.data !== null) return groupNames(r.data, search, recursive);
+		} catch {
+			// Ниже прочитаем диск.
+		}
+	}
+	const res = recursive
+		? await commands.recursiveFindFiles(path, search as any)
+		: await commands.getSomeFromFolder(path, search as any);
+	return unwrap(res) as unknown as Record<string, string[]>;
+}
+
+/** Частый случай: `{ files, folders }` одной папки. */
+export async function listFolderNames(path: string, recursive = false): Promise<{ files: string[]; folders: string[] }> {
+	const r = await listFolder(
+		path,
+		[
+			{ type: 'files', ext: [] },
+			{ type: 'folders', ext: [] },
+		],
+		recursive,
+	);
+	return { files: r.files ?? [], folders: r.folders ?? [] };
 }
 
 /**

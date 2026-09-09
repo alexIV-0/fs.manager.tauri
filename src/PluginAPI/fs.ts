@@ -3,7 +3,7 @@
 // При использовании плагины ДОЛЖНЫ добавлять `await`.
 
 import { commands, unwrap } from '@/Utils/specta';
-import { deleteEverywhere, ensureDir } from '@/Utils/storageSeam';
+import { deleteEverywhere, ensureDir, listFolderNames } from '@/Utils/storageSeam';
 
 // ─── Stat ────────────────────────────────────────────────────────────────────
 
@@ -151,13 +151,13 @@ interface ReaddirOptions {
 }
 
 export async function readdir(p: string, opts?: ReaddirOptions): Promise<any[]> {
-	// getSomeFromFolder возвращает legacy-форму `{files: string[], folders: string[]}`.
-	const raw = unwrap(
-		await commands.getSomeFromFolder(p, [
-			{ type: 'files', ext: [] },
-			{ type: 'folders', ext: [] },
-		]),
-	) as unknown as { files?: string[]; folders?: string[] };
+	// Через шов состава, а не `getSomeFromFolder`: у папки в облачном зеркале файлы
+	// живут в каталоге, и самой папки на диске может не быть. Вне зеркала — то же
+	// чтение диска, что и раньше, включая ошибку «Invalid directory».
+	//
+	// `recursive` раньше молча игнорировался; теперь он доезжает до обхода, как и
+	// обещает node-совместимая сигнатура.
+	const raw = await listFolderNames(p, Boolean(opts?.recursive));
 
 	const files = raw?.files ?? [];
 	const folders = raw?.folders ?? [];

@@ -13,6 +13,7 @@
 // (Слой 1) + сборку item'а; постинг и downstream — настоящие ноды графа.
 
 import { commands, unwrap } from '@/Utils/specta';
+import { listFolder } from '@/Utils/storageSeam';
 import { joinPath } from '@/Utils/joinPath';
 import { basename } from '@/Utils/path';
 import { typeOfFile_store, programPathPattern_store, folderPath_store, pathPattern_store } from '@/Store/MainWin/pathPattern_store';
@@ -129,9 +130,10 @@ function extsForType(type: string): string[] {
 
 async function listByType(folderPath: string, type: string): Promise<string[]> {
 	try {
-		const ex = unwrap(await commands.checkFolderPath(folderPath, null));
-		if (!ex) return [];
-		const res = unwrap(await commands.getSomeFromFolder(folderPath, [{ type, ext: extsForType(type) }])) as any;
+		// Без гейта «папка есть на диске»: в облачном проекте папки постинга на диске
+		// может не быть, а файлы в каталоге есть. Нет её нигде — `listFolder` бросит,
+		// и мы вернём пустой список тем же catch'ем, что и раньше.
+		const res = await listFolder(folderPath, [{ type, ext: extsForType(type) }]);
 		const names: string[] = Array.isArray(res?.[type]) ? res[type] : [];
 		return names.map((n) => joinPath(folderPath, n));
 	} catch (e) {

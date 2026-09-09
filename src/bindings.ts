@@ -1773,6 +1773,22 @@ async storageBrowse(path: string) : Promise<Result<BrowseEntry[] | null, string>
 }
 },
 /**
+ * Состав папки зеркала — только имена. `None` — путь не под зеркалом, читайте
+ * диск как обычно (`get_some_from_folder` / `recursive_find_files`).
+ * 
+ * Отдельно от `storage_browse`: тому нужны значки и агрегаты, и он платит за них
+ * запросом на каждую подпапку. Здесь листинг для обработки и плагинов — им нужен
+ * только состав, зато на каждом шаге пайплайна.
+ */
+async storageListNames(path: string, recursive: boolean) : Promise<Result<MirrorName[] | null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("storage_list_names", { path, recursive }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Создать папку зеркала на диске. `false` — путь не под зеркалом.
  */
 async storageEnsureDir(path: string) : Promise<Result<boolean, string>> {
@@ -3188,6 +3204,18 @@ export type LogHistory = { items: JsonValue[] }
  * безопасно — в отличие от `ConnectionConfig::token`, который редактируется.
  */
 export type MachineIdentity = { uuid: string; label: string; slug: string }
+/**
+ * Одно имя в папке зеркала — всё, что нужно листингу.
+ * 
+ * Отдельно от `BrowseEntry`: тому нужны значки, агрегаты и прогресс, и он платит
+ * за них запросом на каждую подпапку. Обработке и плагинам нужен только состав.
+ */
+export type MirrorName = { 
+/**
+ * Имя в папке. При рекурсии — путь относительно запрошенной папки через `/`,
+ * как у `recursive_find_files`.
+ */
+name: string; isFolder: boolean }
 export type MoveToErrorsResult = { success: boolean; moved_to: string | null; error: string | null }
 /**
  * Строка вкладки «Не в облаке»: файл есть здесь, а в хранилище его нет.

@@ -89,7 +89,6 @@
 						"Keep in folder",
 						"Delete after",
 						"---Или перенести: путь от корня проекта",
-						"../",
 						"#folders",
 						"#pathPattern"
 					],

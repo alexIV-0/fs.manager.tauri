@@ -27,12 +27,35 @@ import { findFilesForSingleFolder } from './findFilesForSingleFolder';
 import { clearTgRoutes, addTgRouteFromProject } from './tgCollect';
 import { useProcessingStats_store } from '@/Store/Processing/useProcessingStats_store';
 import { getAppSettings } from '@/Store/Settings/appSettings_client';
+import { commands } from '@/Utils/specta';
 import { makeRunStampInfo } from '@/Utils/timeStamp';
+
+/** Прерывание — это команда человека, а не сбой: его пропускаем наверх нетронутым. */
+function isAbort(e: any): boolean {
+	return e?.name === 'AbortError';
+}
+
+/**
+ * Сбой на одной папке — запись в лог, а не конец скана.
+ *
+ * Скан — это обход десятков чужих папок, и упасть он может на любой: битый
+ * `options.json`, файл, исчезнувший между листингом и `getFileInfo`, каталог,
+ * не ответивший на запрос. Раньше любое такое исключение вылетало из
+ * `findAllFilesForProcess` наружу, где `runProcessing` его не ловил, — и весь прогон
+ * заканчивался молча: уже найденные элементы не обрабатывались, ожидание не
+ * наступало, следующего захода не было. Одна сломанная папка гасила ночь работы.
+ */
+function reportScanError(where: string, e: any): void {
+	const msg = String(e?.message ?? e);
+	console.error(`[scan] ${where}: ${msg}`, e);
+	useErrors_Store.getState().addErrorsState([{ project: where, message: msg }]);
+	void commands.sendLog('error', `[скан] ${where} — пропущен: ${msg}`).catch(() => {});
+}
 
 export async function findAllFilesForProcess(clearQueue = true) {
 	useProcessingStats_store.getState().incIteration();
 	const { setMainFolderIndex, setCurentFolderIndex } = isScanningStore.getState();
-	const { errors, clearErrorsState } = useErrors_Store.getState();
+	const { clearErrorsState } = useErrors_Store.getState();
 	const { setStatusBarState } = useStatusBar_Store.getState();
 	const signal = getSignal();
 
@@ -72,8 +95,17 @@ export async function findAllFilesForProcess(clearQueue = true) {
 			continue;
 		}
 
-		// обновляем все папки, вдруг новые добавили — ПЕРЕД сканированием файлов
-		const finalArr = await reloadFolders(curMainFolder);
+		// обновляем все папки, вдруг новые добавили — ПЕРЕД сканированием файлов.
+		// Не прочиталась одна главная папка (диск отвалился, каталог не ответил) —
+		// пропускаем её и идём к следующей, а не роняем весь прогон.
+		let finalArr: string[];
+		try {
+			finalArr = await reloadFolders(curMainFolder);
+		} catch (e: any) {
+			if (isAbort(e)) throw e;
+			reportScanError(`${mainFolderName} — список проектов не прочитан`, e);
+			continue;
+		}
 		mainFolders_stor.getState().updateParameters({
 			id: curMainFolder.id,
 			projectFolders: finalArr,
@@ -166,37 +198,47 @@ export async function findAllFilesForProcess(clearQueue = true) {
 
 			const projectPathOnGD = joinPath(curMainFolder.path, projectName);
 
-			// Облачный проект: один запрос дельт на проект ЗДЕСЬ — и дальше весь
-			// проход доверяем локальному индексу. Иначе пришлось бы спрашивать
-			// бэкенд про каждый найденный файл: при десяти тысячах элементов это
-			// разница между одним запросом и десятью тысячами.
-			// Вне зеркала — no-op без единого IPC-вызова.
-			await catchUpProject(projectPathOnGD as string);
+			// Весь проход по ОДНОМУ проекту — под общим catch'ем. Внутри читаются чужие
+			// файлы (`options.json`, содержимое IN) и опрашивается каталог, то есть
+			// исключение здесь — нормальный исход, а не «этого не бывает». Цена ошибки
+			// без изоляции была несоразмерной: сорванный проект уносил весь прогон.
+			try {
+				// Облачный проект: один запрос дельт на проект ЗДЕСЬ — и дальше весь
+				// проход доверяем локальному индексу. Иначе пришлось бы спрашивать
+				// бэкенд про каждый найденный файл: при десяти тысячах элементов это
+				// разница между одним запросом и десятью тысячами.
+				// Вне зеркала — no-op без единого IPC-вызова.
+				await catchUpProject(projectPathOnGD as string);
 
-			// Архивный проект обработке не подлежит — так требует контракт
-			// storage-API. Проверяем ПОСЛЕ дельт: флаг мог измениться на сайте, и
-			// решение должно приниматься по свежему каталогу, а не по прошлому проходу.
-			if (await projectArchived(projectPathOnGD as string)) {
-				console.log(`%c→ архивный проект, пропуск`, 'color: #888');
-				console.groupEnd();
-				await waitingSome(timeToWait.folders);
-				continue;
-			}
+				// Архивный проект обработке не подлежит — так требует контракт
+				// storage-API. Проверяем ПОСЛЕ дельт: флаг мог измениться на сайте, и
+				// решение должно приниматься по свежему каталогу, а не по прошлому проходу.
+				if (await projectArchived(projectPathOnGD as string)) {
+					console.log(`%c→ архивный проект, пропуск`, 'color: #888');
+				} else {
+					// ТГ-сбор: безусловно (независимо от содержимого IN) собираем маршрут из
+					// options/tgSearch.json — дешёвый stat, до IN-гейта в findFilesForSingleFolder.
+					await addTgRouteFromProject(projectPathOnGD as string);
 
-			// ТГ-сбор: безусловно (независимо от содержимого IN) собираем маршрут из
-			// options/tgSearch.json — дешёвый stat, до IN-гейта в findFilesForSingleFolder.
-			await addTgRouteFromProject(projectPathOnGD as string);
-
-			const beforeCount = useWorkProject_Store.getState().workProject.length;
-			await findFilesForSingleFolder(projectPathOnGD as string, curMainFolder.path as string, runStamp);
-			const addedCount = useWorkProject_Store.getState().workProject.length - beforeCount;
-			if (addedCount > 0) {
-				console.log(`%c→ found ${addedCount} item(s)`, 'color: #d4a017');
-				// Проект реально используется — двигаем дату активности на «сейчас».
-				// Пока в него что-то падает, auto-disable его не тронет. Бесплатно:
-				// перебора файлов нет, это побочка уже сделанного поиска.
-				// recordActivity = LS всегда + файл options/folderState.json троттлингом ~1/сутки.
-				recordActivity(curMainFolder.id, projectName, Date.now());
+					const beforeCount = useWorkProject_Store.getState().workProject.length;
+					await findFilesForSingleFolder(projectPathOnGD as string, curMainFolder.path as string, runStamp);
+					const addedCount = useWorkProject_Store.getState().workProject.length - beforeCount;
+					if (addedCount > 0) {
+						console.log(`%c→ found ${addedCount} item(s)`, 'color: #d4a017');
+						// Проект реально используется — двигаем дату активности на «сейчас».
+						// Пока в него что-то падает, auto-disable его не тронет. Бесплатно:
+						// перебора файлов нет, это побочка уже сделанного поиска.
+						// recordActivity = LS всегда + файл options/folderState.json троттлингом ~1/сутки.
+						recordActivity(curMainFolder.id, projectName, Date.now());
+					}
+				}
+			} catch (e: any) {
+				// Стоп проходит насквозь: это не сбой папки, а команда закончить.
+				if (isAbort(e)) {
+					console.groupEnd();
+					throw e;
+				}
+				reportScanError(`${mainFolderName}/${projectName}`, e);
 			}
 
 			console.groupEnd();
@@ -207,8 +249,12 @@ export async function findAllFilesForProcess(clearQueue = true) {
 	}
 	console.groupEnd();
 
-	if (errors.length != 0) {
-		errors.forEach((error: any) => console.error(`Error in ${error.project}: ${error.message}`));
+	// Читаем стор ЗАНОВО: `errors` из деструктуризации выше — снимок ДО скана, то есть
+	// всегда пустой при `clearQueue`. Ошибки, записанные `reportScanError` по ходу
+	// прохода, в него не попадают, и итог скана печатался бы пустым.
+	const scanErrors = useErrors_Store.getState().errors;
+	if (scanErrors.length != 0) {
+		scanErrors.forEach((error: any) => console.error(`Error in ${error.project}: ${error.message}`));
 	}
 	if (clearQueue) clearErrorsState();
 }

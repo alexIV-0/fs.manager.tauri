@@ -563,6 +563,24 @@ pub async fn storage_browse(
     state.browse(&path).await
 }
 
+/// Состав папки зеркала — только имена. `None` — путь не под зеркалом, читайте
+/// диск как обычно (`get_some_from_folder` / `recursive_find_files`).
+///
+/// Отдельно от `storage_browse`: тому нужны значки и агрегаты, и он платит за них
+/// запросом на каждую подпапку. Здесь листинг для обработки и плагинов — им нужен
+/// только состав, зато на каждом шаге пайплайна.
+#[tauri::command]
+#[specta::specta]
+pub async fn storage_list_names(
+    state: State<'_, StorageService>,
+    path: String,
+    recursive: bool,
+) -> Result<Option<Vec<crate::storage::MirrorName>>, String> {
+    state
+        .list_names(std::path::Path::new(&path), recursive)
+        .await
+}
+
 /// Локальные копии, которые можно освободить (только синхронизированные).
 #[tauri::command]
 #[specta::specta]

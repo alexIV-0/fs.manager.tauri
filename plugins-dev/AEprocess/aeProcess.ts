@@ -76,8 +76,16 @@ export async function aeProcess(_item: any, _description: any, ctx: PluginContex
 	}
 	// 2) Файловые входы по коннекторам перебивают прямое значение: в _item[label] лежит
 	//    accepted-тип (напр. ["video"]), а реальный путь приходит в _item.import[label].
+	//
+	//    Здесь же гидрация: AE откроет эти файлы САМ, наш код этих открытий не увидит.
+	//    Путь может указывать в облачную папку по соседству (логотип, подложка,
+	//    шрифт) — тогда на диске его ещё нет. `fs.localAll` вне зеркала ничего не
+	//    делает. Выходы через этот цикл не проходят по построению: `targetPath`
+	//    ставится ниже отдельно.
 	for (const key of Object.keys(_item.import ?? {})) {
-		if (isUserParam(key)) aeInput[key] = _item.import[key];
+		if (!isUserParam(key)) continue;
+		const v = _item.import[key];
+		aeInput[key] = Array.isArray(v) ? await fs.localAll(v.map(String)) : v;
 	}
 
 	// inObj — что попадёт в JSX как `var inObj = {...}`. Берём ТОЛЬКО нужные поля

@@ -249,6 +249,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             storage_catch_up_path,
             storage_list_dir,
             storage_browse,
+            storage_list_names,
             storage_ensure_dir,
             storage_local_files,
             storage_drop_local,

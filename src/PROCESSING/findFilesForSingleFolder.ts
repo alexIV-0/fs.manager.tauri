@@ -13,7 +13,7 @@ import { basename } from '@/Utils/path';
 import { commands, unwrap } from '@/Utils/specta';
 import { injectMachineLocals } from './utils/machineLocals';
 import type { RunStampInfo } from '@/Utils/timeStamp';
-import { ensureLocal, pathInfo } from '@/Utils/storageSeam';
+import { ensureLocal, listFolderNames, pathInfo } from '@/Utils/storageSeam';
 import { checkVendorAccounts, describeProblem } from './utils/vendorAccountsGate';
 
 /**
@@ -59,10 +59,10 @@ export async function findFilesForSingleFolder(
 	const inPath = joinPath(projectPathOnGD, 'IN');
 	let inItems: { files: string[]; folders: string[] } | null = null;
 	try {
-		inItems = unwrap(await commands.getSomeFromFolder(inPath, [
-			{ type: 'files', ext: [] },
-			{ type: 'folders', ext: [] },
-		])) as unknown as { files: string[]; folders: string[] };
+		// Через шов состава: в облачном проекте IN живёт в каталоге, и на диске её
+		// может не быть вовсе. Локальным чтением проект выглядел бы пустым — то есть
+		// облачные исходники молча не обрабатывались бы.
+		inItems = await listFolderNames(inPath);
 	} catch {
 		// IN не существует — нечего обрабатывать
 		return;

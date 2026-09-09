@@ -49,7 +49,10 @@ export async function mohoRenderFunc(_item: any, _description: any, ctx: PluginC
 	const mohoExe =
 		(Array.isArray(_description.programmPath?.moho) ? _description.programmPath.moho[0] : null) || 'C:\\Program Files\\Moho 14\\Moho.exe';
 
-	for (const mohoProj of (_item.import?.inputFile || []) as string[]) {
+	for (const mohoProjRaw of (_item.import?.inputFile || []) as string[]) {
+		// Moho откроет проект САМ — наш код этого открытия не увидит. Путь может
+		// указывать в облачную папку, где файла на диске ещё нет. Вне зеркала no-op.
+		const mohoProj = await fs.local(mohoProjRaw);
 		const fileTo = createPathForFileByPattern(curPath, _description, mohoProj || '');
 		const fileToBase = fileTo.slice(0, fileTo.length - path.extname(fileTo).length);
 		await fs.mkdir(path.dirname(fileToBase));

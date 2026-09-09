@@ -1,5 +1,6 @@
 import { PathNavigatorProperty, CustomNodeData, Property, isDynamicProperty, isPropertyTextEditable } from '@/NODE_WIN/definitions/types';
 import { commands, unwrap } from '@/Utils/specta';
+import { listFolder } from '@/Utils/storageSeam';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { useCascadeValidation } from '@/NODE_WIN/hooks/useCascadeValidation';
 import { colorTypes_store } from '@/Store/Color/colorTypes_store';
@@ -62,10 +63,14 @@ function PathNavigator({ property, onChange }: PathNavigatorProps) {
 			if (!projectPath) return;
 			const dirPath = segsUpTo.length > 0 ? joinPath(projectPath, ...segsUpTo) : projectPath;
 			try {
-				const result = unwrap(await commands.getSomeFromFolder(dirPath, [
+				// Через шов состава: корень навигатора — папка проекта ($projectPathGD),
+				// а она может быть в облачном зеркале. Читая диск, навигатор не показывал
+				// бы нескачанные папки — то есть выбрать онлайн-папку было нельзя в
+				// принципе. Локальный проект как читался с диска, так и читается.
+				const result = (await listFolder(dirPath, [
 					{ type: 'folders', ext: [] },
 					{ type: 'files', ext: [] },
-				])) as unknown as { folders: string[]; files: string[] };
+				])) as { folders: string[]; files: string[] };
 				const folders: FsItem[] = (result?.folders ?? []).map((name) => ({ name, isDir: true }));
 				const files: FsItem[] = (result?.files ?? []).map((name) => ({ name, isDir: false }));
 				setItems([...folders, ...files]);

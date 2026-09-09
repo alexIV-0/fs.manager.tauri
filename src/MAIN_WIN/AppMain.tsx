@@ -145,6 +145,13 @@ export default function AppMain() {
 		const process = async () => {
 			try {
 				await runProcessing();
+			} catch (e: any) {
+				// Прогон обязан заканчиваться только кнопкой. Если он всё-таки упал,
+				// человек должен узнать об этом здесь, а не гадать, почему START вернулся
+				// сам собой: без этого catch'а ошибка уходила в необработанный отказ
+				// промиса и оставалась только в консоли devtools.
+				console.error('[runProcessing] прогон остановлен ошибкой:', e);
+				void commands.sendLog('error', `[прогон] остановлен ошибкой: ${e?.message ?? e}`).catch(() => {});
 			} finally {
 				isRunningRef.current = false;
 				setIsScanning(false);
