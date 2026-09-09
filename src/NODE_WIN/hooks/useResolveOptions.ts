@@ -1,5 +1,6 @@
 import { folderPath_store, pathPattern_store, typeOfFile_store } from '@/Store/MainWin/pathPattern_store';
 import { commands, unwrap } from '@/Utils/specta';
+import { listFolder } from '@/Utils/storageSeam';
 import { usePathStore } from '@/Store/Node/usePathStore';
 import { userInputHistory_store } from '@/Store/Node/userInputHistory_store';
 import { pathPatternTokens } from '@/Utils/masks';
@@ -130,7 +131,7 @@ export function useResolveOptions(propertyId?: string) {
 								for (const c of chips) dir = c === '..' ? resolveRelativePath(dir, '..') : joinPath(dir, c);
 								let sub: string[] = [];
 								try {
-									const r = unwrap(await commands.getSomeFromFolder(dir, [{ type: 'folders', ext: [] }])) as any;
+									const r: any = await listFolder(dir, [{ type: 'folders', ext: [] }]);
 									sub = Array.isArray(r) ? r : (r?.folders ?? []);
 								} catch (e) {
 									console.warn('[#folders] chip-навигация, не удалось прочитать:', dir, e);
@@ -149,13 +150,14 @@ export function useResolveOptions(propertyId?: string) {
 							const atRoot = dirPart === '' || dirPart === '.';
 							const resolvedDir = atRoot ? path : resolveRelativePath(path, dirPart);
 
-							// getSomeFromFolder бросает Err для несуществующей/недоступной папки.
-							// Ловим, чтобы одна неудачная директория не уронила весь список опций.
+							// Шов бросает для несуществующей/недоступной ЛОКАЛЬНОЙ папки (в зеркале
+							// её состав известен из каталога). Ловим, чтобы одна неудачная
+							// директория не уронила весь список опций.
 							let folders: string[] = [];
 							try {
-								const result = unwrap(await commands.getSomeFromFolder(resolvedDir, [
+								const result: any = await listFolder(resolvedDir, [
 									{ type: 'folders', ext: [] },
-								])) as any;
+								]);
 								folders = Array.isArray(result) ? result : (result?.folders ?? []);
 							} catch (e) {
 								console.warn('[#folders] не удалось прочитать папку:', resolvedDir, e);
@@ -185,10 +187,10 @@ export function useResolveOptions(propertyId?: string) {
 							}
 
 							// Читаем содержимое текущей директории
-							const result = unwrap(await commands.getSomeFromFolder(currentDir, [
+							const result = (await listFolder(currentDir, [
 								{ type: 'folders', ext: [] },
 								{ type: 'files', ext: [] },
-							])) as unknown as { folders: string[]; files: string[] };
+							])) as { folders: string[]; files: string[] };
 
 							const folders = result?.folders ?? [];
 							const files = result?.files ?? [];
@@ -203,7 +205,7 @@ export function useResolveOptions(propertyId?: string) {
 							for (const folderEntry of folderPaths) {
 								for (const folderPath of folderEntry.path) {
 									try {
-										const filesArr = unwrap(await commands.getSomeFromFolder(folderPath, [
+										const filesArr = (await listFolder(folderPath, [
 											{ type: 'files', ext: ['bin'] },
 										])) as unknown as string[] | { files: string[] };
 										const files = Array.isArray(filesArr) ? filesArr : (filesArr?.files ?? []);

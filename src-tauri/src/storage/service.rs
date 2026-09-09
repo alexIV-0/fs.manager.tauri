@@ -179,6 +179,19 @@ pub struct BrowseEntry {
     pub archived: bool,
 }
 
+/// Одно имя в папке зеркала — всё, что нужно листингу.
+///
+/// Отдельно от `BrowseEntry`: тому нужны значки, агрегаты и прогресс, и он платит
+/// за них запросом на каждую подпапку. Обработке и плагинам нужен только состав.
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MirrorName {
+    /// Имя в папке. При рекурсии — путь относительно запрошенной папки через `/`,
+    /// как у `recursive_find_files`.
+    pub name: String,
+    pub is_folder: bool,
+}
+
 impl StorageService {
     /// Содержимое папки в зеркале. `None` — путь не под зеркалом, читайте диск.
     ///
@@ -341,6 +354,180 @@ impl StorageService {
     }
 }
 
+    /// Состав папки зеркала — только имена. `None` — путь не под зеркалом,
+    /// читайте диск как обычно.
+    ///
+    /// **Четвёртый вид шва**, после «нужны байты», «нужны метаданные» и «нужно
+    /// знать, есть ли»: коду нужно знать, ЧТО в папке лежит. Без него онлайн-папка
+    /// выглядит пустой, а если её ещё и нет на диске — обход падает с
+    /// «Invalid directory», хотя в каталоге файлы есть. Структура зеркала на диске
+    /// не материализуется намеренно (см. `ensure_dir`), так что отсутствие папки —
+    /// обычное состояние, а не поломка.
+    ///
+    /// `recursive` повторяет семантику `recursive_find_files`: имена становятся
+    /// путями относительно запрошенной папки.
+    pub async fn list_names(
+        &self,
+        path: &Path,
+        recursive: bool,
+    ) -> Result<Option<Vec<MirrorName>>, String> {
+        let root = self.mirror_root();
+        if root.as_os_str().is_empty() {
+            return Ok(None);
+        }
+        let Some(node) = super::classify(&root, &self.dirs(), path) else {
+            return Ok(None);
+        };
+
+        // Клиента или проекта с такими именами в раскладке нет. Их могли
+        // переименовать — обновляем карту и пробуем ещё раз, как `resolve_file`.
+        // Если и после этого путь не опознан, отвечаем `None`, а не ошибкой:
+        // листинг зовут из горячих мест (колонки, выпадашки, каждый шаг обработки),
+        // и упасть там хуже, чем показать то, что реально лежит на диске.
+        let node = match node {
+            super::MirrorNode::Unknown => {
+                self.refresh_dirs().await;
+                match super::classify(&root, &self.dirs(), path) {
+                    Some(super::MirrorNode::Unknown) | None => return Ok(None),
+                    Some(n) => n,
+                }
+            }
+            n => n,
+        };
+
+        match node {
+            // Имя папки, а не `display_name`: имя из листинга приклеивают к пути,
+            // и оно обязано быть реальным сегментом на диске.
+            super::MirrorNode::Root => Ok(Some(
+                self.dirs()
+                    .clients()
+                    .iter()
+                    .map(|c| MirrorName {
+                        name: c.dir.clone(),
+                        is_folder: true,
+                    })
+                    .collect(),
+            )),
+
+            super::MirrorNode::Client { client_id } => {
+                let dirs = self.dirs();
+                let Some(client_dir) = dirs.client_dir_of(&client_id).map(str::to_string) else {
+                    return Ok(None);
+                };
+                Ok(Some(
+                    dirs.projects_of_client_dir(&client_dir)
+                        .into_iter()
+                        .map(|(project_dir, _)| MirrorName {
+                            name: project_dir,
+                            is_folder: true,
+                        })
+                        .collect(),
+                ))
+            }
+
+            super::MirrorNode::Folder {
+                project_id,
+                folder_path,
+            } => {
+                // Первое обращение к проекту тянет дерево: без этого каталог честно
+                // пуст, и «в облаке ничего нет» не отличить от «мы не спрашивали».
+                self.ensure_catalog(&project_id).await?;
+                let from_catalog = self
+                    .with_sync(move |s| catalog_names(s, &project_id, &folder_path, recursive))
+                    .await?;
+                Ok(Some(merge_disk_names(path, from_catalog, recursive)))
+            }
+
+            // Разобрано выше.
+            super::MirrorNode::Unknown => Ok(None),
+        }
+    }
+}
+
+/// Состав папки по каталогу. Рекурсия идёт ПО КАТАЛОГУ, а не по диску: папки,
+/// которой на диске нет, `read_dir` не увидит вовсе — а именно это и есть штатное
+/// состояние онлайн-папки.
+fn catalog_names(
+    s: &mut Sync,
+    project_id: &str,
+    folder_path: &str,
+    recursive: bool,
+) -> Result<Vec<MirrorName>, String> {
+    let mut out: Vec<MirrorName> = Vec::new();
+    // (логическая папка каталога, префикс в ответе). Стек, а не рекурсия функции:
+    // глубина дерева проекта нам неподконтрольна.
+    let mut queue: Vec<(String, String)> = vec![(folder_path.to_string(), String::new())];
+    while let Some((dir, prefix)) = queue.pop() {
+        for e in s.index.list_dir(project_id, &dir)? {
+            let rel = if prefix.is_empty() {
+                e.name.clone()
+            } else {
+                format!("{prefix}/{}", e.name)
+            };
+            if e.is_folder && recursive {
+                let sub = if dir.is_empty() {
+                    e.name.clone()
+                } else {
+                    format!("{dir}/{}", e.name)
+                };
+                queue.push((sub, rel.clone()));
+            }
+            out.push(MirrorName {
+                name: rel,
+                is_folder: e.is_folder,
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// Доклеить к списку из каталога то, что лежит на диске, но каталогу неизвестно.
+///
+/// Тот же смысл, что у `merge_local_only` для колонок: результат шага появляется в
+/// OUT задолго до заливки, и следующая нода обязана его видеть.
+fn merge_disk_names(dir: &Path, mut entries: Vec<MirrorName>, recursive: bool) -> Vec<MirrorName> {
+    let mut known: std::collections::HashSet<String> =
+        entries.iter().map(|e| e.name.to_lowercase()).collect();
+    walk_disk(dir, "", recursive, &mut known, &mut entries);
+    entries.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    entries
+}
+
+fn walk_disk(
+    dir: &Path,
+    prefix: &str,
+    recursive: bool,
+    known: &mut std::collections::HashSet<String>,
+    out: &mut Vec<MirrorName>,
+) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for de in rd.flatten() {
+        let name = de.file_name().to_string_lossy().to_string();
+        // `.part` — недокачанный огрызок. Скрытые файлы НЕ отсеиваем: локальный
+        // листинг их отдаёт, и шов не должен менять состав папки вне зеркала.
+        if name.ends_with(".part") {
+            continue;
+        }
+        let rel = if prefix.is_empty() {
+            name.clone()
+        } else {
+            format!("{prefix}/{name}")
+        };
+        let is_dir = de.file_type().map(|t| t.is_dir()).unwrap_or(false);
+        if known.insert(rel.to_lowercase()) {
+            out.push(MirrorName {
+                name: rel.clone(),
+                is_folder: is_dir,
+            });
+        }
+        // Заходим внутрь независимо от того, знал ли каталог про саму папку:
+        // папка из каталога вполне может держать ещё не залитый файл.
+        if recursive && is_dir {
+            walk_disk(&de.path(), &rel, recursive, known, out);
+        }
+    }
 }
 
 /// Добавить к списку из каталога то, что лежит на диске, но каталогу неизвестно.
@@ -6725,6 +6912,93 @@ mod tests {
         assert!(d.local_mtime.is_some(), "время копии на диске — из stat");
         assert_eq!(d.remote_size, Some(11), "размер облачной версии — из каталога");
         assert!(d.synced_at.is_some(), "когда синхронизировали — из baseline");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    // ─── Состав папки ────────────────────────────────────────────────────────
+
+    /// Главный тест четвёртого вида шва.
+    ///
+    /// Папки `IN` на диске НЕТ вообще: структуру зеркала мы не материализуем.
+    /// Локальное чтение здесь падало с «Invalid directory», а нода, сославшаяся на
+    /// соседнюю облачную папку (логотип, подложка), вылетала на ровном месте.
+    #[tokio::test]
+    async fn состав_облачной_папки_виден_когда_её_нет_на_диске() {
+        let tmp = tmpdir("list-cloud");
+        let svc = service(None, &tmp).await;
+
+        let in_dir = tmp.join("Клиент").join("Проект").join("IN");
+        assert!(!in_dir.exists(), "папку никто не создавал — в этом весь смысл");
+
+        let names = svc.list_names(&in_dir, false).await.unwrap().unwrap();
+        assert_eq!(names.len(), 1);
+        assert_eq!(names[0].name, "a.mov");
+        assert!(!names[0].is_folder);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Результат шага появляется в папке задолго до заливки, и следующая нода
+    /// обязана его видеть — иначе пайплайн не найдёт того, что сам же и создал.
+    #[tokio::test]
+    async fn незалитый_файл_с_диска_попадает_в_состав() {
+        let tmp = tmpdir("list-merge");
+        let svc = service(None, &tmp).await;
+
+        let in_dir = tmp.join("Клиент").join("Проект").join("IN");
+        std::fs::create_dir_all(&in_dir).unwrap();
+        std::fs::write(in_dir.join("свой.txt"), b"x").unwrap();
+        // Недокачанный огрызок показывать нельзя: файла с таким именем не будет.
+        std::fs::write(in_dir.join("b.mov.part"), b"x").unwrap();
+
+        let names = svc.list_names(&in_dir, false).await.unwrap().unwrap();
+        let got: Vec<&str> = names.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(got, vec!["a.mov", "свой.txt"], "каталог + диск, без .part");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Вне зеркала шов обязан молчать: `None` = «читай диск как раньше».
+    #[tokio::test]
+    async fn путь_вне_зеркала_шов_не_трогает() {
+        let tmp = tmpdir("list-outside");
+        let svc = service(None, &tmp).await;
+
+        let outside = std::env::temp_dir().join("совсем-другая-папка");
+        assert!(svc.list_names(&outside, false).await.unwrap().is_none());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Рекурсия идёт ПО КАТАЛОГУ: папки, которой нет на диске, `read_dir` не увидит.
+    /// Имена при этом — пути от запрошенной папки, как у `recursive_find_files`.
+    #[tokio::test]
+    async fn рекурсия_спускается_в_папки_которых_нет_на_диске() {
+        let tmp = tmpdir("list-deep");
+        let svc = service(None, &tmp).await;
+
+        // Каталог: IN/Logo/логотип.png. На диске нет ни того, ни другого.
+        svc.with_sync(|s| {
+            s.index
+                .apply_tree(
+                    "p1",
+                    &[
+                        dir_entry("d1", "IN", "Logo"),
+                        entry("f2", "IN/Logo", "логотип.png", 7),
+                    ],
+                    1,
+                )
+                .map(|_| ())
+        })
+        .await
+        .unwrap();
+
+        let in_dir = tmp.join("Клиент").join("Проект").join("IN");
+        let names = svc.list_names(&in_dir, true).await.unwrap().unwrap();
+        let got: Vec<&str> = names.iter().map(|e| e.name.as_str()).collect();
+        assert!(got.contains(&"Logo"), "сама подпапка: {got:?}");
+        assert!(got.contains(&"Logo/логотип.png"), "путь от запрошенной папки: {got:?}");
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

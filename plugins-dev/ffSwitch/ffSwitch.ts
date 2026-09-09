@@ -141,7 +141,7 @@ export async function ffSwitchFunc(_item: any, _description: any, ctx: PluginCon
 		...audioMap,
 		'-t',
 		String(duration),
-		...buildEncodeArgs(enc),
+		...buildEncodeArgs(enc, ctx.hwCaps),
 		'-threads',
 		'0',
 		outFile,

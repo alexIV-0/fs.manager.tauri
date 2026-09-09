@@ -4,7 +4,7 @@
 		"x": 0,
 		"y": 0
 	},
-	"width": 400,
+	"width": 430,
 	"height": 750,
 	"data": {
 		"label": "Finder (source)",
@@ -67,13 +67,24 @@
 			},
 			{
 				"id": "interval",
-				"controlType": "timecode",
+				"controlType": "valueRange",
 				"controlProps": {
 					"label": "Interval",
-					"tooltip": "Шаг между выдачами файла (капля). Число (90 = 00:01:30) или HH:MM:SS.",
-					"value": 3600
+					"tooltip": "Шаг между выдачами файла (капля). \n\nИнтервал постинга задаётся рандомным между первой и второй цифрой. \n\nнапример если выбрать интервал от 5минут до 30минут, то следующий постинг может произойти в любое время между этими 2 числами. Это выглядит более естественно, нежели каждый час. \n\nХотя точное время тоже можно указать. просто указав первое и второе число одинаковым",
+					"value": [
+						1800,
+						3600
+					],
+					"format": "timecode",
+					"range": [
+						0,
+						86400
+					],
+					"step": 1,
+					"allowManualOverride": true
 				},
-				"outputType": "string"
+				"outputType": "array",
+				"required": false
 			},
 			{
 				"id": "daysOfWeek",
@@ -120,20 +131,10 @@
 						0,
 						86400
 					],
-					"step": 60,
+					"step": 1,
 					"allowManualOverride": true
 				},
 				"outputType": "string"
-			},
-			{
-				"id": "deleteAfter",
-				"controlType": "checkbox",
-				"controlProps": {
-					"label": "Delete after",
-					"tooltip": "Удалить исходный файл после успешного прохождения всего графа (постинг + downstream).",
-					"value": false
-				},
-				"outputType": "boolean"
 			}
 		],
 		"output": {

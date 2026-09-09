@@ -787,8 +787,15 @@ pub struct SearchEntry {
 /// возвращаются и файлы, и папки без фильтра.
 pub type SearchPattern = Vec<SearchEntry>;
 
-fn want_files(search: &[SearchEntry]) -> Option<&SearchEntry> {
-    search.iter().find(|s| s.kind == "files")
+/// Все фильтры файлов — то есть всё, кроме `folders`.
+///
+/// Раньше здесь был поиск ОДНОГО фильтра с именем ровно `files`, и рекурсивный
+/// обход молча отдавал пустоту любому другому типу: `[{type:"video"}]` создавал
+/// ключ `video`, а файлы клал в несуществующий `files`. Нерекурсивный
+/// `get_some_from_folder` в той же ситуации работал правильно — расхождение
+/// вылезало ровно на галочке «рекурсивный поиск».
+fn want_files(search: &[SearchEntry]) -> Vec<&SearchEntry> {
+    search.iter().filter(|s| s.kind != "folders").collect()
 }
 
 fn want_folders(search: &[SearchEntry]) -> bool {
@@ -1000,7 +1007,7 @@ pub fn recursive_find_files(
     fn walk(
         dir: &Path,
         rel_prefix: &Path,
-        files_filter: Option<&SearchEntry>,
+        files_filter: &[&SearchEntry],
         take_folders: bool,
         by_type: &mut std::collections::HashMap<String, Vec<String>>,
     ) -> std::io::Result<()> {
@@ -1016,10 +1023,12 @@ pub fn recursive_find_files(
             let p = entry.path();
 
             if is_file {
-                if let Some(f) = files_filter {
+                for f in files_filter {
                     if ext_matches(&p, &f.ext) {
-                        if let Some(arr) = by_type.get_mut("files") {
-                            arr.push(rel_str);
+                        if let Some(arr) = by_type.get_mut(&f.kind) {
+                            if !arr.contains(&rel_str) {
+                                arr.push(rel_str.clone());
+                            }
                         }
                     }
                 }
@@ -1035,7 +1044,7 @@ pub fn recursive_find_files(
         Ok(())
     }
 
-    walk(dir, Path::new(""), files_filter, take_folders, &mut by_type)
+    walk(dir, Path::new(""), &files_filter, take_folders, &mut by_type)
         .map_err(|e| e.to_string())?;
 
     for arr in by_type.values_mut() {

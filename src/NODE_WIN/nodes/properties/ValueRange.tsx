@@ -1,4 +1,4 @@
-import { ValueRangeProperty, CustomNodeData, isDynamicProperty } from '@/NODE_WIN/definitions/types';
+import { ValueRangeProperty, CustomNodeData, isDynamicProperty, isPropertyTextEditable } from '@/NODE_WIN/definitions/types';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { Slider, Stack, TextField } from '@mui/material';
 import { useNodesData, useReactFlow } from '@xyflow/react';
@@ -29,7 +29,8 @@ export default function ValueRange({ property, onChange }: ValueRangeProps) {
 	const reactiveData = useNodesData(nodeId)?.data as CustomNodeData | undefined;
 	const isNodeValid = reactiveData?.isValid ?? true;
 
-	const editLabel = controlProps?.editLabel ?? false;
+	// Переименование: динамическим — как было, «сайтовым» контролам — новое (см. isPropertyTextEditable)
+	const canRename = isPropertyTextEditable(property);
 	const tooltip = controlProps?.tooltip ?? '';
 	const isDynamic = isDynamicProperty(property);
 
@@ -190,7 +191,7 @@ export default function ValueRange({ property, onChange }: ValueRangeProps) {
 	return (
 		<Stack direction='column' px='12px' className='nodrag' gap={0.5}>
 			<Stack direction='row' alignItems='center' position='relative' gap={1}>
-				<PropertyLabelEditor label={controlProps?.label ?? ''} editLabel={editLabel} onSave={handleSaveLabel} />
+				<PropertyLabelEditor label={controlProps?.label ?? ''} canRename={canRename} onSave={handleSaveLabel} />
 				<TooltipOrDelete isDynamic={isDynamic} tooltip={tooltip} onDelete={handleDelete} property={property} />
 			</Stack>
 

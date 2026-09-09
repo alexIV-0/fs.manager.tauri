@@ -5,6 +5,7 @@
 // Источник истины: последняя запись → время последнего поста (интервал) + дедуп по file.
 
 import { commands, unwrap } from '@/Utils/specta';
+import { ensureLocal, listFolder } from '@/Utils/storageSeam';
 import { joinPath } from '@/Utils/joinPath';
 import type { PostRecord } from './types';
 
@@ -25,13 +26,15 @@ export async function readAllRecords(projectPath: string): Promise<PostRecord[]>
 	const dir = postDir(projectPath);
 	const out: PostRecord[] = [];
 	try {
-		const exists = unwrap(await commands.checkFolderPath(dir, null));
-		if (!exists) return [];
-		const res = unwrap(await commands.getSomeFromFolder(dir, [{ type: 'jsonl', ext: ['jsonl'] }])) as any;
+		// Гейта «есть ли папка на диске» здесь больше нет: журнал живёт в облаке,
+		// и на этой машине его локальной копии может не быть. Нет папки нигде —
+		// `listFolder` бросит, и мы вернём пустой журнал тем же путём, что и раньше.
+		const res = await listFolder(dir, [{ type: 'jsonl', ext: ['jsonl'] }]);
 		const names: string[] = Array.isArray(res?.jsonl) ? res.jsonl : [];
 		for (const name of names) {
 			try {
-				const content = unwrap(await commands.readFileSync(joinPath(dir, name)));
+				// Здесь нужны БАЙТЫ — читаем содержимое, значит гидратируем.
+				const content = unwrap(await commands.readFileSync(await ensureLocal(joinPath(dir, name))));
 				for (const line of String(content).split('\n')) {
 					const t = line.trim();
 					if (!t) continue;

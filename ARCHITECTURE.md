@@ -229,6 +229,16 @@ runProcessing
 
 **Где код.** `commands/ffmpeg_commands.rs` (`ffmpeg_exec_with_progress`, `ffprobe_get_info`, `ffmpeg_get_video_thumbnail`), гейт возможностей `src-tauri/ffmpeg_requirements.json` + `src/Utils/ffmpegCaps.ts`, сканер `npm run ffmpeg:scan` (`scripts/ffmpeg-scan.mjs`), общие графы фильтров `src/Utils/ffmpegGraphs/`, сборка ASS титров `src/Utils/titleAss/`. Плагины: `convertFile_v1/v2`, `keyingFFmpeg`, `ffSwitch`, `overlayAndOffset`, `splitFile`, `join`, `music2signal`, `speech2signal`, `addTitle`.
 
+**Аппаратное ускорение — свойство МАШИНЫ, а не формата.** `commands/hwaccel_commands.rs`
+(`ffmpeg_hw_probe`) выясняет живым прогоном, что умеет именно этот компьютер: список
+`ffmpeg -encoders` врёт (BtbN-сборка показывает `h264_nvenc` и без карты), поэтому каждый
+кандидат кодирует пробный кадр 1280×720, а режим качества (`-cq` / `-qp` / только битрейт)
+выясняется вторым прогоном. Результат кешируется по версии ffmpeg. В настройках ноды хранится
+НАМЕРЕНИЕ (`EncodeSettings.hw`), энкодер подставляет машина: флоу собирают здесь, а исполняют и
+на воркере с другой картой. Аргументы строит `src/Utils/hwaccel.ts`, возможности доезжают до
+плагина полем `ctx.hwCaps` (у плагина своя копия модуля в бандле, модульное состояние до него не
+доходит). Замеры и границы применимости — `ideasAndTest/HWACCEL_PLAN.md`.
+
 **Стороны кадра ≠ стороны потока.** ffmpeg разворачивает видео по матрице поворота САМ, до `-vf`, поэтому у снятого вертикально ролика `width`/`height` потока горизонтальные, а фильтр получает перевёрнутый кадр. Для всего, что зависит от геометрии кадра, брать `displayWidth`/`displayHeight` из `ctx.ffmpeg.getInfo` (`rotation` там же).
 
 **Титры: превью == рендер.** `src/Utils/titleAss/` — общий движок панели настроек и плагина `addTitle`: панель строит им `.ass` для превью и гонит кадр через `preview_render_frame`, плагин тем же кодом собирает финальный файл. Плагин от этого стал гейтом — в нём остались только точка входа и манифест.
@@ -288,6 +298,8 @@ runProcessing
 **Где код.** Единый источник — `src/Utils/masks.ts` (`MASKS`). Резолверы — `formatNameByPattern.ts`, `createPathForFileByPattern.ts`, `projectPath.ts`. Реестр домашних паттернов — `src/Store/MainWin/pathPattern_store.ts` + `pathPatternDomainRegistry.ts`. Документация генерится: `npm run masks:docs` вставляет таблицу в `plugins-dev/_template/ui.md` между маркерами `<!-- MASKS:START/END -->`.
 
 **Дубль.** `apply_vars` в `src-tauri/src/commands/db_analytics.rs` — ручная копия для Rust-стороны (точное место — `src-tauri/CLAUDE.md`). Расхождение молча ломает пути; свои маски в плагинах заводить нельзя.
+
+**Время в масках.** `$YYYY/$MM/$DD/$HH/$mm/$ss`, `$curMonthStr` и `$findTime` считаются НЕ от `new Date()` при каждом раскрытии, а от **метки прогона** — `src/Utils/timeStamp.ts`. Метка = момент (`stampedAt`, epoch ms) + смещение опорного пояса на этот момент (`tzOffsetMin`); снимается один раз в точке входа обработки (`findAllFilesForProcess`, `runProcessingForSingleFolder`, `autoPost`, воркерный `runTask`) и едет в `description`, а оттуда — в плагины и в запись БД. Пояс задаётся настройкой `time.zone` (Настройки → Основные → «Часовой пояс имён»), пусто = пояс машины. Два следствия, ради которых это сделано: имена одного элемента не разъезжаются на границе минуты при долгом шаге, и машины в разных часовых поясах пишут для одного момента одни и те же цифры. Формат имён при этом прежний. Rust получает `stampedAt`/`tzOffsetMin` в записи и печатает те же цифры сложением — своей базы часовых поясов у него нет намеренно.
 
 ## 18. Реестры типов ✅
 

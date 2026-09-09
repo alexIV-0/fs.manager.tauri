@@ -16,6 +16,7 @@ import { startProcessContext, getSignal } from './utils/processingAbort';
 import { runTgCollect } from './tgCollect';
 import { getAppSettings } from '@/Store/Settings/appSettings_client';
 import { localFolders_stor } from '@/Store/MainWin/localFolders_store';
+import { useWorker_store } from '@/Store/Processing/useWorker_store';
 import { flushUploads } from '@/Utils/storageSeam';
 import { resetPrefetch } from './utils/prefetchSources';
 
@@ -33,8 +34,47 @@ function triggerCleanup(): Promise<unknown> {
 	const logsCleanup = commands.logArchiveCleanup().catch(() => {});
 	const localFolder = localFolders_stor.getState().localFolder;
 	if (!localFolder) return logsCleanup;
+
+	// Удаление папок безопасно ровно потому, что очередь обработки пуста: в окне
+	// ожидания в локальное дерево никто не пишет. С режимом воркера это перестало быть
+	// правдой — взятая из очереди задача работает в том же
+	// `<localFolder>/<главная>/<проект>` (`remoteWorker/runTask.ts`) и по СВОИМ часам,
+	// а чистка сносит пустые папки проекта независимо от их возраста. Папку, только что
+	// заведённую под задачу, она унесла бы у воркера из-под рук.
+	//
+	// Единственное настоящее пересечение двух раннеров — и закрывается пропуском:
+	// findTime-папки живут неделями, пропущенный заход чистки не стоит ничего.
+	if (useWorker_store.getState().isWorking) return logsCleanup;
+
 	const foldersCleanup = commands.cleanupAutoDelete(localFolder).catch(() => {});
 	return Promise.all([logsCleanup, foldersCleanup]);
+}
+
+/** Прерывание — команда человека, а не сбой: оно обязано закончить прогон. */
+function isAbort(e: any): boolean {
+	return e?.name === 'AbortError';
+}
+
+/**
+ * Сбой ВИТКА — запись в лог, а не конец прогона.
+ *
+ * Прогон задуман бесконечным: скан → волна → пауза → скан. Но исключение из скана или
+ * из волны раньше вылетало наружу через `catch (e) { ... throw e }`, и прогон
+ * заканчивался молча — кнопка возвращалась в START, найденные элементы оставались
+ * необработанными, ожидания следующего захода не наступало вовсе. Симптом «прошлись
+ * один раз по всем папкам и выключились» — это он и есть.
+ *
+ * Живучесть важнее чистоты: раннер работает ночами без человека, и единственная
+ * причина ему остановиться — нажатая кнопка. Сорвавшийся виток пишем в лог и идём
+ * дальше по расписанию: следующий заход либо повторит ошибку (и её будет видно), либо
+ * пройдёт — папка могла быть занята чужим копированием.
+ */
+function reportCycleError(stage: string, e: any): void {
+	const msg = String(e?.message ?? e);
+	console.error(`[runProcessing] ${stage} сорвался: ${msg}`, e);
+	void commands
+		.sendLog('error', `[прогон] ${stage} сорвался: ${msg} — прогон продолжается, следующий заход по расписанию`)
+		.catch(() => {});
 }
 
 export async function runProcessing() {
@@ -54,7 +94,14 @@ export async function runProcessing() {
 
 	try {
 		// ── Первый полный скан ───────────────────────────────────────────
-		await findAllFilesForProcess(true);
+		// Под своим catch'ем: сорванный скан обязан оставить прогон живым — пауза и
+		// следующий заход по расписанию, а не тихая остановка.
+		try {
+			await findAllFilesForProcess(true);
+		} catch (e: any) {
+			if (isAbort(e)) throw e;
+			reportCycleError('первый скан', e);
+		}
 
 		const processArr = useWorkProject_Store.getState().workProject;
 		if (processArr.length !== 0) {
@@ -74,12 +121,21 @@ export async function runProcessing() {
 			// Дожидаемся перед новым сканом (ниже) — докачанные файлы уже будут в IN.
 			// Безопасен во время обработки: только ДОБАВЛЯЕТ файлы атомарным move (в отличие от
 			// destructive-triggerCleanup, который потому и живёт только в окне ожидания).
-			const tgCollectPromise = runTgCollect(getSignal());
+			// `.catch` вешаем сразу: результат ждём только в конце витка, а до тех пор
+			// сорвавшийся сбор всплыл бы необработанным отказом промиса.
+			const tgCollectPromise = runTgCollect(getSignal()).catch((e) => {
+				if (!isAbort(e)) console.warn('[tgCollect] сбор не удался:', e);
+			});
 
 			// Обрабатываем всё что есть в очереди.
 			// Возвращается, когда очередь пуста + ничего не запущено,
 			// либо при мягкой остановке (она внутри startProcessing ставит isScanning=false).
-			await startProcessing();
+			try {
+				await startProcessing();
+			} catch (e: any) {
+				if (isAbort(e)) throw e;
+				reportCycleError('обработка волны', e);
+			}
 
 			if (!isScanningStore.getState().isScanning) break;
 
@@ -121,11 +177,16 @@ export async function runProcessing() {
 			// Дожидаемся завершения cleanup, если он вдруг затянулся дольше wait,
 			// чтобы новый скан не наступал на одновременно удаляющиеся папки.
 			await cleanupPromise;
-			await tgCollectPromise.catch(() => {}); // докачки доехали → новый скан их подхватит
+			await tgCollectPromise; // докачки доехали → новый скан их подхватит
 
 			// К этому моменту очередь гарантированно пуста (startProcessing всё обработал),
 			// поэтому сбрасываем registeredPaths чтобы повторно найти файлы в папках.
-			await findAllFilesForProcess(true);
+			try {
+				await findAllFilesForProcess(true);
+			} catch (e: any) {
+				if (isAbort(e)) throw e;
+				reportCycleError('скан', e);
+			}
 		}
 	} catch (e: any) {
 		if (e.name === 'AbortError') {

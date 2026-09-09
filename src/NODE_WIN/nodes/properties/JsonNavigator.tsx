@@ -1,4 +1,4 @@
-import { JsonNavigatorProperty, CustomNodeData, Property, isDynamicProperty } from '@/NODE_WIN/definitions/types';
+import { JsonNavigatorProperty, CustomNodeData, Property, isDynamicProperty, isPropertyTextEditable } from '@/NODE_WIN/definitions/types';
 import { commands, unwrap } from '@/Utils/specta';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { useCascadeValidation } from '@/NODE_WIN/hooks/useCascadeValidation';
@@ -128,7 +128,8 @@ function JsonNavigator({ property, onChange }: JsonNavigatorProps) {
 	const edges = useEdges();
 
 	const { controlProps } = property;
-	const editLabel = controlProps?.editLabel ?? false;
+	// Переименование: динамическим — как было, «сайтовым» контролам — новое (см. isPropertyTextEditable)
+	const canRename = isPropertyTextEditable(property);
 	const tooltip = controlProps?.tooltip ?? '';
 	const isDynamic = isDynamicProperty(property);
 
@@ -435,7 +436,7 @@ function JsonNavigator({ property, onChange }: JsonNavigatorProps) {
 		<Stack direction='column' px='12px' className='nodrag' gap={0.5}>
 			<Stack direction='row' alignItems='center' gap={1}>
 				{property.isInput && <InputHandle property={property} />}
-				<PropertyLabelEditor label={controlProps?.label ?? ''} editLabel={editLabel} onSave={handleSaveLabel} />
+				<PropertyLabelEditor label={controlProps?.label ?? ''} canRename={canRename} onSave={handleSaveLabel} />
 				<TooltipOrDelete isDynamic={isDynamic} tooltip={tooltip} onDelete={handleDelete} property={property} />
 			</Stack>
 

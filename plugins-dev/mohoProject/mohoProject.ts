@@ -12,7 +12,9 @@ export async function mohoProjectFunc(_item: any, _description: any, ctx: Plugin
 	const inputFiles = _item.import?.inputFile ?? [];
 	if (inputFiles.length === 0) throw new Error('inputFile is empty');
 
-	const inputFilePath = Array.isArray(inputFiles) ? inputFiles[0] : inputFiles;
+	// Путь уходит в lua-скрипт, который Moho исполнит сам: файл обязан лежать на
+	// диске ДО запуска. Вне зеркала `fs.local` ничего не делает.
+	const inputFilePath = await fs.local(Array.isArray(inputFiles) ? inputFiles[0] : inputFiles);
 	const projectFolder = path.dirname(inputFilePath);
 	const originalMohoProject = path.basename(inputFilePath, path.extname(inputFilePath));
 

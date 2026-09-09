@@ -15,6 +15,7 @@ import { acquirePool, releasePool, resolvePool } from './ResourcePool';
 import { typeOfFile_store } from '@/Store/MainWin/pathPattern_store';
 import { commands, unwrap } from '@/Utils/specta';
 import { pathExists as seamPathExists, markUploads, deleteEverywhere } from '@/Utils/storageSeam';
+import { getHwCaps } from '@/Utils/hwaccel';
 
 // ─── Типы ────────────────────────────────────────────────────────────────────
 
@@ -522,6 +523,9 @@ async function executeDefault(stepId: string, stepObj: any, ctx: ExecutionContex
 			itemId: ctx.itemId,
 			stepId,
 			signal: ctx.signal,
+			// Снимок возможностей железа, загруженный на старте прогона (startProcessing).
+			// Через контекст, а не импортом: у плагина своя копия hwaccel.ts в бандле.
+			hwCaps: getHwCaps(),
 			pluginId: execObj.pluginId,
 			pluginVersion: execObj.pluginVersion,
 			log: (level, text, meta) => send('log', { level, text, meta, itemId: ctx.itemId, stepId: logStepId }),

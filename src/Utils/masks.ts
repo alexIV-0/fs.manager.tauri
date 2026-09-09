@@ -1,8 +1,8 @@
 import path from 'path';
 import { nanoid } from 'nanoid';
 
-import { getFormattedDateTime } from './getFormattedDateTime';
 import { getIDandNameFile } from './getIDandNameFile';
+import { FIND_TIME_PATTERN, formatStamp, stampFrom, stampPartsOf } from './timeStamp';
 
 /**
  * ЕДИНЫЙ ИСТОЧНИК ПРАВДЫ по маскам имён ($-переменным).
@@ -33,6 +33,15 @@ export interface Description {
 	workFolder?: string;
 	localFolder: string;
 	pathAliases?: Record<string, string>;
+	/**
+	 * Момент прогона (epoch ms, UTC) — источник ВСЕХ временных масок этого элемента.
+	 * Снимается один раз в точке входа обработки, см. `Utils/timeStamp.ts`.
+	 */
+	stampedAt?: number;
+	/** Смещение опорного пояса от UTC в момент `stampedAt`, минуты на восток. */
+	tzOffsetMin?: number;
+	/** IANA-имя опорного пояса; `''`/отсутствует — пояс машины. */
+	tz?: string;
 	loopIndex?: number; // выставляется в executeLoop на каждую итерацию (через spread, чтобы не мутировать родительский ctx).
 }
 
@@ -62,21 +71,6 @@ export interface MaskDef {
 	globalList?: boolean;
 }
 
-const MONTHS = [
-	'January',
-	'February',
-	'March',
-	'April',
-	'May',
-	'June',
-	'July',
-	'August',
-	'September',
-	'October',
-	'November',
-	'December',
-];
-
 // ─────────────────────────────────────────────────────────────────────────────
 // ЕДИНЫЙ СПИСОК МАСОК. Добавляешь запись здесь — обновляется всё (см. шапку файла).
 // ─────────────────────────────────────────────────────────────────────────────
@@ -89,7 +83,7 @@ export const MASKS: MaskDef[] = [
 	{
 		key: 'findTime',
 		desc: 'Время обнаружения элемента в папке IN',
-		resolve: ({ description }) => description?.findTime ?? getFormattedDateTime('$DD.$MM-$HH.$mm'),
+		resolve: ({ description }) => description?.findTime ?? formatStamp(FIND_TIME_PATTERN, stampFrom(description)),
 	},
 	{
 		key: 'curItemName',
@@ -147,19 +141,23 @@ export const MASKS: MaskDef[] = [
 	{
 		key: 'curMonthStr',
 		desc: 'Текущий месяц строкой (January, February, ...)',
-		resolve: () => MONTHS[new Date().getMonth()],
+		resolve: ({ description }) => stampPartsOf(stampFrom(description)).monthStr,
 	},
 	{
 		key: 'localFolder',
 		desc: 'Рабочая локальная папка (из настроек)',
 		resolve: ({ description }) => description?.localFolder ?? '',
 	},
-	{ key: 'YYYY', desc: 'Год (4 цифры)', resolve: () => getFormattedDateTime('$YYYY') },
-	{ key: 'MM', desc: 'Месяц (2 цифры)', resolve: () => getFormattedDateTime('$MM') },
-	{ key: 'DD', desc: 'День (2 цифры)', resolve: () => getFormattedDateTime('$DD') },
-	{ key: 'HH', desc: 'Часы (2 цифры)', resolve: () => getFormattedDateTime('$HH') },
-	{ key: 'mm', desc: 'Минуты (2 цифры)', resolve: () => getFormattedDateTime('$mm') },
-	{ key: 'ss', desc: 'Секунды (2 цифры)', resolve: () => getFormattedDateTime('$ss') },
+	// Все шесть — из ОДНОЙ метки прогона, а не из `new Date()` на каждое обращение:
+	// иначе имя папки и имя файла одного элемента расходятся на границе минуты, а
+	// две машины в разных поясах печатают разные цифры для одного момента.
+	// Пояс задаётся настройкой `time.zone`, см. `Utils/timeStamp.ts`.
+	{ key: 'YYYY', desc: 'Год (4 цифры)', resolve: ({ description }) => stampPartsOf(stampFrom(description)).YYYY },
+	{ key: 'MM', desc: 'Месяц (2 цифры)', resolve: ({ description }) => stampPartsOf(stampFrom(description)).MM },
+	{ key: 'DD', desc: 'День (2 цифры)', resolve: ({ description }) => stampPartsOf(stampFrom(description)).DD },
+	{ key: 'HH', desc: 'Часы (2 цифры)', resolve: ({ description }) => stampPartsOf(stampFrom(description)).HH },
+	{ key: 'mm', desc: 'Минуты (2 цифры)', resolve: ({ description }) => stampPartsOf(stampFrom(description)).mm },
+	{ key: 'ss', desc: 'Секунды (2 цифры)', resolve: ({ description }) => stampPartsOf(stampFrom(description)).ss },
 	{
 		key: 'random',
 		desc: 'Случайная строка: `$random()` = 10 символов, `$random(N)` = N символов',

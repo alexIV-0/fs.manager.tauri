@@ -1,4 +1,4 @@
-import { SliderProperty, CustomNodeData, Property, isDynamicProperty } from '@/NODE_WIN/definitions/types';
+import { SliderProperty, CustomNodeData, Property, isDynamicProperty, isPropertyTextEditable } from '@/NODE_WIN/definitions/types';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { useCascadeValidation } from '@/NODE_WIN/hooks/useCascadeValidation';
 import { Box, Slider, Stack, TextField, Typography } from '@mui/material';
@@ -25,7 +25,8 @@ function CustomSlider({ property, onChange }: CustomSliderProps) {
 	const defColor = colorTypes.default as string;
 	const { handleEdgeRemoval, handleNodePropertyChange } = useCascadeValidation();
 
-	const editLabel = controlProps?.editLabel ?? false;
+	// Переименование: динамическим — как было, «сайтовым» контролам — новое (см. isPropertyTextEditable)
+	const canRename = isPropertyTextEditable(property);
 	const tooltip = controlProps?.tooltip ?? '';
 	const isDynamic = isDynamicProperty(property);
 
@@ -136,7 +137,7 @@ function CustomSlider({ property, onChange }: CustomSliderProps) {
 			<Stack direction='row' alignItems='center' position='relative' gap={1}>
 				{property.isInput && <InputHandle property={property} />}
 
-				<PropertyLabelEditor label={controlProps?.label ?? ''} editLabel={editLabel} onSave={handleSaveLabel} />
+				<PropertyLabelEditor label={controlProps?.label ?? ''} canRename={canRename} onSave={handleSaveLabel} />
 
 				<TooltipOrDelete isDynamic={isDynamic} tooltip={tooltip} onDelete={handleDelete} property={property} />
 			</Stack>

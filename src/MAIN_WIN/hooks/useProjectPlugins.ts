@@ -1,5 +1,6 @@
 import { useState, useCallback } from 'react';
 import { commands, unwrap } from '@/Utils/specta';
+import { ensureLocal } from '@/Utils/storageSeam';
 import { joinPath } from '@/Utils/joinPath';
 
 export interface PluginInfo {
@@ -18,7 +19,11 @@ export const useProjectPlugins = () => {
 	const getPluginsForProject = useCallback(
 		async (mainFolderPath: string, projectName: string): Promise<PluginInfo[]> => {
 			try {
-				const optionsPath = joinPath(mainFolderPath, projectName, 'options', 'options.json');
+				// Здесь нужны БАЙТЫ, значит гидрация: у облачного проекта локальной копии
+				// options.json может не быть, и облако плагинов в поиске оказалось бы
+				// пустым (а строка — с предупреждением «не прочиталась»). Вне зеркала
+				// и для уже скачанного — no-op.
+				const optionsPath = await ensureLocal(joinPath(mainFolderPath, projectName, 'options', 'options.json'));
 				const fileContent = unwrap(await commands.readFileSync(optionsPath));
 				const options = JSON.parse(fileContent);
 

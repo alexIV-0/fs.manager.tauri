@@ -17,6 +17,7 @@ import { greyColor, defGray } from '@/Store/Color/grayColor';
 import { complimentColor } from '@/NODE_WIN/utils/complimentColor';
 import { ProjectListItem } from './ProjectListItem';
 import { commands, unwrap } from '@/Utils/specta';
+import { listFolder } from '@/Utils/storageSeam';
 import { basename } from '@/Utils/path';
 import { joinPath } from '@/Utils/joinPath';
 
@@ -130,9 +131,11 @@ export const ProjectSearchModal = ({ open, onClose }: { open: boolean; onClose: 
 				for (const mainFolder of mainFolderArr) {
 					try {
 						// Читаем все папки в главной папке
-						const allFolders = unwrap(
-							await commands.getSomeFromFolder(mainFolder.path, [{ type: 'folders', ext: [] }]),
-						) as unknown as { folders: string[] };
+						// Через шов: у онлайн-главной папки список проектов знает каталог, а
+						// не диск — нескачанный проект в поиске иначе не находился бы.
+						const allFolders = (await listFolder(mainFolder.path, [
+							{ type: 'folders', ext: [] },
+						])) as { folders: string[] };
 
 						const folderList = allFolders.folders || [];
 

@@ -153,7 +153,7 @@ async function processFile(
 			text: label,
 			duration: info.durationInSeconds || 10,
 			nodeId,
-			command: ['-y', '-i', fileFrom, '-vf', filterString, ...buildEncodeArgs(enc), ...audioArgs, fileTo],
+			command: ['-y', '-i', fileFrom, '-vf', filterString, ...buildEncodeArgs(enc, ctx.hwCaps), ...audioArgs, fileTo],
 		});
 	}
 	return fileTo;

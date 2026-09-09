@@ -1,30 +1,34 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Box, Button, IconButton, Popover, Stack, Tooltip, Typography } from '@mui/material';
 import { CircleQuestionMark, Pencil } from 'lucide-react';
 import { useReactFlow } from '@xyflow/react';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
-import { CustomNodeData, Property } from '@/NODE_WIN/definitions/types';
+import { CustomNodeData, Property, isDynamicProperty } from '@/NODE_WIN/definitions/types';
 import { greyColor } from '@/Store/Color/grayColor';
 import { MarkdownMiniEditor } from '@/components/markdown/MarkdownMiniEditor';
 import { TooltipBody } from './CustomTooltip';
+import { getAuthoredPropertyText } from '@/NODE_WIN/utils/authoredPropertyText';
 
 interface EditableTooltipProps {
 	property: Property;
 }
 
 /**
- * Своя подсказка для свойства, добавленного пользователем через «+».
+ * Своя подсказка для свойства: «?» здесь и показывает, и правит.
  *
- * У свойств из ui.json текст подсказки пишет автор плагина, и на ноде он только
- * читается (`MyToolTip`). У динамических свойств автора нет — текст задаёт сам
- * пользователь, поэтому «?» здесь и показывает, и правит: клик открывает
- * поповер с текстом и кнопкой «править», а если подсказки ещё нет — сразу
- * открывает ввод. Иконка пустой подсказки притушена.
+ * Кому её дают, решает `isPropertyTextEditable` (см. `TooltipOrDelete`): свойствам,
+ * добавленным через «+» (автора у них нет вообще), и «сайтовым» контролам, где
+ * авторский текст из `ui.json` — описание для того, кто собирает граф, а клиенту
+ * на сайте нужна своя формулировка. Клик открывает поповер с текстом и кнопкой
+ * «править», а если подсказки ещё нет — сразу ввод. Иконка пустой подсказки
+ * притушена. Авторский текст не теряется: он лежит в `ui.json` плагина, и кнопка
+ * «вернуть авторскую» достаёт его оттуда (`getAuthoredPropertyText`).
  *
  * Пишем в `controlProps.tooltip` → уходит в options.json как есть. Заодно
- * фиксируем `isDynamic: true`: в старых флоу флага нет, а «динамическость» там
- * выводилась из пустого tooltip — без этой пометки свойство с подсказкой
- * потеряло бы корзину (см. `isDynamicProperty`).
+ * фиксируем вычисленный `isDynamic`: в старых флоу флага нет, а «динамическость»
+ * там выводилась из пустого tooltip — без этой пометки динамическое свойство
+ * с подсказкой потеряло бы корзину, а статическое — наоборот получило бы её и
+ * стало удаляемым (см. `isDynamicProperty`).
  *
  * Редактор — общий `MarkdownMiniEditor` (он же в конструкторе плагинов): формат
  * подсказки один, значит и набор кнопок должен быть один. Раньше здесь было
@@ -38,6 +42,13 @@ export default function EditableTooltip({ property }: EditableTooltipProps) {
 	const [draft, setDraft] = useState('');
 
 	const tooltip = ((property.controlProps as any)?.tooltip ?? '') as string;
+
+	// Авторский текст из ui.json плагина — только чтобы предложить «вернуть». В проект
+	// он не дублируется: нода знает свой тип и версию плагина, определение живо рядом.
+	const authoredTooltip = useMemo(
+		() => getAuthoredPropertyText(reactFlow.getNode(nodeId), property.id)?.tooltip ?? '',
+		[reactFlow, nodeId, property.id],
+	);
 
 	const open = (e: React.MouseEvent<HTMLElement>) => {
 		setDraft(tooltip);
@@ -55,7 +66,9 @@ export default function EditableTooltip({ property }: EditableTooltipProps) {
 		reactFlow.updateNode(nodeId, (node) => {
 			const nodeData = node.data as CustomNodeData;
 			const properties = nodeData.properties.map((p) =>
-				p.id === property.id ? { ...p, isDynamic: true, controlProps: { ...p.controlProps, tooltip: text } } : p,
+				p.id === property.id
+					? { ...p, isDynamic: isDynamicProperty(p), controlProps: { ...p.controlProps, tooltip: text } }
+					: p,
 			) as Property[];
 			return { ...node, data: { ...nodeData, properties } };
 		});
@@ -111,6 +124,15 @@ export default function EditableTooltip({ property }: EditableTooltipProps) {
 							<Button size='small' onClick={close} sx={{ textTransform: 'none', color: greyColor(60) }}>
 								Отмена
 							</Button>
+							{authoredTooltip && authoredTooltip !== draft && (
+								<Button
+									size='small'
+									onClick={() => setDraft(authoredTooltip)}
+									sx={{ textTransform: 'none', color: greyColor(50) }}
+								>
+									вернуть авторскую
+								</Button>
+							)}
 							<Box component='span' sx={{ ml: 'auto', color: greyColor(40), fontFamily: 'monospace', fontSize: 10 }}>
 								⌘/Ctrl+Enter
 							</Box>

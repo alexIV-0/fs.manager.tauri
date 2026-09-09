@@ -4,7 +4,12 @@ import { useEditableField } from '@/hooks/useEditableField';
 
 interface PropertyLabelEditorProps {
 	label: string;
-	editLabel?: boolean;
+	/**
+	 * Имя можно править двойным кликом. Кто именно может — решает
+	 * `isPropertyTextEditable` (динамические свойства + контролы, уходящие на сайт),
+	 * а не флаг `editLabel`: у последнего другой смысл (label = ключ для плагина).
+	 */
+	canRename?: boolean;
 	onSave: (newLabel: string) => void;
 }
 
@@ -12,7 +17,7 @@ interface PropertyLabelEditorProps {
  * Мини-компонент для отображения и редактирования label свойства.
  * Двойной клик → TextField. Enter/Blur → сохранение. Escape → отмена.
  */
-export default function PropertyLabelEditor({ label, editLabel = false, onSave }: PropertyLabelEditorProps) {
+export default function PropertyLabelEditor({ label, canRename = false, onSave }: PropertyLabelEditorProps) {
 	const colorTypes = colorTypes_store((s) => s.colorTypes);
 	const defColor = colorTypes.default as string;
 
@@ -39,12 +44,12 @@ export default function PropertyLabelEditor({ label, editLabel = false, onSave }
 			noWrap
 			color={defColor}
 			sx={{
-				cursor: editLabel ? 'text' : 'default',
+				cursor: canRename ? 'text' : 'default',
 				flex: 1,
-				borderBottom: editLabel ? '1px dashed transparent' : 'none',
-				'&:hover': editLabel ? { borderBottomColor: 'rgba(255,255,255,0.3)' } : {},
+				borderBottom: canRename ? '1px dashed transparent' : 'none',
+				'&:hover': canRename ? { borderBottomColor: 'rgba(255,255,255,0.3)' } : {},
 			}}
-			onDoubleClick={() => editLabel && startEditing()}
+			onDoubleClick={() => canRename && startEditing()}
 		>
 			{label}
 		</Typography>

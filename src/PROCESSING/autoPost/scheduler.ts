@@ -15,6 +15,7 @@ import { reloadFolders } from '../reloadFolders';
 import { createRunPools, disposeRunPools } from '../ResourcePool';
 import { RUN_POSTING } from '../runLanes';
 import { commands } from '@/Utils/specta';
+import { isInMirror } from '@/Utils/storageSeam';
 import { clearPostRoutes, addPostRouteFromProject, runAutoPost } from './index';
 
 // Ресурсные пулы ЭТОГО прогона (полоса `posting`) — свой набор, не общий с обработкой.
@@ -61,15 +62,48 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 	});
 }
 
+// Онлайн-папки, про которые уже сказали в консоль. Пер-тик лог был бы спамом
+// (тик 30 c), а сказать один раз надо: иначе «настроил постинг в облачном проекте,
+// и ничего не происходит» выглядит поломкой. Сбрасывается на старте планировщика.
+const skippedOnlineReported = new Set<string>();
+
 /// Собственное перечисление проектов под постинг (не зависит от скан-цикла обработки).
-/// Для каждой активной главной папки листает проекты (reloadFolders), пропускает off-список,
-/// и пробует добавить маршрут из options/postSources.json.
+/// Для каждой активной ЛОКАЛЬНОЙ главной папки листает проекты (reloadFolders),
+/// пропускает off-список, и пробует добавить маршрут из options/postSources.json.
 async function collectPostRoutes(signal: AbortSignal): Promise<void> {
 	clearPostRoutes();
 	const folders = mainFolders_stor.getState().mainFolderArr;
 	for (const mf of folders) {
 		if (signal.aborted) return;
 		if (!mf.active) continue;
+
+		// ── Облачные папки локальный постинг НЕ трогает ───────────────────────
+		// Облачные проекты публикует САЙТ прямо из R2 (см. SOCIAL_POSTING_PLAN):
+		// файл уже там, возить байты «облако → машина → площадка» незачем. Смешивать
+		// два постинга по одному проекту нельзя — наш дедуп файловый, их в БД, и один
+		// ролик уехал бы дважды. Хуже того, папка зеркала видна каждой машине парка,
+		// взявшей задачу этого владельца (см. remoteWorker/showTaskInColumns): без
+		// этой проверки ролик постила бы каждая из них.
+		//
+		// Зеркало определяем ДВУМЯ признаками, и это не перестраховка:
+		//   • `mf.online` — метка записи (её ставит диалог «добавить папку из облака»),
+		//     живёт в localStorage и от связи с бэкендом не зависит;
+		//   • `isInMirror` — путь внутри зеркала; ловит папку, добавленную обычной
+		//     кнопкой «добавить папку», у которой метки нет.
+		// Признаки закрывают дыры друг друга: при недоступном хранилище `storageStatus`
+		// не отвечает, `mirrorRoot` пуст, и `isInMirror` возвращает false для ВСЕГО —
+		// тогда метка остаётся единственной защитой (fail-open превратился бы в
+		// «офлайн-машина постит облачные проекты сама»).
+		//
+		// Так же устроена обработка (`findAllFilesForProcess`, проверка `isInMirror`):
+		// разделены запуски, а не интерфейс — в первой колонке папки по-прежнему рядом.
+		if (mf.online || (await isInMirror(mf.path))) {
+			if (!skippedOnlineReported.has(mf.path)) {
+				skippedOnlineReported.add(mf.path);
+				console.log(`[postScheduler] ${mf.path} — облачная папка, локальный постинг её не трогает (публикует сайт)`);
+			}
+			continue;
+		}
 		let projects: string[] = [];
 		try {
 			projects = await reloadFolders(mf);
@@ -90,6 +124,7 @@ export function startPostScheduler(): void {
 	if (controller) return;
 	controller = new AbortController();
 	const signal = controller.signal;
+	skippedOnlineReported.clear();
 	usePosting_store.getState().setIsPosting(true);
 
 	(async () => {

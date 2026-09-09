@@ -1,4 +1,4 @@
-import { TextEditProperty, TextEditLanguage, CustomNodeData, Property, isDynamicProperty } from '@/NODE_WIN/definitions/types';
+import { TextEditProperty, TextEditLanguage, CustomNodeData, Property, isDynamicProperty, isPropertyTextEditable } from '@/NODE_WIN/definitions/types';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { useUpdateFlow } from '@/NODE_WIN/hooks/useUpdateFlow';
 import { useCascadeValidation } from '@/NODE_WIN/hooks/useCascadeValidation';
@@ -40,7 +40,8 @@ function TextEditPropertyComponent({ property }: { property: TextEditProperty })
 	const isConnected = property.isInput ? edges.some((e) => e.target === nodeId && e.targetHandle === property.id) : false;
 
 	const { controlProps } = property;
-	const editLabel = controlProps?.editLabel ?? false;
+	// Переименование: динамическим — как было, «сайтовым» контролам — новое (см. isPropertyTextEditable)
+	const canRename = isPropertyTextEditable(property);
 	const tooltip = controlProps?.tooltip ?? '';
 	const isDynamic = isDynamicProperty(property);
 	const runnable = controlProps?.runnable ?? false;
@@ -328,7 +329,7 @@ function TextEditPropertyComponent({ property }: { property: TextEditProperty })
 			<div ref={buttonRef} style={{ padding: '4px 12px' }} className='nodrag'>
 				<div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
 					{property.isInput && <InputHandle property={property} />}
-					<PropertyLabelEditor label={controlProps?.label ?? ''} editLabel={editLabel} onSave={handleSaveLabel} />
+					<PropertyLabelEditor label={controlProps?.label ?? ''} canRename={canRename} onSave={handleSaveLabel} />
 					<TooltipOrDelete isDynamic={isDynamic} tooltip={tooltip} onDelete={handleDelete} property={property} />
 				</div>
 				<div

@@ -1,11 +1,13 @@
-import { DDMProperty } from '@/NODE_WIN/definitions/types';
+import { CustomNodeData, DDMProperty, Property, isPropertyTextEditable } from '@/NODE_WIN/definitions/types';
 import { useResolveOptions } from '@/NODE_WIN/hooks/useResolveOptions';
 import { defGray, greyColor } from '@/Store/Color/grayColor';
 import { Box, Divider, IconButton, InputBase, MenuItem, Select, Stack, Typography } from '@mui/material';
 import { Trash2 } from 'lucide-react';
-import { useStore } from '@xyflow/react';
-import { memo, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useReactFlow, useStore } from '@xyflow/react';
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import InputHandle from '../components/InputHandle';
+import PropertyLabelEditor from './PropertyLabelEditor';
+import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import TooltipOrDelete from './TooltipOrDelete';
 
 // Опция считается разделителем если начинается с ТРЁХ+ тире («---» = линия, «---текст» =
@@ -36,6 +38,25 @@ function SimpleDDM({ property, onChange, onOptionDelete, isOptionDeletable, opti
 	const { controlProps } = property;
 	// useViewport() ре-рендерит на каждый pan-tick. Подписываемся только на zoom.
 	const zoom = useStore((s) => s.transform[2]);
+	const nodeId = useNodeContext();
+	const reactFlow = useReactFlow();
+
+	// Имя параметра правит пользователь: ddm уходит на сайт, и там «Account» клиенту
+	// ничего не говорит. Ключ для плагина — всегда `property.id`, его это не трогает.
+	const canRename = isPropertyTextEditable(property);
+
+	const handleSaveLabel = useCallback(
+		(newLabel: string) => {
+			reactFlow.updateNode(nodeId, (node) => {
+				const nodeData = node.data as CustomNodeData;
+				const updatedProperties = nodeData.properties.map((p) =>
+					p.id === property.id ? { ...p, controlProps: { ...p.controlProps, label: newLabel } } : p,
+				) as Property[];
+				return { ...node, data: { ...nodeData, properties: updatedProperties } };
+			});
+		},
+		[nodeId, property.id, reactFlow],
+	);
 	const { resolveOptions } = useResolveOptions();
 
 	const defColor = defGray;
@@ -109,9 +130,7 @@ function SimpleDDM({ property, onChange, onOptionDelete, isOptionDeletable, opti
 			{/* Label + tooltip */}
 			<Stack direction='row' alignItems='center' gap={1}>
 				{property.isInput && <InputHandle property={property} />}
-				<Typography variant='subtitle2' noWrap fontWeight={400} color={defColor}>
-					{controlProps.label}
-				</Typography>
+				<PropertyLabelEditor label={controlProps.label ?? ''} canRename={canRename} onSave={handleSaveLabel} />
 				<TooltipOrDelete isDynamic={false} tooltip={controlProps.tooltip ?? ''} onDelete={() => {}} property={property} />
 			</Stack>
 

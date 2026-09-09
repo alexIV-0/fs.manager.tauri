@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { commands, unwrap } from '@/Utils/specta';
-import { Box, Button, Checkbox, IconButton, MenuItem, Select, TextField, Typography } from '@mui/material';
+import { Autocomplete, Box, Button, Checkbox, IconButton, MenuItem, Select, TextField, Typography } from '@mui/material';
 import { AlertTriangle, CheckCircle, RefreshCw, Trash2 } from 'lucide-react';
 import { appSettings_client } from '@/Store/Settings/appSettings_client';
 import { pathPattern_store, typeOfNodes_store } from '@/Store/MainWin/pathPattern_store';
@@ -20,8 +20,46 @@ const POOL_HINTS: Record<string, string> = {
 	helpers: 'Лёгкое внутреннее: поиск, копирование, spy и т.п.',
 };
 import type { AppSettings, AppSettingsPatch } from '@/types/appSettings';
+import { FIND_TIME_PATTERN, formatStamp, makeRunStamp } from '@/Utils/timeStamp';
 
 const CUSTOM_FOLDER = 'Custom Folder...';
+
+// Пустая строка в настройке = пояс машины; в выпадашке ей нужна видимая подпись.
+const MACHINE_TZ = '— пояс этой машины —';
+
+// Подстраховка на случай, если движок не отдаёт полный список поясов
+// (`Intl.supportedValuesOf` появился не сразу). Набор — по местам, где реально
+// стоят машины, плюс UTC.
+const FALLBACK_ZONES = [
+	'UTC',
+	'Europe/Moscow',
+	'Europe/Kaliningrad',
+	'Europe/Belgrade',
+	'Europe/Berlin',
+	'Europe/London',
+	'Asia/Tbilisi',
+	'Asia/Yerevan',
+	'Asia/Almaty',
+	'Asia/Dubai',
+	'Asia/Bangkok',
+	'Asia/Yekaterinburg',
+	'Asia/Novosibirsk',
+	'Asia/Vladivostok',
+	'America/New_York',
+	'America/Los_Angeles',
+];
+
+function listTimeZones(): string[] {
+	const supported = (Intl as any).supportedValuesOf;
+	if (typeof supported === 'function') {
+		try {
+			return supported.call(Intl, 'timeZone') as string[];
+		} catch {
+			/* падаем на запасной список */
+		}
+	}
+	return FALLBACK_ZONES;
+}
 
 // Глубокий мердж по одному уровню — соответствует тому, что делает main-сторона
 // в patchAppSettings. Использовать только для AppSettingsPatch.
@@ -250,6 +288,21 @@ export default function TabMain({ draft, setDraft }: TabMainProps) {
 		patch({ storage: { localArchives: updated } });
 	};
 
+	// Пояса грузим один раз: `supportedValuesOf` отдаёт ~400 строк.
+	const tzOptions = useMemo(() => [MACHINE_TZ, ...listTimeZones()], []);
+
+	// Живое превью метки прогона в выбранном поясе — чтобы выбор проверялся глазами,
+	// а не следующим витком обработки. Тикаем раз в 20 с: в метке есть минуты.
+	const [tzTick, setTzTick] = useState(0);
+	useEffect(() => {
+		const id = setInterval(() => setTzTick((n) => n + 1), 20_000);
+		return () => clearInterval(id);
+	}, []);
+	const tzPreview = useMemo(
+		() => formatStamp(FIND_TIME_PATTERN, makeRunStamp(Date.now(), settings.time?.zone ?? '')),
+		[settings.time?.zone, tzTick],
+	);
+
 	return (
 		<Box>
 			{/* ============ ОСНОВНЫЕ ============ */}
@@ -277,6 +330,25 @@ export default function TabMain({ draft, setDraft }: TabMainProps) {
 					value={settings.cleanup.autoDisableDays ?? 0}
 					onChange={(v) => patch({ cleanup: { autoDisableDays: v > 0 ? v : null } })}
 					unit='дней'
+				/>
+				<MySettingRow
+					label='Часовой пояс имён'
+					tooltip='В этом поясе печатаются ВСЕ временные маски в именах файлов и папок ($YYYY, $MM, $DD, $HH, $mm, $ss, $findTime) — на любой машине, где бы она ни стояла. Без него имена зависят от пояса исполнителя, и одна партия ложится в разные папки прогона. Формат имён не меняется, только цифры.'
+					type='custom'
+					valueWidth={230}
+					unit={tzPreview}
+					unitWidth={120}
+					node={
+						<Autocomplete
+							size='small'
+							options={tzOptions}
+							value={settings.time?.zone ? settings.time.zone : MACHINE_TZ}
+							onChange={(_, v) => patch({ time: { zone: v === MACHINE_TZ || v == null ? '' : v } })}
+							disableClearable
+							sx={{ width: 230 }}
+							renderInput={(params) => <TextField {...params} variant='standard' />}
+						/>
+					}
 				/>
 				<MySettingRow
 					label='Размер буфера логов'

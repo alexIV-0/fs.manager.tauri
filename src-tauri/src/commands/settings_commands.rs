@@ -51,6 +51,9 @@ fn default_app_settings() -> Value {
         "cleanup": { "retentionDays": null, "autoDisableDays": null },
         "logs": { "retentionDays": 2 },
         "logging": { "bufferSize": 5000 },
+        // Опорный часовой пояс для временных масок имён. "" — пояс машины.
+        // Держать синхронно с DEFAULT_APP_SETTINGS в src/types/appSettings.ts.
+        "time": { "zone": "" },
         "ui": { "showHints": false },
         "tgServer": {
             "enabled": false,
@@ -527,6 +530,11 @@ pub fn db_register_found(
         tags,
         year:             desc.get("year").and_then(|v| v.as_str()).unwrap_or("").to_string(),
         find_time:        find_time.to_string(),
+        // Метка прогона: момент + смещение опорного пояса. Их снял фронт один раз на
+        // элемент (`src/Utils/timeStamp.ts`) — здесь только переносим, чтобы маски в
+        // путях статистики считались от того же времени, что и имена результатов.
+        stamped_at:       desc.get("stampedAt").and_then(|v| v.as_i64()),
+        tz_offset_min:    desc.get("tzOffsetMin").and_then(|v| v.as_i64()).unwrap_or(0) as i32,
         cur_item:         desc.get("curItem").and_then(|v| v.as_str()).unwrap_or("").to_string(),
         size:             desc.get("size").and_then(|v| v.as_i64()).unwrap_or(0),
         is_folder:        desc.get("isFolder").and_then(|v| v.as_bool()).unwrap_or(false),

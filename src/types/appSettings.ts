@@ -52,6 +52,15 @@ export interface LogsArchiveSettings {
 	retentionDays: number;
 }
 
+// Опорный часовой пояс: в нём печатаются ВСЕ временные маски имён
+// ($YYYY/$MM/$DD/$HH/$mm/$ss, $curMonthStr, $findTime) — независимо от того, в каком
+// поясе стоит машина-исполнитель. Пустая строка = пояс машины (поведение до появления
+// настройки). Механика — `src/Utils/timeStamp.ts`.
+export interface TimeSettings {
+	// IANA-имя пояса, например 'Europe/Moscow'. '' — пояс машины.
+	zone: string;
+}
+
 export interface UiSettings {
 	// Показывать короткие подсказки (tooltips) к фильтрам/настройкам.
 	// Тексты подсказок подключаются позже — флаг заводим заранее как инфраструктуру.
@@ -70,6 +79,8 @@ export interface AppSettings {
 	logging: LoggingSettings;
 	logs: LogsArchiveSettings;
 	ui: UiSettings;
+	// Может отсутствовать в старых сохранённых настройках — читать как `time?.zone ?? ''`.
+	time?: TimeSettings;
 }
 
 export type AppSettingsPatch = {
@@ -175,6 +186,9 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
 	},
 	logging: {
 		bufferSize: 5000,
+	},
+	time: {
+		zone: '', // '' — пояс машины; студийный пояс выставляется в настройках
 	},
 	logs: {
 		retentionDays: 2,

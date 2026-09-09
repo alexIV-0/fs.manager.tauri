@@ -110,7 +110,16 @@ export async function saveFileOnGDFunc(_item: any, _description: any, ctx: Plugi
 		if (fileType === 'video') {
 			await copyVideoWithMetadata(fileFrom, fileTo, _description, ctx, _item.id);
 		} else {
-			await fs.copy(fileFrom, fileTo, { overwrite: Boolean(_item.overwriteOldest) });
+			// `copyFromCloud`, а не `copy`: тот гидратирует ВСЕГДА, то есть качает
+			// исходник даже когда копировать его не нужно. Здесь сначала сравнивается
+			// версия источника по локальному индексу (0 запросов, 0 байт), и качаем
+			// только при `Stale`/`Missing`. Вне зеркала — сравнение по mtime, как было.
+			const res = await fs.copyFromCloud(fileFrom, fileTo, Boolean(_item.overwriteOldest));
+			// Прежнее поведение `copy_item`: цель на месте, а перезапись не разрешена —
+			// это ошибка ноды, а не тихий пропуск. `copyFromCloud` сам не бросает.
+			if (res.action === 'skippedExists') {
+				throw new Error(`Destination already exists: ${fileTo}`);
+			}
 			// верификация копии
 			if (!(await fs.existsFile(fileTo))) {
 				throw new Error(`[saveFileOnGD] Copy failed: ${path.basename(fileFrom)} → ${path.basename(fileTo)}`);
