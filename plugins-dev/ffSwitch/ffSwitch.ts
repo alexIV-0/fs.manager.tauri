@@ -114,8 +114,11 @@ export async function ffSwitchFunc(_item: any, _description: any, ctx: PluginCon
 	// Граф строится общим builder'ом (тот же, что рендерит точный кадр в превью).
 	const { filterComplex } = buildFfSwitchGraph({
 		settings,
-		fgDims: fgInfos.map((i) => ({ width: i.width, height: i.height })),
-		bgDims: bgInfo ? { width: bgInfo.width, height: bgInfo.height } : null,
+		// Стороны КАДРА с учётом поворота: ffmpeg разворачивает телефонное видео до
+		// фильтров, а превью берёт размеры из <video>, где поворот уже учтён, — по
+		// сторонам потока экспорт расходился с превью.
+		fgDims: fgInfos.map((i) => ({ width: i.displayWidth || i.width, height: i.displayHeight || i.height })),
+		bgDims: bgInfo ? { width: bgInfo.displayWidth || bgInfo.width, height: bgInfo.displayHeight || bgInfo.height } : null,
 		duration,
 	});
 

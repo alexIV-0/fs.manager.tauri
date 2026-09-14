@@ -21,6 +21,7 @@ import { FileText, X } from 'lucide-react';
 import { greyColor } from '@/Store/Color/grayColor';
 import { commands, unwrap } from '@/Utils/specta';
 import { joinPath } from '@/Utils/joinPath';
+import { ensureDir, ensureLocalStrict, markUploads } from '@/Utils/storageSeam';
 import MarkdownEditor from './markdown/MarkdownEditor';
 import { DESCRIPTION_FILE, DESCRIPTION_SIZE_WARN } from './markdown/markdownFormat';
 
@@ -32,13 +33,35 @@ interface ProjectDescriptionModalProps {
 	projectPath: string;
 }
 
-/** Прочитать файл описания. Нет файла — пустая строка, это нормальный случай. */
-async function readDescription(projectPath: string): Promise<string> {
+/** Что вышло из чтения: текст и признак «скачать не удалось». */
+interface DescriptionRead {
+	text: string;
+	/** Файл в облаке есть, но байты не приехали. Пустоту показывать нельзя. */
+	failed: boolean;
+}
+
+/**
+ * Прочитать файл описания. Нет файла — пустая строка, это нормальный случай.
+ *
+ * У облачного проекта локальной копии `description.md` может не быть вовсе:
+ * структура зеркала на диске не материализуется, описание правили на сайте. Без
+ * гидрации окно открывалось бы пустым, а первое сохранение залило бы эту пустоту
+ * поверх облачного текста — ровно та же ловушка, что у `options.json`.
+ *
+ * Поэтому `ensureLocalStrict`: «не скачалось» обязано отличаться от «файла нет».
+ */
+async function readDescription(projectPath: string): Promise<DescriptionRead> {
 	const path = joinPath(projectPath, 'options', DESCRIPTION_FILE);
 	try {
-		return unwrap(await commands.readFileSync(path));
+		await ensureLocalStrict(path);
 	} catch {
-		return '';
+		return { text: '', failed: true };
+	}
+	try {
+		return { text: unwrap(await commands.readFileSync(path)), failed: false };
+	} catch {
+		// Файла нет ни на диске, ни в облаке — новый проект без описания.
+		return { text: '', failed: false };
 	}
 }
 
@@ -49,14 +72,18 @@ export function ProjectDescriptionModal({ open, onClose, projectName, projectPat
 	const [saving, setSaving] = useState(false);
 	// Что лежало в файле на момент открытия — с этим сверяемся перед записью.
 	const [loaded, setLoaded] = useState('');
+	// Облачный файл не скачался: редактировать и сохранять нельзя — затрём чужой текст.
+	const [loadFailed, setLoadFailed] = useState(false);
 
 	useEffect(() => {
 		if (!open || !projectPath) return;
 		let alive = true;
 		setLoading(true);
+		setLoadFailed(false);
 		readDescription(projectPath)
-			.then((content) => {
+			.then(({ text: content, failed }) => {
 				if (!alive) return;
+				setLoadFailed(failed);
 				setLoaded(content);
 				setText(content);
 				setLoadKey((k) => k + 1);
@@ -72,12 +99,16 @@ export function ProjectDescriptionModal({ open, onClose, projectName, projectPat
 	const dirty = text !== loaded;
 
 	const handleSave = useCallback(async () => {
-		if (!projectPath) return;
+		if (!projectPath || loadFailed) return;
 		setSaving(true);
 		try {
 			// Писателей у файла трое: это окно, второе окно и сайт (через
 			// pull_sidecar). Молча затирать чужую правку нельзя — сверяемся.
-			const current = await readDescription(projectPath);
+			const { text: current, failed } = await readDescription(projectPath);
+			if (failed) {
+				window.alert('Не удалось получить облачную версию описания — сохранение отменено, иначе затрём чужой текст.');
+				return;
+			}
 			if (current !== loaded) {
 				const ok = window.confirm(
 					'Описание изменилось с момента открытия — возможно, его правили на сайте или в другом окне.\n\n' +
@@ -87,15 +118,20 @@ export function ProjectDescriptionModal({ open, onClose, projectName, projectPat
 			}
 
 			const optionsDir = joinPath(projectPath, 'options');
-			unwrap(await commands.testAndCreateFolder(optionsDir));
-			unwrap(await commands.writeFileAtomic(joinPath(optionsDir, DESCRIPTION_FILE), text));
+			// Через шов: у облачного проекта папки `options` на диске может не быть,
+			// а созданная мимо каталога — для облака не существует.
+			await ensureDir(optionsDir);
+			const filePath = joinPath(optionsDir, DESCRIPTION_FILE);
+			unwrap(await commands.writeFileAtomic(filePath, text));
+			// Вотчер подхватил бы и сам, но он ждёт затишья: говорим прямо.
+			await markUploads([filePath]);
 			setLoaded(text);
 		} catch (err) {
 			window.alert(`Не удалось сохранить описание:\n${String(err)}`);
 		} finally {
 			setSaving(false);
 		}
-	}, [loaded, projectPath, text]);
+	}, [loadFailed, loaded, projectPath, text]);
 
 	const handleClose = useCallback(() => {
 		if (dirty && !window.confirm('Описание не сохранено. Закрыть без сохранения?')) return;
@@ -144,13 +180,18 @@ export function ProjectDescriptionModal({ open, onClose, projectName, projectPat
 					</Box>
 
 					<Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+						{loadFailed && (
+							<Typography sx={{ fontSize: 11, color: '#f38ba8' }}>
+								описание есть в облаке, но не скачалось — сохранение выключено, чтобы не затереть его
+							</Typography>
+						)}
 						{bytes > DESCRIPTION_SIZE_WARN && (
 							<Typography sx={{ fontSize: 11, color: '#fab387' }}>
 								файл больше 2 МБ — уменьшите картинки, он целиком уезжает на каждое сохранение
 							</Typography>
 						)}
 						{loading && <CircularProgress size={14} />}
-						<Button size='small' variant='contained' disabled={!dirty || saving || loading} onClick={handleSave}>
+						<Button size='small' variant='contained' disabled={!dirty || saving || loading || loadFailed} onClick={handleSave}>
 							{saving ? 'Сохраняю…' : 'Сохранить'}
 						</Button>
 						<Box

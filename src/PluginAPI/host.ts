@@ -738,177 +738,224 @@ export function withFaststart(args: string[]): string[] {
 }
 
 
-export const ffmpeg = {
-	/** Запускает ffprobe и возвращает массив streams.
-	 *
-	 * Читает контейнер, то есть нужны байты: облачный файл сначала скачивается. */
-	async probe(filePath: string): Promise<FfprobeStream[]> {
-		const jsonStr = (await invokeHost('ffprobe_get_info', await hydrate(filePath))) as string;
-		try {
-			return JSON.parse(jsonStr).streams ?? [];
-		} catch (e) {
-			// Раньше здесь вылетал безымянный SyntaxError, и найти виновный файл
-			// было невозможно. ffprobe может отдать текст ошибки вместо JSON.
-			const head = String(jsonStr ?? '').slice(0, 200);
-			throw new Error(`[pluginHost] ffprobe вернул не JSON для "${filePath}": ${head}`);
-		}
-	},
+/**
+ * Процесс снят флагом прерывания Rust-полосы. Это остановка прогона, а не брак
+ * файла: движок обработки по этому признаку не переносит исходник в errors.
+ * Признак — поле, а не только `instanceof`: ошибку может переупаковать плагин.
+ */
+export class HostAbortError extends Error {
+	readonly hostAborted = true;
+	constructor(message: string) {
+		super(message);
+		this.name = 'HostAbortError';
+	}
+}
 
-	/** Поворот видеопотока в градусах: сначала матрица отображения, затем старый тег `rotate`. */
-	rotation(video?: FfprobeStream): number {
-		const list = (video as any)?.side_data_list;
-		if (Array.isArray(list)) {
-			const side = list.find((d: any) => Number.isFinite(Number(d?.rotation)));
-			if (side) return Math.round(Number(side.rotation));
-		}
-		const tag = Number((video as any)?.tags?.rotate);
-		return Number.isFinite(tag) ? Math.round(tag) : 0;
-	},
+export function isHostAbort(e: unknown): boolean {
+	return (e as any)?.hostAborted === true || (e as any)?.name === 'HostAbortError';
+}
 
-	pickVideo(streams: FfprobeStream[]): FfprobeStream | undefined {
-		return streams.find((s) => s.codec_type === 'video');
-	},
+/**
+ * ffmpeg-сервис, привязанный к полосе прогона.
+ *
+ * Фабрика, а не объект с подменой одного метода: `run` и детекторы звали `exec`
+ * изнутри объекта, и подмена `exec` в processItem до них не доходила — полоса
+ * терялась (всегда обработка), и стоп обработки убивал ffmpeg постинга и воркера.
+ * Здесь все методы ходят через `self`, поэтому полосу видит каждый.
+ */
+function makeFfmpeg(runLane: string | undefined) {
+	const self = {
+		/** Запускает ffprobe и возвращает массив streams.
+		 *
+		 * Читает контейнер, то есть нужны байты: облачный файл сначала скачивается. */
+		async probe(filePath: string): Promise<FfprobeStream[]> {
+			const jsonStr = (await invokeHost('ffprobe_get_info', await hydrate(filePath))) as string;
+			try {
+				return JSON.parse(jsonStr).streams ?? [];
+			} catch (e) {
+				// Раньше здесь вылетал безымянный SyntaxError, и найти виновный файл
+				// было невозможно. ffprobe может отдать текст ошибки вместо JSON.
+				const head = String(jsonStr ?? '').slice(0, 200);
+				throw new Error(`[pluginHost] ffprobe вернул не JSON для "${filePath}": ${head}`);
+			}
+		},
 
-	pickAudio(streams: FfprobeStream[]): FfprobeStream | undefined {
-		return streams.find((s) => s.codec_type === 'audio');
-	},
+		/** Поворот видеопотока в градусах: сначала матрица отображения, затем старый тег `rotate`. */
+		rotation(video?: FfprobeStream): number {
+			const list = (video as any)?.side_data_list;
+			if (Array.isArray(list)) {
+				const side = list.find((d: any) => Number.isFinite(Number(d?.rotation)));
+				if (side) return Math.round(Number(side.rotation));
+			}
+			const tag = Number((video as any)?.tags?.rotate);
+			return Number.isFinite(tag) ? Math.round(tag) : 0;
+		},
 
-	/** Высокоуровневая инфа о медиафайле. */
-	async getInfo(filePath: string): Promise<VideoFileInfo> {
-		const streams = await ffmpeg.probe(filePath);
-		const video = ffmpeg.pickVideo(streams);
-		const audio = ffmpeg.pickAudio(streams);
-		if (!video && !audio) throw new Error(`No video/audio streams found in file: ${filePath}`);
+		pickVideo(streams: FfprobeStream[]): FfprobeStream | undefined {
+			return streams.find((s) => s.codec_type === 'video');
+		},
 
-		let fps = parseFrameRate(video?.avg_frame_rate);
-		if (fps === 0) fps = parseFrameRate(video?.r_frame_rate);
-		fps = Number(fps.toFixed(3));
+		pickAudio(streams: FfprobeStream[]): FfprobeStream | undefined {
+			return streams.find((s) => s.codec_type === 'audio');
+		},
 
-		let durationSec = Number(video?.duration);
-		if (!durationSec || !Number.isFinite(durationSec)) {
-			// duration_ts * time_base. `parseFrameRate` заодно прикрывает "0/0" и
-			// деление на ноль — раньше здесь получался NaN.
-			const ts = Number(video?.duration_ts);
-			const tb = parseFrameRate(video?.time_base);
-			durationSec = ts && tb ? ts * tb : 0;
-		}
-		if (!durationSec && audio?.duration) durationSec = Number(audio.duration);
-		if (!Number.isFinite(durationSec)) durationSec = 0;
+		/** Высокоуровневая инфа о медиафайле. */
+		async getInfo(filePath: string): Promise<VideoFileInfo> {
+			const streams = await self.probe(filePath);
+			const video = self.pickVideo(streams);
+			const audio = self.pickAudio(streams);
+			if (!video && !audio) throw new Error(`No video/audio streams found in file: ${filePath}`);
 
-		// ±90 и ±270 меняют стороны местами; 0 и 180 — нет.
-		const rotation = ffmpeg.rotation(video);
-		const swapped = Math.abs(rotation) % 180 === 90;
-		const codedW = video?.width || 0;
-		const codedH = video?.height || 0;
+			let fps = parseFrameRate(video?.avg_frame_rate);
+			if (fps === 0) fps = parseFrameRate(video?.r_frame_rate);
+			fps = Number(fps.toFixed(3));
 
-		return {
-			durationInSeconds: durationSec || 0,
-			// fps не подставляем: у файла без видеопотока таймкод будет в
-			// миллисекундах, а не в выдуманных кадрах.
-			durationInTimcode: secondsToTimecode(durationSec || 0, fps > 0 ? fps : undefined),
-			fps,
-			avg_frame_rate: video?.avg_frame_rate,
-			r_frame_rate: video?.r_frame_rate,
-			time_base: video?.time_base,
-			width: codedW,
-			height: codedH,
-			rotation,
-			displayWidth: swapped ? codedH : codedW,
-			displayHeight: swapped ? codedW : codedH,
-			codec_name: video?.codec_name || '',
-			profile: video?.profile,
-			level: video?.level,
-			pix_fmt: video?.pix_fmt,
-			color_range: video?.color_range,
-			color_space: video?.color_space,
-			color_primaries: video?.color_primaries,
-			color_transfer: video?.color_transfer,
-			sar: video?.sample_aspect_ratio,
-			dar: video?.display_aspect_ratio,
-			hasAudio: !!audio,
-			hasVideo: !!video,
-			audioCodec: audio?.codec_name,
-			audioSampleRate: audio?.sample_rate ? Number(audio.sample_rate) : undefined,
-			audioChannels: audio?.channels,
-			audioChannelLayout: audio?.channel_layout,
-			audioBitrate: audio?.bit_rate ? Number(audio.bit_rate) : undefined,
-		};
-	},
+			let durationSec = Number(video?.duration);
+			if (!durationSec || !Number.isFinite(durationSec)) {
+				// duration_ts * time_base. `parseFrameRate` заодно прикрывает "0/0" и
+				// деление на ноль — раньше здесь получался NaN.
+				const ts = Number(video?.duration_ts);
+				const tb = parseFrameRate(video?.time_base);
+				durationSec = ts && tb ? ts * tb : 0;
+			}
+			if (!durationSec && audio?.duration) durationSec = Number(audio.duration);
+			if (!Number.isFinite(durationSec)) durationSec = 0;
 
-	/** Запускает ffmpeg с переданными аргументами. Прогресс эмитится в лог-окно.
-	 *
-	 * Входы (`-i`) по дороге гидратируются — см. `hydrateInputs`. */
-	async exec(args: string[], opts: FfmpegExecOptions = {}): Promise<FfmpegExecResult> {
-		return invokeHost('ffmpeg_exec_with_progress', {
-			args: withFaststart(await hydrateInputs(args)),
-			durationSec: opts.durationSec,
-			nodeId: opts.nodeId,
-			statusText: opts.statusText,
-			// Полоса прогона: до 2026-08-11 ffmpeg НЕ прерывался вообще — команда не
-			// смотрела флаг и возвращала захардкоженный `killed: false`, поэтому Stop
-			// оставлял транскод доигрывать до конца. Подменяется в processItem.
-			runLane: (opts as any).runLane,
-		});
-	},
+			// ±90 и ±270 меняют стороны местами; 0 и 180 — нет.
+			const rotation = self.rotation(video);
+			const swapped = Math.abs(rotation) % 180 === 90;
+			const codedW = video?.width || 0;
+			const codedH = video?.height || 0;
 
-	/** Обёртка для формы { command, duration?, text?, nodeId? }. Бросает при ненулевом exit_code. */
-	async run(command: { command: string[]; duration?: number; text?: string; nodeId?: string }): Promise<FfmpegExecResult> {
-		const result = await ffmpeg.exec(command.command, {
-			durationSec: command.duration,
-			nodeId: command.nodeId,
-			statusText: command.text,
-		});
-		if (result.exit_code !== 0) {
-			const tail = result.stderr.split('\n').filter((l) => l.trim()).slice(-10).join('\n');
-			throw new Error(`ffmpeg exited with code ${result.exit_code}\n${tail}`);
-		}
-		return result;
-	},
+			return {
+				durationInSeconds: durationSec || 0,
+				// fps не подставляем: у файла без видеопотока таймкод будет в
+				// миллисекундах, а не в выдуманных кадрах.
+				durationInTimcode: secondsToTimecode(durationSec || 0, fps > 0 ? fps : undefined),
+				fps,
+				avg_frame_rate: video?.avg_frame_rate,
+				r_frame_rate: video?.r_frame_rate,
+				time_base: video?.time_base,
+				width: codedW,
+				height: codedH,
+				rotation,
+				displayWidth: swapped ? codedH : codedW,
+				displayHeight: swapped ? codedW : codedH,
+				codec_name: video?.codec_name || '',
+				profile: video?.profile,
+				level: video?.level,
+				pix_fmt: video?.pix_fmt,
+				color_range: video?.color_range,
+				color_space: video?.color_space,
+				color_primaries: video?.color_primaries,
+				color_transfer: video?.color_transfer,
+				sar: video?.sample_aspect_ratio,
+				dar: video?.display_aspect_ratio,
+				hasAudio: !!audio,
+				hasVideo: !!video,
+				audioCodec: audio?.codec_name,
+				audioSampleRate: audio?.sample_rate ? Number(audio.sample_rate) : undefined,
+				audioChannels: audio?.channels,
+				audioChannelLayout: audio?.channel_layout,
+				audioBitrate: audio?.bit_rate ? Number(audio.bit_rate) : undefined,
+			};
+		},
 
-	/** Кадр из видеофайла как base64 data URL (image/png). */
-	thumbnail(filePath: string, timestampSec?: number): Promise<string> {
-		return invokeHost('ffmpeg_get_video_thumbnail', filePath, timestampSec);
-	},
+		/** Запускает ffmpeg с переданными аргументами. Прогресс эмитится в лог-окно.
+		 *
+		 * Входы (`-i`) по дороге гидратируются — см. `hydrateInputs`. */
+		async exec(args: string[], opts: FfmpegExecOptions = {}): Promise<FfmpegExecResult> {
+			return invokeHost('ffmpeg_exec_with_progress', {
+				args: withFaststart(await hydrateInputs(args)),
+				durationSec: opts.durationSec,
+				nodeId: opts.nodeId,
+				statusText: opts.statusText,
+				// Полоса прогона: до 2026-08-11 ffmpeg НЕ прерывался вообще — команда не
+				// смотрела флаг и возвращала захардкоженный `killed: false`, поэтому Stop
+				// оставлял транскод доигрывать до конца. Явная в opts — главнее, иначе
+				// полоса, к которой привязан сервис (`ffmpegOnLane`).
+				runLane: opts.runLane ?? runLane,
+			});
+		},
 
-	getFfmpegPath(): Promise<string> {
-		return invokeHost('ffmpeg_get_path');
-	},
+		/** Обёртка для формы { command, duration?, text?, nodeId? }. Бросает при ненулевом
+		 *  exit_code, а если процесс снят флагом полосы — `HostAbortError`. */
+		async run(command: { command: string[]; duration?: number; text?: string; nodeId?: string }): Promise<FfmpegExecResult> {
+			const result = await self.exec(command.command, {
+				durationSec: command.duration,
+				nodeId: command.nodeId,
+				statusText: command.text,
+			});
+			// Снятый флагом полосы процесс — это остановка, а не брак файла. Раньше он
+			// уходил сюда же как «exited with code -1» с пустым stderr: ни причины, ни
+			// подсказки, а исходник переезжал в errors как испорченный.
+			if (result.killed) {
+				throw new HostAbortError(
+					`ffmpeg остановлен флагом «Стоп» полосы «${runLane || 'processing'}»: процесс снят, файл не испорчен и остаётся на месте. ` +
+						'Если Стоп в этом прогоне не нажимали — полосу остановили из другого окна: остановите прогон и запустите заново.',
+				);
+			}
+			if (result.exit_code !== 0) {
+				const tail = result.stderr.split('\n').filter((l) => l.trim()).slice(-10).join('\n');
+				throw new Error(`ffmpeg exited with code ${result.exit_code}\n${tail}`);
+			}
+			return result;
+		},
 
-	getFfprobePath(): Promise<string> {
-		return invokeHost('ffprobe_get_path');
-	},
+		/** Кадр из видеофайла как base64 data URL (image/png). */
+		thumbnail(filePath: string, timestampSec?: number): Promise<string> {
+			return invokeHost('ffmpeg_get_video_thumbnail', filePath, timestampSec);
+		},
 
-	/** Детект границ сцен (адаптивный, в духе PySceneDetect AdaptiveDetector).
-	 *  `select='gte(scene,0)'` печатает scene-score КАЖДОГО кадра — нужно, чтобы
-	 *  считать локальное среднее по соседям.
-	 *
-	 *  `-vsync 0` — устаревший псевдоним `-fps_mode passthrough`. Менять его сейчас
-	 *  нельзя: `deps_commands` качает сборку ffmpeg сам, и на старых сборках нового
-	 *  флага нет. Когда минимальная версия ffmpeg будет зафиксирована — заменить. */
-	async detectScenes(filePath: string): Promise<number[]> {
-		const result = await ffmpeg.exec(
-			[
-				'-v', 'info', '-vsync', '0', '-i', filePath,
-				'-vf', "select='gte(scene,0)',metadata=print:file=-:key=lavfi.scene_score",
-				'-f', 'null', '-',
-			],
-			{ statusText: `[detectScenes] ${filePath}` },
-		);
-		return parseSceneTimestamps(result.stdout);
-	},
+		getFfmpegPath(): Promise<string> {
+			return invokeHost('ffmpeg_get_path');
+		},
 
-	/** Детект чёрных кадров через blackframe-фильтр. Ноль в начале — начало первого сегмента. */
-	async detectBlackFrames(filePath: string, amount = 98): Promise<number[]> {
-		const result = await ffmpeg.exec(
-			['-i', filePath, '-vf', `blackframe=amount=${amount}`, '-an', '-f', 'null', '-'],
-			{ statusText: `[detectBlackFrames] ${filePath}` },
-		);
-		const matches = [...result.stderr.matchAll(/t:([\d.]+)/g)];
-		const timestamps = [...new Set(matches.map((m) => parseFloat(m[1])))];
-		timestamps.unshift(0);
-		return [...new Set(timestamps)].sort((a, b) => a - b);
-	},
-};
+		getFfprobePath(): Promise<string> {
+			return invokeHost('ffprobe_get_path');
+		},
+
+		/** Детект границ сцен (адаптивный, в духе PySceneDetect AdaptiveDetector).
+		 *  `select='gte(scene,0)'` печатает scene-score КАЖДОГО кадра — нужно, чтобы
+		 *  считать локальное среднее по соседям.
+		 *
+		 *  `-vsync 0` — устаревший псевдоним `-fps_mode passthrough`. Менять его сейчас
+		 *  нельзя: `deps_commands` качает сборку ffmpeg сам, и на старых сборках нового
+		 *  флага нет. Когда минимальная версия ffmpeg будет зафиксирована — заменить. */
+		async detectScenes(filePath: string): Promise<number[]> {
+			const result = await self.exec(
+				[
+					'-v', 'info', '-vsync', '0', '-i', filePath,
+					'-vf', "select='gte(scene,0)',metadata=print:file=-:key=lavfi.scene_score",
+					'-f', 'null', '-',
+				],
+				{ statusText: `[detectScenes] ${filePath}` },
+			);
+			return parseSceneTimestamps(result.stdout);
+		},
+
+		/** Детект чёрных кадров через blackframe-фильтр. Ноль в начале — начало первого сегмента. */
+		async detectBlackFrames(filePath: string, amount = 98): Promise<number[]> {
+			const result = await self.exec(
+				['-i', filePath, '-vf', `blackframe=amount=${amount}`, '-an', '-f', 'null', '-'],
+				{ statusText: `[detectBlackFrames] ${filePath}` },
+			);
+			const matches = [...result.stderr.matchAll(/t:([\d.]+)/g)];
+			const timestamps = [...new Set(matches.map((m) => parseFloat(m[1])))];
+			timestamps.unshift(0);
+			return [...new Set(timestamps)].sort((a, b) => a - b);
+		},
+	};
+	return self;
+}
+
+/** Без полосы = полоса обработки (так ведут себя вызовы вне прогона). */
+export const ffmpeg = makeFfmpeg(undefined);
+
+/** Тот же сервис с полосой прогона — им пользуется движок обработки (`processItem`). */
+export function ffmpegOnLane(runLane: string | undefined): typeof ffmpeg {
+	return makeFfmpeg(runLane);
+}
 
 // ─── exec ────────────────────────────────────────────────────────────────────
 

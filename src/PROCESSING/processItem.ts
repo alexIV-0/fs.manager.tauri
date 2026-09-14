@@ -10,7 +10,7 @@ import { basename, dirname, join } from '@plugin-api/path';
 import { loadPlugin } from '@/PluginAPI/loader';
 // Host-API плагинов: единственная живая копия обёрток. Раньше они инлайнились в
 // каждый бандл из plugins-dev/_template/tauri.ts — см. шапку host.ts.
-import { hostServices, invokeHost, execOnLane, type PluginContext } from '@/PluginAPI/host';
+import { hostServices, invokeHost, execOnLane, ffmpegOnLane, isHostAbort, type PluginContext } from '@/PluginAPI/host';
 import { acquirePool, releasePool, resolvePool } from './ResourcePool';
 import { typeOfFile_store } from '@/Store/MainWin/pathPattern_store';
 import { commands, unwrap } from '@/Utils/specta';
@@ -32,6 +32,10 @@ export interface ExecutionContext {
 	 *  прерывания в Rust. Обработка и постинг — РАЗНЫЕ прогоны, и делить эти
 	 *  ресурсы им нельзя (см. шапку ResourcePool.ts). */
 	runId: string;
+	/** Процесс шага снят флагом прерывания Rust-полосы (`HostAbortError`). Бывает и
+	 *  при невзведённом TS-сигнале — например, Стоп нажали в другом окне. Это
+	 *  остановка, а не брак файла: исходник не уезжает в errors. */
+	hostAborted?: boolean;
 }
 
 /**
@@ -324,6 +328,10 @@ export async function processItem(item: any, signal: AbortSignal, runId: string)
 		}
 	}
 
+	// Остановка — TS-сигналом прогона или флагом полосы в Rust (снятый процесс шага).
+	// Для решения «удалить / в errors / не трогать» они равны: брака файла нет.
+	const aborted = ctx.signal.aborted || ctx.hostAborted === true;
+
 	// Post-обработка оригинала
 	const pathForDelete: string | undefined = desc.pathForDelete;
 	const projectPath: string | undefined = desc.projectPathGD;
@@ -336,7 +344,7 @@ export async function processItem(item: any, signal: AbortSignal, runId: string)
 		level: 'debug',
 		text:
 			`[processItem.postProcess v2] allStepsSucceeded=${allStepsSucceeded} ` +
-			`aborted=${ctx.signal.aborted} ` +
+			`aborted=${aborted} ` +
 			`deleteAfter=${deleteAfter} ` +
 			`isFolder=${isFolder} ` +
 			`pathForDeleteExists=${pathForDeleteExists} ` +
@@ -346,7 +354,7 @@ export async function processItem(item: any, signal: AbortSignal, runId: string)
 	});
 
 	if (pathForDelete && pathForDeleteExists) {
-		if (allStepsSucceeded && !ctx.signal.aborted && deleteAfter) {
+		if (allStepsSucceeded && !aborted && deleteAfter) {
 			send('log', { level: 'debug', text: `[processItem.postProcess] → DELETE branch`, itemId });
 			try {
 				// Облачный исходник надо убрать И из каталога: иначе он останется
@@ -359,7 +367,7 @@ export async function processItem(item: any, signal: AbortSignal, runId: string)
 			} catch {
 				send('log', { level: 'warn', text: `[processItem] Failed to delete original: ${basename(pathForDelete)}`, itemId });
 			}
-		} else if (!allStepsSucceeded && !ctx.signal.aborted && deleteAfter) {
+		} else if (!allStepsSucceeded && !aborted && deleteAfter) {
 			// Папку не двигаем в errors/ — просто префиксуем имя `-`, чтобы mainSearch
 			// её пропустил на следующей итерации. Для файла — обычный перенос в errors/.
 			if (isFolder) {
@@ -380,7 +388,7 @@ export async function processItem(item: any, signal: AbortSignal, runId: string)
 				level: 'debug',
 				text:
 					`[processItem.postProcess] → NO-OP: no branch matched ` +
-					`(allStepsSucceeded=${allStepsSucceeded}, aborted=${ctx.signal.aborted}, deleteAfter=${deleteAfter})`,
+					`(allStepsSucceeded=${allStepsSucceeded}, aborted=${aborted}, deleteAfter=${deleteAfter})`,
 				itemId,
 			});
 		}
@@ -394,7 +402,7 @@ export async function processItem(item: any, signal: AbortSignal, runId: string)
 		});
 	}
 
-	const finalStatus = ctx.signal.aborted ? 'aborted' : allStepsSucceeded ? 'done' : 'error';
+	const finalStatus = aborted ? 'aborted' : allStepsSucceeded ? 'done' : 'error';
 	// Передаём totalCost когда хоть один шаг имел costUnit='run' или 'fromSite'.
 	const hasCostTracking = steps.some((s) => ['run', 'fromSite'].includes(s.costUnit ?? 'run'));
 	const totalCost = hasCostTracking ? ctx.accumulatedCost : undefined;
@@ -408,7 +416,7 @@ export async function processItem(item: any, signal: AbortSignal, runId: string)
 	// слежка за файловой системой этого знать не может и вынуждена ждать затишья.
 	// Только успешные элементы: заливать выход упавшей обработки незачем.
 	// Не ждём — передача идёт своей очередью, обработка не должна её сторожить.
-	if (allStepsSucceeded && !ctx.signal.aborted && outFiles.length > 0) {
+	if (allStepsSucceeded && !aborted && outFiles.length > 0) {
 		void markUploads(outFiles);
 	}
 
@@ -509,10 +517,9 @@ async function executeDefault(stepId: string, stepObj: any, ctx: ExecutionContex
 			// стоп обработки не убивал процессы постинга и наоборот. Сам host остаётся
 			// без состояния — полосу подставляем здесь, где прогон известен.
 			exec: (cmd, args, opts) => execOnLane(ctx.runId, cmd, args, opts),
-			ffmpeg: {
-				...hostServices.ffmpeg,
-				exec: (args, opts = {}) => hostServices.ffmpeg.exec(args, { ...opts, runLane: ctx.runId }),
-			},
+			// Сервис целиком, а не подмена одного `exec`: `run` и детекторы звали исходный
+			// `exec` изнутри хоста мимо подмены, и полоса терялась.
+			ffmpeg: ffmpegOnLane(ctx.runId),
 			ae: {
 				...hostServices.ae,
 				// AE сам не убиваем — прерываем ОЖИДАНИЕ result-файла, иначе пайплайн
@@ -564,6 +571,8 @@ async function executeDefault(stepId: string, stepObj: any, ctx: ExecutionContex
 		send('node:done', { nodeId: logStepId, graphNodeId: stepId, output, itemId: ctx.itemId, finalCost });
 		return true;
 	} catch (e: any) {
+		// Процесс снят флагом полосы — помечаем item: исходник не должен уехать в errors.
+		if (isHostAbort(e)) ctx.hostAborted = true;
 		send('node:error', { nodeId: logStepId, graphNodeId: stepId, message: e?.message ?? String(e), itemId: ctx.itemId });
 		send('error', { step: logStepId, message: e?.message ?? String(e), itemId: ctx.itemId, stepId: logStepId });
 		console.error(`[processItem] Error in step "${stepId}":`, e);
@@ -674,6 +683,12 @@ async function executeLoop(stepId: string, stepObj: any, ctx: ExecutionContext, 
 		}
 
 		ctx.accumulatedCost += innerCtx.accumulatedCost;
+
+		// Процесс снят флагом полосы — следующие итерации умрут так же, дальше не идём.
+		if (innerCtx.hostAborted) {
+			ctx.hostAborted = true;
+			return false;
+		}
 
 		if (!iterationOk) {
 			anyIterationFailed = true;

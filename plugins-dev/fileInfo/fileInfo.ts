@@ -73,8 +73,10 @@ interface VideoInfo {
 async function getVideoInfo(filePath: string, ffmpeg: PluginContext['ffmpeg']): Promise<VideoInfo> {
 	const info = await ffmpeg.getInfo(filePath);
 	return {
-		width: info.width,
-		height: info.height,
+		// Стороны кадра с учётом поворота: это то, что видит пользователь и что получат
+		// фильтры следующих нод (ffmpeg разворачивает телефонное видео до -vf).
+		width: info.displayWidth || info.width,
+		height: info.displayHeight || info.height,
 		fps: info.fps,
 		durationInSeconds: info.durationInSeconds,
 		durationInTimcode: convertSecondsToTimecode(info.durationInSeconds, info.fps || 25),

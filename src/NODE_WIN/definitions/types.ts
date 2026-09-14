@@ -124,6 +124,9 @@ export const EXPOSABLE_CONTROL_TYPES: ReadonlySet<string> = new Set([
 	'autocomplete',
 	'textedit',
 	'valueRange',
+	// Путь к файлу: на сайте это не «выбор пути на моей машине», а загрузка
+	// пользовательского файла в облако — значение приезжает уже как ссылка на него.
+	'pathNavigator',
 ]);
 
 /**

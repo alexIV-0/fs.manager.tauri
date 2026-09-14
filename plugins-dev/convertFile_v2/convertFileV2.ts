@@ -155,13 +155,18 @@ export async function convertFileV2Func(_item: any, _description: any, ctx: Plug
 
 		// Resolve frame.mode='original' → fixed with source dimensions, so filters
 		// that reference Frame W/H work consistently.
+		// Стороны КАДРА, а не потока: ffmpeg разворачивает телефонное видео (поток
+		// 1920×1080 + поворот 90°) до фильтров, и «original» по сторонам потока
+		// сплющивал вертикальный ролик в горизонтальный кадр.
+		const frameW = info.displayWidth || info.width;
+		const frameH = info.displayHeight || info.height;
 		const effSettings: ConvertSettings =
-			outputMode === 'video' && settings.video.frame.mode === 'original' && info.width && info.height
+			outputMode === 'video' && settings.video.frame.mode === 'original' && frameW && frameH
 				? {
 						...settings,
 						video: {
 							...settings.video,
-							frame: { ...settings.video.frame, mode: 'fixed', width: info.width, height: info.height },
+							frame: { ...settings.video.frame, mode: 'fixed', width: frameW, height: frameH },
 						},
 					}
 				: settings;
