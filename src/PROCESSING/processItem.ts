@@ -16,6 +16,7 @@ import { typeOfFile_store } from '@/Store/MainWin/pathPattern_store';
 import { commands, unwrap } from '@/Utils/specta';
 import { pathExists as seamPathExists, markUploads, deleteEverywhere } from '@/Utils/storageSeam';
 import { getHwCaps } from '@/Utils/hwaccel';
+import { nanoid } from 'nanoid';
 
 // ─── Типы ────────────────────────────────────────────────────────────────────
 
@@ -275,7 +276,7 @@ export async function processItem(item: any, signal: AbortSignal, runId: string)
 		} else if (type === 'log' || type === 'error') {
 			commands
 				.logWindowEmitItemLog({
-					id: Math.random().toString(36).slice(2, 9),
+					id: nanoid(7),
 					timestamp: new Date().toISOString(),
 					level: type === 'error' ? 'error' : payload.level ?? 'info',
 					message: payload.text ?? payload.message ?? '',

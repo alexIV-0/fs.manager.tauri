@@ -1,9 +1,11 @@
 // src/NODE_WIN/nodes/properties/ConvertEdit/types.ts
 
+import { nanoid } from 'nanoid';
+
 // ── Utility ────────────────────────────────────────────────────────────────
 
 export function uid(): string {
-	return Math.random().toString(36).slice(2, 10);
+	return nanoid(8);
 }
 
 // ── Format types ───────────────────────────────────────────────────────────

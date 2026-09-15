@@ -154,7 +154,7 @@ ffprobe/прогресса), `exec_commands.rs` (440), `tg_commands.rs` (551), `
 | 9 | `read_json`/`write_json` в Rust | **2 пары** (`settings_commands.rs:158/187`, `db_analytics.rs:210/223`) — аудит заявлял 4, в `account_commands`/`vault_commands` таких функций нет; при битом файле settings сохраняет `.corrupt`, а db_analytics **молча обнуляет** | общий `json_store` | F |
 | 10 | Клоны плагинов | `AIcomfyUI`/`AIcomfyUI_v2` — 75% общего кода; 3 загрузчика (`autoPostVK/_publisher`, `autoPostTG/_publisher`, `tgSend/_send`); 2× `_videoCheck.ts`; мёртвый `convertFile_v1` + `_template/convertFile-old/` | слияния, общий uploader | E |
 | 11 | Движок масок в бандлах плагинов | **32 из 47 бандлов** несут копию `masks.ts` (аудит заявлял 40) → грабля «поправил маски → `plug:build:all`» | резолверы в `ctx.paths`, одна живая копия в ядре | E |
-| 12 | Мелочь: id через `Math.random().toString(36)` | 6 мест при установленном `nanoid` (17 файлов) | заменить | B |
+| 12 | Мелочь: id через `Math.random().toString(36)` | ~~6~~ **5** мест при установленном `nanoid` (17 файлов) | ✅ заменено 2026-09-15 | B |
 | 13 | `toFileUrl.ts`↔`mediaUtils.ts:8` | два имени одной строки; все 11 потребителей используют `mediaUtils` | удалить `toFileUrl.ts` | B |
 
 Итого: в плагинах ~17–20% кода — механический дубликат (~1 400–1 500 строк из ~8 000);
@@ -259,9 +259,13 @@ ffprobe/прогресса), `exec_commands.rs` (440), `tg_commands.rs` (551), `
   ⚠️ `react-icons` снят из `package.json`, но `node_modules` не чистился (правило «не гонять
   повторные install») — уедет на ближайшей естественной установке.
   ⚠️ Метрики §2 (465 файлов, 286 `console.*`, 698 `any`) — снимок ДО этой уборки.
-- [ ] Переименовать 4 файла-опечатки + поправить импорты.
+- [x] Переименовать 4 файла-опечатки + поправить импорты (2026-09-15, `git mv`, шесть
+  точек импорта; заодно переименованы сама функция `finalyWating` и компонент
+  `AddNewPropertyButtom`).
 - [ ] Вычистить ~100 `console.log`.
-- [ ] 6× `Math.random().toString(36)` → `nanoid`.
+- [x] `Math.random().toString(36)` → `nanoid` (2026-09-15). Мест оказалось **5, а не 6**:
+  `LOG_WIN/LogApp.tsx`, `PROCESSING/processItem.ts`, `ConvertEdit/types.ts`,
+  `TitleEdit/presetUtils.ts`, `PluginAPI/loader.ts`.
 - [ ] `devtools` — под debug-фичу.
 - [ ] Переписать шапки `tauri-api.ts`, `storageSeam.ts` под текущее содержимое.
 - Проверка: `npx tsc --noEmit`, `npx tsc --noEmit -p plugins-dev/tsconfig.json`,

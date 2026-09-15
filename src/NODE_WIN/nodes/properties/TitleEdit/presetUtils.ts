@@ -4,6 +4,7 @@ import { getPresetsDir } from '@/NODE_WIN/utils/getPresetDir';
 import { TitlePresetItem, TitleSettings } from './types';
 import { joinPath } from '@/Utils/joinPath';
 import { commands, unwrap } from '@/Utils/specta';
+import { nanoid } from 'nanoid';
 
 // ── Пути ─────────────────────────────────────────────────────────────────────
 
@@ -129,5 +130,5 @@ export function generatePreviewFromCanvas(canvas: HTMLCanvasElement, maxWidth = 
 // ── Утилиты ───────────────────────────────────────────────────────────────────
 
 function generateId(): string {
-	return `title_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+	return `title_${Date.now()}_${nanoid(5)}`;
 }

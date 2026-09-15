@@ -8,6 +8,7 @@
 // Используем `convertFileSrc(path, 'plugin')` — он строит правильный URL для каждой платформы.
 
 import { convertFileSrc } from '@tauri-apps/api/core';
+import { nanoid } from 'nanoid';
 
 const manifestCache = new Map<string, { mainFile: string }>();
 
@@ -60,7 +61,7 @@ export async function loadPlugin(pluginId: string, version: string, execToken?: 
 	}
 
 	const baseUrl = pluginUrl(`${key}/${manifestEntry.mainFile}`);
-	const token = execToken ?? `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+	const token = execToken ?? `${Date.now()}-${nanoid(6)}`;
 	const moduleUrl = `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}inst=${encodeURIComponent(token)}`;
 	// /* @vite-ignore */ — Vite не должен пытаться bundle'ить runtime-плагины
 	const mod = await import(/* @vite-ignore */ moduleUrl);
