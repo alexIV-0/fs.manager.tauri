@@ -16,7 +16,7 @@
 |---|---|---|
 | `+FOLDER_STATE_SSOT_PLAN.md` | вкл/выкл и активность проекта → `options/folderState.json` (гибрид D) | запись состояния с сайта |
 | `+STATS_SCHEMA_PLAN.md` | схема v1 пофайлового JSONL, пресет `local-archive` | — |
-| `+AUTOPOST_DECOUPLED_PLAN.md` | постинг как отдельный раннер, фазы A и B | удалить мёртвые `adapters/vk.ts`, `logWin.ts` |
+| `+AUTOPOST_DECOUPLED_PLAN.md` | постинг как отдельный раннер, фазы A и B | — (мёртвые `adapters/vk.ts`, `logWin.ts` удалены 2026-09-15) |
 | `+VK_AUTOPOST_PLAN.md` | плагин `autoPostVK` | ⏸ Клипы/Both отложены: код есть, свойства режима в `ui.json` нет |
 | `+YOUTUBE_AUTOPOST_PLAN.md` | плагин `autoPostYT`, Модель B (BYO credentials) | audit проекта у пользователя (не наша сторона) |
 | `+TELEGRAM_AUTOPOST_PLAN.md` | плагин `autoPostTG` | ⏸ живой тест на паузе до своего сервера и `api_id`/`api_hash`; платформа `tg` в `posters.ts` закомментирована |
@@ -54,6 +54,7 @@
 | документ | состояние |
 |---|---|
 | `SHORTS_PIPELINE_PLAN.md` | 🔧 длинное видео → shorts: транскрипт-сигнал и аудио-слой в проде (3 ноды), скорер / снап границ / виртуальная камера — план |
+| `TECH_DEBT_AUDIT_PLAN.md` | 🎯→🔧 план работ по техдолгу по результатам аудита 2026-09-14 (дублирование, мёртвый код, apply_vars, React Flow-заплаты); прогресс — чек-боксы внутри документа, порядок: WS-A…WS-K. **Числа сверены 2026-09-15 скриптом `npm run audit:check` (`scripts/audit-verify.mjs`) — гонять перед каждым WS**: 11 утверждений аудита разошлись с кодом, одно (`joinPath.ts` «мёртв») уронило бы сборку |
 
 ## Не планы
 

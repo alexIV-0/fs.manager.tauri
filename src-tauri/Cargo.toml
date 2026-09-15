@@ -26,7 +26,6 @@ serde_json = "1"
 chrono = "0.4"
 notify = "6"
 uuid = { version = "1", features = ["v4"] }
-pathdiff = "0.2"
 dirs = "5"
 url = "2"
 # default-features выключены: у zip 4 в дефолте aes/bzip2/lzma/ppmd/zstd — целый набор
