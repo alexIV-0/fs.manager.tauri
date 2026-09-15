@@ -199,6 +199,13 @@ const deadClaims = [
 	},
 	{ id: 'X7', file: 'npm-пакет react-icons', needle: `react-icons`, scope: `src plugins-dev` },
 	{ id: 'X8', file: 'cargo-крейт pathdiff', needle: `pathdiff`, scope: `src-tauri/src`, rust: true },
+	{
+		id: 'X9', file: 'plugins-dev/convertFile_v1/', protectedBy: 'владелец, 2026-09-15',
+		// Грепом этот вопрос не решается вообще: плагин живёт не импортом из src/, а тем,
+		// что его бандл стоит в рабочих флоу у клиентов. Аудит счёл его мёртвым по суффиксу
+		// `_v1` в имени. Поэтому строка не считает ссылки, а держит запрет.
+		note: 'convertFile_v2 его НЕ заменяет — это два разных живых плагина',
+	},
 ];
 
 // ── Прогон ───────────────────────────────────────────────────────────────────
@@ -234,6 +241,12 @@ console.log('\n' + pad('ID', 5) + pad('ссылок', 10) + pad('вердикт'
 console.log('─'.repeat(100));
 
 for (const d of deadClaims) {
+	// Защищённая строка: решение владельца, счётом ссылок не проверяется и не пересматривается.
+	if (d.protectedBy) {
+		console.log(pad(d.id, 5) + pad('—', 10) + '\x1b[31m' + pad('⛔ НЕЛЬЗЯ', 9) + '\x1b[0m' + d.file + `  ← ${d.protectedBy}`);
+		if (d.note) console.log(' '.repeat(24) + `\x1b[2m${d.note}\x1b[0m`);
+		continue;
+	}
 	const scope = d.scope ?? 'src';
 	const inc = d.rust ? `--include='*.rs'` : TS;
 	// сам файл-определение из счёта исключаем: важны ПОТРЕБИТЕЛИ

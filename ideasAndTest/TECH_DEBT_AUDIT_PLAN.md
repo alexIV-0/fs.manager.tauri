@@ -152,7 +152,7 @@ ffprobe/прогресса), `exec_commands.rs` (440), `tg_commands.rs` (551), `
 | 7 | Account-DDM | 4 обёртки над `SimpleDDM` (~930 строк: Tg 164, Vk 260, YT 187, Service 321) | параметризованный компонент | C |
 | 8 | Ручные `saveToLocalStorage` | хелпер `createPersistentStore` используют **3 стора из 26**; ручных вызовов **50** (аудит насчитал 22 — занизил вдвое) | миграция сторов | D |
 | 9 | `read_json`/`write_json` в Rust | **2 пары** (`settings_commands.rs:158/187`, `db_analytics.rs:210/223`) — аудит заявлял 4, в `account_commands`/`vault_commands` таких функций нет; при битом файле settings сохраняет `.corrupt`, а db_analytics **молча обнуляет** | общий `json_store` | F |
-| 10 | Клоны плагинов | `AIcomfyUI`/`AIcomfyUI_v2` — 75% общего кода; 3 загрузчика (`autoPostVK/_publisher`, `autoPostTG/_publisher`, `tgSend/_send`); 2× `_videoCheck.ts`; мёртвый `convertFile_v1` + `_template/convertFile-old/` | слияния, общий uploader | E |
+| 10 | Клоны плагинов | `AIcomfyUI`/`AIcomfyUI_v2` — 75% общего кода; 3 загрузчика (`autoPostVK/_publisher`, `autoPostTG/_publisher`, `tgSend/_send`); 2× `_videoCheck.ts` | слияния, общий uploader | E |<br>⛔ `convertFile_v1` **мёртвым не является** — см. §5 |
 | 11 | Движок масок в бандлах плагинов | **32 из 47 бандлов** несут копию `masks.ts` (аудит заявлял 40) → грабля «поправил маски → `plug:build:all`» | резолверы в `ctx.paths`, одна живая копия в ядре | E |
 | 12 | Мелочь: id через `Math.random().toString(36)` | ~~6~~ **5** мест при установленном `nanoid` (17 файлов) | ✅ заменено 2026-09-15 | B |
 | 13 | `toFileUrl.ts`↔`mediaUtils.ts:8` | два имени одной строки; все 11 потребителей используют `mediaUtils` | удалить `toFileUrl.ts` | B |
@@ -173,7 +173,12 @@ ffprobe/прогресса), `exec_commands.rs` (440), `tg_commands.rs` (551), `
 - ⛔ **`src/Utils/joinPath.ts` — НЕ УДАЛЯТЬ.** Первый аудит объявил его мёртвым ошибочно;
   у него **35 импортёров** (`findAllFilesForProcess`, `findFilesForSingleFolder`, `tgCollect`, …).
   Удаление по исходному списку уронило бы сборку. Проверка — `npm run audit:check`, строка X4.
-- `plugins-dev/convertFile_v1/`, `plugins-dev/_template/convertFile-old/`
+- ⛔ **`plugins-dev/convertFile_v1/` — НЕ УДАЛЯТЬ.** Владелец, 2026-09-15: «нужный и
+  рабочий плагин». `convertFile_v2` его не заменяет — это два разных живых плагина,
+  бандл `convertFile_v1@0.1` стоит в рабочих флоу. Аудит счёл его мёртвым по суффиксу
+  `_v1` в имени; принадлежность к живым флоу грепом не проверяется вообще. Проверка —
+  `npm run audit:check`, строка X9.
+  `plugins-dev/_template/convertFile-old/` подтверждения не получал — тоже не сносить.
 - `src/Utils/dragOut.ts:132-136` — `isDraggingOut()` = функция-константа `false` с
   комментарием «не удалять» без условия возврата; либо удалить вместе с вызовом в
   `ColumnFoldersViewProps.tsx:15`, либо написать условие
@@ -255,9 +260,13 @@ ffprobe/прогресса), `exec_commands.rs` (440), `tg_commands.rs` (551), `
   `PatternDomain` переехал в стор — он живой, на `domain === 'nodeType'` висит подписка
   на события плагинов), `react-icons` (npm), `pathdiff` (cargo). −361 строка.
   Гейты зелёные: оба `tsc`, `cargo check`, `cargo test` (318 passed).
-  ⚠️ `plugins-dev/convertFile_v1/` и `_template/convertFile-old/` **не тронуты**: в
-  `distr-plugins/` лежит собранный бандл `convertFile_v1@0.1`, он может стоять в живых
-  флоу — сносить исходник вместе с бандлом отдельным решением.
+  ⛔ `plugins-dev/convertFile_v1/` **НЕ УДАЛЯТЬ НИКОГДА.** Владелец, 2026-09-15:
+  «нужный и рабочий плагин». Наличие `convertFile_v2` не делает v1 устаревшим — это
+  два разных живых плагина, и бандл `distr-plugins/convertFile_v1@0.1` стоит в рабочих
+  флоу. Аудит записал его в мёртвые по одному лишь суффиксу имени — это ошибка
+  рассуждения, а не устаревшие данные: грепом такое не проверяется в принципе.
+  ⚠️ `plugins-dev/_template/convertFile-old/` не тронут и отдельного подтверждения
+  владельца не получал — без него тоже не сносить.
   ⚠️ `react-icons` снят из `package.json`, но `node_modules` не чистился (правило «не гонять
   повторные install») — уедет на ближайшей естественной установке.
   ⚠️ Метрики §2 (465 файлов, 286 `console.*`, 698 `any`) — снимок ДО этой уборки.
