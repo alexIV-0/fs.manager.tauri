@@ -1,8 +1,11 @@
 /**
- * Tauri API adapter — реализация глобала window.tauriAPI (бывш. window.electronAPI, Electron-эра).
- * Все вызовы к IPC идут через @tauri-apps/api invoke/listen
- * Это тонкий шим для ПЛАГИНОВ (snake-команды + named-payload) и событий; приложение
- * напрямую использует типобезопасные commands.* из @/Utils/specta (tauri-specta).
+ * `window.tauriAPI` — глобал, через который работают ПЛАГИНЫ: snake-имена команд,
+ * named-payload, подписка на события. Само приложение сюда не ходит, у него
+ * типобезопасные `commands.*` из `@/Utils/specta` (tauri-specta).
+ *
+ * Тонким шимом файл быть перестал: кроме проброса `invoke`/`listen` он держит две
+ * нетривиальные вещи, которые обходить нельзя (обе описаны у своего кода ниже) —
+ * window-scoped `listen` и пул pending-подписок.
  */
 
 import { invoke } from '@tauri-apps/api/core';
