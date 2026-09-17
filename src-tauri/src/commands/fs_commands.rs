@@ -553,6 +553,40 @@ pub(crate) fn write_atomic(path: &Path, content: &[u8]) -> Result<(), String> {
     })
 }
 
+/// Читает JSON, при любой беде отдавая `fallback`, и НЕ теряет испорченный файл молча.
+///
+/// Пара к `write_atomic`: тот отвечает за то, чтобы файл состояния не обрезался, этот —
+/// за то, чтобы уже испорченный файл не исчез бесследно. Битое содержимое сохраняется
+/// рядом как `<имя>.corrupt`, причём ОДИН раз: первая порча ближе всего к причине, и
+/// затирать её второй бессмысленно.
+///
+/// Почему это общее, а не по копии на модуль: копий было две, и они разошлись в самом
+/// важном месте. Настройки сохраняли `.corrupt` и писали в лог, а агрегаты статистики
+/// при неразобранном файле просто возвращали `{}` — то есть накопленная статистика
+/// периода обнулялась и начинала считаться заново, без единого следа. Окно широкое:
+/// на каждый обработанный файл переписывается четыре таких агрегата.
+pub(crate) fn read_json_or(path: &Path, fallback: serde_json::Value) -> serde_json::Value {
+    let Ok(content) = fs::read_to_string(path) else {
+        return fallback;
+    };
+    match serde_json::from_str(&content) {
+        Ok(v) => v,
+        Err(e) => {
+            let backup = path.with_extension("corrupt");
+            if !backup.exists() {
+                let _ = fs::write(&backup, &content);
+            }
+            eprintln!(
+                "[json] {} не разобрался ({}), взяты значения по умолчанию. Копия: {}",
+                path.display(),
+                e,
+                backup.display()
+            );
+            fallback
+        }
+    }
+}
+
 // ==================== READ/WRITE FILES ====================
 
 #[tauri::command]
@@ -1299,7 +1333,7 @@ pub fn shell_open_path(folder_path: String) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{base64_decode, base64_encode, get_some_from_folder, is_inside, move_item, write_atomic, CopyMoveOptions};
+    use super::{base64_decode, base64_encode, get_some_from_folder, is_inside, move_item, read_json_or, write_atomic, CopyMoveOptions};
     use std::fs;
     use std::path::PathBuf;
 
@@ -1310,6 +1344,41 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    /// Регрессия: битый агрегат статистики раньше молча превращался в `{}` — накопленные
+    /// за период числа исчезали без следа, потому что следующая запись ложилась поверх
+    /// пустого объекта. Теперь fallback тот же, но испорченный файл остаётся рядом.
+    #[test]
+    fn битый_json_сохраняется_рядом() {
+        let root = tmp("corrupt-json");
+        let path = root.join("by_month.json");
+        fs::write(&path, "{ это не json").unwrap();
+
+        let v = read_json_or(&path, serde_json::json!({}));
+        assert_eq!(v, serde_json::json!({}), "вызывающий получает fallback");
+
+        let backup = path.with_extension("corrupt");
+        assert!(backup.exists(), "испорченный файл обязан сохраниться");
+        assert_eq!(fs::read_to_string(&backup).unwrap(), "{ это не json");
+
+        // вторая попытка не затирает первую копию — она ближе всего к причине
+        fs::write(&path, "{ другая порча").unwrap();
+        let _ = read_json_or(&path, serde_json::json!({}));
+        assert_eq!(fs::read_to_string(&backup).unwrap(), "{ это не json");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Отсутствующий файл — не порча: fallback без всяких копий.
+    #[test]
+    fn отсутствующий_json_не_плодит_copies() {
+        let root = tmp("missing-json");
+        let path = root.join("нет.json");
+        let v = read_json_or(&path, serde_json::json!({"a": 1}));
+        assert_eq!(v, serde_json::json!({"a": 1}));
+        assert!(!path.with_extension("corrupt").exists());
+        let _ = fs::remove_dir_all(&root);
     }
 
     /// Регрессия: `copy_dir_all` создаёт цель, а обход `read_dir` ленивый — он видит

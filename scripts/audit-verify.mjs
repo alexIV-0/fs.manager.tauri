@@ -191,8 +191,14 @@ const checks = [
 		cmd: `grep -rl 'nanoid' ${TS} src | wc -l`,
 	},
 	{
-		id: 'D9', claim: 'пар read_json/write_json в Rust = 4', expect: 4, tol: 0,
-		cmd: `grep -rn 'fn read_json' src-tauri/src --include='*.rs' | wc -l`,
+		// WS-F закрыт частично 2026-09-17. Запись уже была общей (`write_atomic`), расходилось
+		// ЧТЕНИЕ, и расходилось опасно: настройки сохраняли битый файл как `.corrupt`, а агрегаты
+		// статистики молча отдавали `{}` — то есть накопленное за период обнулялось без следа.
+		// Теперь тело одно (`fs_commands::read_json_or`), а на местах остались обёртки-делегаты.
+		// Сторожим их делегирование: если кто-то снова напишет своё чтение — число упадёт.
+		id: 'D9', claim: 'read_json-обёрток, делегирующих в общее чтение = 2', expect: 2, tol: 0,
+		// именно ВЫЗОВ, а не упоминание: в обоих файлах общее чтение названо ещё и в комментарии
+		cmd: `grep -rc 'super::fs_commands::read_json_or(' src-tauri/src/commands/settings_commands.rs src-tauri/src/commands/db_analytics.rs | awk -F: '{s+=$2} END {print s}'`,
 	},
 
 	// ── Приложение. Типизация ─────────────────────────────────────────────────
