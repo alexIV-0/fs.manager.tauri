@@ -129,8 +129,14 @@ const checks = [
 		cmd: `grep -rn 'catch\\s*{\\s*}\\|catch\\s*([^)]*)\\s*{\\s*}' ${TS} src/PROCESSING | wc -l`,
 	},
 	{
-		id: 'C5', claim: 'lock().unwrap() в прод-части storage/service.rs = 39', expect: 39, tol: 0,
-		cmd: `awk 'NR<4239' src-tauri/src/storage/service.rs | grep -c 'lock()\\.unwrap()'`,
+		// После разреза `service.rs` на модули (WS-H) прод-часть от тестов отделяет не
+		// номер строки, а файл: тесты уехали в `service/tests.rs`. Прежняя команда резала
+		// по `NR<4239` в файле, которого больше нет, — то есть молча считала ноль.
+		// Считаем по всем модулям, кроме тестового: 35 в `mod.rs` + по одному в
+		// `projects.rs` и `put.rs`. Это ровно те 37, что называл аудит (39 в прошлой
+		// версии строки — артефакт грубой отсечки по номеру строки).
+		id: 'C5', claim: 'lock().unwrap() в прод-части storage/service/ = 37', expect: 37, tol: 0,
+		cmd: `ls src-tauri/src/storage/service/*.rs | grep -v 'tests.rs' | xargs grep -c 'lock()\\.unwrap()' | awk -F: '{s+=$2} END {print s}'`,
 	},
 	{
 		id: 'C6', claim: 'копий литерала «Хранилище не подключено» = 18', expect: 18, tol: 0,
