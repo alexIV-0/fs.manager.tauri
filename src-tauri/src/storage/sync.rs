@@ -22,7 +22,7 @@ use super::types::*;
 /// курсор. 200 страниц по 5000 — миллион событий, дальше это уже не догон.
 const MAX_DELTA_PAGES: usize = 200;
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct SyncReport {
     pub pages: usize,
     pub upserted: usize,
@@ -36,6 +36,11 @@ pub struct SyncReport {
     /// Скачать их здесь нельзя: этот слой не пишет на диск и про зеркало не знает.
     /// Поэтому только сообщаем наверх — подтягивает `StorageService`.
     pub sidecars_dirty: u8,
+    /// `(folder_path, name)` всех записей, которых коснулся догон.
+    ///
+    /// Этот слой не знает ни про зеркало, ни про интерфейс и превратить их в пути
+    /// на диске не может — только доносит наверх, где есть корень зеркала.
+    pub touched: Vec<(String, String)>,
 }
 
 pub struct Sync {
@@ -134,6 +139,9 @@ impl Sync {
                 // Курсор старше окна хранения журнала: инкрементом уже не догнать.
                 let mut boot = self.bootstrap(project_id).await?;
                 boot.pages += report.pages;
+                // Как и в ветке `needs_resync` ниже: применённое до обрыва интерфейсу
+                // показать обязаны — полный обход о том, что изменилось, молчит.
+                boot.touched.extend(std::mem::take(&mut report.touched));
                 return Ok(boot);
             }
 
@@ -164,6 +172,7 @@ impl Sync {
             report.deleted += st.deleted;
             report.skipped += st.skipped;
             report.sidecars_dirty |= st.sidecars_dirty;
+            report.touched.extend(st.touched);
             cursor = page.cursor;
 
             if st.needs_resync {
@@ -171,6 +180,9 @@ impl Sync {
                 let mut boot = self.bootstrap(project_id).await?;
                 boot.pages += report.pages;
                 boot.skipped += report.skipped;
+                // Пересбор дерева не рассказывает, что именно изменилось, но всё,
+                // что мы успели применить до дыры, интерфейсу показать обязаны.
+                boot.touched.extend(std::mem::take(&mut report.touched));
                 // Сайдкары к дереву отношения не имеют, полный обход о них ничего не
                 // скажет — сигнал обязан выжить и после пересбора.
                 boot.sidecars_dirty |= report.sidecars_dirty;
@@ -236,6 +248,8 @@ mod tests {
             name: Some(name.into()),
             folder_path: Some(folder.into()),
             is_folder: Some(false),
+            from: None,
+            to: None,
             size: Some(10),
             etag: Some("e".into()),
             content_hash: None,
@@ -387,6 +401,64 @@ mod tests {
         assert_eq!(r.upserted, 5);
         assert_eq!(r.cursor, 5);
         assert_eq!(s.index.list_dir("p1", "IN").unwrap().len(), 5);
+    }
+
+    /// Догон обязан рассказать, ЧТО изменилось: без этого списка дельта применялась
+    /// молча и колонка продолжала показывать прежнее содержимое папки.
+    ///
+    /// Отдельно проверяется удаление: событие `Delete` в журнале не несёт ни имени,
+    /// ни папки — координаты можно взять только из своей же строки, пока она не
+    /// погашена. Возьми мы их после — сказать интерфейсу было бы нечего.
+    #[tokio::test]
+    async fn догон_сообщает_какие_пути_тронуты() {
+        let mut trees = HashMap::new();
+        trees.insert("p1".to_string(), vec![entry("f1", "IN", "a.mov")]);
+        let (mut s, mock) = sync_with(MockState {
+            trees,
+            page_size: 10,
+            ..Default::default()
+        });
+        s.bootstrap("p1").await.unwrap();
+
+        let mut journal = HashMap::new();
+        journal.insert(
+            "p1".to_string(),
+            vec![
+                put(1, "f2", "Errors", "b.mov"),
+                Change {
+                    seq: 2,
+                    op: ChangeOp::Delete,
+                    key: "innohub/projects/p1/IN/a.mov".into(),
+                    project_id: "p1".into(),
+                    file_id: Some("f1".into()),
+                    // Именно так удаление и приезжает — без логического пути.
+                    name: None,
+                    folder_path: None,
+                    is_folder: None,
+                    from: None,
+                    to: None,
+                    size: None,
+                    etag: None,
+                    content_hash: None,
+                    content_type: None,
+                    event_time: None,
+                },
+            ],
+        );
+        mock.with(|m| m.journal = journal);
+
+        let r = s.catch_up("p1").await.unwrap();
+
+        assert!(
+            r.touched.contains(&("Errors".to_string(), "b.mov".to_string())),
+            "добавленный файл обязан попасть в список: {:?}",
+            r.touched
+        );
+        assert!(
+            r.touched.contains(&("IN".to_string(), "a.mov".to_string())),
+            "удалённый тоже — иначе папка IN не перечитается: {:?}",
+            r.touched
+        );
     }
 
     #[tokio::test]

@@ -3,10 +3,7 @@
 	"name": "add Title",
 	"version": "0.1",
 	"apiVersion": 1,
-	"type": [
-		"nodeui",
-		"processing"
-	],
+	"type": ["nodeui", "processing"],
 	"description": "Накладываем титры на видео.",
 	"main": "addTitle.js",
 	"ui": "ui.json",

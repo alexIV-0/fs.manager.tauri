@@ -226,6 +226,16 @@ fn schedule_save(app: tauri::AppHandle, label: String) {
         }
 
         let Some(win) = app.get_webview_window(&label) else { return; };
+
+        // Геометрию СКРЫТОГО или свёрнутого окна не сохраняем. Windows отдаёт для такого
+        // окна `outer_position() == (-32000, -32000)` — координаты «нигде», и записав их
+        // один раз, приложение открывало окно за пределами всех мониторов при каждом
+        // следующем запуске. logWindow и nodeWin создаются скрытыми, так что событие
+        // Moved вполне может прийти до первого показа.
+        if !win.is_visible().unwrap_or(true) || win.is_minimized().unwrap_or(false) {
+            return;
+        }
+
         let size = match win.inner_size() {
             Ok(s) => s,
             Err(_) => return,

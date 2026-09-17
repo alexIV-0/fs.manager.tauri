@@ -789,6 +789,8 @@ mod tests {
                 name: Some("a.mov".into()),
                 folder_path: Some("IN".into()),
                 is_folder: Some(false),
+                from: None,
+                to: None,
                 size: None,
                 etag: None,
                 content_hash: None,

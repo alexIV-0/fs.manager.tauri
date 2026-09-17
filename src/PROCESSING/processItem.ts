@@ -66,6 +66,36 @@ async function pathExists(p: string): Promise<boolean> {
 }
 
 /**
+ * Возврат плагина — не доказательство. Плагин, поймавший ошибку ffmpeg и забывший
+ * её пробросить, отдаёт пустой/неполный список и выглядит успешным: чек зелёный,
+ * файла нет, а падает СЛЕДУЮЩАЯ нода, которой нечего открыть. Поэтому раннер сам
+ * проверяет выходы, похожие на путь.
+ *
+ * Похож на файл = абсолютный путь (`/…` или `C:\…`) С РАСШИРЕНИЕМ. Расширение здесь
+ * не придирка, а единственный дешёвый способ отделить обещанный файл от пути-плана:
+ * `createPath` возвращает папку, которую сознательно НЕ создаёт (её заводит нода
+ * ниже по графу), а `jsCode` возвращает что угодно. Без этого условия обе ноды
+ * начали бы падать на ровном месте. Относительные строки и не-строки не трогаем.
+ */
+function looksLikeOutputFile(v: unknown): v is string {
+	return typeof v === 'string' && /^(\/|[A-Za-z]:[\\/])/.test(v) && /\.[A-Za-z0-9]{1,5}$/.test(v);
+}
+
+async function assertOutputsExist(output: unknown[], stepId: string): Promise<void> {
+	const paths = output.filter(looksLikeOutputFile);
+	if (paths.length === 0) return;
+	const missing: string[] = [];
+	for (const p of paths) {
+		if (!(await pathExists(p))) missing.push(p);
+	}
+	if (missing.length > 0) {
+		throw new Error(
+			`Узел «${stepId}» отчитался об успехе, но обещанных файлов на месте нет:\n${missing.join('\n')}`,
+		);
+	}
+}
+
+/**
  * Помечает папку, упавшую в обработке, дефисом в начале имени. mainSearch при
  * следующей итерации пропускает папки, начинающиеся с `-` (см. findFilesForSingleFolder),
  * поэтому такой "мягкий ban" удобнее, чем переносить целую папку в errors/.
@@ -573,6 +603,9 @@ async function executeDefault(stepId: string, stepObj: any, ctx: ExecutionContex
 
 		const result = await pluginFn(execObj, ctx.description, pluginCtx);
 		const output = Array.isArray(result) ? result : [result];
+		// До `node:done` и до записи в results: несуществующий выход должен падать
+		// здесь, на своём узле, а не через одну ноду в виде «файл не найден».
+		await assertOutputsExist(output, stepId);
 		ctx.results.set(stepId, output);
 		stepObj.output = output;
 

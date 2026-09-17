@@ -462,11 +462,10 @@ pub async fn storage_catch_up(
     state: State<'_, StorageService>,
     project_id: String,
 ) -> Result<StorageSyncReport, String> {
-    let mut guard = state.sync_mut().await;
-    let s = guard
-        .as_mut()
-        .ok_or_else(|| "Хранилище не подключено".to_string())?;
-    let r = s.catch_up(&project_id).await.map_err(|e| e.to_string())?;
+    // Через `catch_up_project_report`, а не напрямую в `sync_mut()`: только там
+    // проект помечается тёплым, подтягиваются сайдкары и интерфейсу уходит
+    // событие о том, что изменилось. Прямой вызов терял всё три.
+    let r = state.catch_up_project_report(&project_id).await?;
     Ok(StorageSyncReport {
         pages: r.pages as i64,
         upserted: r.upserted as i64,
@@ -969,14 +968,41 @@ pub async fn storage_mkdir(
 /// Догнать каталог прямо сейчас — кнопка «Обновить» у владельца.
 ///
 /// Не перерисовывает интерфейс: он рисуется из локальной БД. Задача кнопки —
-/// подтянуть саму БД (дельты по тёплым проектам) и подвинуть локальные копии за
+/// подтянуть саму БД (дельты по проектам) и подвинуть локальные копии за
 /// изменившимися логическими путями.
+///
+/// Обходим ВЕСЬ каталог, а не «тёплые» проекты. Тёплым проект делает только
+/// `touch_project`, то есть заход внутрь него; кнопка «Обновить» же ничего не
+/// касается — и на свежем запуске `warm` пуст, цикл не выполнялся ни разу,
+/// `/delta` не звался, событие не эмитилось, а команда всё равно возвращала
+/// `Ok`. Снаружи это выглядело как «жму обновить — не происходит ничего».
+/// Фоновый демон живёт по тёплым осознанно (это опрос на пульсе), здесь же
+/// человек попросил явно — платим обходом каталога.
 #[tauri::command]
 #[specta::specta]
 pub async fn storage_sync_now(state: State<'_, StorageService>) -> Result<i64, String> {
-    let warm = state.warm_projects(std::time::Duration::from_secs(15 * 60));
-    for pid in &warm {
-        if let Err(e) = state.catch_up_project(pid).await {
+    let all = state
+        .with_sync(|s| s.index.projects(None))
+        .await
+        .unwrap_or_default();
+    // Архивные не опрашиваем: по ним изменений не ждём, а запрос стоит столько же.
+    let mut ids: Vec<String> = all
+        .into_iter()
+        .filter(|p| !p.is_archived)
+        .map(|p| p.id)
+        .collect();
+    // Тёплые добавляем сверху: проект может быть открыт до того, как каталог
+    // прочитан, — тогда в списке выше его ещё нет.
+    for pid in state.warm_projects(std::time::Duration::from_secs(15 * 60)) {
+        if !ids.contains(&pid) {
+            ids.push(pid);
+        }
+    }
+
+    // Холодный вариант: обход по кнопке не должен объявлять весь каталог «тёплым»
+    // — см. `catch_up_project_cold`.
+    for pid in &ids {
+        if let Err(e) = state.catch_up_project_cold(pid).await {
             eprintln!("[storage] дельта {pid}: {e}");
         }
     }
@@ -1174,11 +1200,10 @@ pub async fn storage_catch_up_path(
     let Some(project_id) = state.project_id_for_path(std::path::Path::new(&path)).await else {
         return Ok(None);
     };
-    let mut guard = state.sync_mut().await;
-    let s = guard
-        .as_mut()
-        .ok_or_else(|| "Хранилище не подключено".to_string())?;
-    let r = s.catch_up(&project_id).await.map_err(|e| e.to_string())?;
+    // Та же единственная точка догона — см. `storage_catch_up`. Это и есть кнопка
+    // «Обновить» у отдельного проекта: один проект, и после неё колонка
+    // перерисовывается сама.
+    let r = state.catch_up_project_report(&project_id).await?;
     Ok(Some(StorageSyncReport {
         pages: r.pages as i64,
         upserted: r.upserted as i64,

@@ -26,13 +26,6 @@ function isTitleFile(filePath: string): boolean {
 	return ['.srt', '.vtt', '.json'].includes(path.extname(filePath).toLowerCase());
 }
 
-function platformFallbackFont(): string {
-	// в браузерном бандле process отсутствует, гадаем по navigator.platform.
-	const ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
-	if (/Win/i.test(ua)) return 'Arial';
-	return 'Helvetica';
-}
-
 export async function addTitle(_item: any, _description: any, ctx: PluginContext): Promise<string[]> {
 	const { fs, ffmpeg, fonts, paths, sendToMW } = ctx;
 	const finalFile: string[] = [];
@@ -44,22 +37,25 @@ export async function addTitle(_item: any, _description: any, ctx: PluginContext
 		curPath.unshift('$localFolder', '$mainFolderName', '$projectName', '$findTime');
 	}
 
+	// Все выходы ниже — ОШИБКА УЗЛА, а не тихий `return`. Пустой возврат выглядел
+	// для раннера успехом: чек зелёный, файла нет, а падала следующая нода, которая
+	// не нашла результат предыдущей — искать причину приходилось не там, где она.
 	let titleSettings: TitleSettings | null = null;
-	try {
-		const raw = _item.titleSettings;
-		if (raw) titleSettings = normalizeTitleSettings(typeof raw === 'string' ? JSON.parse(raw) : raw);
-	} catch (e) {
-		sendToMW('log', { text: `[addTitle] Failed to parse titleSettings: ${e}` });
+	const raw = _item.titleSettings;
+	if (raw) {
+		try {
+			titleSettings = normalizeTitleSettings(typeof raw === 'string' ? JSON.parse(raw) : raw);
+		} catch (e) {
+			throw new Error(`[addTitle] Настройки титров не разбираются: ${e}`);
+		}
 	}
 	if (!titleSettings) {
-		sendToMW('log', { text: '[addTitle] No titleSettings found, skipping' });
-		return finalFile;
+		throw new Error('[addTitle] Настройки титров не заданы — нечего накладывать.');
 	}
 
 	const titleFiles: string[] = (_item.import.inputTitle ?? []).filter(isTitleFile);
 	if (titleFiles.length === 0) {
-		sendToMW('log', { text: '[addTitle] No subtitle file found' });
-		return finalFile;
+		throw new Error('[addTitle] На вход не пришёл файл субтитров (.srt/.vtt/.json).');
 	}
 
 	const titleFilePath = titleFiles[0];
@@ -69,8 +65,7 @@ export async function addTitle(_item: any, _description: any, ctx: PluginContext
 	const hasWords = format === 'jsonfull';
 
 	if (cues.length === 0) {
-		sendToMW('log', { text: `[addTitle] No cues parsed from ${path.basename(titleFilePath)}` });
-		return finalFile;
+		throw new Error(`[addTitle] Из ${path.basename(titleFilePath)} (формат «${format}») не разобралось ни одной реплики.`);
 	}
 
 	sendToMW('log', {
@@ -97,8 +92,7 @@ export async function addTitle(_item: any, _description: any, ctx: PluginContext
 		try {
 			videoInfo = await ffmpeg.getInfo(fileFrom);
 		} catch (e) {
-			sendToMW('log', { text: `[addTitle] Failed to get video info: ${e}` });
-			continue;
+			throw new Error(`[addTitle] Не читаются параметры видео ${path.basename(fileFrom)}: ${e}`);
 		}
 
 		// Стороны КАДРА, а не потока: ffmpeg разворачивает видео сам, до `-vf`, и
@@ -109,8 +103,7 @@ export async function addTitle(_item: any, _description: any, ctx: PluginContext
 		const realWidth = videoInfo.displayWidth || videoInfo.width;
 		const realHeight = videoInfo.displayHeight || videoInfo.height;
 		if (!realWidth || !realHeight) {
-			sendToMW('log', { text: '[addTitle] Invalid video dimensions' });
-			continue;
+			throw new Error(`[addTitle] У ${path.basename(fileFrom)} не определились стороны кадра — накладывать титры не на что.`);
 		}
 
 		const { format, source, scaled: adapted } = adaptSettingsToVideo(titleSettings, realWidth, realHeight);
@@ -122,34 +115,56 @@ export async function addTitle(_item: any, _description: any, ctx: PluginContext
 				` → формат «${format}» ${source.videoWidth}×${source.videoHeight}, кегль ${source.text.size} → ${adapted.text.size}`,
 		});
 
-		const fontResult = await fonts.find(adapted.text.font);
+		// Шрифт берём ИЗ ПРОЕКТА: модалка титров кладёт выбранный файл в
+		// `<project>/options/fonts`, а проект ездит между машинами целиком — значит
+		// на воркере и у коллеги шрифт тот же самый, без установки в систему.
+		// Не нашли там — машинная папка и система, и только потом Google Fonts
+		// (этим закрыты старые флоу, сохранённые до появления папки).
+		//
+		// Не нашли вообще нигде — ОСТАНАВЛИВАЕМСЯ. Раньше здесь была тихая подмена
+		// на Arial/Helvetica, и на машине без нужного шрифта прогон доезжал до конца
+		// с чужими титрами: единственным следом была строка в логе.
+		const projectPath: string = _description.projectPathGD ?? '';
+		const fontResult = await fonts.ensure(adapted.text.font, projectPath);
 		if (!fontResult) {
-			sendToMW('log', { text: `[addTitle] Font not found: "${adapted.text.font}", using fallback` });
+			const dir = await fonts.dir().catch(() => '');
+			throw new Error(
+				`[addTitle] Шрифт «${adapted.text.font}» не найден ни в проекте` +
+					(projectPath ? ` (${fonts.projectDir(projectPath)})` : '') +
+					`, ни на этой машине, и не скачался с Google Fonts (там только свободные шрифты). ` +
+					`Откройте настройки титров и выберите шрифт заново — он положится в проект сам; ` +
+					`либо положите файл в папку${dir ? ` ${dir}` : ' шрифтов приложения'} (Настройки → Пути → Шрифты).`,
+			);
 		}
+		// Откуда именно взялся файл — видно только отсюда, а от этого зависит
+		// картинка: системный тёзка может оказаться другим файлом.
+		sendToMW('log', {
+			text: `[addTitle] Шрифт «${adapted.text.font}» ← ${fontResult.path}`,
+		});
 		// В панели шрифт выбирают ФАЙЛОМ, а libass ищет его по ИМЕНИ из таблицы `name`
 		// самого файла — stem («ArialHB», «Georgia Bold») с этими именами обычно не
 		// совпадает, и тогда шрифт молча подменяется. Имя добываем сами, см. fontFamily.ts.
-		let fontName = fontResult?.name ?? platformFallbackFont();
-		if (fontResult) {
-			const { info, error } = await resolveAssFontName(fontResult.path, fontResult.name, fs.toFetchUrl);
-			if (info) {
-				fontName = info.name;
-				sendToMW('log', {
-					text:
-						`[addTitle] Font "${fontResult.name}" → Fontname "${info.name}"` +
-						` (family: "${info.family ?? '?'}", face: "${info.subfamily ?? '?'}"` +
-						`, matched by ${info.viaFace ? 'face' : 'family'})`,
-				});
-			} else {
-				// Отдельной строкой и с причиной: иначе libass подставит чужой шрифт, и
-				// со стороны это выглядит как «настройка шрифта не работает».
-				sendToMW('log', {
-					text: `[addTitle] Could not read font names from ${fontResult.path} (${error}) — falling back to "${fontName}", libass will likely substitute another font`,
-				});
-			}
+		let fontName = fontResult.name;
+		const { info, error } = await resolveAssFontName(fontResult.path, fontResult.name, fs.toFetchUrl);
+		if (info) {
+			fontName = info.name;
+			sendToMW('log', {
+				text:
+					`[addTitle] Font "${fontResult.name}" → Fontname "${info.name}"` +
+					` (family: "${info.family ?? '?'}", face: "${info.subfamily ?? '?'}"` +
+					`, matched by ${info.viaFace ? 'face' : 'family'})`,
+			});
+		} else {
+			// Имя из таблицы `name` не прочиталось — значит libass будет искать по stem
+			// файла и с большой вероятностью подставит чужой шрифт. Это ровно та тихая
+			// подмена, от которой мы уходим, поэтому останавливаемся, а не «как-нибудь».
+			throw new Error(
+				`[addTitle] Не читаются имена шрифта из ${fontResult.path} (${error}) — ` +
+					`libass подставил бы чужой шрифт. Замените файл шрифта «${fontResult.name}».`,
+			);
 		}
 		// fontsdir гарантирует, что libass подхватит файл даже если он не в системном кэше.
-		const fontsDir = fontResult ? path.dirname(fontResult.path) : null;
+		const fontsDir = path.dirname(fontResult.path);
 
 		// Переносы строк и геометрию блока считаем ИЗМЕРЕННЫМ текстом — тем же
 		// шрифтом и тем же движком, что и превью в панели. Иначе рендер ломает
@@ -176,8 +191,7 @@ export async function addTitle(_item: any, _description: any, ctx: PluginContext
 		});
 
 		if (phrases.length === 0) {
-			sendToMW('log', { text: '[addTitle] No phrases built, skipping' });
-			continue;
+			throw new Error(`[addTitle] Из ${cues.length} реплик не собралось ни одной фразы для показа — проверьте Wrap Width / Max Lines.`);
 		}
 
 		// Страховка от расхождения измерителя с libass: строка шире кадра — это
@@ -219,7 +233,11 @@ export async function addTitle(_item: any, _description: any, ctx: PluginContext
 			});
 			finalFile.push(fileTo);
 		} catch (e) {
-			sendToMW('log', { text: `[addTitle] ffmpeg failed: ${e}` });
+			// Пробрасываем: и настоящий сбой ffmpeg, и остановку полосы (HostAbortError).
+			// Раньше здесь была только запись в лог — узел заканчивался «успехом» с
+			// пустым результатом. Хвост stderr уже внутри ошибки хоста.
+			sendToMW('log', { level: 'error', text: `[addTitle] ffmpeg не справился: ${e}` });
+			throw e;
 		} finally {
 			await fs.remove(assFile).catch(() => {});
 		}

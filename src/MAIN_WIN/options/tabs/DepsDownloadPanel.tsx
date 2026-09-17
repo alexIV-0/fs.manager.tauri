@@ -405,6 +405,161 @@ export function WhisperModelsSection() {
 }
 
 // ════════════════════════════════════════════════════════════════════════════════
+// Шрифты приложения (app_data/fonts)
+// ════════════════════════════════════════════════════════════════════════════════
+//
+// Папка заводится сама на любой машине и просматривается ПЕРВОЙ (fonts_get_list),
+// поэтому положенный сюда шрифт виден и нодам титров, и панели — без установки в
+// систему. Скачивание — только свободные шрифты с Google Fonts.
+
+export function FontsSection() {
+	const [dir, setDir] = useState('');
+	const [files, setFiles] = useState<string[]>([]);
+	const [family, setFamily] = useState('');
+	const [busy, setBusy] = useState(false);
+	const [progress, setProgress] = useState<DepsProgress | null>(null);
+	const [msg, setMsg] = useState('');
+
+	const refresh = () =>
+		commands
+			.depsListDownloadedFonts()
+			.then((r) => setFiles(unwrap(r)))
+			.catch(() => {});
+
+	useEffect(() => {
+		commands.depsFontsDir().then((r) => setDir(unwrap(r))).catch(() => {});
+		refresh();
+		const un = listen<DepsProgress>('deps-progress', (e) => {
+			if (e.payload.id === 'fonts') setProgress(e.payload);
+		});
+		return () => {
+			un.then((f) => f()).catch(() => {});
+		};
+	}, []);
+
+	const handleDownload = async () => {
+		if (!family.trim()) return;
+		setBusy(true);
+		setMsg('');
+		setProgress(null);
+		try {
+			const saved = unwrap(await commands.depsDownloadFont(family.trim()));
+			setMsg(`✅ скачано начертаний: ${saved.length}`);
+			setFamily('');
+			await refresh();
+		} catch (e) {
+			setMsg('❌ ' + String(e));
+		} finally {
+			setBusy(false);
+			setProgress(null);
+		}
+	};
+
+	const handleDelete = async (filename: string) => {
+		try {
+			unwrap(await commands.depsDeleteFont(filename));
+			await refresh();
+		} catch (e) {
+			setMsg('❌ ' + String(e));
+		}
+	};
+
+	return (
+		<Box sx={{ px: 1, pb: 1 }}>
+			<Typography variant='caption' sx={{ color: greyColor(60), display: 'block', mb: 1 }}>
+				Шрифты приложения — нужны титрам на машине, где шрифт не установлен в систему. Скачать можно только{' '}
+				<b>свободные</b> шрифты с Google Fonts; фирменный или платный кладите в эту папку файлом (.ttf/.otf).
+			</Typography>
+
+			<Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center', mb: 1 }}>
+				<TextField
+					label='Название семейства'
+					value={family}
+					placeholder='Roboto'
+					size='small'
+					disabled={busy}
+					onKeyDown={(e) => {
+						if (e.key === 'Enter') handleDownload();
+					}}
+					onChange={(e) => setFamily(e.target.value)}
+					sx={{ width: 240, '& .MuiInputBase-input': { fontSize: 12 }, '& label': { fontSize: 12 } }}
+				/>
+				<Button
+					variant='outlined'
+					size='small'
+					disabled={busy || !family.trim()}
+					onClick={handleDownload}
+					startIcon={busy ? <CircularProgress size={16} /> : <Download size={16} />}
+					sx={{ textTransform: 'none', borderColor: cyanColor(60), color: greyColor(90) }}
+				>
+					{busy ? 'Скачивание…' : 'Скачать с Google Fonts'}
+				</Button>
+				<Button
+					variant='text'
+					size='small'
+					startIcon={<FolderInput size={14} />}
+					onClick={() => dir && commands.shellOpenPath(dir).catch(() => {})}
+					sx={{ textTransform: 'none', color: cyanColor(70) }}
+				>
+					Открыть папку
+				</Button>
+			</Box>
+
+			{progress && progress.phase === 'download' && (
+				<Box sx={{ mb: 1 }}>
+					<LinearProgress
+						variant={progress.total ? 'determinate' : 'indeterminate'}
+						value={progress.percent}
+						sx={{ height: 6, borderRadius: 3 }}
+					/>
+					<Typography variant='caption' sx={{ color: greyColor(55) }}>
+						{progress.text}
+					</Typography>
+				</Box>
+			)}
+
+			{msg && (
+				<Typography variant='caption' sx={{ color: msg.startsWith('✅') ? greenColor(70) : redColor(70), display: 'block', mb: 0.5 }}>
+					{msg}
+				</Typography>
+			)}
+
+			{files.length === 0 ? (
+				<Typography variant='caption' sx={{ color: greyColor(45) }}>
+					Папка пуста — используются только системные шрифты.
+				</Typography>
+			) : (
+				<Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
+					{files.map((f) => (
+						<Box
+							key={f}
+							sx={{
+								display: 'flex',
+								alignItems: 'center',
+								gap: 0.5,
+								px: 0.75,
+								py: 0.25,
+								border: `1px solid ${greyColor(30)}`,
+								borderRadius: 1,
+							}}
+						>
+							<Typography variant='caption' sx={{ color: greyColor(80) }}>
+								{f}
+							</Typography>
+							<Tooltip title='Удалить'>
+								<IconButton size='small' onClick={() => handleDelete(f)} sx={{ color: greyColor(50) }}>
+									<Trash2 size={12} />
+								</IconButton>
+							</Tooltip>
+						</Box>
+					))}
+				</Box>
+			)}
+		</Box>
+	);
+}
+
+// ════════════════════════════════════════════════════════════════════════════════
 // Локальный telegram-bot-api server (большие файлы Telegram >20МБ)
 // ════════════════════════════════════════════════════════════════════════════════
 

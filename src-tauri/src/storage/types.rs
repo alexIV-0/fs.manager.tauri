@@ -188,11 +188,56 @@ pub struct TreeResponse {
 
 // ─── Журнал изменений ────────────────────────────────────────────────────────
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "lowercase")]
 pub enum ChangeOp {
     Put,
     Delete,
+    /// Перенос: `from`/`to` несут старые и новые координаты, а `name`/`folderPath` —
+    /// уже новые. Для индекса это тот же upsert, что и `Put`; отличие в том, что
+    /// перечитать надо ДВЕ папки, а не одну.
+    Move,
+    /// Операция, которой мы не знаем. Не ошибка разбора, а осознанный вариант —
+    /// см. `Deserialize` ниже.
+    Unknown,
+}
+
+/// Разбор руками, а не `derive`, и это принципиально.
+///
+/// Бэкенд добавил в журнал `move` уже после того, как клиент был написан, и
+/// `derive`-разбор уронил на нём **страницу целиком**: одно незнакомое слово
+/// делало неразбираемым весь ответ `/delta`. Дальше курсор проекта вставал
+/// навсегда на событии перед первым `move` — догон возвращал ошибку, демон писал
+/// её в stderr раз в 30 секунд, кнопка «Обновить» молчала, а человек видел, что
+/// файлы, созданные на сайте, до программы не доезжают вообще.
+///
+/// Поэтому неизвестная операция обязана быть ЗНАЧЕНИЕМ, а не сбоем: она станет
+/// `Unknown`, `apply_delta` пометит `needs_resync`, и проект честно перечитается
+/// полным `/tree`. Медленно, зато знание о проекте остаётся верным, а следующая
+/// новая операция на той стороне не остановит синхронизацию снова.
+impl<'de> Deserialize<'de> for ChangeOp {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        Ok(match s.as_str() {
+            "put" => ChangeOp::Put,
+            "delete" => ChangeOp::Delete,
+            "move" => ChangeOp::Move,
+            other => {
+                eprintln!("[storage] незнакомая операция журнала «{other}» — перечитаем проект целиком");
+                ChangeOp::Unknown
+            }
+        })
+    }
+}
+
+/// Координаты записи в журнале переноса: `from` — откуда, `to` — куда.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangeLoc {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub folder_path: Option<String>,
 }
 
 /// Событие журнала. Переименование приходит парой delete+put с ОДНИМ `file_id` —
@@ -212,6 +257,14 @@ pub struct Change {
     pub folder_path: Option<String>,
     #[serde(default)]
     pub is_folder: Option<bool>,
+    /// Только у `move`: откуда переехало. Нужны, чтобы перечитать и СТАРУЮ папку —
+    /// сама по себе запись после переноса о прежнем месте ничего не помнит.
+    #[serde(default)]
+    pub from: Option<ChangeLoc>,
+    /// Только у `move`: куда переехало. Дублирует `name`/`folderPath`; берём их как
+    /// запасной источник, если основные поля пусты.
+    #[serde(default)]
+    pub to: Option<ChangeLoc>,
     #[serde(default)]
     pub size: Option<i64>,
     #[serde(default)]

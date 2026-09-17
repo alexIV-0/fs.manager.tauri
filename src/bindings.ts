@@ -1044,6 +1044,54 @@ async depsDownloadTgServer() : Promise<Result<string, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Путь к папке шрифтов — для кнопки «открыть папку» и текста ошибок.
+ */
+async depsFontsDir() : Promise<Result<string, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("deps_fonts_dir") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Имена файлов в папке шрифтов приложения (что уже скачано или положено руками).
+ */
+async depsListDownloadedFonts() : Promise<Result<string[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("deps_list_downloaded_fonts") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Скачивает семейство с Google Fonts в `app_data/fonts`. Возвращает пути файлов.
+ * 
+ * Сначала просим четыре начертания (обычное/жирное/курсив/жирный курсив) — титры
+ * пользуются всеми. Семейство без этих осей Google отвергает целиком, поэтому
+ * на неудачу повторяем запрос без осей и берём что есть.
+ */
+async depsDownloadFont(family: string) : Promise<Result<string[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("deps_download_font", { family }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Удаляет файл из папки шрифтов приложения (системные не трогаем — только свою папку).
+ */
+async depsDeleteFont(filename: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("deps_delete_font", { filename }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async previewRenderFrame(spec: PreviewRenderSpec) : Promise<Result<PreviewFrameResult, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("preview_render_frame", { spec }) };
@@ -2295,8 +2343,16 @@ async storageResolveConflict(path: string, takeCloud: boolean) : Promise<Result<
  * Догнать каталог прямо сейчас — кнопка «Обновить» у владельца.
  * 
  * Не перерисовывает интерфейс: он рисуется из локальной БД. Задача кнопки —
- * подтянуть саму БД (дельты по тёплым проектам) и подвинуть локальные копии за
+ * подтянуть саму БД (дельты по проектам) и подвинуть локальные копии за
  * изменившимися логическими путями.
+ * 
+ * Обходим ВЕСЬ каталог, а не «тёплые» проекты. Тёплым проект делает только
+ * `touch_project`, то есть заход внутрь него; кнопка «Обновить» же ничего не
+ * касается — и на свежем запуске `warm` пуст, цикл не выполнялся ни разу,
+ * `/delta` не звался, событие не эмитилось, а команда всё равно возвращала
+ * `Ok`. Снаружи это выглядело как «жму обновить — не происходит ничего».
+ * Фоновый демон живёт по тёплым осознанно (это опрос на пульсе), здесь же
+ * человек попросил явно — платим обходом каталога.
  */
 async storageSyncNow() : Promise<Result<number, string>> {
     try {

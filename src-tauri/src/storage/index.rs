@@ -448,7 +448,7 @@ impl Index {
 
 /// Что сделала дельта. `needs_resync` — сигнал, что применить не удалось и нужен
 /// полный `/tree`: молча продолжать с дырой в индексе нельзя.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ApplyStats {
     pub upserted: usize,
     pub deleted: usize,
@@ -456,9 +456,18 @@ pub struct ApplyStats {
     pub needs_resync: bool,
     /// Битовая маска сайдкаров, которые кто-то тронул (см. `Sidecar::bit`).
     ///
-    /// Маска, а не список: `ApplyStats` и `SyncReport` — `Copy`-структуры, их
-    /// передают по значению, а сайдкаров всего три.
+    /// Маска, а не список: сайдкаров всего три, и знать нужно только «тронули ли».
     pub sidecars_dirty: u8,
+    /// Логические координаты записей, которых коснулась дельта: `(folder_path, name)`.
+    ///
+    /// Нужны РОВНО для одного — сказать интерфейсу, какие папки перечитать. Без
+    /// этого списка дельта применялась молча: файл появлялся в каталоге, а колонка
+    /// продолжала показывать прежнее содержимое, пока её не перечитают по другому
+    /// поводу. Снаружи это и выглядело как «синхронизация не работает».
+    ///
+    /// Здесь, а не у вызывающего: у `Delete` в журнале нет ни имени, ни папки —
+    /// они известны только этому слою, пока строка ещё не погашена.
+    pub touched: Vec<(String, String)>,
 }
 
 impl Index {
@@ -556,7 +565,26 @@ impl Index {
             };
 
             match c.op {
+                ChangeOp::Unknown => {
+                    // Применить не можем, но и промолчать нельзя: пропущенное событие
+                    // — это дыра в индексе. `needs_resync` заставит перечитать проект
+                    // полным `/tree`, то есть незнакомая операция стоит дорого, но не
+                    // ломает синхронизацию (см. `ChangeOp::Unknown` в `types.rs`).
+                    st.skipped += 1;
+                    st.needs_resync = true;
+                }
                 ChangeOp::Delete => {
+                    // Координаты забираем ДО гашения строки: после `deleted = 1`
+                    // запись ещё существует, но событие про удаление в журнале
+                    // ни имени, ни папки не несёт — узнать, какую папку перечитать,
+                    // было бы уже неоткуда.
+                    if let Ok((folder, name)) = tx.query_row(
+                        "SELECT folder_path, name FROM remote_entries WHERE file_id = ?1",
+                        params![file_id],
+                        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                    ) {
+                        st.touched.push((folder, name));
+                    }
                     let n = tx
                         .execute(
                             "UPDATE remote_entries SET deleted = 1, last_seq = ?2
@@ -571,10 +599,20 @@ impl Index {
                         st.deleted += 1;
                     }
                 }
-                ChangeOp::Put => {
-                    let (Some(name), Some(folder_path)) =
-                        (c.name.as_deref(), c.folder_path.as_deref())
-                    else {
+                // `Move` — тот же upsert: `name`/`folderPath` в событии переноса уже
+                // новые, а `file_id` не меняется, поэтому локальная копия переедет
+                // переименованием (`reconcile_local_paths`), а не перекачкой.
+                // Разница одна: перечитать надо и старую папку — этим занят
+                // `touched` ниже.
+                ChangeOp::Put | ChangeOp::Move => {
+                    // У переноса координаты могут прийти только в `to`.
+                    let to = c.to.as_ref();
+                    let name = c.name.as_deref().or_else(|| to?.name.as_deref());
+                    let folder_path = c
+                        .folder_path
+                        .as_deref()
+                        .or_else(|| to?.folder_path.as_deref());
+                    let (Some(name), Some(folder_path)) = (name, folder_path) else {
                         // Put без логического пути применить нельзя: локальный путь
                         // строится именно из folder_path + name.
                         st.skipped += 1;
@@ -626,6 +664,20 @@ impl Index {
                         ],
                     )
                     .map_err(|e| format!("upsert {file_id}: {e}"))?;
+                    st.touched.push((folder_path.to_string(), name.to_string()));
+                    // Старое место переноса — только из `from`: строку мы уже
+                    // переписали, её прежние координаты затёрты, и узнать их
+                    // больше неоткуда. Без этой пары старая папка осталась бы на
+                    // экране с файлом, которого в ней давно нет.
+                    if let Some(prev) = c.from.as_ref() {
+                        if let (Some(pn), Some(pf)) =
+                            (prev.name.as_deref(), prev.folder_path.as_deref())
+                        {
+                            if (pf, pn) != (folder_path, name) {
+                                st.touched.push((pf.to_string(), pn.to_string()));
+                            }
+                        }
+                    }
                     st.upserted += 1;
                 }
             }
@@ -1731,12 +1783,75 @@ mod tests {
             name: Some(name.into()),
             folder_path: Some(folder.into()),
             is_folder: Some(false),
+            from: None,
+            to: None,
             size: Some(10),
             etag: Some("e2".into()),
             content_hash: None,
             content_type: None,
             event_time: None,
         }
+    }
+
+    /// Ровно то событие, на котором синхронизация встала у живого пользователя
+    /// (проект «Субтитры», seq 1201). Тест держит разбор, а не поведение: до
+    /// правки `serde` не разбирал ВСЮ страницу из-за одного слова `move`.
+    #[test]
+    fn перенос_из_журнала_разбирается() {
+        let raw = r#"{
+            "seq": 1201, "op": "move",
+            "key": "projects/c/p/IN/uuid-file.mp4",
+            "projectId": "p", "fileId": "f1",
+            "name": "file.mp4", "folderPath": "Errors (2026-09-17)",
+            "isFolder": false,
+            "from": {"name": "file.mp4", "folderPath": "IN"},
+            "to":   {"name": "file.mp4", "folderPath": "Errors (2026-09-17)"},
+            "size": 136968343, "eventTime": 1789643093
+        }"#;
+        let c: Change = serde_json::from_str(raw).expect("событие переноса должно разбираться");
+        assert_eq!(c.op, ChangeOp::Move);
+        assert_eq!(c.from.unwrap().folder_path.unwrap(), "IN");
+    }
+
+    /// Незнакомая операция обязана быть значением, а не сбоем разбора: иначе
+    /// следующая новая операция бэкенда снова остановит курсор навсегда.
+    #[test]
+    fn незнакомая_операция_не_ломает_разбор() {
+        let raw = r#"{"seq": 5, "op": "restore", "key": "k", "projectId": "p", "fileId": "f1"}"#;
+        let c: Change = serde_json::from_str(raw).expect("страница не должна падать целиком");
+        assert_eq!(c.op, ChangeOp::Unknown);
+
+        let mut idx = Index::open_in_memory().unwrap();
+        idx.apply_tree("p1", &[entry("f1", "IN", "a.mov", false, 100)], 1)
+            .unwrap();
+        let st = idx.apply_delta("p1", &[c], 5).unwrap();
+        assert_eq!(st.skipped, 1, "применить незнакомое нельзя");
+        assert!(st.needs_resync, "дыру в индексе закрывает полный обход");
+    }
+
+    #[test]
+    fn перенос_двигает_запись_и_просит_перечитать_обе_папки() {
+        let mut idx = Index::open_in_memory().unwrap();
+        idx.apply_tree("p1", &[entry("f1", "IN", "a.mov", false, 100)], 1)
+            .unwrap();
+
+        let mut c = change(2, ChangeOp::Move, "f1", "Errors", "a.mov");
+        c.from = Some(crate::storage::types::ChangeLoc {
+            name: Some("a.mov".into()),
+            folder_path: Some("IN".into()),
+        });
+        let st = idx.apply_delta("p1", &[c], 2).unwrap();
+
+        assert_eq!(st.upserted, 1);
+        assert!(!st.needs_resync);
+        assert!(idx.list_dir("p1", "IN").unwrap().is_empty(), "из старой папки файл ушёл");
+        assert_eq!(idx.list_dir("p1", "Errors").unwrap().len(), 1, "в новой появился");
+        assert!(st.touched.contains(&("Errors".to_string(), "a.mov".to_string())));
+        assert!(
+            st.touched.contains(&("IN".to_string(), "a.mov".to_string())),
+            "старую папку тоже надо перерисовать: {:?}",
+            st.touched
+        );
     }
 
     #[test]

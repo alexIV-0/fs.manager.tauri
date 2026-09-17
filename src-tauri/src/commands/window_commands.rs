@@ -890,6 +890,11 @@ pub async fn log_window_open(app: tauri::AppHandle) -> Result<bool, String> {
         &format!("log_window_open called (existed={}) | {}", existed, crate::commands::diag_log::counters_snapshot()),
     );
     if let Some(existing_win) = app.get_webview_window("logWindow") {
+        // Окно живёт с момента старта приложения (создаётся скрытым в lib.rs) и никогда
+        // не уничтожается, поэтому ЭТА ветка — обычный путь кнопки, а не редкий случай.
+        // Значит и проверка «видно ли окно хоть на одном мониторе» нужна именно здесь:
+        // ниже, в ветке создания, она бы срабатывала только после destroy.
+        crate::commands::window_state::ensure_on_screen(&existing_win);
         existing_win.show().map_err(|e| e.to_string())?;
         existing_win.set_focus().map_err(|e| e.to_string())?;
         crate::commands::diag_log::write(&app, "log_window_open: show+focus done");

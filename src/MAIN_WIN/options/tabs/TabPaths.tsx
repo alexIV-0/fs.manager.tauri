@@ -6,7 +6,7 @@ import { Box, Button } from '@mui/material';
 import { FolderOpen } from 'lucide-react';
 import { CustomUserSettings } from '../CustomUserSettings';
 import { LocalOnlyNote, SettingsSyncRow } from '../SettingsSyncRow';
-import { FfmpegDownloadSection, WhisperModelsSection, TgServerSection } from './DepsDownloadPanel';
+import { FfmpegDownloadSection, WhisperModelsSection, TgServerSection, FontsSection } from './DepsDownloadPanel';
 
 export default function TabPaths() {
 	const pathPattern = pathPattern_store();
@@ -56,6 +56,8 @@ export default function TabPaths() {
 				options={['Custom Folder...']}
 			/>
 			<WhisperModelsSection />
+			<LocalOnlyNote why='шрифты ставятся на каждой машине своей папкой' />
+			<FontsSection />
 			<TgServerSection />
 			<Box sx={{ px: 1, pt: 1, pb: 2 }}>
 				<Button
