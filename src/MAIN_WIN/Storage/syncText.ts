@@ -7,20 +7,12 @@
 // интерфейс, а не как три похожих.
 
 import type { SyncDetail } from '@/bindings';
+import { humanSize } from '@/Utils/format';
 
-/** Размер по-человечески. `—` для нуля и неизвестного: соврать «0 Б» хуже. */
-export function humanSize(bytes: number | null | undefined): string {
-	if (!bytes) return '—';
-	if (bytes < 1024) return `${bytes} Б`;
-	const units = ['КБ', 'МБ', 'ГБ', 'ТБ'];
-	let v = bytes / 1024;
-	let i = 0;
-	while (v >= 1024 && i + 1 < units.length) {
-		v /= 1024;
-		i += 1;
-	}
-	return `${v.toFixed(1)} ${units[i]}`;
-}
+// `humanSize` переехал отсюда в `@/Utils/format`: тот же формат нужен не только
+// облаку, но и окну логов, колонке проектов и редактору описания — а они держали
+// свои копии, и все четыре показывали один файл по-разному. Здесь остаются слова
+// про синхронизацию; числа форматирует общий модуль.
 
 /**
  * «1 файл», «2 файла», «5 файлов» — русский счёт.

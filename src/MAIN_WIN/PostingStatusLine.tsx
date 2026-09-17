@@ -6,14 +6,7 @@ import { Typography } from '@mui/material';
 import { useEffect, useState } from 'react';
 import { usePosting_store } from '@/Store/Processing/usePosting_store';
 import { statusTextSx } from './Universal/StatusRow';
-
-// Обратный отсчёт в формате MM:SS (напр. 00:24, 01:30).
-function fmtCountdown(sec: number): string {
-	const s = Math.max(0, Math.floor(sec));
-	const m = Math.floor(s / 60);
-	const ss = s % 60;
-	return `${String(m).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
-}
+import { formatCountdown } from '@/Utils/format';
 
 export default function PostingStatusLine() {
 	const { isPosting, status } = usePosting_store();
@@ -32,7 +25,7 @@ export default function PostingStatusLine() {
 		text = `папок: ${status.routesCount} · к постингу: ${status.queuedCount}`;
 		// Отсчёт до следующего прохода планировщика (виден всегда, даже когда постить нечего).
 		if (status.nextScanAt != null) {
-			text += ` · следующий поиск: ${fmtCountdown(status.nextScanAt - nowSec)}`;
+			text += ` · следующий поиск: ${formatCountdown(status.nextScanAt - nowSec)}`;
 		}
 		if (status.lastPermalink) text += ` · последний: ${status.lastPermalink}`;
 		else if (status.lastError) text += ` · ⚠ ${status.lastError}`;

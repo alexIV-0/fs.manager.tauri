@@ -27,7 +27,8 @@ import type { DownloadQueueStatus, LocalFileRow, NotUploadedRow, TransferRow } f
 import { storage_store } from '@/Store/MainWin/storage_store';
 import { commands } from '@/Utils/specta';
 import { applyListView, ListControls, type SortKey } from './ListControls';
-import { humanSize, sinceText } from './syncText';
+import { humanSize } from '@/Utils/format';
+import { sinceText } from './syncText';
 
 /** Пока что-то едет — опрашиваем часто, в покое почти не трогаем. */
 const TICK_ACTIVE = 500;

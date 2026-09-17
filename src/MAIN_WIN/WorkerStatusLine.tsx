@@ -12,13 +12,7 @@ import { Typography } from '@mui/material';
 import { useEffect, useState } from 'react';
 import { useWorker_store } from '@/Store/Processing/useWorker_store';
 import { statusTextSx } from './Universal/StatusRow';
-
-function fmtCountdown(sec: number): string {
-	const s = Math.max(0, Math.floor(sec));
-	const m = Math.floor(s / 60);
-	const ss = s % 60;
-	return `${String(m).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
-}
+import { formatCountdown } from '@/Utils/format';
 
 export default function WorkerStatusLine() {
 	const { isWorking, stopRequested, status } = useWorker_store();
@@ -40,12 +34,12 @@ export default function WorkerStatusLine() {
 			text = `задача ${status.currentTaskId}`;
 			if (status.currentProject) text += ` · ${status.currentProject}`;
 			// Аренда: сколько ещё задача числится за нами. Ушла в ноль — её заберёт другая машина.
-			if (status.leaseUntil != null) text += ` · аренда: ${fmtCountdown(status.leaseUntil - nowSec)}`;
+			if (status.leaseUntil != null) text += ` · аренда: ${formatCountdown(status.leaseUntil - nowSec)}`;
 		} else if (status.phase === 'asking') {
 			text = 'запрос…';
 		} else {
 			text = 'очередь пуста · жду';
-			if (status.nextPollAt != null) text += ` · следующий запрос: ${fmtCountdown(status.nextPollAt - nowSec)}`;
+			if (status.nextPollAt != null) text += ` · следующий запрос: ${formatCountdown(status.nextPollAt - nowSec)}`;
 		}
 
 		if (stopRequested) text = `остановка после текущей задачи · ${text}`;

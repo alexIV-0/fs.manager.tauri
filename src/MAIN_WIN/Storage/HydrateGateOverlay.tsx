@@ -17,7 +17,7 @@ import { Box, Button, Dialog, DialogContent, DialogTitle, LinearProgress, Typogr
 import { CloudDownload } from 'lucide-react';
 
 import { hydrateGate_store } from '@/Store/MainWin/hydrateGate_store';
-import { humanSize } from './syncText';
+import { humanSize } from '@/Utils/format';
 
 export function HydrateGateOverlay() {
 	const { active, title, total, bytes, done, failed, bytesDone, current, cancelled, cancel } = hydrateGate_store();

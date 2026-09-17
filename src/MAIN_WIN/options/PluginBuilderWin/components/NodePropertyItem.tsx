@@ -2,6 +2,7 @@ import { Box, Typography } from '@mui/material';
 import { greyColor } from '@/Store/Color/grayColor';
 import { CONTROL_TYPE_COLORS } from '../types';
 import type { UiPropertyData } from '../types';
+import { formatFrameTimecode } from '@/Utils/format';
 
 interface NodePropertyItemProps {
 	property: UiPropertyData;
@@ -105,7 +106,7 @@ export function NodePropertyItem({ property, isSelected, isOutputSource, onSelec
 								color,
 							}}
 						>
-							{formatTimecode(cp.value ?? 0)}
+							{formatFrameTimecode(cp.value ?? 0)}
 						</Typography>
 					</Box>
 				);
@@ -277,14 +278,4 @@ export function NodePropertyItem({ property, isSelected, isOutputSource, onSelec
 			<Box sx={{ pl: 0.5 }}>{renderVisual()}</Box>
 		</Box>
 	);
-}
-
-function formatTimecode(frames: number): string {
-	const fps = 25;
-	const totalSeconds = Math.floor(frames / fps);
-	const h = Math.floor(totalSeconds / 3600);
-	const m = Math.floor((totalSeconds % 3600) / 60);
-	const s = totalSeconds % 60;
-	const f = frames % fps;
-	return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}:${String(f).padStart(2, '0')}`;
 }
