@@ -75,6 +75,71 @@ fn parse_token_body(status: reqwest::StatusCode, body: &str) -> Result<Value, St
     Ok(tok)
 }
 
+#[cfg(test)]
+mod tests {
+    use super::{parse_token_body, pkce_pair, query_param};
+
+    /// Google принимает только строго заданный PKCE: verifier — 43 символа base64url
+    /// без набивки, challenge — base64url(sha256(verifier)). Ошибка здесь не ловится
+    /// ничем до самого обмена кода, и выглядит как `invalid_grant` без объяснения.
+    #[test]
+    fn pkce_пара_нужного_вида_и_каждый_раз_новая() {
+        let (v, c) = pkce_pair();
+        assert_eq!(v.len(), 43, "verifier = base64url(32 байта) без набивки");
+        assert!(!v.contains('=') && !v.contains('+') && !v.contains('/'), "только url-safe алфавит");
+        assert!(!c.contains('=') && !c.contains('+') && !c.contains('/'));
+        assert_ne!(v, c, "challenge — хэш, а не сам verifier");
+
+        let (v2, _) = pkce_pair();
+        assert_ne!(v, v2, "verifier обязан быть одноразовым");
+    }
+
+    /// Первую строку HTTP-запроса пишет браузер: разбор идёт через url::Url, поэтому
+    /// процентное кодирование обязано раскрываться — код авторизации от Google
+    /// регулярно содержит `/`.
+    #[test]
+    fn код_и_state_достаются_из_строки_запроса() {
+        let line = "GET /?code=4%2F0AX4&state=st123&scope=https%3A%2F%2Fwww.googleapis.com HTTP/1.1";
+        assert_eq!(query_param(line, "code").as_deref(), Some("4/0AX4"));
+        assert_eq!(query_param(line, "state").as_deref(), Some("st123"));
+        assert_eq!(query_param(line, "nope"), None);
+    }
+
+    /// Отказ пользователя приходит тем же редиректом, но с `error` вместо `code`.
+    #[test]
+    fn отказ_в_согласии_не_даёт_кода() {
+        let line = "GET /?error=access_denied&state=st123 HTTP/1.1";
+        assert_eq!(query_param(line, "code"), None);
+        assert_eq!(query_param(line, "error").as_deref(), Some("access_denied"));
+    }
+
+    /// Ошибку token-эндпоинта надо показать словами: `invalid_grant` без описания
+    /// ничего не говорит тому, у кого просто протух refresh_token.
+    #[test]
+    fn ошибка_токена_объясняется_словами() {
+        let e = parse_token_body(
+            reqwest::StatusCode::BAD_REQUEST,
+            r#"{"error":"invalid_grant","error_description":"Token has been expired or revoked."}"#,
+        )
+        .unwrap_err();
+        assert!(e.contains("Token has been expired"), "описание важнее кода: {}", e);
+
+        // описания нет — берём хотя бы сам код ошибки
+        let e2 = parse_token_body(reqwest::StatusCode::BAD_REQUEST, r#"{"error":"invalid_client"}"#).unwrap_err();
+        assert!(e2.contains("invalid_client"), "{}", e2);
+    }
+
+    /// Успех разбирается как есть; не-JSON (страница-заглушка прокси) — внятная ошибка,
+    /// а не паника на unwrap.
+    #[test]
+    fn успех_разбирается_а_мусор_даёт_ошибку() {
+        let v = parse_token_body(reqwest::StatusCode::OK, r#"{"access_token":"at","expires_in":3599}"#).unwrap();
+        assert_eq!(v["access_token"], "at");
+
+        assert!(parse_token_body(reqwest::StatusCode::OK, "<html>502</html>").is_err());
+    }
+}
+
 /// Запустить OAuth-флоу для одного канала: открыть системный браузер на экране согласия
 /// Google, поймать редирект на loopback, обменять code на токены. Возвращает
 /// `{ refreshToken, accessToken, accessTokenExpiry, scope }`. TS сохраняет это как аккаунт.

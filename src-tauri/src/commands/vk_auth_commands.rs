@@ -73,6 +73,43 @@ fn param_from_url(s: &str, key: &str) -> Option<String> {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::param_from_url;
+
+    /// Граница с чужим форматом: вид redirect-URL задаёт VK, и менять его может в любой
+    /// момент. Токен приходит в hash, но в части сценариев — в query, поэтому разбор
+    /// намеренно не различает их.
+    #[test]
+    fn токен_берётся_и_из_hash_и_из_query() {
+        let hash = "https://oauth.vk.com/blank.html#access_token=abc123&expires_in=86400&user_id=42";
+        assert_eq!(param_from_url(hash, "access_token").as_deref(), Some("abc123"));
+        assert_eq!(param_from_url(hash, "expires_in").as_deref(), Some("86400"));
+        assert_eq!(param_from_url(hash, "user_id").as_deref(), Some("42"));
+
+        let query = "https://oauth.vk.com/blank.html?access_token=xyz&user_id=7";
+        assert_eq!(param_from_url(query, "access_token").as_deref(), Some("xyz"));
+    }
+
+    /// Значение обязано кончаться на `&` или `#`, иначе в токен утекал бы хвост URL —
+    /// а такой «токен» VK молча отвергает, и виноватым выглядит логин.
+    #[test]
+    fn значение_обрезается_по_разделителю() {
+        let u = "https://x/blank.html?user_id=42&access_token=tok#state=zz";
+        assert_eq!(param_from_url(u, "user_id").as_deref(), Some("42"));
+        assert_eq!(param_from_url(u, "access_token").as_deref(), Some("tok"));
+    }
+
+    /// Ключа нет или он пустой — None. Пустая строка вместо None ушла бы дальше как
+    /// «токен получен», и окно логина закрылось бы ни с чем.
+    #[test]
+    fn отсутствующий_и_пустой_параметр_дают_none() {
+        let u = "https://oauth.vk.com/blank.html#error=access_denied&access_token=";
+        assert_eq!(param_from_url(u, "access_token"), None);
+        assert_eq!(param_from_url(u, "user_id"), None);
+    }
+}
+
 /// Если в URL есть `access_token` — рассылает `vk-auth-result`, закрывает окно
 /// логина и возвращает true. Иначе false. Общий для on_navigation и polling.
 fn emit_token_from_url(app: &tauri::AppHandle, url: &str) -> bool {

@@ -788,6 +788,110 @@ fn check_model_filename(filename: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(test)]
+mod tests {
+    use super::{check_model_filename, extract_binary_from_zip, human_size, parse_capability_names};
+    use std::io::Write;
+    use std::path::PathBuf;
+
+    /// Отдельная папка на тест: тесты в одном процессе идут параллельно.
+    fn песочница(имя: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("fsm_deps_test_{имя}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Пишет настоящий zip на диск: `extract_binary_from_zip` работает с файлом.
+    fn архив(path: &std::path::Path, entries: &[(&str, &[u8])]) {
+        let f = std::fs::File::create(path).unwrap();
+        let mut w = zip::ZipWriter::new(f);
+        for (name, data) in entries {
+            w.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+            w.write_all(data).unwrap();
+        }
+        w.finish().unwrap();
+    }
+
+    /// Раскладка архива — дело чужой стороны (martin-riedl отдаёт плоский, BtbN —
+    /// вложенный `ffmpeg-*/bin/ffmpeg`). Ищем по basename именно поэтому.
+    #[test]
+    fn бинарь_находится_и_в_плоском_и_во_вложенном_архиве() {
+        let dir = песочница("zip-layout");
+
+        let flat = dir.join("flat.zip");
+        архив(&flat, &[("ffmpeg", b"BINARY")]);
+        let dest = dir.join("out-flat");
+        assert!(extract_binary_from_zip(&flat, "ffmpeg", &dest).unwrap());
+        assert_eq!(std::fs::read(&dest).unwrap(), b"BINARY");
+
+        let nested = dir.join("nested.zip");
+        архив(&nested, &[("ffmpeg-7.1/README.txt", b"hi"), ("ffmpeg-7.1/bin/ffmpeg", b"NESTED")]);
+        let dest2 = dir.join("out-nested");
+        assert!(extract_binary_from_zip(&nested, "ffmpeg", &dest2).unwrap());
+        assert_eq!(std::fs::read(&dest2).unwrap(), b"NESTED");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Нужного файла в архиве нет — это `Ok(false)`, а не ошибка и не пустой файл на
+    /// месте бинаря: вызывающий обязан различать «скачали не то» и «распаковка упала».
+    #[test]
+    fn отсутствие_бинаря_не_ошибка() {
+        let dir = песочница("zip-miss");
+        let z = dir.join("a.zip");
+        архив(&z, &[("readme.txt", b"nothing here")]);
+        let dest = dir.join("out");
+        assert!(!extract_binary_from_zip(&z, "ffprobe", &dest).unwrap());
+        assert!(!dest.exists(), "файл-пустышка на месте бинаря хуже, чем его отсутствие");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Имена берутся из второй колонки, а легенда и заголовки — не берутся. Если сюда
+    /// протечёт мусор, гейт сборки решит, что libass есть, и титры молча не отрисуются.
+    #[test]
+    fn список_возможностей_разбирается_без_легенды() {
+        let out = "\
+Encoders:
+ V..... = Video
+ A..... = Audio
+ ------
+ V....D libx264             libx264 H.264 / AVC
+ A....D aac                 AAC (Advanced Audio Coding)
+";
+        let set = parse_capability_names(out);
+        assert!(set.contains("libx264"));
+        assert!(set.contains("aac"));
+        assert!(!set.contains("="), "легенда не имя");
+        assert!(!set.contains("Video"));
+        assert!(!set.contains("Encoders:"), "заголовок не имя");
+    }
+
+    /// Имя модели приходит с фронта и уходит в `join` — и на скачивание, и на УДАЛЕНИЕ.
+    #[test]
+    fn имя_модели_не_пускает_traversal() {
+        assert!(check_model_filename("ggml-large-v3-turbo.bin").is_ok());
+
+        for плохое in [
+            "../../../etc/passwd",
+            "ggml-../../x.bin",
+            "ggml-a/b.bin",
+            "ggml-a\\b.bin",
+            "large-v3.bin",   // без префикса
+            "ggml-large-v3",  // без расширения
+        ] {
+            assert!(check_model_filename(плохое).is_err(), "пропущено: {}", плохое);
+        }
+    }
+
+    #[test]
+    fn размер_печатается_в_подходящих_единицах() {
+        assert_eq!(human_size(77_691_713), "74 MB");
+        assert_eq!(human_size(3_094_623_691), "2.9 GB");
+        assert_eq!(human_size(2048), "2 KB");
+    }
+}
+
 #[tauri::command]
 #[specta::specta]
 pub fn deps_whisper_models_dir(app: tauri::AppHandle) -> Result<String, String> {
