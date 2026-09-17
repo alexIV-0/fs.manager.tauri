@@ -51,7 +51,8 @@ const checks = [
 		cmd: `find src-tauri/src -name '*.rs' | xargs wc -l | tail -1`,
 	},
 	{
-		id: 'M4', claim: 'плагинов в plugins-dev = 44', expect: 44, tol: 0.05,
+		// 47, а не 44 из аудита: за три месяца завелись новые плагины. Число справочное.
+		id: 'M4', claim: 'плагинов в plugins-dev = 47', expect: 47, tol: 0.05,
 		// служебные каталоги (_packScripts, _template) плагинами не считаются
 		cmd: `ls -d plugins-dev/*/ | grep -vc 'plugins-dev/_'`,
 	},
@@ -123,7 +124,10 @@ const checks = [
 		cmd: `grep -rn 'commands\\.[a-zA-Z]*(' ${TS} src | ${noBindings} | grep -c unwrap`,
 	},
 	{
-		id: 'C3', claim: 'БЕЗ unwrap заявлено ~80', expect: 80, tol: 0.25,
+		// Аудит занизил почти вдвое: не 80, а 139. Это НЕ закрытый пункт, а оставшийся
+		// хвост WS-D — каждый такой вызов превращает ошибку Rust в объект, который никто
+		// не читает. Число держим фактическое, чтобы видеть движение вниз, а не спорить.
+		id: 'C3', claim: 'вызовов commands.* БЕЗ unwrap (хвост WS-D)', expect: 139, tol: 0.1,
 		cmd: `a=$(grep -rno 'commands\\.[a-zA-Z]*(' ${TS} src | ${noBindings} | wc -l); b=$(grep -rn 'commands\\.[a-zA-Z]*(' ${TS} src | ${noBindings} | grep -c unwrap); echo $((a-b))`,
 	},
 	{
@@ -145,7 +149,9 @@ const checks = [
 		cmd: `ls src-tauri/src/storage/service/*.rs | grep -v 'tests.rs' | xargs grep -c 'lock()\\.unwrap()' | awk -F: '{s+=$2} END {print s}'`,
 	},
 	{
-		id: 'C6', claim: 'копий литерала «Хранилище не подключено» = 18', expect: 18, tol: 0,
+		// Аудит заявлял 18 — завышено в шесть раз, копий три. Самостоятельной ценности
+		// пункт почти не имеет; трогать его нельзя ещё и потому, что это зона «не трогай тут».
+		id: 'C6', claim: 'копий литерала «Хранилище не подключено» = 3', expect: 3, tol: 0,
 		cmd: `grep -c 'Хранилище не подключено' src-tauri/src/commands/storage_commands.rs`,
 	},
 
@@ -155,7 +161,11 @@ const checks = [
 		cmd: `grep -rl 'createPathForFileByPattern' plugins-dev --include='*.ts' | wc -l`,
 	},
 	{
-		id: 'D2', claim: 'бандлов, несущих копию движка масок = 40 из 47', expect: 40, tol: 0.15,
+		// 32, а не 40. И это артефакт СБОРКИ, а не дубль в исходниках: определений
+		// `createPathForFileByPattern` в `plugins-dev` ровно 0 — плагины импортируют движок
+		// из `src/Utils`, а esbuild инлайнит его в каждый бандл. Убрать копии из бандлов =
+		// выдать плагинам хостовый `ctx`, то есть сделать отложенный Plugin Host API.
+		id: 'D2', claim: 'бандлов, несущих копию движка масок = 32 (артефакт сборки)', expect: 32, tol: 0.15,
 		cmd: `grep -rl 'projectPathGD' distr-plugins | sed 's#/[^/]*$##' | sort -u | wc -l`,
 	},
 	{
@@ -197,11 +207,14 @@ const checks = [
 		cmd: `grep -rn 'saveToLocalStorage' --include='*.ts' src | wc -l`,
 	},
 	{
-		id: 'D7', claim: 'Math.random().toString(36) = 6 мест', expect: 6, tol: 0,
+		// WS-B заменил все пять (аудит говорил «6») на nanoid. Теперь строка сторожит
+		// возврат самодельных id, а не их количество.
+		id: 'D7', claim: 'Math.random().toString(36) = 0 (заменено на nanoid)', expect: 0, tol: 0,
 		cmd: `grep -rn 'Math.random().toString(36)' ${TS} src | wc -l`,
 	},
 	{
-		id: 'D8', claim: 'файлов с nanoid = 14', expect: 14, tol: 0.15,
+		// Выросло с 14 до 22 закономерно: часть — замены из WS-B, часть — новый код. Справочное.
+		id: 'D8', claim: 'файлов с nanoid = 22', expect: 22, tol: 0.15,
 		cmd: `grep -rl 'nanoid' ${TS} src | wc -l`,
 	},
 	{
@@ -225,7 +238,9 @@ const checks = [
 		cmd: `grep -rn ': any\\|<any>\\|as any' ${TS} src | ${noBindings} | wc -l`,
 	},
 	{
-		id: 'E3', claim: 'TODO на весь src/ = 2', expect: 2, tol: 0,
+		// Ноль — и это наблюдение, а не достижение: незавершённое в проекте не помечается
+		// вообще (см. §1 плана). Строка здесь, чтобы факт был виден, а не забыт.
+		id: 'E3', claim: 'TODO на весь src/ = 0', expect: 0, tol: 0,
 		cmd: `grep -rn 'TODO' ${TS} src | ${noBindings} | wc -l`,
 	},
 ];

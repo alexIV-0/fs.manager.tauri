@@ -70,7 +70,7 @@
 
 **Границы.** Самый большой пласт. Граф обработки: ноды, рёбра, свойства, валидация, undo/redo, документация нод. Приходит извне только путь до папки, дальше окно живёт само.
 
-**Где код.** `src/NODE_WIN/`: `nodes/` (104 файла, из них `properties/` — 40 компонентов контролов), `hooks/` (21), `utils/` (17), `layout/` (10), `definitions/`, `edges/`.
+**Где код.** `src/NODE_WIN/`: `nodes/` (109 файлов; `properties/` — 43 компонента контролов на верхнем уровне плюс шесть подкаталогов-редакторов `ConvertEdit`/`KeyingEdit`/`OverlayEdit`/`TextEdit`/`TitleEdit`/`VideoAdjustEdit`, всего 92 файла), `hooks/` (21), `utils/` (17), `layout/` (10), `definitions/`, `edges/`.
 
 Ключевое устройство: React Flow 12 в **controlled-режиме**, единственная точка изменений — `onNodesChange`/`onEdgesChange` в `hooks/useFlowActions.tsx`. Ноды не пишутся как React-компоненты: `hooks/useFlowTypes.tsx` отдаёт `GenericNode` для всех типов, кроме `spy`, а состав ноды строится из `ui.json` плагина через `nodes/components/GenericProperty.tsx` (`switch (controlType)`).
 
@@ -78,7 +78,9 @@
 
 **Связи.** Читает список нод из плагинов (Rust `plugin_manager_get_all_ui_nodes` → `src/Utils/loadAllUINodes.ts`). Сохраняет граф в `options.json` папки. Слушает broadcast `plugins-changed`.
 
-**Грабли.** Вынесены в `src/NODE_WIN/CLAUDE.md` — каскад через `setTimeout(0)`, `useUpdateNodeInternals`, мерцание от `box-shadow`, рамка мультивыделения.
+**Грабли.** Вынесены в `src/NODE_WIN/CLAUDE.md` — отложенный каскад, `useUpdateNodeInternals`, мерцание от `box-shadow`, рамка мультивыделения.
+
+Про отложенный каскад отдельно: после мутации графа каскад нельзя звать сразу — `getNode` ещё отдаёт прежнее состояние и откатывает только что выбранное значение. Раньше это лечили россыпью `setTimeout(…, 0)` по хукам, рёбрам и контролам (22 точки, каждая со своим объяснением или без него). С 2026-09-17 дверь одна — `src/NODE_WIN/utils/afterFlowCommit.ts`; причина написана там, а строка `B1` в `npm run audit:check` сторожит, чтобы отложенный каскад мимо неё не завёлся снова.
 
 ## 3. Окно логов ✅
 
@@ -285,11 +287,23 @@ runProcessing
 
 ## 16. Шов IPC ✅
 
-**Границы.** Единственная граница фронт ↔ Rust. 160 команд.
+**Границы.** Единственная граница фронт ↔ Rust. 253 команды (число справочное, растёт; мерить — `npm run audit:check`, строка M5).
 
-**Где код.** Реализации — `src-tauri/src/commands/` (28 модулей, ~11 700 строк). Типы — `src/bindings.ts`, **сгенерён tauri-specta, руками не править**. Обёртки — `src/Utils/tauri-api.ts` и `src/Utils/specta.ts`.
+**Где код.** Реализации — `src-tauri/src/commands/` (32 модуля, ~16 000 строк; 253 команды). Типы — `src/bindings.ts`, **сгенерён tauri-specta, руками не править**. Обёртки — `src/Utils/tauri-api.ts` и `src/Utils/specta.ts`.
+
+Модули, которые карта раньше не называла: `vault_commands` (сейф вендорских ключей, §20), `youtube_upload_commands`, `dialog_commands`, `icon_commands`, `http_client`.
 
 **Критично.** Список команд в `lib.rs` **один** (`collect_commands!`) — он даёт и типы, и рантайм (`.invoke_handler(specta.invoke_handler())`). До 2026-08-11 списков было два, и пропуск второго давал «command not found» при зелёной сборке и зелёных тестах; так умер весь клиент хранилища (26 команд). Сторожат `список_команд_ровно_один` (что второй список не вернулся) и `сырые_invoke_из_ts_существуют_в_рантайме` (вызовы строкой типы обходят). Подробно — `src-tauri/CLAUDE.md`.
+
+## 16а. Синхронизация словарей с сайтом ✅ (2026-08-24)
+
+**Границы.** Общие словари (типы файлов, цвета типов, каталог сервисов и прочее) живут и у нас, и на сайте, правятся с обеих сторон и обязаны сойтись без «кто последний, тот и прав».
+
+**Где код.** Слияние — `src/Utils/settingsSync.ts` (трёхстороннее: локальное состояние, серверное, и **база-снимок** прошлой удачной синхронизации — без снимка нельзя отличить «я добавил» от «сосед удалил»). Хранение снимка — `storage_settings_get` / `storage_settings_put`. Триггер — поле `settingsRevision` в ответе `/delta`, то есть синхронизация происходит на общем пульсе, а не по своему таймеру. Статус виден в UI настроек.
+
+**Грабли.** Сервер нормализует то, что присылаем: цвета приводит к своему написанию, расширения — к своему регистру. Сравнивать значения «в лоб» после отправки нельзя, иначе каждая синхронизация выглядит как расхождение и крутится вечно.
+
+**Что осталось.** §5.2 плана `+SETTINGS_SYNC_PLAN.md` — три словаря всё ещё в localStorage, а не в файлах. Риск закрыт защитой в слиянии, но не устранён.
 
 ## 17. Маски и пути ✅
 
@@ -297,7 +311,7 @@ runProcessing
 
 **Где код.** Единый источник — `src/Utils/masks.ts` (`MASKS`). Резолверы — `formatNameByPattern.ts`, `createPathForFileByPattern.ts`, `projectPath.ts`. Реестр домашних паттернов — `src/Store/MainWin/pathPattern_store.ts` + `pathPatternDomainRegistry.ts`. Документация генерится: `npm run masks:docs` вставляет таблицу в `plugins-dev/_template/ui.md` между маркерами `<!-- MASKS:START/END -->`.
 
-**Дубль.** `apply_vars` в `src-tauri/src/commands/db_analytics.rs` — ручная копия для Rust-стороны (точное место — `src-tauri/CLAUDE.md`). Расхождение молча ломает пути; свои маски в плагинах заводить нельзя.
+**Дубля больше нет.** До 2026-09-17 в Rust жил второй движок — `apply_vars` в `db_analytics.rs`, ручная копия на 14 масок против 21 фронтовой, без стража. Он успел разъехаться: `$curItemName` терял хвост, `$clearName` значил другое, восемь масок уезжали в путь литералами. Движок удалён целиком (WS-A): пути архивов статистики считает фронт (`src/PROCESSING/utils/statsArchivePaths.ts`) и присылает готовыми строками. Правило на будущее: нужна подстановка на чужой стороне — слать туда готовую строку, а не сегменты с `$`. Свои маски в плагинах заводить нельзя по той же причине.
 
 **Время в масках.** `$YYYY/$MM/$DD/$HH/$mm/$ss`, `$curMonthStr` и `$findTime` считаются НЕ от `new Date()` при каждом раскрытии, а от **метки прогона** — `src/Utils/timeStamp.ts`. Метка = момент (`stampedAt`, epoch ms) + смещение опорного пояса на этот момент (`tzOffsetMin`); снимается один раз в точке входа обработки (`findAllFilesForProcess`, `runProcessingForSingleFolder`, `autoPost`, воркерный `runTask`) и едет в `description`, а оттуда — в плагины и в запись БД. Пояс задаётся настройкой `time.zone` (Настройки → Основные → «Часовой пояс имён»), пусто = пояс машины. Два следствия, ради которых это сделано: имена одного элемента не разъезжаются на границе минуты при долгом шаге, и машины в разных часовых поясах пишут для одного момента одни и те же цифры. Формат имён при этом прежний. Rust получает `stampedAt`/`tzOffsetMin` в записи и печатает те же цифры сложением — своей базы часовых поясов у него нет намеренно.
 
@@ -323,11 +337,16 @@ runProcessing
 
 ## 20. Аккаунты, токены, каналы 🔧
 
-**Границы.** Учётки внешних платформ и их секреты. Сейчас хранятся локально.
+**Границы.** Здесь две разные вещи, и путать их дорого:
 
-**Где код.** `commands/account_commands.rs` (`account_save`, `account_list`, `account_get_token`, `account_add_channel`, `account_remove_channel`, `account_delete`), `commands/vk_auth_commands.rs`, `commands/youtube_auth_commands.rs`, `commands/tg_commands.rs`.
+1. **Учётки площадок** (VK, YouTube, Telegram) — владелец секрета сам пользователь, живут локально.
+2. **Ключи внешних сервисов** (вендорские, за которые платят деньгами) — сейф, и он **уже работает**.
 
-**Где план.** `SECRETS_VAULT_SITE_PLAN.md` — 🎯 переезд секретов в сейф на сайте (модель B: сайт = UI + сейф, машины авторизуются и тянут токены с TTL). Сейчас реализован только шов: плагины зовут IPC, меняться будет Rust-бэкенд. Платформенные runbook'и: `YT_SETUP_1_DEV.md`, `YT_SETUP_2_USER.md`, `TELEGRAM_BOTS_SETUP.md`.
+**Где код (учётки площадок).** `commands/account_commands.rs` (`account_save`, `account_list`, `account_get_token`, `account_add_channel`, `account_remove_channel`, `account_delete`), `commands/vk_auth_commands.rs`, `commands/youtube_auth_commands.rs`, `commands/tg_commands.rs`.
+
+**Где код (сейф вендорских ключей) ✅ проверено вживую 2026-09-02.** `commands/vault_commands.rs` (~1 040 строк): `vault_list`, `vault_save`, `vault_get_secret`, `vault_delete`, `vault_sync_from_site`, `vault_report_usage`. Фронт — `src/NODE_WIN/nodes/properties/ServiceAccountDDM.tsx` (учётка выбирается в ноде), `ExposeToSiteToggle.tsx` (галочка «чей ключ и чьи деньги»), гейт при сборке задачи — `src/PROCESSING/utils/vendorAccountsGate.ts`. Сам ключ лежит в хранилище учётных данных ОС, а не в `options.json`: туда едет только ссылка. Плагин `AIcomfyUI_v2` отработал на настоящем сервере. **Не проверена** серверная ветка выдачи ключей — у сайта не применена миграция сейфа.
+
+**Где план.** `VENDOR_KEYS_CONTRACT.md` — контракт по вендорским ключам и отчёту о потреблении (по §1–4 обе стороны готовы; §6, разные учётки под одним сервисом, требует правки схемы у сайта). `SECRETS_VAULT_SITE_PLAN.md` — 🔧 переезд секретов **площадок** в сейф на сайте (модель B: сайт = UI + сейф, машины авторизуются и тянут токены с TTL); для них сделан только шов — плагины зовут IPC, меняться будет Rust-бэкенд. Платформенные runbook'и: `YT_SETUP_1_DEV.md`, `YT_SETUP_2_USER.md`, `TELEGRAM_BOTS_SETUP.md`.
 
 **Грабли.** VK-логину нельзя подменять UA и ставить `display=mobile` — ломает VK ID. Google блокирует OAuth в webview → системный браузер + loopback + PKCE.
 
@@ -382,7 +401,6 @@ runProcessing
 
 | дубль | страж |
 |---|---|
-| `MASKS` в `masks.ts` ↔ `apply_vars` в `db_analytics.rs` | **нет** — только глазами |
 | `MASKS` ↔ таблица в `_template/ui.md` | `npm run masks:docs` предупреждает |
 | `plugins-dev/<id>` ↔ `distr-plugins/<id>@<ver>` | **нет** — забыл `plug:build`, правка не действует |
 | `jsx/dev` ↔ `jsx/distr` | **нет** — `npm run jsx:build` вручную |
