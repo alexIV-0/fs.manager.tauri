@@ -36,6 +36,9 @@ git checkout <коммит>^ -- 'ideasAndTest/+MIGRATION_NOTES.md'
 |---|---|---|
 | `.claude/skills/new-plugin/SKILL.md` | `/new-plugin` | скаффолд плагина: вводные → спека `_template/*.md` + аналог → 3 файла → мины → `plug:build` → проверка. Компонент React не нужен, всё рендерит `GenericNode` |
 | `.claude/skills/to-main/SKILL.md` | `/to-main` | предмёрж-гейт: проверки (`tsc`/`cargo check`/`cargo test`), дрифт по диффу, подтверждение, мёрж; версию не бампить — это делает CI |
+| `.claude/skills/security-audit` | `/security-audit` | **внешний** (Cloudflare), в git не входит — симлинк на `.agents/skills/`; установка и обновление — `.claude/SKILLS_SETUP.md` |
+
+Установка внешних скиллов (CLI `npx skills`, симлинки, `skills-lock.json`, восстановление после клона) — `.claude/SKILLS_SETUP.md`.
 
 ## Полный откат
 

@@ -17,6 +17,7 @@ import { commands, unwrap } from '@/Utils/specta';
 import { pathExists as seamPathExists, markUploads, deleteEverywhere } from '@/Utils/storageSeam';
 import { getHwCaps } from '@/Utils/hwaccel';
 import { buildStatsTargets } from './utils/statsArchivePaths';
+import { RUN_WORKER } from './runLanes';
 import { nanoid } from 'nanoid';
 
 // ─── Типы ────────────────────────────────────────────────────────────────────
@@ -407,9 +408,23 @@ export async function processItem(item: any, signal: AbortSignal, runId: string)
 				send('log', { level: 'warn', text: `[processItem] Failed to delete original: ${basename(pathForDelete)}`, itemId });
 			}
 		} else if (!allStepsSucceeded && !aborted && deleteAfter) {
+			if (runId === RUN_WORKER) {
+				// Воркер исходник локально НЕ двигает: карантин делает сайт по `taskFailed`
+				// (queue.ts → quarantineTaskSource) — переносом ЗАПИСИ КАТАЛОГА с тем же
+				// fileId, и тот приедет в зеркало дельтой. Локальный rename для
+				// синхронизатора выглядел бы как «в IN удалили + в errors появился новый
+				// файл»: другой id, заливка дубля рядом с сайтовским переносом, гонка
+				// двух журналов. Не дошёл `taskFailed` — файл подберёт reaper по
+				// протухшей аренде, итог тот же.
+				send('log', {
+					level: 'debug',
+					text: `[processItem.postProcess] → NO-OP: worker lane — карантин на стороне сайта`,
+					itemId,
+				});
+			}
 			// Папку не двигаем в errors/ — просто префиксуем имя `-`, чтобы mainSearch
 			// её пропустил на следующей итерации. Для файла — обычный перенос в errors/.
-			if (isFolder) {
+			else if (isFolder) {
 				send('log', { level: 'debug', text: `[processItem.postProcess] → MARK-FOLDER branch`, itemId });
 				await markFolderAsError(pathForDelete, send, itemId);
 			} else if (projectPath) {

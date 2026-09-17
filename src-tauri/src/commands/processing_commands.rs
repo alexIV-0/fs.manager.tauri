@@ -198,15 +198,20 @@ pub fn move_to_errors(
         });
     }
     
-    // 1. Ищем существующую папку errors (*) в корне проекта
+    // 1. Ищем существующую папку errors (*) в корне проекта.
+    // Регистр не важен: старые версии программы создавали "Errors (...)" с большой
+    // буквы — такую папку подхватываем и на шаге 5 приводим к каноническому имени.
+    // Сматчить обязаны ровно "errors" и "errors (...)", а не любой префикс:
+    // иначе сюда попадёт, например, "errorsBackup".
     let entries = fs::read_dir(&project_path_buf).map_err(|e| e.to_string())?;
     let mut errors_folder: Option<std::path::PathBuf> = None;
-    
+
     for entry in entries {
         let entry = entry.map_err(|e| e.to_string())?;
         if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
             let name = entry.file_name().to_string_lossy().to_string();
-            if name.starts_with("errors") {
+            let lower = name.to_lowercase();
+            if lower == "errors" || lower.starts_with("errors (") {
                 errors_folder = Some(entry.path());
                 break;
             }
@@ -275,21 +280,33 @@ pub fn move_to_errors(
         }
     }
     
-    // 5. Переименовываем папку errors → errors (DD.MM-HH.mm)
+    // 5. Переименовываем папку errors → errors (MM.DD-HH.mm) — метка ПОСЛЕДНЕЙ
+    // ошибки. Формат тот же, что у суффикса файлов на шаге 3 (месяц.день-час.минута);
+    // раньше здесь был DD.MM, и два формата жили рядом в одной команде.
     let now = chrono::Local::now();
-    let date_str = format!("{:02}.{:02}-{:02}.{:02}", 
-        now.day(), now.month(), now.hour(), now.minute());
+    let date_str = format!("{:02}.{:02}-{:02}.{:02}",
+        now.month(), now.day(), now.hour(), now.minute());
     let new_folder_name = format!("errors ({})", date_str);
     let new_folder_path = project_path_buf.join(&new_folder_name);
+
+    // Если целевое имя занято (две ошибки в одну минуту) или rename не удался —
+    // оставляем папку под старым именем, следующая ошибка снова её найдёт.
+    let final_folder = if new_folder_path == errors_folder {
+        errors_folder.clone()
+    } else if !new_folder_path.exists() && fs::rename(&errors_folder, &new_folder_path).is_ok() {
+        new_folder_path
+    } else {
+        errors_folder
+    };
+
+    // moved_to считаем от финального имени папки: dest_path собран до переименования.
+    let moved_to = final_folder
+        .join(dest_path.file_name().unwrap_or_default())
+        .to_string_lossy()
+        .to_string();
     
-    if !new_folder_path.exists() {
-        let _ = fs::rename(&errors_folder, &new_folder_path);
-    }
-    
-    let moved_to = dest_path.to_string_lossy().to_string();
-    
-    println!("[Processing] Error — moved to \"{}\": {}", 
-        new_folder_name, 
+    println!("[Processing] Error — moved to \"{}\": {}",
+        final_folder.file_name().map(|n| n.to_string_lossy()).unwrap_or_default(),
         dest_path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default());
     
     Ok(MoveToErrorsResult {

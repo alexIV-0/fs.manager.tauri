@@ -12,11 +12,13 @@ import {
 	Dialog,
 	DialogContent,
 	DialogTitle,
+	InputAdornment,
 	List,
 	ListItemButton,
+	TextField,
 	Typography,
 } from '@mui/material';
-import { Cloud } from 'lucide-react';
+import { Cloud, Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { mainFolders_stor } from '@/Store/MainWin/mainFolders_store';
@@ -42,6 +44,12 @@ export function AddOnlineFolderDialog({ open, onClose }: Props) {
 	const { mainFolderArr } = mainFolders_stor();
 	const [rows, setRows] = useState<RootFolder[]>([]);
 	const [error, setError] = useState<string | null>(null);
+	const [query, setQuery] = useState('');
+
+	// Запрос не переживает закрытие: при следующем открытии список снова полный.
+	useEffect(() => {
+		if (!open) setQuery('');
+	}, [open]);
 
 	// Источник истины — листинг корня зеркала, тот же, что рисует колонки: правила
 	// раскладки имён живут в Rust, и повторять их здесь нельзя — разъедутся.
@@ -70,6 +78,8 @@ export function AddOnlineFolderDialog({ open, onClose }: Props) {
 	const norm = (p: string) => p.replace(/\/+$/, '').toLowerCase();
 	const added = new Set(mainFolderArr.map((f) => norm(f.path)));
 	const available = rows.filter((r) => !added.has(norm(r.path)));
+	const q = query.trim().toLowerCase();
+	const filtered = available.filter((r) => !q || r.name.toLowerCase().includes(q));
 	/** Сколько проектов внутри — только для настоящих клиентов, у псевдо-папки счётчик не считаем. */
 	const countOf = (id: string) => projects.filter((p) => p.clientId === id).length;
 
@@ -114,21 +124,50 @@ export function AddOnlineFolderDialog({ open, onClose }: Props) {
 						{rows.length === 0 ? 'В хранилище нет папок' : 'Все папки уже добавлены'}
 					</Typography>
 				) : (
-					<List disablePadding>
-						{available.map((r) => (
-							<ListItemButton key={r.id} onClick={() => void add(r.path)} sx={{ gap: 1, py: '4px' }}>
-								<Cloud size={14} strokeWidth={1} opacity={0.55} />
-								<Typography variant='body2' noWrap sx={{ flex: 1, minWidth: 0, fontSize: 13 }}>
-									{r.name}
-								</Typography>
-								{countOf(r.id) > 0 && (
-									<Typography variant='caption' sx={{ color: 'text.disabled', fontSize: 10 }}>
-										{countOf(r.id)}
-									</Typography>
-								)}
-							</ListItemButton>
-						))}
-					</List>
+					<>
+						<TextField
+							fullWidth
+							size='small'
+							autoFocus
+							placeholder='Поиск…'
+							value={query}
+							onChange={(e) => setQuery(e.target.value)}
+							variant='standard'
+							sx={{ px: 2, py: 1, borderBottom: 1, borderColor: 'divider' }}
+							slotProps={{
+								input: {
+									disableUnderline: true,
+									sx: { fontSize: 13 },
+									startAdornment: (
+										<InputAdornment position='start' sx={{ mr: 0.5 }}>
+											<Search size={14} strokeWidth={1.5} opacity={0.55} />
+										</InputAdornment>
+									),
+								},
+							}}
+						/>
+						{filtered.length === 0 ? (
+							<Typography variant='caption' sx={{ display: 'block', p: 2, color: 'text.disabled' }}>
+								Ничего не найдено
+							</Typography>
+						) : (
+							<List disablePadding>
+								{filtered.map((r) => (
+									<ListItemButton key={r.id} onClick={() => void add(r.path)} sx={{ gap: 1, py: '4px' }}>
+										<Cloud size={14} strokeWidth={1} opacity={0.55} />
+										<Typography variant='body2' noWrap sx={{ flex: 1, minWidth: 0, fontSize: 13 }}>
+											{r.name}
+										</Typography>
+										{countOf(r.id) > 0 && (
+											<Typography variant='caption' sx={{ color: 'text.disabled', fontSize: 10 }}>
+												{countOf(r.id)}
+											</Typography>
+										)}
+									</ListItemButton>
+								))}
+							</List>
+						)}
+					</>
 				)}
 			</DialogContent>
 

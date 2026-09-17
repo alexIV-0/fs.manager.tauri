@@ -33,7 +33,9 @@ export default function WorkerStatusLine() {
 		if (status.phase === 'working' && status.currentTaskId) {
 			text = `задача ${status.currentTaskId}`;
 			if (status.currentProject) text += ` · ${status.currentProject}`;
-			// Аренда: сколько ещё задача числится за нами. Ушла в ноль — её заберёт другая машина.
+			// Аренда: сколько ещё задача числится за нами. Отсчёт перезапускается каждым
+			// ДОШЕДШИМ до сайта отчётом «шаг идёт» (runTask.ts, LEASE_RENEW_MS), поэтому
+			// ноль здесь — правда: отчёты не уходят, и задачу может забрать другая машина.
 			if (status.leaseUntil != null) text += ` · аренда: ${formatCountdown(status.leaseUntil - nowSec)}`;
 		} else if (status.phase === 'asking') {
 			text = 'запрос…';
