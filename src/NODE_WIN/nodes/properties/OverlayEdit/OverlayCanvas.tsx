@@ -1,7 +1,6 @@
 // src/NODE_WIN/nodes/properties/OverlayEdit/OverlayCanvas.tsx
 
 import { useEffect, useRef, useCallback, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
 import { OverlayFormatSettings, OverlaySettings } from './types';
 import { drawChecker } from '../TitleEdit/canvasUtils';
 import { useCanvasTransform } from '@/NODE_WIN/hooks/useCanvasTransform';
@@ -10,6 +9,7 @@ import { CHECKER_COLOR_LIGHT, CHECKER_COLOR_DARK } from '@/Utils/CheckerboardBg'
 import { commands, unwrap } from '@/Utils/specta';
 import { toFileUrl } from '@/Utils/mediaUtils';
 import { buildOverlayGraph } from '@/Utils/ffmpegGraphs/overlayGraph';
+import { ffmpeg as hostFfmpeg } from '@/PluginAPI/host';
 import PreviewStateDot from '../PreviewStateDot';
 
 interface OverlayCanvasProps {
@@ -29,16 +29,18 @@ interface OverlayCanvasProps {
 /** Minimal ffprobe stream shape we read for the accurate-frame graph. */
 interface ProbeDims { width: number; height: number; pixFmt: string; }
 
+// Через `getInfo` хоста, а не сырой ffprobe: он отдаёт стороны КАДРА с учётом
+// поворота (displayWidth/Height) — ровно те, что берёт экспорт overlayAndOffset.
+// По сторонам потока у телефонного вертикального видео (1920×1080 + 90°) превью
+// выбирало пресет landscape, и точный кадр показывал логотип не там.
 async function probeDims(filePath: string): Promise<ProbeDims | null> {
 	try {
-		const json = await invoke<string>('ffprobe_get_info', { filePath });
-		const streams = (JSON.parse(json).streams ?? []) as Array<Record<string, unknown>>;
-		const v = streams.find((s) => s.codec_type === 'video');
-		if (!v) return null;
+		const info = await hostFfmpeg.getInfo(filePath);
+		if (!info.hasVideo) return null;
 		return {
-			width: Number(v.width) || 0,
-			height: Number(v.height) || 0,
-			pixFmt: String(v.pix_fmt ?? ''),
+			width: info.displayWidth || info.width,
+			height: info.displayHeight || info.height,
+			pixFmt: info.pix_fmt ?? '',
 		};
 	} catch {
 		return null;

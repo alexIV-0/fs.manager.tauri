@@ -44,7 +44,12 @@ export async function convertFileFunc(_item: any, _description: any, ctx: Plugin
 		const newPath = createPathForFileByPattern(curPath, _description, fileFrom);
 		const dirTo = path.dirname(newPath);
 		const originalName = path.basename(fileFrom);
-		const newName = path.basename(newPath, path.extname(newPath)) + '.' + _item.fileExt[0];
+		// `ddm` кладёт СТРОКУ (`SimpleDDM.onChange: (value: string)`), но флоу эпохи
+		// Electron хранили то же свойство массивом. Прежний `_item.fileExt[0]` угадывал
+		// только на старых нодах: у строки "mp4" он даёт "m", то есть файл `name.m`.
+		// Нормализуем так же, как это делает сам контрол (`SimpleDDM.normalizeValue`).
+		const fileExt = Array.isArray(_item.fileExt) ? (_item.fileExt[0] ?? '') : (_item.fileExt ?? '');
+		const newName = path.basename(newPath, path.extname(newPath)) + '.' + fileExt;
 		const fileTo = path.join(dirTo, newName);
 
 		await fs.mkdir(dirTo);

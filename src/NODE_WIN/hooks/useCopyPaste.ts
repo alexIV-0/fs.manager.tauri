@@ -4,6 +4,7 @@ import { nanoid } from 'nanoid';
 import { useCallback, useEffect, useRef } from 'react';
 import { findLoopAtPoint, getAbsolutePosition, sortLoopsFirst } from '../utils/loopGrouping';
 import { useCascadeValidation } from './useCascadeValidation';
+import { afterFlowCommit } from '../utils/afterFlowCommit';
 
 // Внутреннее представление буфера. _abs — абсолютная позиция ноды на момент копирования
 // (нужна, чтобы корректно восстановить раскладку, в т.ч. для детей Loop).
@@ -141,9 +142,9 @@ export function useCopyPaste() {
 
 		// Пересчитываем валидность вставленных нод: внешние (нескопированные) источники
 		// отвалились, внутренние связи сохранены — каскад приведёт inheritedValue в порядок.
-		setTimeout(() => {
+		afterFlowCommit(() => {
 			newNodes.forEach((n) => cascadeValidation(n.id));
-		}, 0);
+		});
 	}, [reactFlow, cascadeValidation]);
 
 	useKeyboardShortcut({ key: 'c', modifiers: { ctrlOrMeta: true }, callback: copy });

@@ -16,6 +16,7 @@ import { colorTypes_store } from '@/Store/Color/colorTypes_store';
 import { greyColor } from '@/Store/Color/grayColor';
 import { CollectSchemeProperty } from '@/NODE_WIN/definitions/types';
 import MyToolTip from './CustomTooltip';
+import ExposeToSiteToggle from './ExposeToSiteToggle';
 
 const TYPES = ['video', 'photo', 'audio', 'document', 'text', 'folder'] as const;
 
@@ -52,7 +53,10 @@ function CollectProperty({ property }: Props) {
 				<Typography variant='subtitle2' fontWeight={400} noWrap color={defColor}>
 					{property.controlProps.label}
 				</Typography>
-				<MyToolTip tooltip={tooltip} ml='auto' />
+				<Stack direction='row' alignItems='center' sx={{ ml: 'auto' }} className='nodrag'>
+					<ExposeToSiteToggle property={property} />
+					<MyToolTip tooltip={tooltip} />
+				</Stack>
 			</Stack>
 
 			<Button

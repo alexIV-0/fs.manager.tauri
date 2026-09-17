@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { commands, unwrap } from '@/Utils/specta';
 import { Box, CssBaseline, Tab, Tabs, ThemeProvider, createTheme } from '@mui/material';
 import { Archive, Zap } from 'lucide-react';
+import { nanoid } from 'nanoid';
 import { themeOptions } from '../theme/themeOptions';
 import type { ArchiveDay, LogEntry, ProcessingItemGroup, SourceFilter, StepInfo, TabKey } from './types';
 import { LIVE_FINISHED_LIMIT, effectiveCounts, findStepDeep, groupByHierarchy } from './utils';
@@ -249,7 +250,7 @@ export default function LogApp() {
 					if (allErrors.length > 0) {
 						allErrors.forEach((err) => {
 							group.itemLogs.push({
-								id: Math.random().toString(36).slice(2, 9),
+								id: nanoid(7),
 								timestamp: err.timestamp,
 								level: 'warn',
 								message: `[${err.templateLabel}] ${err.error.message}`,

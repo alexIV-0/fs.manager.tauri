@@ -10,7 +10,7 @@ import { isScanningStore } from '@/Store/MainWin/isScaning_store';
 import { useWorkProject_Store } from '@/Store/Processing/useWorkProject_Store';
 import { commands } from '@/Utils/specta';
 import { findAllFilesForProcess } from './findAllFilesForProcess';
-import { finalyWating } from './utils/finalyWating';
+import { finallyWaiting } from './utils/finallyWaiting';
 import { startProcessing } from './startProcessing';
 import { startProcessContext, getSignal } from './utils/processingAbort';
 import { runTgCollect } from './tgCollect';
@@ -149,7 +149,7 @@ export async function runProcessing() {
 
 			// Автоудаление старых findTime-папок запускаем ПАРАЛЛЕЛЬНО с ожиданием
 			// следующего скана. Очередь обработки уже пуста (startProcessing вышел),
-			// а новый скан стартует только после finalyWating + await cleanupPromise
+			// а новый скан стартует только после finallyWaiting + await cleanupPromise
 			// ниже — поэтому Rust-сторона свободно может удалять пути, не мешая
 			// сканеру и обработчику. Это окно — единственное безопасное место для
 			// cleanup; в Electron-версии его дёргали сразу после скана, когда пути
@@ -162,8 +162,8 @@ export async function runProcessing() {
 			const elapsed = Date.now() - cycleStart;
 			const waitTime = Math.max(timeToWait.minWait, timeToWait.maxWait - elapsed);
 
-			// Ждём; полный Stop кинет AbortError из finalyWating.
-			await finalyWating(waitTime);
+			// Ждём; полный Stop кинет AbortError из finallyWaiting.
+			await finallyWaiting(waitTime);
 
 			if (!isScanningStore.getState().isScanning) break;
 

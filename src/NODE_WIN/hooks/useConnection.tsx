@@ -1,5 +1,6 @@
 import { CustomNode, Property } from '@/NODE_WIN/definitions/types';
 import { isEdgeActive } from '@/NODE_WIN/utils/edgeActive';
+import { afterFlowCommit } from '@/NODE_WIN/utils/afterFlowCommit';
 import type { Connection, Edge } from '@xyflow/react';
 import { addEdge, useReactFlow } from '@xyflow/react';
 import { useCallback } from 'react';
@@ -45,9 +46,7 @@ export const useConnection = () => {
 				//    её computedOutput/isValid и пробрасываем тип в тело и наружу.
 				//  • sourceIsLoop (inputInLoop → первая нода тела) → target = дочерняя нода.
 				if (connection.target) {
-					setTimeout(() => {
-						handleEdgeAdd(connection.target!);
-					}, 0);
+					afterFlowCommit(() => handleEdgeAdd(connection.target!));
 				}
 				return;
 			}
@@ -56,9 +55,9 @@ export const useConnection = () => {
 			// добавляем edge напрямую. Тип пробрасывается через cascade validation.
 			if (isSpyNode(targetNode) || isSpyNode(sourceNode)) {
 				reactFlow.setEdges((edges) => addEdge(withActive(connection), edges));
-				setTimeout(() => {
+				afterFlowCommit(() => {
 					if (connection.target) handleEdgeAdd(connection.target);
-				}, 0);
+				});
 				return;
 			}
 
@@ -70,9 +69,7 @@ export const useConnection = () => {
 
 			reactFlow.setEdges((edges) => addEdge(withActive(connection), edges));
 
-			setTimeout(() => {
-				handleEdgeAdd(connection.target);
-			}, 0);
+			afterFlowCommit(() => handleEdgeAdd(connection.target));
 		},
 		[handleEdgeAdd, reactFlow],
 	);

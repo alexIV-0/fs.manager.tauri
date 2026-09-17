@@ -60,7 +60,10 @@ async function processSinglePair(
 	// Видео-граф строится общим builder'ом (тот же, что рендерит точный кадр в превью).
 	const { videoFilter, fgNormalization } = buildOverlayGraph({
 		overlaySettings,
-		bgDims: { width: bgInfo.width, height: bgInfo.height },
+		// Стороны КАДРА, а не потока: у снятого телефоном вертикального ролика поток
+		// 1920×1080 + поворот 90°, ffmpeg разворачивает его до фильтров — а по сторонам
+		// потока выбирался пресет landscape вместо portrait, и логотип вставал мимо.
+		bgDims: { width: bgInfo.displayWidth || bgInfo.width, height: bgInfo.displayHeight || bgInfo.height },
 		fgPixFmt: fgInfo.pix_fmt || '',
 		offsetBG: opts.offsetBG,
 	});
@@ -68,7 +71,9 @@ async function processSinglePair(
 	sendToMW('log', {
 		level: 'info',
 		text:
-			`[overlay] FG normalize: codec=${fgInfo.codec_name}` +
+			`[overlay] BG ${bgInfo.displayWidth}×${bgInfo.displayHeight}` +
+			(bgInfo.rotation ? ` (поток ${bgInfo.width}×${bgInfo.height}, поворот ${bgInfo.rotation}°)` : '') +
+			`; FG normalize: codec=${fgInfo.codec_name}` +
 			` pix_fmt=${fgInfo.pix_fmt}` +
 			` primaries=${fgInfo.color_primaries ?? '-'}` +
 			` trc=${fgInfo.color_transfer ?? '-'}` +

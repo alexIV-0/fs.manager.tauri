@@ -34,8 +34,15 @@ function TopPanel({ title }: TopPanelProps) {
 	const handleStart = useCallback(async () => {
 		if (!path || isScanningProcess) return;
 
-		// Сначала сохраняем текущее состояние нод
-		await saveFlow(path, reactFlow.toObject());
+		// Сначала сохраняем текущее состояние нод. Если сохранить не удалось —
+		// обработку НЕ запускаем (она читает граф из options.json, то есть взяла бы
+		// прежнюю версию), но и не молчим: раньше бросок отсюда просто гасил Play.
+		try {
+			await saveFlow(path, reactFlow.toObject());
+		} catch (e) {
+			console.error('[TopPanel] граф не сохранён, обработка не запущена:', e);
+			return;
+		}
 
 		// Запускаем обработку только для этой папки
 		await runProcessingForSingleFolder(path);

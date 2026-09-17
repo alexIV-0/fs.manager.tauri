@@ -41,7 +41,11 @@ function logWin(level: 'info' | 'warn' | 'error', text: string): void {
 	console.log(`[autoPost:${level}] ${text}`);
 	try {
 		void commands.sendLog(level, text).catch(() => {});
-	} catch {}
+	} catch {
+		// Единственный законно немой catch в файле: это САМ логгер. Пожаловаться на его
+		// сбой можно только через него же. Строка выше уже ушла в `console.log`, так что
+		// сообщение не теряется — теряется лишь его копия в окне логов.
+	}
 }
 
 function segFromPath(p: string, fromEnd: number): string {
@@ -124,7 +128,10 @@ function extsForType(type: string): string[] {
 		const el = typeOfFile_store.getState().patternStore.find((e) => e.name === type);
 		const exts = (el?.path as string[] | undefined)?.map((x) => String(x).toLowerCase());
 		if (exts && exts.length) return exts;
-	} catch {}
+	} catch (e) {
+		console.warn(`[autoPost] словарь типов файлов недоступен, берём расширения по умолчанию (тип «${type}»)`, e);
+	}
+	// Сюда же приходим штатно, когда типа в словаре просто нет — это не ошибка, а дефолт.
 	return DEFAULT_VIDEO_EXTS;
 }
 
@@ -231,7 +238,11 @@ async function buildPostDescription(route: PostRoute, file: string): Promise<Rec
 		const fi: any = unwrap(await commands.getFileInfo(file));
 		isFolder = Boolean(fi?.is_dir);
 		size = fi?.is_file ? fi.size : 0;
-	} catch {}
+	} catch (e) {
+		// Размер уедет в описание нулём, а маски вроде `$size` покажут 0 вместо правды.
+		// Пост при этом состоится — поэтому предупреждение, а не остановка.
+		console.warn(`[autoPost] сведения о файле не прочитаны, размер уйдёт нулём: ${file}`, e);
+	}
 
 	const curItemName = basename(file);
 	const { id, clearName } = clearFileNameAndID(curItemName);
@@ -287,7 +298,12 @@ async function runPipeline(route: PostRoute, file: string, signal: AbortSignal):
 				.filter((r) => r.status === 'published')
 				.sort((a, b) => (b.publishedAt || b.ts || 0) - (a.publishedAt || a.ts || 0))[0];
 			usePosting_store.getState().setStatus({ lastPermalink: last?.permalink ?? null, lastError: null, lastAt: Math.floor(Date.now() / 1000) });
-		} catch {}
+		} catch (e) {
+			// Пост УЖЕ опубликован — ошибка только в обновлении статуса. Молча съесть её
+			// значит оставить в интерфейсе старую ссылку и старое время: выглядит так,
+			// будто постинг встал, хотя он идёт.
+			console.warn('[autoPost] пост прошёл, но статус в интерфейсе не обновлён', e);
+		}
 	} else if (status === 'error') {
 		usePosting_store.getState().setStatus({ lastError: 'постинг не прошёл (см. log_win)', lastAt: Math.floor(Date.now() / 1000) });
 	}

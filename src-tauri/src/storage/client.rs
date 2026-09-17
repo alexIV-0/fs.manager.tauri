@@ -46,7 +46,10 @@ impl StorageApi {
     pub fn new(cfg: StorageConfig) -> Self {
         Self {
             cfg,
-            http: reqwest::Client::new(),
+            // Общий api-клиент, а НЕ `Client::new()`: у последнего нет ни одного
+            // таймаута, и зависший бэкенд держал запрос вечно — демон синхронизации
+            // и отмена передач вставали намертво. См. `commands/http_client.rs`.
+            http: crate::commands::http_client::api().clone(),
         }
     }
 

@@ -1482,7 +1482,6 @@ dependencies = [
  "keyring",
  "md-5",
  "notify",
- "pathdiff",
  "reqwest 0.12.28",
  "rusqlite",
  "serde",

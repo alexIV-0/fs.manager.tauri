@@ -8,6 +8,7 @@ import { greyColor } from '@/Store/Color/grayColor';
 import { colorTypes_store } from '@/Store/Color/colorTypes_store';
 import type { UiPropertyData } from './types';
 import { complimentColor } from '@/NODE_WIN/utils/complimentColor';
+import { formatFrameTimecode } from '@/Utils/format';
 
 // ── StaticNodeShell ──────────────────────────────────────────────────────────
 
@@ -426,7 +427,7 @@ export const StaticGenericProperty = memo(function StaticGenericProperty({ prope
 							variant='caption'
 							sx={{ fontSize: 11, fontFamily: 'monospace', bgcolor: `${color}22`, px: 0.75, py: 0.25, borderRadius: 0.5, color }}
 						>
-							{formatTimecode(cp.value ?? 0)}
+							{formatFrameTimecode(cp.value ?? 0)}
 						</Typography>
 					</Stack>
 				);
@@ -492,13 +493,3 @@ export const StaticGenericProperty = memo(function StaticGenericProperty({ prope
 		</Box>
 	);
 });
-
-function formatTimecode(frames: number): string {
-	const fps = 25;
-	const totalSeconds = Math.floor(frames / fps);
-	const h = Math.floor(totalSeconds / 3600);
-	const m = Math.floor((totalSeconds % 3600) / 60);
-	const s = totalSeconds % 60;
-	const f = frames % fps;
-	return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}:${String(f).padStart(2, '0')}`;
-}

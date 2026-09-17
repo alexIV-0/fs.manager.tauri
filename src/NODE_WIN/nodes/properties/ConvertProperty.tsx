@@ -12,6 +12,7 @@ import { ConvertSettingsProperty } from '@/NODE_WIN/definitions/types';
 import ConvertModal from './ConvertEdit/ConvertModal';
 import InputHandle from '../components/InputHandle';
 import MyToolTip from './CustomTooltip';
+import ExposeToSiteToggle from './ExposeToSiteToggle';
 
 interface ConvertPropertyProps {
 	property: ConvertSettingsProperty;
@@ -60,7 +61,10 @@ function ConvertPropertyComponent({ property }: ConvertPropertyProps) {
 				<Typography variant='subtitle2' fontWeight={400} noWrap color={defColor}>
 					{property.controlProps.label}
 				</Typography>
-				<MyToolTip tooltip={tooltip} ml='auto' />
+				<Stack direction='row' alignItems='center' sx={{ ml: 'auto' }} className='nodrag'>
+					<ExposeToSiteToggle property={property} />
+					<MyToolTip tooltip={tooltip} />
+				</Stack>
 			</Stack>
 
 			<Button

@@ -151,30 +151,11 @@ fn color_types_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 
 /// Читает JSON, при любой беде отдавая `fallback`.
 ///
-/// Битый файл дополнительно сохраняется рядом как `<имя>.corrupt` — ОДИН раз, чтобы
-/// не затирать первую (самую ценную) копию. Без этого потеря настроек была совершенно
-/// молчаливой: файл не разобрался → пользователь получил дефолты и никакого следа,
-/// почему исчезли пути к ffmpeg и лимиты пулов.
+/// Тело переехало в `fs_commands::read_json_or` — там же, где `write_atomic`, потому что
+/// это одна и та же забота о файлах состояния. Здесь остаётся обёртка: она задаёт
+/// привычный для модуля тип пути и держит вызовы ниже без изменений.
 fn read_json(path: &PathBuf, fallback: Value) -> Value {
-    let Ok(content) = fs::read_to_string(path) else {
-        return fallback;
-    };
-    match serde_json::from_str(&content) {
-        Ok(v) => v,
-        Err(e) => {
-            let backup = path.with_extension("corrupt");
-            if !backup.exists() {
-                let _ = fs::write(&backup, &content);
-            }
-            eprintln!(
-                "[settings] {} не разобрался ({}), взяты значения по умолчанию. Копия: {}",
-                path.display(),
-                e,
-                backup.display()
-            );
-            fallback
-        }
-    }
+    super::fs_commands::read_json_or(path.as_path(), fallback)
 }
 
 /// Пишет JSON АТОМАРНО: во временный файл рядом, затем переименование.

@@ -12,6 +12,7 @@ import { KeyingProperty } from '@/NODE_WIN/definitions/types';
 import KeyingModal from './KeyingEdit/KeyingModal';
 import InputHandle from '../components/InputHandle';
 import MyToolTip from './CustomTooltip';
+import ExposeToSiteToggle from './ExposeToSiteToggle';
 
 interface KeyingPropertyProps {
 	property: KeyingProperty;
@@ -61,7 +62,10 @@ function KeyingPropertyComponent({ property }: KeyingPropertyProps) {
 				<Typography variant='subtitle2' fontWeight={400} noWrap color={defColor}>
 					{property.controlProps.label}
 				</Typography>
-				<MyToolTip tooltip={tooltip} ml='auto' />
+				<Stack direction='row' alignItems='center' sx={{ ml: 'auto' }} className='nodrag'>
+					<ExposeToSiteToggle property={property} />
+					<MyToolTip tooltip={tooltip} />
+				</Stack>
 			</Stack>
 			<Button
 				variant='outlined'

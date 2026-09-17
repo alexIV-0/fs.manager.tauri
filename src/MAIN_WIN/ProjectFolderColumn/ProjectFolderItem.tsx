@@ -30,6 +30,7 @@ import {
 } from '@/PROCESSING/utils/fileSystemActions';
 import { ProjectStatsModal } from './ProjectStatsModal';
 import { ProjectDescriptionModal } from '@/components/ProjectDescriptionModal';
+import { humanSize } from '@/Utils/format';
 
 export const ProjectFolderItem = memo(function ProjectFolderItem({
 	name,
@@ -252,13 +253,8 @@ export const ProjectFolderItem = memo(function ProjectFolderItem({
 
 		// Спрашиваем с числами: «удалить проект» без объёма человек подтверждает вслепую.
 		const stats = await projectCloudStats(p);
-		const size = (bytes: number): string => {
-			if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} ГБ`;
-			if (bytes >= 1024 ** 2) return `${Math.round(bytes / 1024 ** 2)} МБ`;
-			return `${Math.max(1, Math.round(bytes / 1024))} КБ`;
-		};
 		const объём = stats
-			? `${stats.files} файлов (${size(stats.bytes)})`
+			? `${stats.files} файлов (${humanSize(stats.bytes)})`
 			: 'всё содержимое (точное число неизвестно — полного обхода проекта ещё не делали)';
 
 		if (
@@ -286,7 +282,7 @@ export const ProjectFolderItem = memo(function ProjectFolderItem({
 					: 'на диске её не было';
 			const lines = [
 				`Проект «${name}»:`,
-				`• в облаке удалено ${report.filesDeleted} файлов (${size(report.freedBytes)})`,
+				`• в облаке удалено ${report.filesDeleted} файлов (${humanSize(report.freedBytes)})`,
 				`• локальная папка ${локально}`,
 			];
 			if (report.filesLeft > 0) lines.push(`• осталось в облаке: ${report.filesLeft} файлов`);

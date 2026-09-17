@@ -25,10 +25,9 @@ import PreviewTimeline, { type PreviewTimelineHandle } from '../PreviewTimeline'
 import PreviewStateDot from '../PreviewStateDot';
 import { usePreviewCache } from '../usePreviewCache';
 import { PreviewState } from '../previewState';
+import { useViewportTransform } from '@/NODE_WIN/hooks/useViewportTransform';
 
 const CONTROLS_H = 52;
-const MIN_SCALE = 0.05;
-const MAX_SCALE = 10;
 
 /**
  * Буфер под BG-плитку. Плитки считаются по отдельности (как отдельные ветки графа), а
@@ -100,14 +99,6 @@ export default function VideoAdjustPreview({ fgFilePath, bgFilePath, settings }:
 	const [fgDim, setFgDim] = useState<{ w: number; h: number } | null>(null);
 	const [bgDim, setBgDim] = useState<{ w: number; h: number } | null>(null);
 
-	// ── Pan/zoom ─────────────────────────────────────────────────────────────────
-
-	const [transform, setTransform] = useState({ scale: 1, offsetX: 0, offsetY: 0 });
-	const transformRef = useRef(transform);
-	transformRef.current = transform;
-	const isPanningRef   = useRef(false);
-	const lastPanPosRef  = useRef({ x: 0, y: 0 });
-
 	const [playing, setPlaying] = useState(false);
 
 	// ── URLs ──────────────────────────────────────────────────────────────────────
@@ -170,23 +161,19 @@ export default function VideoAdjustPreview({ fgFilePath, bgFilePath, settings }:
 		graphKey: `${fgFilePath}|${bgFilePath}|${graph?.filterComplex ?? ''}`,
 	});
 
-	const fitToView = useCallback(() => {
-		const area = previewAreaRef.current;
-		if (!area) return;
-		const fw = fwRef.current;
-		const fh = fhRef.current;
-		if (!fw || !fh) return;
-		const areaW = area.clientWidth;
-		const areaH = area.clientHeight;
-		const scale = Math.min((areaW - 20) / fw, (areaH - 20) / fh);
-		const t = {
-			scale,
-			offsetX: (areaW - fw * scale) / 2,
-			offsetY: (areaH - fh * scale) / 2,
-		};
-		transformRef.current = t;
-		setTransform(t);
-	}, []);
+	// ── Zoom / Pan / Fit — общий вьюпорт-хук ─────────────────────────────────────
+	//
+	// Здесь вписывается НЕ размер исходника, а заданный формат вывода: он известен
+	// заранее из настроек, поэтому рефит по смене формата ниже честно срабатывает.
+	// `transformRef` здесь не нужен: кадр позиционируется стилями по `transform`,
+	// а обратного пересчёта экран→кадр (пипетки, перетаскивания) в этом превью нет.
+	const { transform, fitToView } = useViewportTransform({
+		areaRef: previewAreaRef,
+		getSourceSize: () => (fwRef.current && fhRef.current ? { w: fwRef.current, h: fhRef.current } : null),
+		padding: 20,
+		minScale: 0.05,
+		maxScale: 10,
+	});
 
 	// ── Container resize → re-fit ─────────────────────────────────────────────────
 
@@ -419,63 +406,6 @@ export default function VideoAdjustPreview({ fgFilePath, bgFilePath, settings }:
 		rafRef.current = requestAnimationFrame(loop);
 		return () => cancelAnimationFrame(rafRef.current);
 	}, [draw]);
-
-	// ── Scroll wheel zoom ─────────────────────────────────────────────────────────
-
-	useEffect(() => {
-		const area = previewAreaRef.current;
-		if (!area) return;
-		const handleWheel = (e: WheelEvent) => {
-			e.preventDefault();
-			const rect = area.getBoundingClientRect();
-			const mx = e.clientX - rect.left;
-			const my = e.clientY - rect.top;
-			const delta = e.deltaY > 0 ? 0.9 : 1.1;
-			const { scale, offsetX, offsetY } = transformRef.current;
-			const newScale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale * delta));
-			const t = {
-				scale: newScale,
-				offsetX: mx - (mx - offsetX) * (newScale / scale),
-				offsetY: my - (my - offsetY) * (newScale / scale),
-			};
-			transformRef.current = t;
-			setTransform(t);
-		};
-		area.addEventListener('wheel', handleWheel, { passive: false });
-		return () => area.removeEventListener('wheel', handleWheel);
-	}, []);
-
-	// ── Middle mouse pan ──────────────────────────────────────────────────────────
-
-	useEffect(() => {
-		const area = previewAreaRef.current;
-		if (!area) return;
-		const onDown = (e: MouseEvent) => {
-			if (e.button !== 1) return;
-			e.preventDefault();
-			isPanningRef.current = true;
-			lastPanPosRef.current = { x: e.clientX, y: e.clientY };
-		};
-		const onMove = (e: MouseEvent) => {
-			if (!isPanningRef.current) return;
-			const dx = e.clientX - lastPanPosRef.current.x;
-			const dy = e.clientY - lastPanPosRef.current.y;
-			lastPanPosRef.current = { x: e.clientX, y: e.clientY };
-			const { scale, offsetX, offsetY } = transformRef.current;
-			const t = { scale, offsetX: offsetX + dx, offsetY: offsetY + dy };
-			transformRef.current = t;
-			setTransform(t);
-		};
-		const onUp = (e: MouseEvent) => { if (e.button === 1) isPanningRef.current = false; };
-		area.addEventListener('mousedown', onDown);
-		window.addEventListener('mousemove', onMove);
-		window.addEventListener('mouseup', onUp);
-		return () => {
-			area.removeEventListener('mousedown', onDown);
-			window.removeEventListener('mousemove', onMove);
-			window.removeEventListener('mouseup', onUp);
-		};
-	}, []);
 
 	// ── Play / Pause ──────────────────────────────────────────────────────────────
 

@@ -39,6 +39,7 @@ import { docToMarkdown, type DocNode } from './markdownSerialize';
 import { markdownToEditorHtml } from './markdownToHtml';
 import { BlockAttrs, Details, DetailsSummary, DescTableCell, DescTableHeader, DescTaskItem, DescTaskList, TextColor } from './tiptapExtensions';
 import type { TextState } from './markdownCommands';
+import { humanSize } from '@/Utils/format';
 
 interface MarkdownEditorProps {
 	value: string;
@@ -59,12 +60,6 @@ function dataUrlToBlob(dataUrl: string): Blob {
 	for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
 	return new Blob([bytes], { type: mime });
 }
-
-const formatBytes = (n: number): string => {
-	if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(2)} МБ`;
-	if (n >= 1024) return `${Math.round(n / 1024)} КБ`;
-	return `${n} Б`;
-};
 
 export function MarkdownEditor({ value, onChange, loadKey, minHeight = 420 }: MarkdownEditorProps) {
 	const [mode, setMode] = useState<ViewMode>('rich');
@@ -474,7 +469,7 @@ export function MarkdownEditor({ value, onChange, loadKey, minHeight = 420 }: Ma
 				setNarrow={setNarrow}
 				fontSize={fontSize}
 				setFontSize={setFontSize}
-				sizeText={busy ? 'обработка картинки…' : formatBytes(bytes)}
+				sizeText={busy ? 'обработка картинки…' : humanSize(bytes)}
 				sizeWarn={sizeWarn}
 			/>
 

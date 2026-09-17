@@ -102,12 +102,20 @@ function SaveButton() {
 	const handleSaveFlow = useCallback(async () => {
 		setIsSaving(true);
 		const flow = reactFlow.toObject();
-		await saveFlow(path, flow);
-		setSavedSig({
-			struct: structSig(flow.nodes, flow.edges),
-			layout: layoutSig(flow.nodes),
-		});
-		if (isMountedRef.current) setIsSaving(false);
+		try {
+			// saveFlow бросает намеренно (диск полон, путь отвалился) — без finally
+			// кнопка оставалась disabled+loading до перезапуска окна, и человек не
+			// узнавал, что граф НЕ сохранён.
+			await saveFlow(path, flow);
+			setSavedSig({
+				struct: structSig(flow.nodes, flow.edges),
+				layout: layoutSig(flow.nodes),
+			});
+		} catch (e) {
+			console.error('[SaveButton] не удалось сохранить граф:', e);
+		} finally {
+			if (isMountedRef.current) setIsSaving(false);
+		}
 	}, [path, reactFlow]);
 
 	useKeyboardShortcut({

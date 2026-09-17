@@ -125,6 +125,65 @@ fn unregister_process(running: &Mutex<Vec<RunningProcess>>, pid: u32) -> bool {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::{unregister_process, RunningProcess};
+    use std::sync::Mutex;
+
+    fn реестр(pids: &[u32]) -> Mutex<Vec<RunningProcess>> {
+        Mutex::new(
+            pids.iter()
+                .map(|p| RunningProcess { node_id: format!("n{}", p), pid: Some(*p) })
+                .collect(),
+        )
+    }
+
+    /// Регрессия той самой утечки: завершённый процесс обязан уходить из реестра, иначе
+    /// список «запущенных» копит PID'ы, которые ОС давно переиспользовала под чужие
+    /// программы — и следующий «убить всё» бьёт по ним.
+    #[test]
+    fn процесс_уходит_из_реестра() {
+        let r = реестр(&[100, 200]);
+        assert!(!unregister_process(&r, 100), "остался ещё один — реестр не пуст");
+        let left = r.lock().unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].pid, Some(200));
+    }
+
+    /// Пустой реестр — сигнал «обработка кончилась», по нему снимается статус занятости.
+    #[test]
+    fn последний_процесс_опустошает_реестр() {
+        let r = реестр(&[42]);
+        assert!(unregister_process(&r, 42));
+        assert!(r.lock().unwrap().is_empty());
+    }
+
+    /// Двойное снятие (процесс убит и следом завершился сам) не должно трогать чужие PID.
+    #[test]
+    fn повторное_снятие_безопасно() {
+        let r = реестр(&[1, 2]);
+        unregister_process(&r, 1);
+        assert!(!unregister_process(&r, 1));
+        assert_eq!(r.lock().unwrap().len(), 1);
+    }
+
+    /// Отравленный мьютекс (паника в другом потоке) не повод бросить учёт: без этого
+    /// реестр залипал бы навсегда и «занято» не снималось бы до перезапуска.
+    #[test]
+    fn отравленный_мьютекс_не_блокирует_учёт() {
+        let r = std::sync::Arc::new(реестр(&[7]));
+        let r2 = r.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = r2.lock().unwrap();
+            panic!("падение внутри блокировки");
+        })
+        .join();
+
+        assert!(r.is_poisoned());
+        assert!(unregister_process(&r, 7), "учёт продолжается несмотря на отравление");
+    }
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn exec_command(
@@ -346,6 +405,9 @@ fn exec_command_blocking(
             }
 
             let _ = child.kill();
+            // Забираем статус, чтобы не оставить зомби-процесс: kill() только шлёт
+            // сигнал, запись о процессе живёт до wait(). Так же сделано в ffmpeg-ветке.
+            let _ = child.wait();
             killed = true;
             break;
         }

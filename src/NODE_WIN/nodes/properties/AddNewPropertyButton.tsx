@@ -20,6 +20,7 @@ import { nanoid } from 'nanoid';
 import { useCallback, useState, useRef } from 'react';
 import DDMonly from './DDMonly';
 import MyToolTip from './CustomTooltip';
+import { afterFlowCommit } from '@/NODE_WIN/utils/afterFlowCommit';
 
 interface AddNewPropertyProps {
 	property: Property;
@@ -90,10 +91,10 @@ export default function AddNewPropertyButton({ property }: AddNewPropertyProps) 
 			// Пересчитать computedOutput этой ноды и протолкнуть новый тип вниз по цепочке.
 			// Без этого смена типа в выпадашке меняла только controlProps.value, а
 			// исходящий коннектор (и downstream-ноды) оставались со старым/пустым типом.
-			// ВАЖНО: через setTimeout(0), как handleAdd ниже. Синхронный вызов читает
-			// узел из стора ДО того как updateNode выше «осел», ловит старое value и
-			// откатывает выпадашку назад (баг «что ни выбери — всегда старый тип»).
-			setTimeout(() => handleNodePropertyChange(nodeId), 0);
+			// ВАЖНО: только отложенно. Синхронный вызов читает узел из стора ДО того как
+			// updateNode выше «осел», ловит старое value и откатывает выпадашку назад
+			// (баг «что ни выбери — всегда старый тип»).
+			afterFlowCommit(() => handleNodePropertyChange(nodeId));
 		},
 		[nodeId, property.id, reactFlow, handleNodePropertyChange],
 	);
@@ -270,10 +271,10 @@ export default function AddNewPropertyButton({ property }: AddNewPropertyProps) 
 				return { ...node, data: { ...nodeData, properties: updatedProperties } };
 			});
 
-			setTimeout(() => {
+			afterFlowCommit(() => {
 				updateNodeInternals(nodeId);
 				handleNodePropertyChange(nodeId);
-			}, 0);
+			});
 		},
 		[createNewProperty, handleCloseMenu, nodeId, property.id, reactFlow, updateNodeInternals, handleNodePropertyChange],
 	);

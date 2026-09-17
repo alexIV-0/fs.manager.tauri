@@ -37,10 +37,13 @@ export async function splitFileFunc(_item: any, _description: any, ctx: PluginCo
 		splitByMax = val;
 	}
 
-	let curPath: string[] = _item.targetPath.length === 0 ? ['$clearName (split $random(3))'] : [..._item.targetPath];
 	const tPath: string[] = _item.import.targetPath || [];
 
 	for (const fileFrom of _item.import.inputFile as string[]) {
+		// curPath пересобирается НА КАЖДОЙ итерации. Раньше он жил снаружи цикла, а
+		// `unshift` шёл внутри — префиксы копились: второй файл уезжал в
+		// `<dir2>/<dir1>/name`, третий ещё глубже. Молча и не туда.
+		const curPath: string[] = _item.targetPath.length === 0 ? ['$clearName (split $random(3))'] : [..._item.targetPath];
 		if (tPath.length !== 0) curPath.unshift(...tPath);
 		else curPath.unshift(path.dirname(fileFrom));
 

@@ -23,19 +23,7 @@ import { useCallback, useEffect, useState } from 'react';
 
 import type { SubtreeStats } from '@/bindings';
 import { commands } from '@/Utils/specta';
-
-function humanSize(bytes: number): string {
-	if (!bytes) return '—';
-	if (bytes < 1024) return `${bytes} Б`;
-	const units = ['КБ', 'МБ', 'ГБ', 'ТБ'];
-	let v = bytes / 1024;
-	let i = 0;
-	while (v >= 1024 && i + 1 < units.length) {
-		v /= 1024;
-		i += 1;
-	}
-	return `${v.toFixed(1)} ${units[i]}`;
-}
+import { humanSize } from '@/Utils/format';
 
 const join = (base: string, name: string) => (base ? `${base}/${name}` : name);
 

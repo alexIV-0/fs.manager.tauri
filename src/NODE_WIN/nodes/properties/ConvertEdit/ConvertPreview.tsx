@@ -21,10 +21,9 @@ import PreviewTimeline, { type PreviewTimelineHandle } from '../PreviewTimeline'
 import PreviewStateDot from '../PreviewStateDot';
 import { usePreviewCache } from '../usePreviewCache';
 import { PreviewState } from '../previewState';
+import { useViewportTransform } from '@/NODE_WIN/hooks/useViewportTransform';
 
 const CONTROLS_H = 84;
-const MIN_SCALE = 0.1;
-const MAX_SCALE = 10;
 
 interface ConvertPreviewProps {
 	filePath: string;
@@ -80,13 +79,6 @@ export default function ConvertPreview({ filePath, settings, onTimecodeChange, o
 
 	// ── Auto-fit guard: only fit to view on first load per file ───────────
 	const hasAutoFitRef = useRef(false);
-
-	// ── Zoom / Pan ─────────────────────────────────────────────────────────
-	const [transform, setTransform]      = useState({ scale: 1, offsetX: 0, offsetY: 0 });
-	const transformRef                   = useRef(transform);
-	transformRef.current                 = transform;
-	const isPanningRef                   = useRef(false);
-	const lastPanPosRef                  = useRef({ x: 0, y: 0 });
 
 	// ── Store + derived outputMode ─────────────────────────────────────────
 	const fileTypes    = typeOfFile_store((s) => s.patternStore);
@@ -167,26 +159,25 @@ export default function ConvertPreview({ filePath, settings, onTimecodeChange, o
 		hasAutoFitRef.current = false;
 	}, [filePath]);
 
-	// ── Fit to view ─────────────────────────────────────────────────────────
-
-	const fitToView = useCallback(() => {
-		const area = previewAreaRef.current;
-		if (!area) return;
-		const v     = videoRef.current;
-		const kSize = convertedSizeRef.current;
-		const oSize = origImageSizeRef.current;
-		const srcW  = kSize?.w ?? oSize?.w ?? v?.videoWidth  ?? 0;
-		const srcH  = kSize?.h ?? oSize?.h ?? v?.videoHeight ?? 0;
-		if (!srcW || !srcH) return;
-		const scale = Math.min((area.clientWidth - 20) / srcW, (area.clientHeight - 20) / srcH);
-		const t = {
-			scale,
-			offsetX: (area.clientWidth  - srcW * scale) / 2,
-			offsetY: (area.clientHeight - srcH * scale) / 2,
-		};
-		transformRef.current = t;
-		setTransform(t);
-	}, []);
+	// ── Zoom / Pan / Fit — общий вьюпорт-хук ────────────────────────────────
+	//
+	// Размер кадра плавающий: результат конвертации может быть не равен исходнику
+	// (кроп и скейл живут внутри фильтра), и становится известен только после
+	// клиентского рендера. Порядок кандидатов менять нельзя — вписывать будет не то.
+	// `transformRef` не нужен: геометрия для полосы сравнения отдельно копится в
+	// `wipeGeomRef` при рендере, а ручки кропа считают координаты сами.
+	const { transform, fitToView } = useViewportTransform({
+		areaRef: previewAreaRef,
+		getSourceSize: () => {
+			const v = videoRef.current;
+			const w = convertedSizeRef.current?.w ?? origImageSizeRef.current?.w ?? v?.videoWidth ?? 0;
+			const h = convertedSizeRef.current?.h ?? origImageSizeRef.current?.h ?? v?.videoHeight ?? 0;
+			return w && h ? { w, h } : null;
+		},
+		padding: 20,
+		minScale: 0.1,
+		maxScale: 10,
+	});
 
 	// ── Video metadata / size detection ───────────────────────────────────
 
@@ -420,63 +411,6 @@ export default function ConvertPreview({ filePath, settings, onTimecodeChange, o
 		requestFrame(v.currentTime);
 		if (modeRef.current === 'compare') origPreview.requestFrame(v.currentTime);
 	}, [onTimecodeChange, requestFrame]);
-
-	// ── Zoom ───────────────────────────────────────────────────────────────
-
-	useEffect(() => {
-		const area = previewAreaRef.current;
-		if (!area) return;
-		const handleWheel = (e: WheelEvent) => {
-			e.preventDefault();
-			const rect  = area.getBoundingClientRect();
-			const mx    = e.clientX - rect.left;
-			const my    = e.clientY - rect.top;
-			const delta = e.deltaY > 0 ? 0.9 : 1.1;
-			const { scale, offsetX, offsetY } = transformRef.current;
-			const newScale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale * delta));
-			const t = {
-				scale: newScale,
-				offsetX: mx - (mx - offsetX) * (newScale / scale),
-				offsetY: my - (my - offsetY) * (newScale / scale),
-			};
-			transformRef.current = t;
-			setTransform(t);
-		};
-		area.addEventListener('wheel', handleWheel, { passive: false });
-		return () => area.removeEventListener('wheel', handleWheel);
-	}, []);
-
-	// ── Pan (middle mouse) ─────────────────────────────────────────────────
-
-	useEffect(() => {
-		const area = previewAreaRef.current;
-		if (!area) return;
-		const onDown = (e: MouseEvent) => {
-			if (e.button !== 1) return;
-			e.preventDefault();
-			isPanningRef.current = true;
-			lastPanPosRef.current = { x: e.clientX, y: e.clientY };
-		};
-		const onMove = (e: MouseEvent) => {
-			if (!isPanningRef.current) return;
-			const dx = e.clientX - lastPanPosRef.current.x;
-			const dy = e.clientY - lastPanPosRef.current.y;
-			lastPanPosRef.current = { x: e.clientX, y: e.clientY };
-			const { scale, offsetX, offsetY } = transformRef.current;
-			const t = { scale, offsetX: offsetX + dx, offsetY: offsetY + dy };
-			transformRef.current = t;
-			setTransform(t);
-		};
-		const onUp = (e: MouseEvent) => { if (e.button === 1) isPanningRef.current = false; };
-		area.addEventListener('mousedown', onDown);
-		window.addEventListener('mousemove', onMove);
-		window.addEventListener('mouseup',   onUp);
-		return () => {
-			area.removeEventListener('mousedown', onDown);
-			window.removeEventListener('mousemove', onMove);
-			window.removeEventListener('mouseup',   onUp);
-		};
-	}, []);
 
 	// ── Display dimensions ─────────────────────────────────────────────────
 

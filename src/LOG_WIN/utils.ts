@@ -1,4 +1,5 @@
 import type { ProcessingItemGroup, StepInfo } from './types';
+import { formatClock } from '@/Utils/format';
 
 // Сколько завершённых item'ов держим во вкладке «Текущие» (RAM). Должно совпадать с
 // HOT_BUFFER_FINISHED_LIMIT на Rust-стороне. Старые завершённые остаются в «Архиве» (на диске).
@@ -24,11 +25,9 @@ export function fmtCost(n: number): string {
 	return n < 1 ? `$${n.toFixed(3)}` : `$${n.toFixed(2)}`;
 }
 
-export function fmtBytes(n: number): string {
-	if (n < 1024) return `${n} B`;
-	if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-	return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-}
+// Было своей реализацией на латинице (`1.5 MB`) и БЕЗ гигабайтов вовсе: архив на
+// 3 ГБ показывался как «3072.0 MB». Теперь формат общий с остальными окнами.
+export { humanSize as fmtBytes } from '@/Utils/format';
 
 export function fmtTime(iso: string) {
 	return new Date(iso).toLocaleTimeString('ru-RU', { hour12: false });
@@ -36,11 +35,7 @@ export function fmtTime(iso: string) {
 
 export function elapsed(startIso: string, endIso?: string): string {
 	const ms = (endIso ? new Date(endIso) : new Date()).getTime() - new Date(startIso).getTime();
-	const s = Math.floor(ms / 1000);
-	const m = Math.floor(s / 60);
-	const h = Math.floor(m / 60);
-	if (h > 0) return `${h}:${String(m % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
-	return `${String(m).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+	return formatClock(ms);
 }
 
 export function progress(steps: StepInfo[]): number {
@@ -74,13 +69,9 @@ export function sumStepMs(steps: StepInfo[]): number {
 	return total;
 }
 
-export function msToElapsed(ms: number): string {
-	const s = Math.floor(ms / 1000);
-	const m = Math.floor(s / 60);
-	const h = Math.floor(m / 60);
-	if (h > 0) return `${h}:${String(m % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
-	return `${String(m).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
-}
+// `elapsed` и `msToElapsed` были двумя дословно одинаковыми телами в ОДНОМ файле —
+// отличался только способ получить миллисекунды. Теперь отличие только в этом и есть.
+export const msToElapsed = formatClock;
 
 // В архиве group.errorCount/warnCount=0 (Rust пишет в файл то, что было на item-start, и не
 // инкрементит счётчики на log-событиях). Восстанавливаем по тому, что точно сохраняется:

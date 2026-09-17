@@ -5,7 +5,7 @@ import { useWorkProject_Store } from '@/Store/Processing/useWorkProject_Store';
 import { findItemAndCreateProps } from './findItemAndCreateProps';
 import { clearFileNameAndID } from './utils/clearFileNameAndID';
 import { createProcessQueue } from './utils/createProcessQueue';
-import { getDescription } from './utils/getDesription';
+import { getDescription } from './utils/getDescription';
 import { getSignal } from './utils/processingAbort';
 import { sendFindItemToRegistrationProcessDatabase } from './utils/sendFindItemToRegistrationProcessDatabase';
 import { joinPath } from '@/Utils/joinPath';

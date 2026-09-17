@@ -35,16 +35,18 @@ mainSearch → C → D(вход 2)
 
 `onInit` ставит ноды из `options.json` как есть (обновляются только `cost`/`costUnit` из манифестов через `syncCostsFromManifest`). Значит `isValid`, `computedOutput` и `inheritedValue` в старом флоу — те, что были на момент сохранения. Если `ui.json` плагина с тех пор изменился (свойство удалено, `acceptedTypes` сужены, хендл переименован), расхождение всплывёт только при первом каскаде на этой ноде. Существовавшая заготовка `removeBrokenEdges.ts` эту дыру не закрывала — она никем не вызывалась и удалена; сама дыра остаётся открытой осознанно.
 
-## Каскад — только через setTimeout(0)
+## Каскад — только через `afterFlowCommit`
 
-После `reactFlow.updateNode` / применения changes каскад (`handleNodePropertyChange`, `cascadeValidation`, `handleEdgeRemoval`) звать **только** отложенно:
+После `reactFlow.updateNode` / применения changes каскад (`handleNodePropertyChange`, `cascadeValidation`, `handleEdgeAdd`, `handleEdgeRemoval`) звать **только** отложенно, и ровно одним способом:
 
 ```ts
 rfOnEdgesChange(changes);
-setTimeout(() => { … cascadeValidation(id) … }, 0);
+afterFlowCommit(() => cascadeValidation(id));   // utils/afterFlowCommit.ts
 ```
 
-Синхронный вызов читает stale-состояние через `getNode` и откатывает только что выбранное значение. Примеры на месте: `useFlowActions.tsx:63` и `:121`.
+Синхронный вызов читает stale-состояние через `getNode` и откатывает только что выбранное значение: xyflow кладёт правку в очередь (`batchContext.nodeQueue`) и разбирает её в layout-эффекте, то есть уже после текущего тика.
+
+Голый `setTimeout(…, 0)` для этого больше не писать — причина и выбор задержки (почему не микрозадача и не `requestAnimationFrame`) описаны один раз в `utils/afterFlowCommit.ts`; до 2026-09-17 тот же приём лежал 22 копиями, местами вовсе без объяснения. Проверяется в `npm run audit:check` (строка B1). Отложить что-то другое (фокус в поле, layout редактора) — это не сюда, там своя причина и своя задержка.
 
 ## Динамическая ширина/высота ноды → useUpdateNodeInternals
 

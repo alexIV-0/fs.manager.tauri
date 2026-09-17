@@ -1,136 +1,53 @@
 import { ListItem, ListItemText, Checkbox, Box, Chip, IconButton } from '@mui/material';
-import { memo, useState, useEffect } from 'react';
+import { memo } from 'react';
 import { AlertCircle, RotateCcw } from 'lucide-react';
-import { setActiveFolders_store } from '@/Store/MainWin/activeFolder_store';
 import { greyColor } from '@/Store/Color/grayColor';
 import { complimentColor } from '@/NODE_WIN/utils/complimentColor';
-import { useProjectPlugins, PluginInfo } from '../hooks/useProjectPlugins';
-import useFoldersFromLS from '../hooks/useFoldersFromLS';
+import { withAlpha } from '@/Utils/color';
+import type { PluginInfo } from '../hooks/useProjectPlugins';
 import type { ColorTypesMap } from '@/Store/Color/colorTypes_store';
 
-// Функция для добавления прозрачности к цвету любого формата
-function withAlpha(color: string, alpha: number): string {
-	if (!color) return `rgba(102, 102, 102, ${alpha})`;
+/** Состояние чтения `options.json` конкретного проекта. */
+export type RowState = 'loading' | 'ok' | 'error';
 
-	// Если это hex
-	if (color.startsWith('#')) {
-		const hex = color.replace('#', '');
-		const r = parseInt(hex.substring(0, 2), 16);
-		const g = parseInt(hex.substring(2, 4), 16);
-		const b = parseInt(hex.substring(4, 6), 16);
-		return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-	}
-
-	// Если это rgb/rgba - заменяем альфа параметр правильно
-	if (color.startsWith('rgb')) {
-		// Удаляем существующий альфа параметр если есть
-		const rgbMatch = color.match(/rgba?\(([^)]+)\)/);
-		if (rgbMatch) {
-			const params = rgbMatch[1].split(',').map(p => p.trim());
-			// Берём только RGB значения (первые 3)
-			return `rgba(${params.slice(0, 3).join(', ')}, ${alpha})`;
-		}
-	}
-
-	// Если это hsl/hsla - конвертируем в rgb
-	if (color.startsWith('hsl')) {
-		const hslMatch = color.match(/hsla?\(([^)]+)\)/);
-		if (hslMatch) {
-			const params = hslMatch[1].split(',').map(p => p.trim());
-			// Берём только HSL значения (первые 3)
-			return `hsla(${params.slice(0, 3).join(', ')}, ${alpha})`;
-		}
-	}
-
-	// Fallback
-	return `rgba(102, 102, 102, ${alpha})`;
-}
+// Строка списка НИЧЕГО не грузит и ничего не прячет — она только рисует то, что ей
+// дали. Так было не всегда: до 2026-09-17 каждая строка сама читала `options.json`
+// в собственном `useEffect` и сама же возвращала `null`, если набор плагинов не
+// подошёл под фильтр. Отсюда росли обе болезни модалки:
+//   1. родитель считал строку найденной, а она на экране отсутствовала — счётчик и
+//      заглушка «Проекты не найдены» говорили неправду;
+//   2. `useEffect` зависел от `selectedPlugins`, поэтому клик по ОДНОМУ чипу
+//      перечитывал `options.json` у ВСЕХ проектов заново.
+// Оба лечатся одним движением: решение «показывать или нет» принимает тот, кто
+// владеет списком.
 
 interface ProjectListItemProps {
 	projectName: string;
-	mainFolderPath: string;
-	mainFolderId: string;
+	/** Проект включён в обработку (галочка). Только показ — правят в колонке проектов. */
+	isActive: boolean;
+	plugins: PluginInfo[];
+	state: RowState;
 	selectedPlugins: string[];
-	onSelectProject: () => void;
-	onTogglePlugin: (pluginId: string) => void;
-	isVisible: boolean;
 	colorTypes: ColorTypesMap;
+	onOpen: () => void;
+	onTogglePlugin: (pluginId: string) => void;
+	onRetry: () => void;
 }
 
 export const ProjectListItem = memo(function ProjectListItem({
 	projectName,
-	mainFolderPath,
-	mainFolderId,
+	isActive,
+	plugins,
+	state,
 	selectedPlugins,
-	onSelectProject,
-	onTogglePlugin,
-	isVisible,
 	colorTypes,
+	onOpen,
+	onTogglePlugin,
+	onRetry,
 }: ProjectListItemProps) {
-	const [plugins, setPlugins] = useState<PluginInfo[]>([]);
-	const [loading, setLoading] = useState(false);
-	const [shouldHide, setShouldHide] = useState(false);
-	const [error, setError] = useState(false);
-	const { getPluginsForProject } = useProjectPlugins();
-	// Получаем статус включения папки
-	const { folders: disabledFolders } = useFoldersFromLS(mainFolderId);
-	const isActive = !disabledFolders.includes(projectName);
-
-	// Загружаем плагины только если элемент видим
-	const loadPlugins = async () => {
-		setLoading(true);
-		setError(false);
-		try {
-			const projectPlugins = await getPluginsForProject(mainFolderPath, projectName);
-			// Сортируем по colorType для группировки
-			projectPlugins.sort((a, b) => a.colorType.localeCompare(b.colorType));
-			setPlugins(projectPlugins);
-
-			// Если выбраны плагины, проверяем есть ли ВСЕ из них в этой папке
-			if (selectedPlugins.length > 0) {
-				const pluginIds = projectPlugins.map((p) => p.id);
-				const hasAllSelected = selectedPlugins.every((selected) => pluginIds.includes(selected));
-				setShouldHide(!hasAllSelected);
-			} else {
-				setShouldHide(false);
-			}
-		} catch (err) {
-			setError(true);
-			setPlugins([]);
-			setShouldHide(false);
-		} finally {
-			setLoading(false);
-		}
-	};
-
-	useEffect(() => {
-		if (!isVisible) {
-			setPlugins([]);
-			setShouldHide(false);
-			setError(false);
-			return;
-		}
-
-		loadPlugins();
-	}, [isVisible, projectName, mainFolderPath, getPluginsForProject, selectedPlugins]);
-
-	const handleSelectProject = () => {
-		const state = setActiveFolders_store.getState();
-		state.setMainFolderId(mainFolderId);
-		// Небольшая задержка чтобы mainFolderId установился прежде чем установим projectFolder
-		requestAnimationFrame(() => {
-			state.setActiveProjectFolder(projectName);
-			onSelectProject();
-		});
-	};
-
-	if (shouldHide) {
-		return null;
-	}
-
 	return (
 		<ListItem
-			onClick={handleSelectProject}
+			onClick={onOpen}
 			sx={{
 				cursor: 'pointer',
 				borderBottom: `1px solid ${greyColor(80)}`,
@@ -151,7 +68,7 @@ export const ProjectListItem = memo(function ProjectListItem({
 				readOnly
 			/>
 
-			{/* Левая часть - имя папки (250-350px)*/}
+			{/* Левая часть — имя папки */}
 			<Box sx={{ minWidth: '250px', maxWidth: '350px', flexShrink: 0 }}>
 				<ListItemText
 					primary={projectName}
@@ -167,7 +84,7 @@ export const ProjectListItem = memo(function ProjectListItem({
 				/>
 			</Box>
 
-			{/* Правая часть - плагины на всю оставшуюся ширину */}
+			{/* Правая часть — плагины проекта на всю оставшуюся ширину */}
 			<Box
 				sx={{
 					display: 'flex',
@@ -180,9 +97,9 @@ export const ProjectListItem = memo(function ProjectListItem({
 				}}
 				onClick={(e) => e.stopPropagation()}
 			>
-				{loading ? (
+				{state === 'loading' ? (
 					<Box sx={{ fontSize: '11px', color: greyColor(40) }}>загрузка...</Box>
-				) : error ? (
+				) : state === 'error' ? (
 					<Box sx={{ display: 'flex', gap: 0.5, alignItems: 'center' }}>
 						<AlertCircle size={16} color='#ffc107' />
 						<Box sx={{ fontSize: '11px', color: greyColor(40) }}>ошибка загрузки</Box>
@@ -190,13 +107,9 @@ export const ProjectListItem = memo(function ProjectListItem({
 							size='small'
 							onClick={(e) => {
 								e.stopPropagation();
-								loadPlugins();
+								onRetry();
 							}}
-							sx={{
-								p: '2px',
-								color: greyColor(40),
-								'&:hover': { color: greyColor(60) },
-							}}
+							sx={{ p: '2px', color: greyColor(40), '&:hover': { color: greyColor(60) } }}
 						>
 							<RotateCcw size={14} />
 						</IconButton>
@@ -205,8 +118,6 @@ export const ProjectListItem = memo(function ProjectListItem({
 					plugins.map((plugin) => {
 						const isSelected = selectedPlugins.includes(plugin.id);
 						const bgColor = colorTypes[plugin.colorType] || '#666666';
-						const textColor = complimentColor(bgColor);
-
 						return (
 							<Chip
 								key={plugin.id}
@@ -216,15 +127,13 @@ export const ProjectListItem = memo(function ProjectListItem({
 								sx={{
 									cursor: 'pointer',
 									backgroundColor: isSelected ? bgColor : withAlpha(bgColor, 0.25),
-									color: textColor,
+									color: complimentColor(bgColor),
 									border: 'none',
 									'&:hover': { opacity: 0.9 },
 									fontSize: '11px',
 									height: '24px',
 									fontWeight: isSelected ? 600 : 400,
-									'& .MuiChip-label': {
-										px: '6px',
-									},
+									'& .MuiChip-label': { px: '6px' },
 								}}
 							/>
 						);

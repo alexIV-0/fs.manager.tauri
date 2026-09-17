@@ -45,6 +45,11 @@ export default function ExposeToSiteToggle({ property }: ExposeToSiteToggleProps
 				if (next && isAccountField && patched.controlProps?.value) {
 					patched.controlProps = { ...patched.controlProps, value: '' };
 				}
+
+				// Путь к файлу (`pathNavigator`) при включении галочки НЕ трогаем: заливкой
+				// пользовательского файла в `Assets/…` проекта и подстановкой относительного
+				// пути занимается сайт, здесь галочка — только признак «этот параметр отдаём
+				// клиенту». Обработка читает путь как раньше.
 				return patched;
 			}) as Property[];
 			return { ...node, data: { ...nodeData, properties: updatedProperties } };

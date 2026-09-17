@@ -24,7 +24,8 @@ import { basename, dirname } from '@/Utils/path';
 import { commands } from '@/Utils/specta';
 import { downloadSubtree, subtreePlan, uploadSubtree } from '@/Utils/storageSeam';
 import { естьВОблаке, естьНаДиске, идётПередача, pullFromCloud, pushToCloud } from './fileActions';
-import { humanSize, plural } from './syncText';
+import { humanSize } from '@/Utils/format';
+import { plural } from './syncText';
 
 /** «47 файлов» — счёт по-русски: текст вопроса читают перед согласием на 50 ГБ. */
 const файлов = (n: number) => plural(n, ['файл', 'файла', 'файлов']);

@@ -8,6 +8,7 @@ import { Settings2 } from 'lucide-react';
 import { memo, useState, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import TitleSettingsModal from './TitleEdit/TitleSettingsModal';
+import ExposeToSiteToggle from './ExposeToSiteToggle';
 
 interface TitleSettingsPropertyProps {
 	property: TitleSettingsProperty;
@@ -40,9 +41,14 @@ function TitleSettingsPropertyComponent({ property }: TitleSettingsPropertyProps
 
 	return (
 		<Stack direction='column' px='12px' className='nodrag' gap={0.5}>
-			<Typography variant='subtitle2' fontWeight={400} noWrap color={defColor}>
-				{property.controlProps.label}
-			</Typography>
+			<Stack direction='row' alignItems='center' gap={1}>
+				<Typography variant='subtitle2' fontWeight={400} noWrap color={defColor}>
+					{property.controlProps.label}
+				</Typography>
+				<Stack direction='row' alignItems='center' sx={{ ml: 'auto' }} className='nodrag'>
+					<ExposeToSiteToggle property={property} />
+				</Stack>
+			</Stack>
 
 			<Button
 				variant='outlined'

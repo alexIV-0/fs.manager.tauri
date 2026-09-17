@@ -1,0 +1,391 @@
+// Проекты: каталог, прогрев, сведения о пути.
+
+use super::*;
+
+impl StorageService {
+    /// Убедиться, что каталог проекта хоть раз загружен с бэкенда.
+    ///
+    /// ── Зачем ───────────────────────────────────────────────────────────────
+    /// Листинг папок читает **только локальный индекс** — это правильно, иначе
+    /// каждый показ папки стоил бы запроса. Но первый `/tree` кто-то должен
+    /// позвать, и до этой правки не звал никто: `catch_up` дёргали лишь модалка
+    /// «Информация» и раннер перед витком. Поэтому свежеподключённое хранилище
+    /// показывало проекты (они приходят из `/projects`) и **пустоту внутри них** —
+    /// выглядело как «облако не работает», хотя файлы в облаке есть.
+    ///
+    /// `tree_at`, а не `cursor`: курсор нулевой и у проекта, по которому обход
+    /// сделан, а изменений не было. Различать «не знаем» и «знаем, что пусто»
+    /// обязательно — иначе обход повторялся бы на каждый показ пустой папки.
+    ///
+    /// Single-flight по проекту: открыли три папки подряд — обход один.
+    pub async fn ensure_catalog(&self, project_id: &str) -> Result<(), String> {
+        // Обращение к каталогу проекта — это и есть касание: дальше он живёт в
+        // опросе дельт, пока с ним работают.
+        self.touch_project(project_id);
+        let pid = project_id.to_string();
+        if self.with_sync(move |s| s.index.tree_at(&pid)).await?.is_some() {
+            return Ok(());
+        }
+
+        let key = format!("boot:{project_id}");
+        let lock = self.file_lock(&key);
+        let guard = lock.lock().await;
+
+        // Пока ждали лок, обход мог сделать сосед.
+        let pid = project_id.to_string();
+        let done = self.with_sync(move |s| s.index.tree_at(&pid)).await?.is_some();
+        let mut sidecars_dirty = 0u8;
+        if !done {
+            let mut g = self.sync_mut().await;
+            if let Some(s) = g.as_mut() {
+                let report = s.catch_up(project_id).await.map_err(|e| e.to_string())?;
+                sidecars_dirty = report.sidecars_dirty;
+            }
+        }
+        drop(guard);
+        self.drop_file_lock(&key);
+
+        // Первый обход проекта — единственный момент, когда сайдкары надо подтянуть
+        // без всякого сигнала: в `/tree` их нет, а на диске у новой машины тоже.
+        for which in crate::storage::types::Sidecar::from_mask(sidecars_dirty) {
+            if let Err(e) = self.pull_sidecar(project_id, which).await {
+                eprintln!(
+                    "[storage] сайдкар {} проекта {project_id}: {e}",
+                    which.file_name()
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Перечитать деревья заново — целиком, а не дельтами.
+    ///
+    /// Единственный способ увидеть **чужое переименование**: бэкенд его не журналит
+    /// (`writeRename` пишет в журнал только при смене ключа, а ключ при
+    /// переименовании не меняется), поэтому из `/delta` о нём не узнать никак.
+    /// Дорого, поэтому редко и **только по тёплым проектам**: перечитывать то, с чем
+    /// никто не работает, значит платить за чужую папку без причины.
+    ///
+    /// Возвращает, сколько проектов перечитали.
+    pub async fn retree_warm(&self, window: std::time::Duration) -> Result<usize, String> {
+        let ids = self.warm_projects(window);
+        let mut done = 0;
+        for id in &ids {
+            let mut g = self.sync_mut().await;
+            let Some(s) = g.as_mut() else { break };
+            match s.bootstrap(id).await {
+                Ok(_) => done += 1,
+                Err(e) => eprintln!("[storage] повторный обход {id}: {e}"),
+            }
+            drop(g);
+        }
+        if done > 0 {
+            // Имена могли измениться — локальные копии обязаны переехать следом.
+            let moved = self.reconcile_local_paths().await?;
+            if moved > 0 {
+                println!("[storage] после повторного обхода переехало копий: {moved}");
+            }
+        }
+        Ok(done)
+    }
+
+    /// Отпечаток списка проектов: имя + архив + пауза + владелец по каждому.
+    ///
+    /// Нужен, чтобы отличить «список изменился» от «просто перечитали»: событие
+    /// интерфейсу отправляется только при настоящем изменении.
+    pub async fn projects_fingerprint(&self) -> Result<String, String> {
+        self.with_sync(|s| {
+            let mut rows: Vec<String> = s
+                .index
+                .projects(None)?
+                .into_iter()
+                .map(|p| {
+                    format!(
+                        "{}|{}|{}|{}|{}",
+                        p.id,
+                        p.name,
+                        p.is_archived as u8,
+                        p.is_paused as u8,
+                        p.user_id.unwrap_or_default()
+                    )
+                })
+                .collect();
+            rows.sort();
+            Ok(rows.join("\n"))
+        })
+        .await
+    }
+
+    /// Сообщить интерфейсу, что список проектов изменился (имя, архив, пауза, состав).
+    pub fn emit_projects_changed(&self) {
+        let guard = self.app.lock().unwrap();
+        if let Some(app) = guard.as_ref() {
+            use tauri::Emitter;
+            let _ = app.emit("storage-projects-changed", ());
+        }
+    }
+
+    /// Догнать дельты одного проекта. Отдельно от команды — зовёт и демон.
+    ///
+    /// Заодно подтягиваем сайдкары, если журнал сообщил, что их тронули: иначе
+    /// «выключил проект на сайте» до машины не доходит вовсе — вкл/выкл живёт в
+    /// `options/folderState.json`, а его читает локальный `read_folder_states` с диска.
+    pub async fn catch_up_project(&self, project_id: &str) -> Result<(), String> {
+        self.touch_project(project_id);
+        let mut g = self.sync_mut().await;
+        let s = g
+            .as_mut()
+            .ok_or_else(|| "Хранилище не подключено".to_string())?;
+        let report = s.catch_up(project_id).await.map_err(|e| e.to_string())?;
+        // Ревизия словарей приезжает попутным полем `/delta` — забираем до того, как
+        // отпустим лок, а сравниваем и эмитим уже без него.
+        let settings_revision = s.settings_revision;
+        // Лок каталога отпускаем ДО сетевых запросов за сайдкарами: держать его на
+        // время трёх GET значит подвесить листинг колонок на всё это время.
+        drop(g);
+
+        if let Some(rev) = settings_revision {
+            self.emit_settings_revision(rev);
+        }
+
+        for which in crate::storage::types::Sidecar::from_mask(report.sidecars_dirty) {
+            // Ошибка одного сайдкара не должна ронять догон: дельты уже применены,
+            // а настройки подтянутся на следующем проходе.
+            if let Err(e) = self.pull_sidecar(project_id, which).await {
+                eprintln!(
+                    "[storage] сайдкар {} проекта {project_id}: {e}",
+                    which.file_name()
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Привести локальные копии в соответствие с каталогом.
+    ///
+    /// ── Зачем ───────────────────────────────────────────────────────────────
+    /// Дельта меняет логический путь записи (переименовали на сайте или на другой
+    /// машине), но **файл на диске от этого не двигается**. Локальная копия остаётся
+    /// по старому пути, сверка её там не находит, решает «удалили руками» и обнуляет
+    /// baseline: свежий файл превращается в «только в облаке», хотя лежит на месте.
+    ///
+    /// Здесь мы делаем то, что дельта сделать не может: двигаем файл на диске за его
+    /// логическим путём. `file_id` стабилен, поэтому перекачивать ничего не нужно —
+    /// это переименование, а не передача.
+    ///
+    /// Возвращает, сколько копий переехало.
+    pub async fn reconcile_local_paths(&self) -> Result<usize, String> {
+        let root = self.mirror_root();
+        if root.as_os_str().is_empty() {
+            return Ok(0);
+        }
+        let ids = self.with_sync(|s| s.index.local_file_ids()).await?;
+        let mut moved = 0;
+
+        for id in ids {
+            let Some((_, local_path, _, _)) = self
+                .with_sync({
+                    let id = id.clone();
+                    move |s| s.index.local_baseline(&id)
+                })
+                .await?
+            else {
+                continue;
+            };
+            let expected = match self.mirror_path_for(&id).await {
+                Ok(p) => p,
+                // Записи в каталоге больше нет — этим занимается удаление, не мы.
+                Err(_) => continue,
+            };
+            if expected == local_path {
+                continue;
+            }
+
+            let from = PathBuf::from(&local_path);
+            let to = PathBuf::from(&expected);
+            if !from.exists() {
+                // Копии на старом месте нет: либо уже переехала, либо вытеснена.
+                // Просто выправляем запись, чтобы сверка смотрела в правильное место.
+                let (a, b) = (local_path.clone(), expected.clone());
+                self.with_sync(move |s| s.index.rebase_local_paths(&a, &b).map(|_| ()))
+                    .await?;
+                continue;
+            }
+            if let Some(parent) = to.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            if let Err(e) = std::fs::rename(&from, &to) {
+                eprintln!("[storage] не переехал {local_path} → {expected}: {e}");
+                continue;
+            }
+            let (a, b) = (local_path.clone(), expected.clone());
+            self.with_sync(move |s| s.index.rebase_local_paths(&a, &b).map(|_| ()))
+                .await?;
+            self.emit_changed(&[local_path, expected]);
+            moved += 1;
+        }
+        Ok(moved)
+    }
+}
+
+impl StorageService {
+    /// Сведения о проекте по его пути в зеркале. `None` — путь не проект.
+    ///
+    /// Нужно раннеру: он оперирует путями, а решение «обрабатывать ли» зависит от
+    /// флага каталога. Ни одного запроса в сеть — только локальный индекс.
+    pub async fn project_info(&self, path: &Path) -> Result<Option<ProjectInfo>, String> {
+        let Some(project_id) = self.project_id_for_path(path).await else {
+            return Ok(None);
+        };
+        let pid = project_id.clone();
+        let found = self
+            .with_sync(move |s| {
+                Ok(s.index
+                    .projects(None)?
+                    .into_iter()
+                    .find(|p| p.id == pid))
+            })
+            .await?;
+        Ok(found.map(|p| ProjectInfo {
+            project_id: p.id,
+            name: p.name,
+            archived: p.is_archived,
+            archived_at: p.archived_at,
+            paused: p.is_paused,
+        }))
+    }
+
+    /// Какому проекту принадлежит путь. `None` — путь не в зеркале либо папка не
+    /// опознана (клиента или проекта с такими именами в каталоге нет).
+    ///
+    /// Нужно раннеру: он знает путь проекта, а дельты запрашиваются по
+    /// `project_id`. Карту раскладки при незнакомом пути пересобираем — имя папки
+    /// могло измениться вместе с переименованием проекта на сайте.
+    pub async fn project_id_for_path(&self, path: &Path) -> Option<String> {
+        let root = self.mirror_root();
+        if !under_mirror(&root, path) {
+            return None;
+        }
+        if let Some(crate::storage::MirrorNode::Folder { project_id, .. }) =
+            paths::classify(&root, &self.dirs(), path)
+        {
+            return Some(project_id);
+        }
+        self.refresh_dirs().await;
+        match paths::classify(&root, &self.dirs(), path) {
+            Some(crate::storage::MirrorNode::Folder { project_id, .. }) => Some(project_id),
+            _ => None,
+        }
+    }
+
+    pub async fn path_info(&self, path: &Path) -> Result<PathInfo, String> {
+        let root = self.mirror_root();
+        let on_disk = path.exists();
+
+        if !under_mirror(&root, path) {
+            let meta = std::fs::metadata(path).ok();
+            return Ok(PathInfo {
+                in_mirror: false,
+                exists: on_disk,
+                local: on_disk,
+                is_folder: meta.as_ref().map(|m| m.is_dir()).unwrap_or(false),
+                size: meta.as_ref().map(|m| m.len() as i64),
+                mtime: file_mtime(path),
+                file_id: None,
+            });
+        }
+
+        let Some(loc) = parse_mirror_path(&root, &self.dirs(), path) else {
+            // Сама папка проекта или корень зеркала.
+            return Ok(PathInfo {
+                in_mirror: true,
+                exists: on_disk,
+                local: on_disk,
+                is_folder: true,
+                size: None,
+                mtime: None,
+                file_id: None,
+            });
+        };
+
+        let entry = self
+            .with_sync(move |s| s.index.entry_by_path(&loc.project_id, &loc.folder_path, &loc.name))
+            .await?;
+
+        Ok(match entry {
+            Some(e) => PathInfo {
+                in_mirror: true,
+                // Файл есть в каталоге → он существует, даже если ещё не скачан.
+                exists: true,
+                local: on_disk,
+                is_folder: e.is_folder,
+                // Размер берём из каталога: он известен и без локальной копии.
+                size: e.size_bytes,
+                mtime: e.origin_mtime,
+                file_id: Some(e.id),
+            },
+            None => PathInfo {
+                in_mirror: true,
+                exists: on_disk,
+                local: on_disk,
+                is_folder: path.is_dir(),
+                size: std::fs::metadata(path).ok().map(|m| m.len() as i64),
+                mtime: file_mtime(path),
+                file_id: None,
+            },
+        })
+    }
+
+    /// Чем объясняется расхождение по этому пути — для подсказки у стрелок.
+    ///
+    /// Сверку локальной правки делаем ЗДЕСЬ же: `LocalModified` появляется только от
+    /// явного вызова (движок значков диска не касается), а человек открыл подсказку
+    /// ровно затем, чтобы понять, что с файлом. Показать ему галочку, когда файл на
+    /// диске уже другой, значит соврать в том самом месте, куда он пришёл за правдой.
+    pub async fn sync_detail(&self, path: &Path) -> Result<SyncDetail, String> {
+        let root = self.mirror_root();
+        let md = std::fs::metadata(path).ok();
+        let base = SyncDetail {
+            in_mirror: under_mirror(&root, path),
+            local_exists: md.is_some(),
+            local_size: md.as_ref().map(|m| m.len() as i64),
+            local_mtime: file_mtime(path),
+            ..Default::default()
+        };
+        if !base.in_mirror {
+            return Ok(base);
+        }
+
+        let Some(loc) = parse_mirror_path(&root, &self.dirs(), path) else {
+            // Папка проекта или корень зеркала: расхождению тут неоткуда взяться.
+            return Ok(base);
+        };
+        let Some(entry) = self
+            .with_sync({
+                let loc = loc.clone();
+                move |s| s.index.entry_by_path(&loc.project_id, &loc.folder_path, &loc.name)
+            })
+            .await?
+        else {
+            // Каталог про файл не знает — он только здесь, сравнивать не с чем.
+            return Ok(base);
+        };
+
+        self.detect_local_change(&entry.id).await?;
+        let id = entry.id.clone();
+        let facts = self.with_sync(move |s| s.index.sync_facts(&id)).await?;
+
+        Ok(match facts {
+            Some(f) => SyncDetail {
+                state: Some(f.state),
+                base_size: f.base_size,
+                base_mtime: f.base_mtime,
+                synced_at: f.synced_at,
+                remote_size: f.remote_size,
+                remote_mtime: f.remote_mtime,
+                ..base
+            },
+            None => base,
+        })
+    }
+}

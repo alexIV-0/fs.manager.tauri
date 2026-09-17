@@ -1434,8 +1434,44 @@ pub fn log_window_emit_item_end(
             .and_then(|v| v.as_array())
             .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
             .unwrap_or_default();
+        // Пути архивов статистики считает фронт (`src/PROCESSING/utils/statsArchivePaths.ts`):
+        // маски живут там, в одном экземпляре. Сюда приходят готовые строки.
+        let targets = payload.get("statsTargets");
+        let project_stats = targets
+            .and_then(|t| t.get("projectStats"))
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(std::path::PathBuf::from);
+        let archives: Vec<super::db_analytics::ArchiveTarget> = targets
+            .and_then(|t| t.get("archives"))
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|a| {
+                        let template_id = a.get("templateId").and_then(|v| v.as_str())?.to_string();
+                        let path = a.get("path").and_then(|v| v.as_str()).filter(|s| !s.is_empty())?;
+                        Some(super::db_analytics::ArchiveTarget {
+                            template_id,
+                            path: std::path::PathBuf::from(path),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
         if let Ok(db) = db_state.lock() {
-            super::db_analytics::write_analytics(&app, item_id, status, cost, ended_at, &started_at, duration, &out_files, &db);
+            super::db_analytics::write_analytics(
+                item_id,
+                status,
+                cost,
+                ended_at,
+                &started_at,
+                duration,
+                &out_files,
+                project_stats.as_deref(),
+                &archives,
+                &db,
+            );
         }
     }
 

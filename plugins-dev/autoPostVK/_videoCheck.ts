@@ -41,11 +41,15 @@ export async function videoCheck(file: string, mode: PostMode, ctx: PluginContex
 	// clip / both
 	if (size > 100 * MB) return { ok: false, reason: `клип > 100 МБ (${Math.round(size / MB)} МБ)` };
 	if (info.durationInSeconds > 180) return { ok: false, reason: `клип > 3 мин (${Math.round(info.durationInSeconds)} с)` };
-	if (!info.width || !info.height) return { ok: false, reason: 'не определились размеры кадра' };
-	const ratio = info.width / info.height;
+	// Стороны кадра, а не потока: вертикальный ролик с телефона лежит в файле как
+	// 1920×1080 + поворот 90°, и по сторонам потока проверка его отклоняла.
+	const w = info.displayWidth || info.width;
+	const h = info.displayHeight || info.height;
+	if (!w || !h) return { ok: false, reason: 'не определились размеры кадра' };
+	const ratio = w / h;
 	const target = 9 / 16;
 	if (Math.abs(ratio - target) > 0.03) {
-		return { ok: false, reason: `клип не 9:16 (${info.width}×${info.height})` };
+		return { ok: false, reason: `клип не 9:16 (${w}×${h})` };
 	}
 	return { ok: true };
 }

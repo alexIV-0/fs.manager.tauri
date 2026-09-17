@@ -9,6 +9,10 @@ import type { PluginContext, VideoFileInfo } from '../../src/PluginAPI/host';
 import { getFileTypeByExt } from '../../src/Utils/getFileTypeByExt';
 import { createPathForFileByPattern } from '../../src/Utils/createPathForFileByPattern';
 
+/** Поворот к 0/90/180/270: -90 и 270 — один и тот же разворот. */
+function normRotation(r: number | undefined): number {
+	return ((Math.round(Number(r) || 0) % 360) + 360) % 360;
+}
 
 // ── Нужна ли конвертация под эталон ──────────────────────────────────────────
 
@@ -33,6 +37,9 @@ function needsConversion(file: VideoFileInfo, reference: VideoFileInfo): boolean
 
 	needsConv ||= file.width !== reference.width;
 	needsConv ||= file.height !== reference.height;
+	// Поворот — часть совместимости: склейка копированием берёт матрицу поворота
+	// ПЕРВОГО файла на весь ролик, и клип с другим поворотом ляжет на бок.
+	needsConv ||= file.hasVideo && normRotation(file.rotation) !== normRotation(reference.rotation);
 	needsConv ||= file.sar !== reference.sar;
 	needsConv ||= file.color_range !== reference.color_range;
 	needsConv ||= file.color_space !== reference.color_space;
@@ -47,7 +54,7 @@ function needsConversion(file: VideoFileInfo, reference: VideoFileInfo): boolean
 function findReferenceFile(allFileInfo: VideoFileInfo[]): VideoFileInfo {
 	const key = (info: VideoFileInfo) =>
 		`${info.codec_name}_${info.pix_fmt}_${info.avg_frame_rate}_${info.r_frame_rate}_` +
-		`${info.time_base}_${info.width}_${info.height}_` +
+		`${info.time_base}_${info.width}_${info.height}_${normRotation(info.rotation)}_` +
 		`${info.hasAudio ? `${info.audioCodec}_${info.audioSampleRate}_${info.audioChannels}` : 'noaudio'}`;
 
 	const groups: Record<string, VideoFileInfo[]> = {};
@@ -74,6 +81,29 @@ function findReferenceFile(allFileInfo: VideoFileInfo[]): VideoFileInfo {
 	return reference;
 }
 
+// ── Цель приведения при смешанных ориентациях ────────────────────────────────
+
+/**
+ * Эталон, под который приводим файлы.
+ *
+ * Один поворот у всех видео (например, всё с одного телефона) — эталон как есть:
+ * склейка копированием перенесёт общую матрицу поворота. Повороты смешаны —
+ * копированием их не склеить: `concat -c copy` берёт матрицу ПЕРВОГО файла на весь
+ * ролик (проверено на ffmpeg 9), и часть клипов ляжет на бок. Тогда поворот впекаем
+ * в кадр: цель — развёрнутые стороны эталона и поворот 0, а эталон с поворотом сам
+ * уходит в конвертацию.
+ */
+function joinTarget(reference: VideoFileInfo, all: VideoFileInfo[]): VideoFileInfo {
+	const rotations = new Set(all.filter((i) => i.hasVideo).map((i) => normRotation(i.rotation)));
+	if (rotations.size <= 1) return reference;
+	return {
+		...reference,
+		rotation: 0,
+		width: reference.displayWidth || reference.width,
+		height: reference.displayHeight || reference.height,
+	};
+}
+
 // ── Конвертация одного файла под эталон ──────────────────────────────────────
 
 async function convertFileToReference(
@@ -92,13 +122,25 @@ async function convertFileToReference(
 	vfFilters.push(`settb=1/${reference.fps}`);
 	vfFilters.push(`setpts=N/(${reference.fps}*TB)`);
 
-	if (curInfo.width !== reference.width || curInfo.height !== reference.height) {
-		vfFilters.push(`scale=${reference.width}:${reference.height}:force_original_aspect_ratio=decrease`);
+	// Ориентация совпадает с эталоном → сравниваем стороны ПОТОКА и не даём ffmpeg
+	// разворачивать кадр (-noautorotate): пиксели остаются как в файле, матрица
+	// поворота переносится в результат (проверено на ffmpeg 9), склейка копированием
+	// проходит. Не совпадает (смесь ориентаций, цель приведена к повороту 0) → ffmpeg
+	// впекает поворот в кадр, и сравниваем уже развёрнутые стороны.
+	const keepOrientation = normRotation(curInfo.rotation) === normRotation(reference.rotation);
+	const curW = keepOrientation ? curInfo.width : curInfo.displayWidth || curInfo.width;
+	const curH = keepOrientation ? curInfo.height : curInfo.displayHeight || curInfo.height;
+	if (curW !== reference.width || curH !== reference.height) {
+		// pad обязателен: `decrease` вписывает кадр МЕНЬШЕ эталона, а склейка
+		// копированием с другим размером кадра ломает воспроизведение.
+		vfFilters.push(`scale=${reference.width}:${reference.height}:force_original_aspect_ratio=decrease:force_divisible_by=2`);
+		vfFilters.push(`pad=${reference.width}:${reference.height}:(ow-iw)/2:(oh-ih)/2`);
 	}
 	if (reference.sar) vfFilters.push(`setsar=${reference.sar}`);
 
 	const command: string[] = [
 		'-y',
+		...(keepOrientation ? ['-noautorotate'] : []),
 		'-i',
 		curFile,
 		'-c:v',
@@ -254,7 +296,7 @@ export async function joinFileFunc(_item: any, _description: any, ctx: PluginCon
 	}
 
 	// 4. Эталон
-	const reference = findReferenceFile(allFileInfo);
+	const reference = joinTarget(findReferenceFile(allFileInfo), allFileInfo);
 
 	// 5. Порядок файлов по joinType
 	let orderedFiles = [...inputFiles];

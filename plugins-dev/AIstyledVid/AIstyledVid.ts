@@ -80,7 +80,9 @@ export async function AIstyledVidFunc(_item: any, _description: any, ctx: Plugin
 		sendToMW('statusbar', { text: `${_description.infoText}: [AIstyledVid]\n ${path.basename(videoFile)}` });
 
 		const info = await ffmpeg.getInfo(videoFile);
-		const formatType = getFormatType(info.width, info.height);
+		// Стороны кадра с учётом поворота: телефонное вертикальное видео лежит в файле
+		// как 1920×1080 + 90°, и по сторонам потока уходило в горизонтальное разрешение.
+		const formatType = getFormatType(info.displayWidth || info.width, info.displayHeight || info.height);
 		const resolution = FORMAT_RESOLUTION[formatType];
 
 		const durationSec = typeof _item.finalDuration === 'number' && _item.finalDuration > 0 ? _item.finalDuration : info.durationInSeconds;

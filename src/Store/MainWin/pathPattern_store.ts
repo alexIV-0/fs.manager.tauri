@@ -2,7 +2,15 @@ import { loadFromLocalStorage, saveToLocalStorage } from '@/Utils/loadSaveToLS';
 import { commands, unwrap } from '@/Utils/specta';
 import { nanoid } from 'nanoid';
 import { create } from 'zustand';
-import { PatternDomain, patternDomainRegistry } from './pathPatternDomainRegistry';
+/**
+ * Домен стора. Значим только для `nodeType`: на него ниже вешается подписка на
+ * события включения/выключения плагинов.
+ *
+ * Раньше по домену ещё диспетчеризовались хуки `patternDomainRegistry` (onAdd/
+ * onChange/onRemove). Реестр удалён 2026-09-15: все его обработчики были пустыми
+ * или закомментированными, то есть шесть точек вызова звали пустоту.
+ */
+export type PatternDomain = 'pathPattern' | 'programPath' | 'fileType' | 'nodeType' | 'dataType';
 
 // ========================
 // EVENT EMITTER
@@ -153,9 +161,6 @@ export const createPathPatternStore = (storageKey: string, defaultTypes: Pattern
 					return { patternStore: updatedElements };
 				});
 
-				if (domain) {
-					patternDomainRegistry[domain]?.onAdd?.(get());
-				}
 			},
 
 			updatePatternElementName: (id: string, name: string) => {
@@ -187,9 +192,6 @@ export const createPathPatternStore = (storageKey: string, defaultTypes: Pattern
 					return { patternStore: updatedElements };
 				});
 
-				if (domain && updatedElement) {
-					patternDomainRegistry[domain]?.onChange?.(updatedElement.path, get());
-				}
 			},
 
 			updatePatternElementColor: (id: string, color: string) => {
@@ -209,9 +211,6 @@ export const createPathPatternStore = (storageKey: string, defaultTypes: Pattern
 					saveToLocalStorage(storageKey, updatedElements);
 					return { patternStore: updatedElements };
 				});
-				if (domain) {
-					patternDomainRegistry[domain]?.onRemove?.(get());
-				}
 			},
 
 			movePatternElement: (dragIndex: number, hoverIndex: number) => {
@@ -242,8 +241,7 @@ export const createPathPatternStore = (storageKey: string, defaultTypes: Pattern
 			 * локальное хранилище, но НЕ трогаем ничего сверх этого.
 			 *
 			 * Отдельный путь, а не цепочка обычных сеттеров, по двум причинам:
-			 * сеттеры вызывали бы доменные хуки (`patternDomainRegistry`) и считали
-			 * бы входящую правку локальной, а вторая — «локальных правок N» считается
+			 * сеттеры считали бы входящую правку локальной, а «локальных правок N» считается
 			 * как расхождение с базой, и база обновляется той же операцией
 			 * (`settingsSync_store`). Иначе первая же входящая правка улетела бы
 			 * обратно как исходящая.
@@ -470,7 +468,6 @@ const createTauriPatternStore = (
 				tauriSave(updated);
 				return { patternStore: updated };
 			});
-			if (domain) patternDomainRegistry[domain]?.onAdd?.(get());
 		},
 
 		updatePatternElementName: (id, name) => {
@@ -498,7 +495,6 @@ const createTauriPatternStore = (
 				tauriSave(updated);
 				return { patternStore: updated };
 			});
-			if (domain && updatedElement) patternDomainRegistry[domain]?.onChange?.(updatedElement.path, get());
 		},
 
 		updatePatternElementColor: (id, color) => {
@@ -517,7 +513,6 @@ const createTauriPatternStore = (
 				tauriSave(updated);
 				return { patternStore: updated };
 			});
-			if (domain) patternDomainRegistry[domain]?.onRemove?.(get());
 		},
 
 		movePatternElement: (dragIndex, hoverIndex) => {

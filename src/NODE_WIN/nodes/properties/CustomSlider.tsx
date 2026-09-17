@@ -10,6 +10,7 @@ import InputHandle from '../components/InputHandle';
 import PropertyLabelEditor from './PropertyLabelEditor';
 import TooltipOrDelete from './TooltipOrDelete';
 import { clampForFormat, formatNumeric, normalizeNumeric, numericConfigKey, parseNumeric, sliderConfig } from '@/Utils/numericFormat';
+import { afterFlowCommit } from '@/NODE_WIN/utils/afterFlowCommit';
 
 interface CustomSliderProps {
 	property: SliderProperty;
@@ -71,11 +72,11 @@ function CustomSlider({ property, onChange }: CustomSliderProps) {
 			return { ...node, data: { ...nodeData, properties: updatedProperties } };
 		});
 
-		setTimeout(() => {
+		afterFlowCommit(() => {
 			incomingEdges.forEach((edge) => handleEdgeRemoval(edge));
 			handleNodePropertyChange(nodeId);
 			updateNodeInternals(nodeId);
-		}, 0);
+		});
 	}, [nodeId, property.id, reactFlow, handleEdgeRemoval, handleNodePropertyChange, updateNodeInternals]);
 
 	// Слайдер отдаёт значения кратные step, но для float step вида 0.1 всплывает
