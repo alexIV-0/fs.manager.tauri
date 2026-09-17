@@ -130,6 +130,27 @@ export const EXPOSABLE_CONTROL_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * controlType'ы «модальных» контролов — тех, у которых значение это целый JSON
+ * настроек, а на ноде стоит только кнопка «Open … Settings». Им галочка «на сайт»
+ * тоже нужна, но держим их отдельным набором от простых контролов: простой контрол
+ * сайт рисует одним полем, а модальный — своим редактором, и правка имени/подсказки
+ * (`isPropertyTextEditable`) на них не распространяется.
+ */
+export const EXPOSABLE_MODAL_CONTROL_TYPES: ReadonlySet<string> = new Set([
+	'titleSettings',
+	'overlaySettings',
+	'videoAdjustment',
+	'keying',
+	'convertSettings',
+	'collectScheme',
+]);
+
+/** Свойству доступна галочка «показать на сайте» по его типу контрола. */
+export function isExposableControlType(controlType: string): boolean {
+	return EXPOSABLE_CONTROL_TYPES.has(controlType) || EXPOSABLE_MODAL_CONTROL_TYPES.has(controlType);
+}
+
+/**
  * Имя и подсказку свойства правит сам пользователь прямо на ноде?
  *
  * Два разных «переименования», которые легко перепутать:

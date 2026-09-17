@@ -11,7 +11,7 @@ import TimeCode from '../properties/TimeCode';
 import ValueRange from '../properties/ValueRange';
 import LoopGroupProperty from './LoopGroupProperty';
 import TextEditPropertyComponent from '../properties/TextEditProperty';
-import AddNewPropertyButtom from '../properties/AddNewPropertyButtom';
+import AddNewPropertyButton from '../properties/AddNewPropertyButton';
 import SimpleDDMProperty from '../properties/SimpleDDM';
 import ServiceAccountDDM from '@/NODE_WIN/nodes/properties/ServiceAccountDDM';
 import { SERVICE_TAG_PREFIX } from '@/Utils/vendorServices';
@@ -66,7 +66,7 @@ function GenericProperty({ property }: { property: Property }) {
 			case 'link':
 				return <TextProperty property={property} />;
 			case 'addLink':
-				return <AddNewPropertyButtom property={property} />;
+				return <AddNewPropertyButton property={property} />;
 			case 'slider':
 				return <CustomSlider property={property} onChange={handleChange} />;
 			case 'timecode':

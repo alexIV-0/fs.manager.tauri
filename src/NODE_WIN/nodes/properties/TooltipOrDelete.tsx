@@ -4,7 +4,7 @@ import MyToolTip from './CustomTooltip';
 import EditableTooltip from './EditableTooltip';
 import ExposeToSiteToggle from './ExposeToSiteToggle';
 import DefaultSettingsGear from './DefaultSettingsGear';
-import { EXPOSABLE_CONTROL_TYPES, GEAR_CONTROL_TYPES, Property, isPropertyTextEditable } from '@/NODE_WIN/definitions/types';
+import { GEAR_CONTROL_TYPES, Property, isExposableControlType, isPropertyTextEditable } from '@/NODE_WIN/definitions/types';
 import { greyColor, redColor } from '@/Store/Color/grayColor';
 
 interface TooltipOrDeleteProps {
@@ -39,7 +39,7 @@ export default function TooltipOrDelete({ isDynamic, tooltip = '', onDelete, pro
 	const showGear = !!property && GEAR_CONTROL_TYPES.has(controlType);
 	// Линк — это коннект, а не значение: на сайте у него нечего править, поэтому
 	// галочку «на сайт» он не получает даже будучи динамическим (решение 2026-06).
-	const showExpose = !!property && controlType !== 'link' && (isDynamic || EXPOSABLE_CONTROL_TYPES.has(controlType));
+	const showExpose = !!property && controlType !== 'link' && (isDynamic || isExposableControlType(controlType));
 	// Свою подсказку пишут там же, где правят имя параметра (см. isPropertyTextEditable).
 	const editableTooltip = !!property && isPropertyTextEditable(property);
 

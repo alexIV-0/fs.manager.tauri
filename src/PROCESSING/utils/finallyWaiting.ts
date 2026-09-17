@@ -12,7 +12,7 @@ function formatTime(seconds: number) {
 	return `waiting: ${mm}:${ss}`;
 }
 
-export async function finalyWating(timeAEprocess: number) {
+export async function finallyWaiting(timeAEprocess: number) {
 	const { setStatusBarState } = useStatusBar_Store.getState();
 	const signal = getSignal();
 

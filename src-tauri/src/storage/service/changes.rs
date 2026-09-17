@@ -1,0 +1,155 @@
+// Обнаружение локальных правок относительно baseline.
+
+use super::*;
+
+// ─── Обнаружение локальных правок ────────────────────────────────────────────
+
+impl StorageService {
+    /// Сверить локальную копию с baseline и обновить состояние.
+    ///
+    /// Это единственное место, где появляется `LocalModified`. Движок значков
+    /// диска не касается (иначе листинг на тысячу файлов делал бы тысячу `stat`),
+    /// поэтому факт правки должен кто-то обнаружить явно — вот этим вызовом.
+    ///
+    /// Зовём при ОБРАЩЕНИИ к файлу и по кнопке «проверить», а не на каждый рендер.
+    ///
+    /// **Сравнение консервативное: размер ИЛИ время отличаются → считаем правкой.**
+    /// Хэшировать пятигиговый мастер ради точности дорого, а цена ошибок
+    /// несимметрична: ложное срабатывание стоит одной лишней заливки, пропуск —
+    /// потерянной работы.
+    pub async fn detect_local_change(&self, file_id: &str) -> Result<Option<FileState>, String> {
+        let id = file_id.to_string();
+        let Some((state, local_path, base_size, base_mtime)) = self
+            .with_sync(move |s| s.index.local_baseline(&id))
+            .await?
+        else {
+            return Ok(None); // локальной копии никогда и не было
+        };
+
+        // Идущие передачи и неразрешённый конфликт не трогаем: у них своя логика,
+        // и вмешиваться в середине — верный способ получить рассинхрон.
+        if matches!(
+            state.as_str(),
+            "Downloading" | "Uploading" | "Conflict" | "Error"
+        ) {
+            return Ok(None);
+        }
+
+        let path = std::path::PathBuf::from(&local_path);
+        let meta = std::fs::metadata(&path).ok();
+
+        let Some(meta) = meta else {
+            // Файл удалили мимо программы. Baseline обнуляем — иначе после
+            // повторного скачивания сравнение решит, что файл «локально изменён».
+            let id = file_id.to_string();
+            self.with_sync(move |s| s.index.mark_evicted(&id)).await?;
+            return Ok(Some(FileState::Cloud));
+        };
+
+        let size = meta.len() as i64;
+        let mtime = file_mtime(&path).unwrap_or(0);
+        let changed = Some(size) != base_size || Some(mtime) != base_mtime;
+
+        let next = if changed {
+            "LocalModified"
+        } else if state == "LocalModified" {
+            // Вернули как было — снимаем метку.
+            "Fresh"
+        } else {
+            return Ok(None);
+        };
+
+        let id = file_id.to_string();
+        let n = next.to_string();
+        self.with_sync(move |s| s.index.set_state(&id, &n, None))
+            .await?;
+        Ok(Some(if changed {
+            FileState::LocalModified
+        } else {
+            FileState::Fresh
+        }))
+    }
+
+    /// Надо ли этот путь заливать вообще.
+    ///
+    /// ── Зачем проверка ──────────────────────────────────────────────────────
+    /// Кандидаты приходят от вотчера, а вотчер видит и НАШИ собственные записи:
+    /// только что скачанный файл — это событие «создан файл». Без проверки
+    /// свежескачанный файл уехал бы обратно в облако, и каждое скачивание
+    /// оплачивалось бы заливкой того же самого. Раньше этой ловушки не было
+    /// только потому, что кандидатов давал полный обход, а он брал лишь файлы,
+    /// которых нет в каталоге.
+    ///
+    /// Три ветки, и третья неочевидна:
+    ///   • в каталоге записи нет            → `LocalOnly`, заливаем;
+    ///   • запись есть, локальной копии не было → это НАША новая версия
+    ///     (пайплайн перезаписал облачный файл, не скачивая его), заливаем;
+    ///   • запись есть и копия была         → заливаем, только если содержимое
+    ///     разошлось с baseline. Идущие передачи и конфликт `detect_local_change`
+    ///     не трогает — значит и мы их не трогаем.
+    pub async fn needs_upload(&self, path: &Path) -> Result<bool, String> {
+        let root = self.mirror_root();
+        let Some(loc) = parse_mirror_path(&root, &self.dirs(), path) else {
+            // Путь в зеркале, но вне логической структуры (брошен в корень или в
+            // папку клиента) — заливать некуда.
+            return Ok(false);
+        };
+
+        let known = self
+            .with_sync({
+                let loc = loc.clone();
+                move |s| s.index.entry_by_path(&loc.project_id, &loc.folder_path, &loc.name)
+            })
+            .await?;
+        let Some(entry) = known else {
+            return Ok(true);
+        };
+
+        let file_id = entry.id.clone();
+        let baseline = self
+            .with_sync({
+                let id = file_id.clone();
+                move |s| s.index.local_baseline(&id)
+            })
+            .await?;
+        if baseline.is_none() {
+            return Ok(true);
+        }
+
+        Ok(matches!(
+            self.detect_local_change(&file_id).await?,
+            Some(FileState::LocalModified)
+        ))
+    }
+
+    /// Пути локально изменённых копий — то, что демон ставит в очередь заливки.
+    ///
+    /// Отдельно от `detect_local_changes` намеренно: та ставит метки и считает, а
+    /// заливать надо по путям. Одной функцией это было бы удобнее ровно до первого
+    /// раза, когда сверку понадобится позвать, ничего не заливая.
+    pub async fn local_modified_paths(&self) -> Result<Vec<PathBuf>, String> {
+        let rows = self
+            .with_sync(|s| s.index.paths_in_state("LocalModified"))
+            .await?;
+        Ok(rows.into_iter().map(PathBuf::from).collect())
+    }
+
+    /// Сверить все локальные копии разом. Для кнопки «проверить локальные
+    /// изменения» и для прогона перед витком обработки.
+    pub async fn detect_local_changes(&self) -> Result<i64, String> {
+        let ids = self
+            .with_sync(|s| s.index.local_file_ids())
+            .await?;
+        let mut changed = 0;
+        for id in ids {
+            if matches!(
+                self.detect_local_change(&id).await?,
+                Some(FileState::LocalModified)
+            ) {
+                changed += 1;
+            }
+        }
+        Ok(changed)
+    }
+}
+

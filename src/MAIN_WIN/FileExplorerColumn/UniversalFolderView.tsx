@@ -11,7 +11,7 @@ import { useColumnView_Store } from '@/Store/MainWin/useColumnView_store';
 import { invalidateDirCache } from '@/Store/helpers/readDirContent';
 import { TopPanelLocal } from './TopPanelLocal';
 import { TopPanelGD } from './TopPanelGD';
-import { deleteItemWithTrimColumns } from '@/PROCESSING/utils/deleteIteWithTrimColumn';
+import { deleteItemWithTrimColumns } from '@/PROCESSING/utils/deleteItemWithTrimColumn';
 import { deleteItems, openPreview } from '@/PROCESSING/utils/fileSystemActions';
 import { copyToClipboardFs, cutToClipboardFs, pasteFromClipboardFs } from '@/PROCESSING/utils/fileSystemActions';
 import { clipboardFs_store } from '@/Store/MainWin/clipboardFs_store';

@@ -541,8 +541,13 @@ pub(crate) fn write_atomic(path: &Path, content: &[u8]) -> Result<(), String> {
         fs::create_dir_all(parent).map_err(|e| format!("create_dir_all: {}", e))?;
     }
 
+    // Имя tmp уникально на запись. С фиксированным `.tmp` два писателя одного пути
+    // (а окон четыре, и call-site'ов у write_atomic полтора десятка) делили один
+    // временный файл: один уносил `rename`'ом содержимое другого как своё.
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut tmp = path.as_os_str().to_os_string();
-    tmp.push(".tmp");
+    tmp.push(format!(".{}.{}.tmp", std::process::id(), seq));
     let tmp = PathBuf::from(tmp);
 
     fs::write(&tmp, content).map_err(|e| format!("write tmp: {}", e))?;

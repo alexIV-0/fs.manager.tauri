@@ -16,7 +16,7 @@ import { commands, unwrap } from '@/Utils/specta';
 import { joinPath } from '@/Utils/joinPath';
 import { ensureDir } from '@/Utils/storageSeam';
 import { createProcessQueue } from '@/PROCESSING/utils/createProcessQueue';
-import { getDescription } from '@/PROCESSING/utils/getDesription';
+import { getDescription } from '@/PROCESSING/utils/getDescription';
 import { findPoster } from '@/PROCESSING/autoPost/posters';
 import { normalizeIntervalRange } from '@/PROCESSING/autoPost/interval';
 

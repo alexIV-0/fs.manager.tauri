@@ -405,6 +405,9 @@ fn exec_command_blocking(
             }
 
             let _ = child.kill();
+            // Забираем статус, чтобы не оставить зомби-процесс: kill() только шлёт
+            // сигнал, запись о процессе живёт до wait(). Так же сделано в ffmpeg-ветке.
+            let _ = child.wait();
             killed = true;
             break;
         }
