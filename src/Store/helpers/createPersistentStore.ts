@@ -34,15 +34,43 @@ const lsStorage = {
  *   value: 'default',
  *   setValue: (v) => set({ value: v }),
  * }));
+ *
+ * ## `legacy` — чтобы миграция не стёрла данные пользователя
+ *
+ * Сторы, написанные вручную, кладут в ключ **само значение**: `mainFolders` — голый
+ * массив папок, `localFolder` — голую строку. `persist` же хранит **объект состояния**
+ * (`{ mainFolderArr: [...] }`). Поэтому перевод существующего стора на этот хелпер без
+ * оговорки читается как «сохранённого нет» — и человек при следующем запуске
+ * обнаруживает пустой список главных папок. Тихо, без ошибки, без возможности откатить.
+ *
+ * `legacy` получает то, что реально лежало в ключе, и возвращает часть состояния — либо
+ * `null`, если это уже новый формат. Первый же `set()` перезапишет ключ новым форматом,
+ * так что адаптер нужен ровно на один запуск после обновления. Удалять его всё равно
+ * рано: у человека, который обновится через год, в ключе лежит старое.
  */
 export function createPersistentStore<T extends object>(
 	storageKey: string,
 	stateCreator: StateCreator<T, [['zustand/persist', unknown]], []>,
+	options?: {
+		/** Прочитать значение старого формата. `null` — формат уже новый. */
+		legacy?: (raw: unknown) => Partial<T> | null;
+	},
 ) {
+	const legacy = options?.legacy;
 	return create<T>()(
 		persist(stateCreator, {
 			name: storageKey,
-			storage: lsStorage,
+			storage: legacy
+				? {
+						...lsStorage,
+						getItem: (name: string) => {
+							const data = loadFromLocalStorage(name);
+							if (data === null || data === undefined) return null;
+							const adopted = legacy(data);
+							return { state: (adopted ?? data) as unknown, version: 0 };
+						},
+					}
+				: lsStorage,
 		}),
 	);
 }

@@ -1,5 +1,4 @@
-import { loadFromLocalStorage, saveToLocalStorage } from '@/Utils/loadSaveToLS';
-import { create } from 'zustand';
+import { createPersistentStore } from '@/Store/helpers/createPersistentStore';
 
 type OptionsObj = {
 	mainFolderWidth: number;
@@ -15,27 +14,28 @@ type OptionsStore = {
 
 const STORAGE_KEY = 'options_store';
 
-export const options_store = create<OptionsStore>()((set, get) => {
-	// При создании стора загружаем данные из localStorage
-	const savedOptions = loadFromLocalStorage(STORAGE_KEY);
-	const DEFAULTS: OptionsObj = {
-		mainFolderWidth: 200,
-		projectFolderWidth: 200,
-		folderWidth: 200,
-		gdFolderHeight: 200,
-	};
-	// Разворачиваем поверх дефолтов, а не вместо них: у тех, кто запускал программу
-	// раньше, в localStorage лежит объект без новых ключей, и без слияния новая
-	// опция пришла бы как `undefined`.
-	const initialOptions: OptionsObj = { ...DEFAULTS, ...(savedOptions ?? {}) };
+const DEFAULTS: OptionsObj = {
+	mainFolderWidth: 200,
+	projectFolderWidth: 200,
+	folderWidth: 200,
+	gdFolderHeight: 200,
+};
 
-	return {
-		optionsObj: initialOptions,
-		updateOptions: (name: string, value: any) => {
-			const newOptionsObj = { ...get().optionsObj, [name]: value };
-			set({ optionsObj: newOptionsObj });
-			// Сохраняем в localStorage при каждом обновлении
-			saveToLocalStorage(STORAGE_KEY, newOptionsObj);
+export const options_store = createPersistentStore<OptionsStore>(
+	STORAGE_KEY,
+	(set, get) => ({
+		optionsObj: DEFAULTS,
+		updateOptions: (name: string, value: any) => set({ optionsObj: { ...get().optionsObj, [name]: value } }),
+	}),
+	{
+		// Старый формат — сам OptionsObj в корне ключа (ширины колонок числами).
+		// Разворачиваем поверх дефолтов, а не вместо них: у тех, кто запускал программу
+		// раньше, в ключе лежит объект без новых ключей, и без слияния новая опция
+		// пришла бы как `undefined` и колонка схлопнулась бы в ноль.
+		legacy: (raw) => {
+			if (!raw || typeof raw !== 'object') return null;
+			if ('optionsObj' in (raw as object)) return null; // уже новый формат
+			return { optionsObj: { ...DEFAULTS, ...(raw as Partial<OptionsObj>) } };
 		},
-	};
-});
+	},
+);

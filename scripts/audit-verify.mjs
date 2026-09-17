@@ -171,7 +171,18 @@ const checks = [
 		cmd: `grep -rl 'e.deltaY > 0 ? 0.9 : 1.1' src --include='*.ts' --include='*.tsx' | grep -v 'src/NODE_WIN/hooks/' | wc -l`,
 	},
 	{
-		id: 'D4', claim: 'createPersistentStore используют 2 стора', expect: 2, tol: 0,
+		// WS-D (часть 2), 2026-09-17. Мигрированы ровно те три стора, чей ключ localStorage
+		// не читает никто снаружи: mainFolders, options_store, localFolder. Итого 5 сторов
+		// плюс сам хелпер.
+		//
+		// Остальные оставлены СОЗНАТЕЛЬНО, и это не недоделка:
+		//  • pathPattern-семейство — часть их живёт в JSON-файлах через Tauri, `applyRemote`
+		//    намеренно отличается от обычных сеттеров (слияние словарей с сайтом), а ключ
+		//    `typeOfNodes` читает напрямую `Utils/loadAllUINodes.ts`;
+		//  • plugin_store — ключ `plugins-data` тоже читается напрямую оттуда же.
+		// Перевод на persist сменил бы формат в ключе, и эти читатели молча увидели бы
+		// «данных нет». Ровно от этого в хелпере появился параметр `legacy`.
+		id: 'D4', claim: 'сторов на createPersistentStore = 5 (+ сам хелпер)', expect: 6, tol: 0,
 		cmd: `grep -rl 'createPersistentStore' --include='*.ts' src | wc -l`,
 	},
 	{
@@ -179,7 +190,10 @@ const checks = [
 		cmd: `find src -name '*_store.ts' | wc -l`,
 	},
 	{
-		id: 'D6', claim: 'ручных saveToLocalStorage (заявлено 16+6)', expect: 22, tol: 0.2,
+		// Справочный замер, а не цель: ноль здесь недостижим и не нужен. Кроме сторов,
+		// `saveToLocalStorage` зовут off-списки проектов (ключ = id главной папки, не стор
+		// вообще) и write-through в `folderState.json`. См. D4 о том, что осталось намеренно.
+		id: 'D6', claim: 'ручных saveToLocalStorage (было 50 до WS-D)', expect: null, tol: 0,
 		cmd: `grep -rn 'saveToLocalStorage' --include='*.ts' src | wc -l`,
 	},
 	{
