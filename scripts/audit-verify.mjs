@@ -81,18 +81,20 @@ const checks = [
 		id: 'A1', claim: 'MASKS в masks.ts = 21 маска', expect: 21, tol: 0,
 		cmd: `grep -c "key: '" src/Utils/masks.ts`,
 	},
+	// WS-A закрыт 2026-09-17: второго движка масок в Rust больше нет. Строки ниже
+	// сторожат, чтобы он не завёлся заново — это ровно тот дубль, который годами
+	// расходился с `masks.ts` молча.
 	{
-		id: 'A2', claim: 'apply_vars = 14 вызовов String::replace', expect: 14, tol: 0,
-		cmd: `sed -n '157,181p' src-tauri/src/commands/db_analytics.rs | grep -c 'result.replace'`,
+		id: 'A2', claim: 'apply_vars в Rust не существует', expect: 0, tol: 0,
+		cmd: `grep -c 'fn apply_vars' src-tauri/src/commands/db_analytics.rs`,
 	},
 	{
-		id: 'A3', claim: 'apply_vars вызывается ТОЛЬКО из resolve_path (радиус = пути статистики)', expect: 1, tol: 0,
-		// тесты в db_analytics.rs начинаются с 642 — считаем только прод-часть
-		cmd: `awk 'NR<642' src-tauri/src/commands/db_analytics.rs | grep 'apply_vars(' | grep -vc 'fn apply_vars'`,
+		id: 'A3', claim: 'подстановок $-масок в db_analytics.rs = 0', expect: 0, tol: 0,
+		cmd: `grep -c 'replace("\\$' src-tauri/src/commands/db_analytics.rs`,
 	},
 	{
-		id: 'A4', claim: 'resolve_path зовётся из 2 прод-точек (остальное — тесты)', expect: 2, tol: 0,
-		cmd: `awk 'NR<642' src-tauri/src/commands/db_analytics.rs | grep -c 'resolve_path(&'`,
+		id: 'A4', claim: 'пути архивов приходят готовыми с фронта (statsTargets)', expect: 1, tol: 0,
+		cmd: `grep -c 'statsTargets' src-tauri/src/commands/window_commands.rs`,
 	},
 
 	// ── §3. P0-2 — NODE_WIN vs React Flow ─────────────────────────────────────

@@ -42,4 +42,4 @@
 - Команды группируются по модулям в `src/commands/` (`fs_commands`, `storage_commands`, `ffmpeg_commands`, `ae_commands`, …). Новая тема — новый модуль, а не свалка в существующий.
 - `src/storage/` — клиент удалённого хранилища (R2 через бэкенд-API), самая покрытая тестами зона: `client`/`sync`/`upload`/`index`/`evict`/`state`. Правки там сопровождать тестами — здесь это норма проекта, а не пожелание.
 - События наружу эмитить broadcast'ом (без target), если событие нужно нескольким окнам: фронт слушает window-scoped (см. `src/Utils/tauri-api.ts`), и `emit_to` в чужое окно до слушателя не дойдёт.
-- `apply_vars` в `src/commands/db_analytics.rs:131` — **ручной дубль** масок из `src/Utils/masks.ts`. Меняешь маски там — правь и здесь.
+- Масок в Rust **больше нет**. `apply_vars` в `db_analytics.rs` был ручным дублем `src/Utils/masks.ts` и удалён 2026-09-17: пути архивов статистики считает фронт (`src/PROCESSING/utils/statsArchivePaths.ts`) и присылает готовыми в `log_window_emit_item_end`. Не заводить подстановку `$`-переменных здесь заново — источник ровно один, и он на фронте.

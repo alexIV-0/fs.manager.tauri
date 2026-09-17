@@ -5,9 +5,8 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use chrono::{DateTime, Datelike, FixedOffset, TimeZone, Timelike, Utc};
+use chrono::{DateTime, Datelike, FixedOffset, TimeZone, Utc};
 use serde_json::{json, Value};
-use tauri::Manager;
 
 // ── Структура записи об item'е ────────────────────────────────────────────────
 
@@ -130,14 +129,6 @@ fn month_name(month: u32) -> &'static str {
     }
 }
 
-/// Разворачивает шаблонные переменные в строке пути.
-/// Поддерживаемые: $YYYY, $MM, $DD, $HH, $mm, $ss, $curMonthStr,
-///                 $projectName, $mainFolderName, $projectPathGD, $localFolder,
-///                 $curItem, $clearName, $findTime
-///
-/// $projectPathGD = корень GD-папки проекта (абсолютный путь). Позволяет писать
-/// статистику ВНУТРЬ самого проекта, напр. ["$projectPathGD", "options", "__stat", "$YYYY.$MM"]
-/// → {project}/options/__stat/2026.06.jsonl — децентрализованно, рядом с проектом.
 /// Момент, от которого печатаются временные маски этой записи.
 ///
 /// Раньше здесь стоял `Utc::now()`, и это был отдельный от фронта источник времени:
@@ -154,56 +145,18 @@ fn stamp_time(record: &DbItemRecord) -> DateTime<FixedOffset> {
     }
 }
 
-fn apply_vars(s: &str, record: &DbItemRecord) -> String {
-    let now = stamp_time(record);
-    let clear_name = record.cur_item.rfind('.')
-        .map(|i| &record.cur_item[..i])
-        .unwrap_or(&record.cur_item);
-
-    let mut result = s.to_string();
-    result = result.replace("$YYYY",         &format!("{}", now.year()));
-    result = result.replace("$MM",           &format!("{:02}", now.month()));
-    result = result.replace("$DD",           &format!("{:02}", now.day()));
-    result = result.replace("$HH",           &format!("{:02}", now.hour()));
-    result = result.replace("$mm",           &format!("{:02}", now.minute()));
-    result = result.replace("$ss",           &format!("{:02}", now.second()));
-    result = result.replace("$curMonthStr",  month_name(now.month()));
-    // $projectPathGD до $projectName: первый не содержит второй как подстроку,
-    // но держим путь-переменные рядом для читаемости.
-    result = result.replace("$projectPathGD", &record.project_path_gd);
-    result = result.replace("$projectName",  &record.project_name);
-    result = result.replace("$mainFolderName", &record.main_folder_name);
-    result = result.replace("$clearName",    clear_name);
-    result = result.replace("$curItem",      &record.cur_item);
-    result = result.replace("$findTime",     &record.find_time);
-    result = result.replace("$localFolder",  "");
-    result
-}
-
-/// Склеивает сегменты пути в PathBuf и добавляет .json если нужно.
-pub fn resolve_path(segments: &[String], record: &DbItemRecord) -> Option<PathBuf> {
-    if segments.is_empty() { return None; }
-
-    let resolved: Vec<String> = segments.iter()
-        .map(|seg| apply_vars(seg, record))
-        .filter(|s| !s.is_empty())
-        .collect();
-
-    if resolved.is_empty() { return None; }
-
-    let mut path = PathBuf::from(&resolved[0]);
-    for part in &resolved[1..] {
-        path = path.join(part);
-    }
-
-    if path.extension().and_then(|e| e.to_str()) != Some("json") {
-        let new_name = format!("{}.json",
-            path.file_name().and_then(|n| n.to_str()).unwrap_or("stats"));
-        path.set_file_name(new_name);
-    }
-
-    Some(path)
-}
+// Здесь жили `apply_vars` и `resolve_path` — второй движок подстановки масок, ручной
+// дубль `src/Utils/masks.ts`. Он знал 14 масок против 21 фронтовой, и расхождение ничем
+// не ловилось: добавленная на фронте маска в путь архива не подставлялась, доезжала до
+// файловой системы буквально и молча заводила папку с именем `$curItemName`.
+//
+// Наследие electron-родителя: команду инициирует фронт (`processItem.ts` → `item:end`),
+// и все данные для пути у него есть — он просто слал сюда сырые сегменты. Теперь пути
+// приходят готовыми из `src/PROCESSING/utils/statsArchivePaths.ts`, и источник масок
+// в программе ровно один.
+//
+// Что осталось здесь намеренно: `stamp_time` и ключи периода (`day_key`/`month_key`/
+// `year_key`) — это СОДЕРЖИМОЕ строк статистики, а не путь, и на фронт им незачем.
 
 // ── Чтение / запись JSON-файлов ───────────────────────────────────────────────
 
@@ -481,19 +434,17 @@ pub fn write_local_archive(
 
 // ── Встроенный архив проекта ─────────────────────────────────────────────────
 
-/// Куда пишется статистика проекта ВСЕГДА, независимо от настроек.
-///
-/// Раньше это была строка в `storage.localArchives`, то есть галочка. Настройкой она
-/// быть не может: этот файл — канал доставки статистики на сайт (`PIPELINE.md` §14,
-/// сайт склеивает `options/_stats/*.jsonl` по проекту). Галочка живёт в `settings.json`
-/// одной машины, дефолт подставлялся только СВЕЖЕМУ файлу настроек, и на любой второй
-/// машине конвейер молча оставался без статистики.
-///
-/// Формат имени (`$YYYY.$MM`) согласован с сайтом и с
-/// `ideasAndTest/+STATS_SCHEMA_PLAN.md` — менять его в одиночку нельзя.
-const PROJECT_STATS_SEGMENTS: [&str; 4] = ["$projectPathGD", "options", "_stats", "$YYYY.$MM"];
+// Сегменты встроенного архива (`$projectPathGD/options/_stats/$YYYY.$MM`) переехали на
+// фронт — `PROJECT_STATS_SEGMENTS` в `src/PROCESSING/utils/statsArchivePaths.ts`. Там же
+// объяснено, почему это не настройка, а встроенный путь: файл — канал доставки статистики
+// на сайт (`PIPELINE.md` §14), и галочкой в settings.json одной машины он быть не может.
+//
+// Формат имени согласован с сайтом и с `ideasAndTest/+STATS_SCHEMA_PLAN.md` — менять его
+// в одиночку нельзя ни с той стороны, ни с этой.
 
 /// Папка встроенного архива внутри проекта — по ней узнаём настроечные дубли.
+/// Дубль константы с фронтом: имена папок здесь обязаны совпадать с теми, что строит
+/// `statsArchivePaths.ts`, иначе сторож двойной записи перестанет узнавать свой путь.
 const PROJECT_STATS_DIR: [&str; 2] = ["options", "_stats"];
 
 /// Ведёт ли настроечный архив в ту же папку, что встроенный.
@@ -515,9 +466,20 @@ fn is_project_stats_dir(path: &Path, record: &DbItemRecord) -> bool {
 
 // ── Главная точка входа ───────────────────────────────────────────────────────
 
-/// Пишет встроенный архив проекта и все шаблоны из `localArchives` в settings.json.
+/// Цель дополнительного архива: готовый путь и шаблон, которым его писать.
+pub struct ArchiveTarget {
+    pub template_id: String,
+    pub path: PathBuf,
+}
+
+/// Пишет встроенный архив проекта и дополнительные архивы — по ГОТОВЫМ путям.
+///
+/// Пути считает фронт (`src/PROCESSING/utils/statsArchivePaths.ts`): там же живут маски
+/// и там же читаются `storage.localArchives` из настроек. Сюда приходит результат.
+///
+/// `record` по-прежнему нужен и остаётся: из него берётся СОДЕРЖИМОЕ строк — проект,
+/// теги, контакт, метка времени для ключа периода. Это не путь, и на фронт оно не ездит.
 pub fn write_analytics(
-    app: &tauri::AppHandle,
     item_id: &str,
     status: &str,
     total_cost: f64,
@@ -525,6 +487,8 @@ pub fn write_analytics(
     started_at: &str,
     duration: &str,
     out_files: &[String],
+    project_stats_path: Option<&Path>,
+    archives: &[ArchiveTarget],
     db_state: &DbState,
 ) {
     let record = match db_state.items.get(item_id) {
@@ -539,77 +503,39 @@ pub fn write_analytics(
     //
     // Идёт первым намеренно: он обязательный, а всё дальше — добавки человека. Сбой
     // чтения settings.json не должен уносить с собой статистику проекта.
-    let segments: Vec<String> = PROJECT_STATS_SEGMENTS.iter().map(|s| s.to_string()).collect();
-    match resolve_path(&segments, &record) {
+    match project_stats_path {
         Some(p) => {
-            match write_local_archive(&p, &record, status, total_cost, ended_at, started_at, duration, out_files) {
+            match write_local_archive(p, &record, status, total_cost, ended_at, started_at, duration, out_files) {
                 Ok(()) => println!("[db_analytics] ✓ проект: {}", p.display()),
                 Err(e) => println!("[db_analytics] ✗ проект: {}", e),
             }
         }
-        // Пустой `projectPathGD` — единственная причина: путь становится относительным
-        // и файл ушёл бы в рабочий каталог процесса.
+        // Пустой `projectPathGD` — единственная причина: путь стал бы относительным
+        // и файл ушёл бы в рабочий каталог процесса, поэтому фронт шлёт `null`.
         None => println!(
             "[db_analytics] встроенный архив пропущен: не разобран projectPathGD (item={})",
             item_id
         ),
     }
 
-    // ── 2. Дополнительные архивы из настроек ─────────────────────────────────
-    let settings_file = match app.path().app_data_dir() {
-        Ok(dir) => dir.join::<&str>("settings.json"),
-        Err(e) => {
-            println!("[db_analytics] app_data_dir error: {}", e);
-            return;
-        }
-    };
-
-    let settings: Value = std::fs::read_to_string(&settings_file)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or(json!({}));
-
-    let archives = match settings
-        .get("storage")
-        .and_then(|s| s.get("localArchives"))
-        .and_then(|a| a.as_array())
-    {
-        Some(arr) => arr.clone(),
-        None => return, // дополнительных архивов нет — это норма, не ошибка
-    };
-
+    // ── 2. Дополнительные архивы ─────────────────────────────────────────────
     println!("[db_analytics] {} archives, item={} project={} status={}",
         archives.len(), item_id, record.project_name, status);
 
-    for archive in &archives {
-        let enabled = archive.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false);
-        if !enabled { continue; }
+    for archive in archives {
+        let template_id = archive.template_id.as_str();
+        let resolved = &archive.path;
 
-        let template_id = archive.get("templateId").and_then(|v| v.as_str()).unwrap_or("");
-
-        let path_segments: Vec<String> = archive.get("path")
-            .and_then(|v| v.as_array())
-            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
-            .unwrap_or_default();
-
-        if path_segments.is_empty() {
-            println!("[db_analytics] template={} has empty path, skip", template_id);
-            continue;
-        }
-
-        let resolved = match resolve_path(&path_segments, &record) {
-            Some(p) => p,
-            None => {
-                println!("[db_analytics] template={} path resolution failed: {:?}", template_id, path_segments);
-                continue;
-            }
-        };
-
-        // Старая настроечная запись «архив в папку проекта» — теперь она встроена и
-        // уже написана выше. Молча писать ещё раз нельзя: в `_stats` появился бы
-        // второй файл с теми же строками, и сайт, склеивающий папку целиком, посчитал
-        // бы каждую работу дважды.
-        if is_project_stats_dir(&resolved, &record) {
+        // Настроечная запись «архив в папку проекта» — встроенный архив уже написан
+        // выше. Молча писать ещё раз нельзя: в `_stats` появился бы второй файл с теми
+        // же строками, и сайт, склеивающий папку целиком, посчитал бы каждую работу
+        // дважды.
+        //
+        // Фронт отсеивает такие цели ещё до IPC, и эта проверка выглядит дублирующей.
+        // Она здесь намеренно: защита от удвоения обязана стоять у того, кто ПИШЕТ файл.
+        // Иначе единственный сторож живёт в слое, где тестраннера нет вообще, и любая
+        // будущая правка расчёта путей снимет его молча.
+        if is_project_stats_dir(resolved, &record) {
             println!(
                 "[db_analytics] template={} ведёт в options/_stats проекта — пропущен, \
                  этот архив теперь пишется всегда (запись в настройках можно удалить)",
@@ -621,11 +547,11 @@ pub fn write_analytics(
         println!("[db_analytics] template={} → {}", template_id, resolved.display());
 
         let result = match template_id {
-            "by-day"            => write_by_day(&resolved, &record, status, total_cost, ended_at, duration),
-            "by-month"          => write_by_month(&resolved, &record, status, total_cost, ended_at, duration),
-            "by-year"           => write_by_year(&resolved, &record, status, total_cost, ended_at, duration),
-            "total-by-project"  => write_total_by_project(&resolved, &record, status, total_cost, ended_at, duration),
-            "local-archive"     => write_local_archive(&resolved, &record, status, total_cost, ended_at, started_at, duration, out_files),
+            "by-day"            => write_by_day(resolved, &record, status, total_cost, ended_at, duration),
+            "by-month"          => write_by_month(resolved, &record, status, total_cost, ended_at, duration),
+            "by-year"           => write_by_year(resolved, &record, status, total_cost, ended_at, duration),
+            "total-by-project"  => write_total_by_project(resolved, &record, status, total_cost, ended_at, duration),
+            "local-archive"     => write_local_archive(resolved, &record, status, total_cost, ended_at, started_at, duration, out_files),
             other => {
                 println!("[db_analytics] unknown template: {}", other);
                 continue;
@@ -680,16 +606,14 @@ mod project_stats_tests {
     /// написать одни и те же цифры — иначе результаты одного прогона расходятся по
     /// разным папкам и по именам уже не собираются обратно.
     #[test]
-    fn маски_времени_печатаются_в_опорном_поясе() {
-        let msk = stamped("/m/к/п", AT, 180); // UTC+3
-        assert_eq!(apply_vars("$YYYY.$MM.$DD-$HH.$mm", &msk), "2026.08.18-00.30");
-
-        let utc = stamped("/m/к/п", AT, 0);
-        assert_eq!(apply_vars("$YYYY.$MM.$DD-$HH.$mm", &utc), "2026.08.17-21.30");
+    fn ключи_периода_печатаются_в_опорном_поясе() {
+        // Печать масок в путях уехала на фронт вместе с `apply_vars`, но тот же
+        // `stamp_time` остался под ключами периода — на них проверка и переехала.
+        assert_eq!(day_key(&stamped("/m/к/п", AT, 180)), "08 (18 August)"); // UTC+3 — уже 18-е
+        assert_eq!(day_key(&stamped("/m/к/п", AT, 0)), "08 (17 August)"); // UTC — ещё 17-е
 
         // Западный пояс — смещение отрицательное, дата откатывается назад.
-        let ny = stamped("/m/к/п", AT, -240); // UTC-4
-        assert_eq!(apply_vars("$YYYY.$MM.$DD-$HH.$mm", &ny), "2026.08.17-17.30");
+        assert_eq!(day_key(&stamped("/m/к/п", AT, -240)), "08 (17 August)"); // UTC-4
     }
 
     /// Ключ периода считается от ТОЙ ЖЕ метки, что и путь файла.
@@ -700,7 +624,6 @@ mod project_stats_tests {
     #[test]
     fn ключ_периода_и_путь_считаются_от_одной_метки() {
         let msk = stamped("/m/к/п", AT, 180);
-        assert_eq!(apply_vars("$DD", &msk), "18");
         assert_eq!(day_key(&msk), "08 (18 August)");
         assert_eq!(month_key(&msk), "08 August");
         assert_eq!(year_key(&msk), "2026");
@@ -712,20 +635,23 @@ mod project_stats_tests {
         // 2026-01-01T00:30:00Z в UTC+3 — это уже 03:30 первого января,
         // а в UTC-4 ещё 31 декабря прошлого года.
         let ny_eve: i64 = 1_767_227_400_000;
-        assert_eq!(apply_vars("$curMonthStr $YYYY", &stamped("/m/к/п", ny_eve, 180)), "January 2026");
-        assert_eq!(apply_vars("$curMonthStr $YYYY", &stamped("/m/к/п", ny_eve, -240)), "December 2025");
+        let msk = stamped("/m/к/п", ny_eve, 180);
+        assert_eq!(month_key(&msk), "01 January");
+        assert_eq!(year_key(&msk), "2026");
+
+        let ny = stamped("/m/к/п", ny_eve, -240);
+        assert_eq!(month_key(&ny), "12 December");
+        assert_eq!(year_key(&ny), "2025");
     }
 
-    /// Встроенный путь обязан разворачиваться в файл внутри проекта — иначе
-    /// статистика уедет в рабочий каталог процесса.
+    /// Путь, который шлёт фронт для встроенного архива, обязан опознаваться своим же
+    /// сторожем. Разойдись форма пути и форма проверки — сторож перестал бы срабатывать
+    /// молча, и настроечный дубль снова начал бы удваивать статистику.
     #[test]
-    fn встроенный_путь_идёт_в_папку_проекта() {
-        let segs: Vec<String> = PROJECT_STATS_SEGMENTS.iter().map(|s| s.to_string()).collect();
-        let p = resolve_path(&segs, &record("/m/клиент/проект")).expect("путь");
-        let s = p.to_string_lossy().to_string();
-        assert!(s.starts_with("/m/клиент/проект/options/_stats/"), "получили {s}");
-        // Расширение ставит write_local_archive (.json → .jsonl), здесь важен каталог.
-        assert!(s.contains("/options/_stats/"), "получили {s}");
+    fn встроенный_путь_опознаётся_как_папка_статистики() {
+        let r = record("/m/клиент/проект");
+        let встроенный = Path::new("/m/клиент/проект/options/_stats/2026.08.json");
+        assert!(is_project_stats_dir(встроенный, &r));
     }
 
     /// Дубль опознаётся по КАТАЛОГУ: у человека в настройках может стоять своя
@@ -733,30 +659,17 @@ mod project_stats_tests {
     #[test]
     fn настроечный_архив_с_другой_маской_имени_считается_дублем() {
         let r = record("/m/клиент/проект");
-        let свой = resolve_path(
-            &["$projectPathGD", "options", "_stats", "$MM.$YYYY"]
-                .iter()
-                .map(|s| s.to_string())
-                .collect::<Vec<_>>(),
-            &r,
-        )
-        .expect("путь");
-        assert!(is_project_stats_dir(&свой, &r));
+        // `$MM.$YYYY` вместо `$YYYY.$MM` — имя другое, каталог тот же.
+        let свой = Path::new("/m/клиент/проект/options/_stats/08.2026.json");
+        assert!(is_project_stats_dir(свой, &r));
     }
 
     /// А архив в своей папке — не дубль, его писать надо.
     #[test]
     fn чужая_папка_дублем_не_считается() {
         let r = record("/m/клиент/проект");
-        let чужой = resolve_path(
-            &["/Users/x/render", "total", "$YYYY.$MM"]
-                .iter()
-                .map(|s| s.to_string())
-                .collect::<Vec<_>>(),
-            &r,
-        )
-        .expect("путь");
-        assert!(!is_project_stats_dir(&чужой, &r));
+        let чужой = Path::new("/Users/x/render/total/2026.08.json");
+        assert!(!is_project_stats_dir(чужой, &r));
     }
 
     /// Пустой `projectPathGD` — единственный случай, когда встроенный архив писать

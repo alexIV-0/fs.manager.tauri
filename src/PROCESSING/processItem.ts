@@ -16,6 +16,7 @@ import { typeOfFile_store } from '@/Store/MainWin/pathPattern_store';
 import { commands, unwrap } from '@/Utils/specta';
 import { pathExists as seamPathExists, markUploads, deleteEverywhere } from '@/Utils/storageSeam';
 import { getHwCaps } from '@/Utils/hwaccel';
+import { buildStatsTargets } from './utils/statsArchivePaths';
 import { nanoid } from 'nanoid';
 
 // ─── Типы ────────────────────────────────────────────────────────────────────
@@ -235,6 +236,8 @@ export async function processItem(item: any, signal: AbortSignal, runId: string)
 					totalCost: payload.totalCost,
 					duration: payload.duration,
 					outFiles: payload.outFiles ?? [],
+					// Готовые пути архивов статистики, посчитанные фронтом.
+					statsTargets: payload.statsTargets ?? null,
 				})
 				.catch(() => {});
 		} else if (type === 'node:start') {
@@ -421,7 +424,18 @@ export async function processItem(item: any, signal: AbortSignal, runId: string)
 		void markUploads(outFiles);
 	}
 
-	send('item:end', { itemId, status: finalStatus, totalCost, duration, outFiles });
+	// Пути архивов статистики считает фронт и шлёт готовыми: маски живут в одном месте
+	// (`Utils/masks.ts`), Rust их больше не разворачивает. Под try — потому что сбой
+	// расчёта пути не должен унести с собой само событие конца элемента: без него
+	// item навсегда останется «running» в окне логов.
+	let statsTargets = null;
+	try {
+		statsTargets = buildStatsTargets(desc);
+	} catch (e) {
+		console.warn('[processItem] пути статистики не построены, архивы пропущены:', e);
+	}
+
+	send('item:end', { itemId, status: finalStatus, totalCost, duration, outFiles, statsTargets });
 	return { status: finalStatus, outFiles, totalCost, duration };
 }
 

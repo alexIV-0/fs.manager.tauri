@@ -16,8 +16,11 @@ import { FIND_TIME_PATTERN, formatStamp, stampFrom, stampPartsOf } from './timeS
  *   • HTML-тултип по умолчанию         → buildMasksTooltipHtml()  (PluginBuilder)
  *   • таблица в plugins-dev/_template/ui.md → `npm run masks:docs`  (scripts/gen-masks-doc.mjs)
  *
- * Rust-подстановка (src-tauri/.../db_analytics.rs → apply_vars) — отдельный язык,
- * синхронится вручную; `npm run masks:docs` предупредит о расхождении.
+ * Второго движка подстановки больше НЕТ. До 2026-09-17 маски дублировались в Rust
+ * (`db_analytics.rs` → `apply_vars`, 14 масок против здешних 21) и синхронились вручную:
+ * добавленная здесь маска в путях архивов статистики не раскрывалась и доезжала до
+ * файловой системы буквально. Теперь пути считает фронт
+ * (`src/PROCESSING/utils/statsArchivePaths.ts`), а Rust получает их готовыми.
  */
 
 export interface Description {

@@ -7,8 +7,6 @@
 //   node scripts/gen-masks-doc.mjs --check  — только проверить актуальность (CI), не писать
 //
 // Таблица вставляется между маркерами <!-- MASKS:START --> и <!-- MASKS:END -->.
-// Дополнительно сверяет набор масок с Rust-подстановкой (db_analytics.rs apply_vars)
-// и предупреждает о расхождении.
 // =============================================================================
 
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
@@ -20,7 +18,6 @@ import esbuild from 'esbuild';
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const MASKS_SRC = join(ROOT, 'src/Utils/masks.ts');
 const UI_MD = join(ROOT, 'plugins-dev/_template/ui.md');
-const RUST_SRC = join(ROOT, 'src-tauri/src/commands/db_analytics.rs');
 
 const START = '<!-- MASKS:START';
 const END = '<!-- MASKS:END -->';
@@ -65,21 +62,10 @@ function buildTable(masks) {
 	);
 }
 
-// ── 3. Сверка с Rust apply_vars ─────────────────────────────────────────────
-function rustDrift(masks) {
-	let rust;
-	try {
-		rust = readFileSync(RUST_SRC, 'utf8');
-	} catch {
-		return null; // Rust-файл не найден — пропускаем
-	}
-	// токены вида .replace("$xxx", ...)
-	const rustTokens = new Set([...rust.matchAll(/"\$([a-zA-Z]+)"/g)].map((m) => m[1]));
-	const keyed = masks.filter((m) => m.resolve).map((m) => m.key);
-	const missingInRust = keyed.filter((k) => !rustTokens.has(k));
-	const extraInRust = [...rustTokens].filter((k) => !keyed.includes(k));
-	return { missingInRust, extraInRust };
-}
+// Здесь была сверка масок с Rust-подстановкой (`db_analytics.rs` → `apply_vars`).
+// Сверять больше не с чем: 2026-09-17 второй движок масок из Rust удалён, пути архивов
+// статистики считает фронт (`src/PROCESSING/utils/statsArchivePaths.ts`). Предупреждение
+// о расхождении потеряло смысл вместе с самим расхождением.
 
 // ── main ────────────────────────────────────────────────────────────────────
 const masks = await loadMasks();
@@ -97,14 +83,6 @@ if (startIdx === -1 || endIdx === -1) {
 const startLineEnd = md.indexOf('\n', startIdx) + 1;
 const block = `\n${table}\n\n`;
 const next = md.slice(0, startLineEnd) + block + md.slice(endIdx);
-
-// Rust drift → предупреждение (не фейлим)
-const drift = rustDrift(masks);
-if (drift && (drift.missingInRust.length || drift.extraInRust.length)) {
-	console.warn('⚠️  Расхождение масок с Rust apply_vars (db_analytics.rs):');
-	if (drift.missingInRust.length) console.warn(`   есть в MASKS, нет в Rust: ${drift.missingInRust.join(', ')}`);
-	if (drift.extraInRust.length) console.warn(`   есть в Rust, нет в MASKS: ${drift.extraInRust.join(', ')}`);
-}
 
 if (isCheck) {
 	if (next !== md) {
