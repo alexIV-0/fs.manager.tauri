@@ -9,6 +9,7 @@ import { useEffect, useState, useRef, useCallback } from 'react';
 import TooltipOrDelete from './TooltipOrDelete';
 import { CustomNode } from '@/NODE_WIN/definitions/types';
 import InputHandle from '../components/InputHandle';
+import { afterFlowCommit } from '@/NODE_WIN/utils/afterFlowCommit';
 
 export default function LinkProperty({ property }: { property: Property }) {
 	const nodeId = useNodeContext();
@@ -99,11 +100,11 @@ export default function LinkProperty({ property }: { property: Property }) {
 		});
 
 		// 4. Каскадная валидация и обновление internals
-		setTimeout(() => {
+		afterFlowCommit(() => {
 			incomingEdges.forEach((edge) => handleEdgeRemoval(edge));
 			handleNodePropertyChange(nodeId);
 			updateNodeInternals(nodeId);
-		}, 0);
+		});
 	}, [nodeId, property.id, reactFlow, handleEdgeRemoval, handleNodePropertyChange, updateNodeInternals]);
 
 	const handleLabelDoubleClick = () => {

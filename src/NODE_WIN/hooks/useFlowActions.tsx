@@ -15,6 +15,7 @@ import { getNodeDefinitions } from '../definitions';
 import { isValueValid } from '../utils/validation';
 import { syncCostsFromManifest } from '../utils/syncCostsFromManifest';
 import { migrateTimecodeSeconds } from '../utils/migrateTimecodeSeconds';
+import { afterFlowCommit } from '../utils/afterFlowCommit';
 import { findLoopAtPoint, getAbsolutePosition, getNodeSize, sortLoopsFirst } from '../utils/loopGrouping';
 import { useCascadeValidation } from './useCascadeValidation';
 import { useUndoRedo } from './useUndoRedo';
@@ -59,11 +60,10 @@ export const useFlowActions = () => {
 			rfOnEdgesChange(changes);
 
 			// ПОСЛЕ применения запускаем каскадную валидацию для всех затронутых нод
-			// setTimeout нужен чтобы reactFlow успел обновить стейт edges
 			if (removedEdges.length > 0) {
-				setTimeout(() => {
+				afterFlowCommit(() => {
 					removedEdges.forEach((edge) => handleEdgeRemoval(edge));
-				}, 0);
+				});
 			}
 		},
 		[rfOnEdgesChange, handleEdgeRemoval, reactFlow, recordHistory],
@@ -119,9 +119,9 @@ export const useFlowActions = () => {
 				return sortLoopsFirst(updated);
 			});
 
-			setTimeout(() => {
+			afterFlowCommit(() => {
 				changes.forEach((_c, id) => cascadeValidation(id));
-			}, 0);
+			});
 		},
 		[reactFlow, cascadeValidation],
 	);

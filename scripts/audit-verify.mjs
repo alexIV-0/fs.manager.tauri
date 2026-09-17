@@ -99,8 +99,14 @@ const checks = [
 
 	// ── §3. P0-2 — NODE_WIN vs React Flow ─────────────────────────────────────
 	{
-		id: 'B1', claim: 'точек setTimeout(…,0) в NODE_WIN = 6', expect: 6, tol: 0,
-		cmd: `grep -rn 'setTimeout(.*, *0)' ${TS} src/NODE_WIN | wc -l`,
+		// WS-I (мягкая часть) закрыт 2026-09-17. Аудит насчитал 6 точек, на деле их было 22:
+		// один и тот же приём «после мутации графа отложить каскад на макрозадачу» лежал
+		// россыпью по хукам, рёбрам и двенадцати контролам, каждый раз со своим (или без)
+		// объяснением. Теперь причина живёт в `utils/afterFlowCommit.ts`, а сторожим мы
+		// возврат россыпи: отложенный каскад мимо этой двери = 0. Сам React Flow не тронут —
+		// это была сознательно мягкая часть, переделка controlled-flow отложена.
+		id: 'B1', claim: 'отложенных каскадов мимо afterFlowCommit = 0', expect: 0, tol: 0,
+		cmd: `grep -rn -B2 'cascadeValidation\\|handleNodePropertyChange\\|handleEdgeAdd\\|handleEdgeRemoval' ${TS} src/NODE_WIN | grep 'setTimeout' | grep -vc afterFlowCommit`,
 	},
 	{
 		id: 'B2', claim: 'useCascadeValidation.ts = 620 строк', expect: 620, tol: 0.05,

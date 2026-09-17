@@ -11,6 +11,7 @@ import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { NodeName } from './NodeName';
 import NodeCost from './NodeCost';
 import NodeEncodeSettings from './NodeEncodeSettings';
+import { afterFlowCommit } from '@/NODE_WIN/utils/afterFlowCommit';
 
 // Нода переключаема, если не unique (или явно disablable) — та же логика,
 // что и для показа кнопки Power в шапке.
@@ -97,12 +98,12 @@ function NodeHeader() {
 				});
 			});
 
-			// setTimeout нужен чтобы zustand закоммитил state — иначе cascade прочитает
-			// stale node и normal-path validateAndUpdateNode перезатрёт disabled:true
-			// (он спредит nodeData, захваченный в начале функции, через ...nodeData).
-			setTimeout(() => {
+			// Ждём коммита: иначе cascade прочитает stale node и normal-path
+			// validateAndUpdateNode перезатрёт disabled:true (он спредит nodeData,
+			// захваченный в начале функции, через ...nodeData).
+			afterFlowCommit(() => {
 				for (const id of targetIds) handleNodePropertyChange(id);
-			}, 0);
+			});
 		},
 		[nodeId, isDisabled, getNodes, setNodes, setEdges, handleNodePropertyChange],
 	);

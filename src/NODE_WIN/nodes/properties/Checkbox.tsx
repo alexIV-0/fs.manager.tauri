@@ -8,6 +8,7 @@ import { useState, useCallback } from 'react';
 import InputHandle from '../components/InputHandle';
 import PropertyLabelEditor from './PropertyLabelEditor';
 import TooltipOrDelete from './TooltipOrDelete';
+import { afterFlowCommit } from '@/NODE_WIN/utils/afterFlowCommit';
 
 interface CheckboxPropertyProps {
 	property: CheckboxProperty;
@@ -59,11 +60,11 @@ export default function CheckboxPropertyComponent({ property, onChange }: Checkb
 			return { ...node, data: { ...nodeData, properties: updatedProperties } };
 		});
 
-		setTimeout(() => {
+		afterFlowCommit(() => {
 			incomingEdges.forEach((edge) => handleEdgeRemoval(edge));
 			handleNodePropertyChange(nodeId);
 			updateNodeInternals(nodeId);
-		}, 0);
+		});
 	}, [nodeId, property.id, reactFlow, handleEdgeRemoval, handleNodePropertyChange, updateNodeInternals]);
 
 	const handleChange = (e: React.ChangeEvent<HTMLInputElement>, newChecked: boolean) => {

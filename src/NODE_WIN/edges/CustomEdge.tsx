@@ -7,6 +7,7 @@ import { Split, X } from 'lucide-react';
 import { nanoid } from 'nanoid';
 import { memo, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { getNodeDefinitions } from '../definitions';
+import { afterFlowCommit } from '../utils/afterFlowCommit';
 import './index.css';
 
 const SPY_W = 80;
@@ -88,9 +89,8 @@ function CustomEdge(props: EdgeProps) {
 
 		// Прогоняем каскад от только что вставленной spy: иначе её computedOutput.out
 		// останется null (edge без типа/цвета), а downstream-нода не переинициализирует
-		// inheritedValue под новый источник. setTimeout(0) — ждём коммита setNodes/setEdges
-		// в стор (тот же приём, что в useConnection.onConnect).
-		setTimeout(() => cascadeValidation(newId), 0);
+		// inheritedValue под новый источник.
+		afterFlowCommit(() => cascadeValidation(newId));
 	};
 
 	// Middle-click (wheel) по edge — вставка spy в точке клика.

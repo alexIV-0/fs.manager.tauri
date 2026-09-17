@@ -15,6 +15,7 @@ import InputHandle from '../components/InputHandle';
 import PropertyLabelEditor from './PropertyLabelEditor';
 import TooltipOrDelete from './TooltipOrDelete';
 import { joinPath } from '@/Utils/joinPath';
+import { afterFlowCommit } from '@/NODE_WIN/utils/afterFlowCommit';
 
 interface PathNavigatorProps {
 	property: PathNavigatorProperty;
@@ -128,7 +129,7 @@ function PathNavigator({ property, onChange }: PathNavigatorProps) {
 						p.id === property.id ? { ...p, controlProps: { ...p.controlProps, value: newValue } } : p,
 					);
 					reactFlow.updateNode(nodeId, (n) => ({ ...n, data: { ...n.data, properties: updatedProps } }));
-					setTimeout(() => handleNodePropertyChange(nodeId), 0);
+					afterFlowCommit(() => handleNodePropertyChange(nodeId));
 				}
 				setActiveSegIndex(null);
 				setAnchorEl(null);
@@ -147,7 +148,7 @@ function PathNavigator({ property, onChange }: PathNavigatorProps) {
 						p.id === property.id ? { ...p, controlProps: { ...p.controlProps, value: newValue } } : p,
 					);
 					reactFlow.updateNode(nodeId, (n) => ({ ...n, data: { ...n.data, properties: updatedProps } }));
-					setTimeout(() => handleNodePropertyChange(nodeId), 0);
+					afterFlowCommit(() => handleNodePropertyChange(nodeId));
 				}
 				setActiveSegIndex(null);
 				setAnchorEl(null);
@@ -166,7 +167,7 @@ function PathNavigator({ property, onChange }: PathNavigatorProps) {
 				p.id === property.id ? { ...p, controlProps: { ...p.controlProps, value: newValue } } : p,
 			);
 			reactFlow.updateNode(nodeId, (n) => ({ ...n, data: { ...n.data, properties: updatedProps } }));
-			setTimeout(() => handleNodePropertyChange(nodeId), 0);
+			afterFlowCommit(() => handleNodePropertyChange(nodeId));
 
 			if (item.isDir) {
 				await loadItems(newSegs);
@@ -215,11 +216,11 @@ function PathNavigator({ property, onChange }: PathNavigatorProps) {
 			const updatedProperties = (nodeData.properties as Property[]).filter((p) => p.id !== property.id);
 			return { ...node, data: { ...nodeData, properties: updatedProperties } };
 		});
-		setTimeout(() => {
+		afterFlowCommit(() => {
 			incomingEdges.forEach((edge) => handleEdgeRemoval(edge));
 			handleNodePropertyChange(nodeId);
 			updateNodeInternals(nodeId);
-		}, 0);
+		});
 	}, [nodeId, property.id, reactFlow, handleEdgeRemoval, handleNodePropertyChange, updateNodeInternals]);
 
 	const borderColor = greyColor(25);

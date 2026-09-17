@@ -17,6 +17,7 @@ import { ResizeDirection } from './TextEdit/types';
 import InputHandle from '../components/InputHandle';
 import { registerMonacoClipboard } from '@/Utils/monacoClipboard';
 import { runUserCode } from '@/Utils/runUserCode';
+import { afterFlowCommit } from '@/NODE_WIN/utils/afterFlowCommit';
 import { RunPanelState } from './TextEdit/types';
 
 function TextEditPropertyComponent({ property }: { property: TextEditProperty }) {
@@ -102,11 +103,11 @@ function TextEditPropertyComponent({ property }: { property: TextEditProperty })
 			const updatedProperties = nodeData.properties.filter((p) => p.id !== property.id) as Property[];
 			return { ...node, data: { ...nodeData, properties: updatedProperties } };
 		});
-		setTimeout(() => {
+		afterFlowCommit(() => {
 			incomingEdges.forEach((edge) => handleEdgeRemoval(edge));
 			handleNodePropertyChange(nodeId);
 			updateNodeInternals(nodeId);
-		}, 0);
+		});
 	}, [nodeId, property.id, reactFlow, handleEdgeRemoval, handleNodePropertyChange, updateNodeInternals]);
 
 	// ── Monaco ────────────────────────────────────────────────────────────────

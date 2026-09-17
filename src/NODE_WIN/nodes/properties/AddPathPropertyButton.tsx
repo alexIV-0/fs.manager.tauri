@@ -9,6 +9,7 @@ import { Plus } from 'lucide-react';
 import { nanoid } from 'nanoid';
 import { useCallback, useState } from 'react';
 import DDMonly from './DDMonly';
+import { afterFlowCommit } from '@/NODE_WIN/utils/afterFlowCommit';
 
 interface AddPathPropertyButtonProps {
 	property: Property;
@@ -51,11 +52,9 @@ export default function AddPathPropertyButton({ property }: AddPathPropertyButto
 				}) as Property[];
 				return { ...node, data: { ...nodeData, properties: updatedProperties } };
 			});
-			// Откладываем каскадную валидацию — xyflow обрабатывает updateNode через очередь
-			// (batchContext.nodeQueue), которая применяется в useIsomorphicLayoutEffect.
-			// Синхронный вызов читал бы устаревшее состояние и перезаписывал только что
-			// выбранный тип обратно на старый.
-			setTimeout(() => handleNodePropertyChange(nodeId), 0);
+			// Каскад — только после коммита графа, иначе только что выбранный тип
+			// перезапишется обратно на старый (почему именно так — в afterFlowCommit).
+			afterFlowCommit(() => handleNodePropertyChange(nodeId));
 		},
 		[nodeId, property.id, reactFlow, handleNodePropertyChange],
 	);
@@ -126,10 +125,10 @@ export default function AddPathPropertyButton({ property }: AddPathPropertyButto
 			return { ...node, data: { ...nodeData, properties: updatedProperties } };
 		});
 
-		setTimeout(() => {
+		afterFlowCommit(() => {
 			updateNodeInternals(nodeId);
 			handleNodePropertyChange(nodeId);
-		}, 0);
+		});
 	}, [
 		handleCloseMenu,
 		getJsonNavCount,
