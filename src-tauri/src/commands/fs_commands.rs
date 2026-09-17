@@ -1169,9 +1169,17 @@ pub fn get_platform_target() -> String {
 
 #[tauri::command]
 #[specta::specta]
-pub fn fonts_get_list() -> Result<Vec<FontInfo>, String> {
+pub fn fonts_get_list(app: tauri::AppHandle) -> Result<Vec<FontInfo>, String> {
     let platform = std::env::consts::OS;
     let mut font_dirs: Vec<PathBuf> = Vec::new();
+
+    // Своя папка приложения идёт ПЕРВОЙ, и это не косметика: дедуп ниже работает
+    // по `file_stem` и оставляет первого встреченного, то есть положенный сюда
+    // шрифт перебивает системный тёзку. На машине, где системного нет вообще,
+    // это единственный источник — папка заводится сама (`deps_commands::fonts_dir`).
+    if let Ok(dir) = super::deps_commands::fonts_dir(&app) {
+        font_dirs.push(dir);
+    }
 
     match platform {
         "macos" => {

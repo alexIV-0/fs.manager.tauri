@@ -71,9 +71,15 @@ impl ConnectionConfig {
             // Второй шаблон обязателен: статистика дописывается в конец на каждом
             // элементе, а в R2 дописывания нет — вытесненный между дописываниями
             // stat-файл пришлось бы качать заново каждый раз.
+            //
+            // Третий — шрифты проекта (`options/fonts`, см. `src/Utils/projectFonts.ts`):
+            // их открывает libass на КАЖДОМ элементе с титрами, а весят они
+            // килобайты. Вытеснять то, что тут же понадобится снова, — только
+            // качать одно и то же по кругу.
             vec![
                 "options/*.json".to_string(),
                 "options/__stat/*.jsonl".to_string(),
+                "options/fonts/*".to_string(),
             ]
         } else {
             cleaned
@@ -158,7 +164,8 @@ mod tests {
             c.hot_patterns_or_default(),
             vec![
                 "options/*.json".to_string(),
-                "options/__stat/*.jsonl".to_string()
+                "options/__stat/*.jsonl".to_string(),
+                "options/fonts/*".to_string()
             ]
         );
 

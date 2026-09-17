@@ -7,6 +7,9 @@ import { greyColor } from '@/Store/Color/grayColor';
 import { SectionAccordion, Row, ColorRow, SliderRow } from './SectionUI';
 import { SectionProps } from './sectionTypes';
 import { commands, unwrap } from '@/Utils/specta';
+import { usePathStore } from '@/Store/Node/usePathStore';
+import { listProjectFonts, normalizeFontName } from '@/Utils/projectFonts';
+import { ensureLocal } from '@/Utils/storageSeam';
 
 interface FontListItem {
 	name: string;
@@ -20,7 +23,9 @@ async function loadFont(font: FontListItem): Promise<boolean> {
 	if (!font.loadable) return false;
 	if (loadedFontNames.has(font.name)) return true;
 	try {
-		const dataUrl = unwrap(await commands.fontsLoadOne(font.path));
+		// Шрифт проекта может лежать в облаке и не быть скачанным — `fontsLoadOne`
+		// читает диск. Вне зеркала вызов ничего не делает.
+		const dataUrl = unwrap(await commands.fontsLoadOne(await ensureLocal(font.path)));
 		if (!dataUrl) return false;
 		const face = new FontFace(font.name, `url("${dataUrl}")`);
 		await face.load();
@@ -80,6 +85,7 @@ const FontSearch = memo(function FontSearch({ value, onChange, defColor, grey50,
 // ── Основной компонент ────────────────────────────────────────────────────────
 
 export const TextSection = memo(function TextSection({ settings, expanded, onToggle, onChange }: SectionProps) {
+	const projectPath = usePathStore((s) => s.path);
 	const [fonts, setFonts] = useState<FontListItem[]>([]);
 	const [search, setSearch] = useState('');
 	const [menuOpen, setMenuOpen] = useState(false);
@@ -98,19 +104,33 @@ export const TextSection = memo(function TextSection({ settings, expanded, onTog
 	// ── Загрузка списка ───────────────────────────────────────────────────────
 
 	useEffect(() => {
-		commands
-			.fontsGetList()
-			.then(unwrap)
-			.then(async (list) => {
-				setFonts(list);
-				const current = list.find((f) => f.name === settings.text.font);
-				if (current) {
-					await loadFont(current);
-					bump();
-				}
-			})
-			.catch(() => setFonts([]));
-	}, []); // eslint-disable-line react-hooks/exhaustive-deps
+		let alive = true;
+		(async () => {
+			// Шрифты ПРОЕКТА идут первыми и перебивают системных тёзок: именно их
+			// возьмёт нода на прогоне (`ctx.fonts.ensure`), и панель обязана
+			// показывать то же самое. На машине, где системного шрифта нет вовсе,
+			// это единственный источник — список читается из каталога зеркала,
+			// поэтому шрифт виден и до того, как файл скачан.
+			const own = await listProjectFonts(projectPath);
+			const system: FontListItem[] = await commands
+				.fontsGetList()
+				.then(unwrap)
+				.catch(() => [] as FontListItem[]);
+			const seen = new Set(own.map((f) => normalizeFontName(f.name)));
+			const list = [...own, ...system.filter((f) => !seen.has(normalizeFontName(f.name)))];
+			if (!alive) return;
+
+			setFonts(list);
+			const current = list.find((f) => f.name === settings.text.font);
+			if (current) {
+				await loadFont(current);
+				if (alive) bump();
+			}
+		})();
+		return () => {
+			alive = false;
+		};
+	}, [projectPath]); // eslint-disable-line react-hooks/exhaustive-deps
 
 	// ── Фиксируем ширину при первом открытии ─────────────────────────────────
 

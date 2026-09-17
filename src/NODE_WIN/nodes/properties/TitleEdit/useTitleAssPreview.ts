@@ -11,6 +11,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { commands, unwrap } from '@/Utils/specta';
 import { toFileUrl } from '@/Utils/mediaUtils';
+import { dirname } from '@/Utils/path';
+import { usePathStore } from '@/Store/Node/usePathStore';
+import { ensureProjectFont, normalizeFontName } from '@/Utils/projectFonts';
 import {
 	TitleFormatSettings,
 	buildAssFile,
@@ -40,9 +43,8 @@ function systemFonts(): Promise<SystemFontLite[]> {
 
 /** Поиск как в `ctx.fonts.find`: без учёта регистра, дефисов и пробелов. */
 function findFont(list: SystemFontLite[], name: string): SystemFontLite | undefined {
-	const norm = (s: string) => s.toLowerCase().replace(/[-_ ]/g, '');
-	const target = norm(name);
-	return list.find((f) => norm(f.name) === target);
+	const target = normalizeFontName(name);
+	return list.find((f) => normalizeFontName(f.name) === target);
 }
 
 /** Короткий стабильный хэш содержимого — им же именуется файл и ключуется кэш кадров. */
@@ -67,6 +69,8 @@ interface Args {
 export interface TitleAssPreview {
 	/** Путь к .ass или null, пока он не готов. */
 	assPath: string | null;
+	/** Папка найденного файла шрифта — уезжает в `fontsdir=` фильтра `ass`. */
+	fontsDir: string | null;
 	/** Меняется вместе с содержимым — инвалидация кэша кадров. */
 	graphKey: string;
 	/** Текст ошибки подготовки (шрифт не найден, запись не удалась). */
@@ -77,7 +81,8 @@ export interface TitleAssPreview {
 const DEBOUNCE_MS = 180;
 
 export function useTitleAssPreview({ settings, text, frameWidth, frameHeight, paused }: Args): TitleAssPreview {
-	const [state, setState] = useState<TitleAssPreview>({ assPath: null, graphKey: '', error: null });
+	const projectPath = usePathStore((s) => s.path);
+	const [state, setState] = useState<TitleAssPreview>({ assPath: null, fontsDir: null, graphKey: '', error: null });
 
 	// Сторож против гонки: пока строился один ASS, настройки могли уехать дальше.
 	const genRef = useRef(0);
@@ -87,7 +92,7 @@ export function useTitleAssPreview({ settings, text, frameWidth, frameHeight, pa
 		if (paused) return;
 
 		if (!frameWidth || !frameHeight || !text.trim()) {
-			setState({ assPath: null, graphKey: '', error: null });
+			setState({ assPath: null, fontsDir: null, graphKey: '', error: null });
 			return;
 		}
 
@@ -98,14 +103,21 @@ export function useTitleAssPreview({ settings, text, frameWidth, frameHeight, pa
 				// ровно так же, как плагин масштабирует их под обрабатываемое видео.
 				const scaled = scaleSettingsToVideo(settings, frameWidth, frameHeight);
 
-				const fonts = await systemFonts();
-				const font = findFont(fonts, scaled.text.font);
+				// Тот же порядок, что у ноды на прогоне (`ctx.fonts.ensure`): сначала
+				// папка проекта, потом машина. Иначе панель и результат разъезжаются
+				// ровно там, где мы этого и боимся, — на машине без системного шрифта.
+				const font =
+					(await ensureProjectFont(projectPath, scaled.text.font)) ?? findFont(await systemFonts(), scaled.text.font);
 
 				let fontName = scaled.text.font;
 				if (font) {
 					const { info } = await resolveAssFontName(font.path, font.name, toFileUrl);
 					if (info) fontName = info.name;
 				}
+				// libass ищет шрифт по имени своим провайдером и файла из проекта не
+				// знает. Без `fontsdir` панель молча подставила бы системный тёзку —
+				// а нода рисует ровно тем файлом, что лежит в проекте.
+				const fontsDir = font ? dirname(font.path) : null;
 
 				const measurer = await createMeasurer(
 					font?.path ?? null,
@@ -128,15 +140,15 @@ export function useTitleAssPreview({ settings, text, frameWidth, frameHeight, pa
 				unwrap(await commands.writeFile(assPath, content));
 
 				if (gen !== genRef.current) return;
-				setState({ assPath, graphKey: key, error: null });
+				setState({ assPath, fontsDir, graphKey: key, error: null });
 			} catch (e) {
 				if (gen !== genRef.current) return;
-				setState({ assPath: null, graphKey: '', error: e instanceof Error ? e.message : String(e) });
+				setState({ assPath: null, fontsDir: null, graphKey: '', error: e instanceof Error ? e.message : String(e) });
 			}
 		}, DEBOUNCE_MS);
 
 		return () => window.clearTimeout(timer);
-	}, [settings, text, frameWidth, frameHeight, paused]);
+	}, [settings, text, frameWidth, frameHeight, paused, projectPath]);
 
 	return state;
 }

@@ -131,7 +131,45 @@ impl StorageService {
     /// «выключил проект на сайте» до машины не доходит вовсе — вкл/выкл живёт в
     /// `options/folderState.json`, а его читает локальный `read_folder_states` с диска.
     pub async fn catch_up_project(&self, project_id: &str) -> Result<(), String> {
-        self.touch_project(project_id);
+        self.catch_up_project_report(project_id).await.map(|_| ())
+    }
+
+    /// То же, но с отчётом — его показывает модалка «Информация» и кнопки обновления.
+    ///
+    /// Единственная точка догона для всех, кто его зовёт: демон, кнопка владельца,
+    /// кнопка проекта, раннер. Раньше команды `storage_catch_up` и
+    /// `storage_catch_up_path` ходили в `sync_mut()` мимо этой функции — и теряли
+    /// разом и прогрев проекта, и подтягивание сайдкаров.
+    pub async fn catch_up_project_report(
+        &self,
+        project_id: &str,
+    ) -> Result<crate::storage::sync::SyncReport, String> {
+        self.catch_up_inner(project_id, true).await
+    }
+
+    /// Догон БЕЗ прогрева — для обхода всего каталога («Обновить» у владельца).
+    ///
+    /// Прогрев значит «с проектом работают, опрашивай его дальше». Пометить так
+    /// разом все проекты владельца нельзя: следующие 15 минут (`WARM_WINDOW`)
+    /// демон опрашивал бы `/delta` по всем каждые 30 секунд, а на такте
+    /// `retree_warm` сделал бы по каждому полный `/tree` — ровно та цена, которую
+    /// «только по тёплым» и придумано не платить. Разовый обход по кнопке —
+    /// разовый.
+    pub async fn catch_up_project_cold(
+        &self,
+        project_id: &str,
+    ) -> Result<crate::storage::sync::SyncReport, String> {
+        self.catch_up_inner(project_id, false).await
+    }
+
+    async fn catch_up_inner(
+        &self,
+        project_id: &str,
+        touch: bool,
+    ) -> Result<crate::storage::sync::SyncReport, String> {
+        if touch {
+            self.touch_project(project_id);
+        }
         let mut g = self.sync_mut().await;
         let s = g
             .as_mut()
@@ -158,7 +196,29 @@ impl StorageService {
                 );
             }
         }
-        Ok(())
+
+        // Сказать интерфейсу, что изменилось. Без этого дельта применялась МОЛЧА:
+        // строка появлялась в каталоге, а колонка показывала прежнее содержимое,
+        // пока её не перечитают по другому поводу. Именно так выглядело «нет
+        // автоматического обновления» — файл, созданный на сайте, не доезжал до
+        // экрана вовсе. Эмит расставили в 16 мест (`a415ad2`), и путь дельт
+        // оказался единственным, куда его не положили.
+        if !report.touched.is_empty() {
+            let root = self.mirror_root();
+            if !root.as_os_str().is_empty() {
+                let dirs = self.dirs();
+                let paths: Vec<String> = report
+                    .touched
+                    .iter()
+                    .filter_map(|(folder, name)| {
+                        crate::storage::paths::mirror_path(&root, &dirs, project_id, folder, name)
+                            .map(|p| p.to_string_lossy().to_string())
+                    })
+                    .collect();
+                self.emit_changed(&paths);
+            }
+        }
+        Ok(report)
     }
 
     /// Привести локальные копии в соответствие с каталогом.

@@ -181,6 +181,11 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             deps_download_whisper_model,
             deps_delete_whisper_model,
             deps_download_tg_server,
+            // deps: шрифты — своя папка app_data/fonts + догрузка с Google Fonts
+            deps_fonts_dir,
+            deps_list_downloaded_fonts,
+            deps_download_font,
+            deps_delete_font,
             // preview: точный ffmpeg-рендер кадра для редакторов фильтров
             preview_render_frame,
             preview_render_audio,
@@ -477,13 +482,8 @@ pub fn run() {
             .build()?;
 
             if let Ok(Some(state)) = commands::window_state::load_window_state("nodeWin".to_string(), app_handle.clone()) {
-                let _ = node_win.set_size(tauri::Size::Physical(tauri::PhysicalSize {
-                    width: state.width as u32,
-                    height: state.height as u32,
-                }));
-                if let (Some(x), Some(y)) = (state.x, state.y) {
-                    let _ = node_win.set_position(tauri::Position::Physical(tauri::PhysicalPosition { x: x as i32, y: y as i32 }));
-                }
+                // Та же дыра, что была у logWindow — восстанавливаем через общую точку.
+                commands::window_state::apply_state_to_window(&node_win, &state);
             }
 
             // Preview-окна теперь создаются динамически в preview_open (мульти-инстанс,
@@ -502,13 +502,11 @@ pub fn run() {
             .build()?;
 
             if let Ok(Some(state)) = commands::window_state::load_window_state("logWindow".to_string(), app_handle.clone()) {
-                let _ = log_win.set_size(tauri::Size::Physical(tauri::PhysicalSize {
-                    width: state.width as u32,
-                    height: state.height as u32,
-                }));
-                if let (Some(x), Some(y)) = (state.x, state.y) {
-                    let _ = log_win.set_position(tauri::Position::Physical(tauri::PhysicalPosition { x: x as i32, y: y as i32 }));
-                }
+                // Через apply_state_to_window, а НЕ сырым set_position: там защита от
+                // «потерянного» окна. Сырой путь ставил координаты как есть, и окно с
+                // сохранённой позицией вне мониторов открывалось за экраном — кнопка
+                // логов отрабатывала успешно, а пользователь не видел ничего.
+                commands::window_state::apply_state_to_window(&log_win, &state);
             }
             
             // Автосохранение размера/позиции с дебаунсом — для всех окон.

@@ -116,6 +116,18 @@ fn models_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// Папка шрифтов приложения: `app_data/fonts`.
+///
+/// Заводится сама на любой машине — это и есть ответ на «на второй машине нужного
+/// шрифта нет». Её просматривает `fonts_get_list` (ПЕРВОЙ, см. `fs_commands.rs`),
+/// поэтому шрифт отсюда виден и панели настроек, и `fonts.find` у плагинов, а в
+/// ffmpeg он уезжает через `fontsdir` — устанавливать его в систему не нужно.
+pub fn fonts_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let dir = app_data(app)?.join("fonts");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("create_dir_all fonts: {}", e))?;
+    Ok(dir)
+}
+
 fn exe_name(base: &str) -> String {
     if cfg!(target_os = "windows") {
         format!("{}.exe", base)
@@ -1033,4 +1045,272 @@ pub async fn deps_download_tg_server(app: tauri::AppHandle) -> Result<String, St
 
     emit_progress(&app, "tgserver", "done", "готово", 1, Some(1));
     Ok(dest.to_string_lossy().to_string())
+}
+
+// ==================== Шрифты (Google Fonts) ====================
+//
+// Запасной путь для «шрифта нет на этой машине»: качаем начертания семейства с
+// Google Fonts в `app_data/fonts`. Только свободные шрифты — фирменного или
+// платного там нет, такой кладётся в ту же папку руками.
+//
+// Формат отдаётся ПО USER-AGENT: современному клиенту прилетает woff2, который
+// libass не читает, поэтому представляемся древним браузером и получаем ttf.
+
+const GF_CSS2: &str = "https://fonts.googleapis.com/css2";
+
+/// UA, которому Google Fonts отдаёт ttf (современному досталcя бы woff2).
+const GF_UA: &str = "Mozilla/5.0 (Windows NT 6.1)";
+
+/// Начертание семейства: имя файла (оно же `name` в списке шрифтов) и ссылка.
+#[derive(Debug, PartialEq)]
+struct GfFace {
+    stem: String,
+    url: String,
+}
+
+/// Имя семейства приходит от пользователя и становится частью URL и имени файла.
+fn check_font_family(family: &str) -> Result<(), String> {
+    let ok = !family.trim().is_empty()
+        && family.len() <= 64
+        && family
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == ' ' || c == '-');
+    if !ok {
+        return Err(format!(
+            "недопустимое имя шрифта: «{}» (буквы, цифры, пробел и дефис)",
+            family
+        ));
+    }
+    Ok(())
+}
+
+/// Разбирает CSS от css2 в список начертаний.
+///
+/// Свой мини-парсер вместо regex: зависимости нет, а формат у Google жёсткий —
+/// блоки `@font-face` с `font-style`, `font-weight` и `src: url(...)`. Имя файла
+/// собираем человеческим («Roboto Bold Italic»), потому что `fonts_get_list`
+/// показывает именно stem файла, и в панели настроек шрифт должен читаться.
+fn parse_gf_css(css: &str, family: &str) -> Vec<GfFace> {
+    let mut faces: Vec<GfFace> = Vec::new();
+
+    for block in css.split("@font-face").skip(1) {
+        let value = |prop: &str| -> Option<String> {
+            let at = block.find(prop)?;
+            let rest = &block[at + prop.len()..];
+            let colon = rest.find(':')?;
+            let end = rest.find(';')?;
+            if colon > end {
+                return None;
+            }
+            Some(rest[colon + 1..end].trim().to_string())
+        };
+
+        let url = match block.find("url(") {
+            Some(at) => {
+                let rest = &block[at + 4..];
+                match rest.find(')') {
+                    Some(end) => rest[..end].trim_matches(['\'', '"']).to_string(),
+                    None => continue,
+                }
+            }
+            None => continue,
+        };
+        // Берём только то, что понимает libass: woff2 из css2 приходит, если UA
+        // не распознан как древний, и молча положить его в папку — хуже, чем не класть.
+        let lower = url.to_lowercase();
+        if !(lower.ends_with(".ttf") || lower.ends_with(".otf")) {
+            continue;
+        }
+
+        let italic = value("font-style").map(|v| v.contains("italic")).unwrap_or(false);
+        let weight = value("font-weight")
+            .and_then(|v| v.split_whitespace().last().and_then(|w| w.parse::<u32>().ok()))
+            .unwrap_or(400);
+
+        let mut stem = family.to_string();
+        match weight {
+            400 => {}
+            700 => stem.push_str(" Bold"),
+            w => stem.push_str(&format!(" {}", w)),
+        }
+        if italic {
+            stem.push_str(" Italic");
+        }
+
+        let ext = if lower.ends_with(".otf") { "otf" } else { "ttf" };
+        let stem = format!("{}|{}", stem, ext);
+        if !faces.iter().any(|f| f.stem == stem) {
+            faces.push(GfFace { stem, url });
+        }
+    }
+
+    faces
+}
+
+/// Запрашивает css2 для семейства. `axes` — строка осей или пусто.
+async fn fetch_gf_css(family: &str, axes: &str) -> Result<String, String> {
+    let client = reqwest::Client::builder()
+        .user_agent(GF_UA)
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let family_param = if axes.is_empty() {
+        family.replace(' ', "+")
+    } else {
+        format!("{}:{}", family.replace(' ', "+"), axes)
+    };
+    let url = format!("{}?family={}", GF_CSS2, family_param);
+
+    let res = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| format!("запрос к Google Fonts не удался: {}", e))?;
+    if !res.status().is_success() {
+        return Err(format!("Google Fonts ответил HTTP {}", res.status()));
+    }
+    res.text().await.map_err(|e| e.to_string())
+}
+
+/// Скачивает семейство с Google Fonts в `app_data/fonts`. Возвращает пути файлов.
+///
+/// Сначала просим четыре начертания (обычное/жирное/курсив/жирный курсив) — титры
+/// пользуются всеми. Семейство без этих осей Google отвергает целиком, поэтому
+/// на неудачу повторяем запрос без осей и берём что есть.
+#[tauri::command]
+#[specta::specta]
+pub async fn deps_download_font(app: tauri::AppHandle, family: String) -> Result<Vec<String>, String> {
+    let family = family.trim().to_string();
+    check_font_family(&family)?;
+
+    let dir = fonts_dir(&app)?;
+    emit_progress(&app, "fonts", "download", &format!("⬇️ {}", family), 0, None);
+
+    let css = match fetch_gf_css(&family, "ital,wght@0,400;0,700;1,400;1,700").await {
+        Ok(css) => css,
+        Err(_) => fetch_gf_css(&family, "").await?,
+    };
+
+    let faces = parse_gf_css(&css, &family);
+    if faces.is_empty() {
+        let msg = format!(
+            "«{}» на Google Fonts не найден (там только свободные шрифты) — положите файл в {}",
+            family,
+            dir.to_string_lossy()
+        );
+        emit_progress(&app, "fonts", "error", &msg, 0, None);
+        return Err(msg);
+    }
+
+    let mut saved: Vec<String> = Vec::new();
+    for face in &faces {
+        let (stem, ext) = face.stem.split_once('|').unwrap_or((face.stem.as_str(), "ttf"));
+        let dest = dir.join(format!("{}.{}", stem, ext));
+        if dest.exists() {
+            saved.push(dest.to_string_lossy().to_string());
+            continue;
+        }
+        download_to(&app, &face.url, &dest, "fonts", &format!("⬇️ {}", stem)).await?;
+        saved.push(dest.to_string_lossy().to_string());
+    }
+
+    emit_progress(
+        &app,
+        "fonts",
+        "done",
+        &format!("✅ {} ({} начертаний)", family, saved.len()),
+        1,
+        Some(1),
+    );
+    Ok(saved)
+}
+
+/// Путь к папке шрифтов — для кнопки «открыть папку» и текста ошибок.
+#[tauri::command]
+#[specta::specta]
+pub fn deps_fonts_dir(app: tauri::AppHandle) -> Result<String, String> {
+    Ok(fonts_dir(&app)?.to_string_lossy().to_string())
+}
+
+/// Имена файлов в папке шрифтов приложения (что уже скачано или положено руками).
+#[tauri::command]
+#[specta::specta]
+pub fn deps_list_downloaded_fonts(app: tauri::AppHandle) -> Result<Vec<String>, String> {
+    let dir = fonts_dir(&app)?;
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .map(|e| e.file_name().to_string_lossy().to_string())
+                .filter(|n| !n.ends_with(".part"))
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    Ok(names)
+}
+
+/// Удаляет файл из папки шрифтов приложения (системные не трогаем — только свою папку).
+#[tauri::command]
+#[specta::specta]
+pub fn deps_delete_font(app: tauri::AppHandle, filename: String) -> Result<(), String> {
+    if filename.contains('/') || filename.contains('\\') || filename.contains("..") {
+        return Err(format!("недопустимое имя файла: {}", filename));
+    }
+    let path = fonts_dir(&app)?.join(&filename);
+    if path.exists() {
+        std::fs::remove_file(&path).map_err(|e| format!("удаление {}: {}", filename, e))?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests_fonts {
+    use super::{check_font_family, parse_gf_css};
+
+    /// Ответ css2 в том виде, в каком его отдаёт Google древнему UA (ttf).
+    const CSS: &str = r#"
+@font-face {
+  font-family: 'Roboto';
+  font-style: normal;
+  font-weight: 400;
+  src: url(https://fonts.gstatic.com/s/roboto/v30/regular.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Roboto';
+  font-style: normal;
+  font-weight: 700;
+  src: url(https://fonts.gstatic.com/s/roboto/v30/bold.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Roboto';
+  font-style: italic;
+  font-weight: 700;
+  src: url(https://fonts.gstatic.com/s/roboto/v30/bolditalic.ttf) format('truetype');
+}
+"#;
+
+    #[test]
+    fn разбирает_начертания_с_человеческими_именами() {
+        let faces = parse_gf_css(CSS, "Roboto");
+        let stems: Vec<&str> = faces.iter().map(|f| f.stem.as_str()).collect();
+        assert_eq!(stems, ["Roboto|ttf", "Roboto Bold|ttf", "Roboto Bold Italic|ttf"]);
+        assert!(faces[0].url.ends_with("regular.ttf"));
+    }
+
+    /// woff2 libass не читает: молча положить его в папку хуже, чем не класть.
+    #[test]
+    fn woff2_отбрасывается() {
+        let css = CSS.replace(".ttf)", ".woff2)");
+        assert!(parse_gf_css(&css, "Roboto").is_empty());
+    }
+
+    #[test]
+    fn имя_семейства_проверяется() {
+        assert!(check_font_family("PT Sans").is_ok());
+        for плохое in ["", "../../etc/passwd", "Roboto/../x", "Roboto;rm"] {
+            assert!(check_font_family(плохое).is_err(), "пропущено: {}", плохое);
+        }
+    }
 }

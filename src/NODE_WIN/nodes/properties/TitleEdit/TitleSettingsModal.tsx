@@ -4,6 +4,8 @@ import { useState, useRef, useCallback, useEffect } from 'react';
 import { Box, IconButton, Tabs, Tab, Typography, Tooltip } from '@mui/material';
 import { Check, Copy, LayoutList } from 'lucide-react';
 import { greyColor } from '@/Store/Color/grayColor';
+import { usePathStore } from '@/Store/Node/usePathStore';
+import { stashFontsInProject } from '@/Utils/projectFonts';
 import { TitleSettings, TitleFormatSettings, VideoFormat, defaultTitleSettings } from './types';
 import { normalizeTitleSettings } from '@/Utils/titleAss';
 import { DEFAULT_MODAL_SIZE, MIN_MODAL_WIDTH, MIN_MODAL_HEIGHT, DEFAULT_SETTINGS_WIDTH, MIN_SETTINGS_WIDTH, MAX_SETTINGS_WIDTH } from './constants';
@@ -53,6 +55,8 @@ export default function TitleSettingsModal({ value, onSave, onClose }: TitleSett
 		return defaultTitleSettings();
 	});
 
+	const projectPath = usePathStore((s) => s.path);
+
 	const [activeFormat, setActiveFormat] = useState<VideoFormat>('landscape');
 	const [placeholderText, setPlaceholderText] = useState(DEFAULT_PLACEHOLDER);
 	const [presetsOpen, setPresetsOpen] = useState(false);
@@ -99,10 +103,18 @@ export default function TitleSettingsModal({ value, onSave, onClose }: TitleSett
 		[activeFormat],
 	);
 
-	const handleSave = useCallback(() => {
+	// Шрифты выбранных форматов кладём в проект ЗДЕСЬ — пока мы на машине, где они
+	// есть (их только что рисовали в превью). Дальше проект едет между машинами
+	// целиком, и нода на воркере возьмёт шрифт оттуда, а не будет искать в системе.
+	// Сбой копирования сохранение не отменяет: настройки — работа пользователя.
+	const handleSave = useCallback(async () => {
+		await stashFontsInProject(
+			projectPath,
+			FORMAT_TABS.map((t) => settings[t.value]?.text?.font).filter(Boolean),
+		);
 		onSave(JSON.stringify(settings));
 		onClose();
-	}, [settings, onSave, onClose]);
+	}, [settings, projectPath, onSave, onClose]);
 
 	const defColor = greyColor(80);
 	const labelColor = greyColor(55);

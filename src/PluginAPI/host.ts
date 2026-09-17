@@ -24,6 +24,7 @@
 // а там алиасы не настроены.
 import { tauriAPI } from '../Utils/tauri-api';
 import { listFolder } from '../Utils/storageSeam';
+import { ensureProjectFont, normalizeFontName, projectFontsDir } from '../Utils/projectFonts';
 import type { HwCaps } from '../Utils/hwaccel';
 
 // ─── Низкоуровневый invoke ───────────────────────────────────────────────────
@@ -1071,16 +1072,61 @@ export const system = {
 };
 
 export const fonts = {
+	/** Системные шрифты машины плюс `app_data/fonts`. Папку проекта тут НЕ видно. */
 	list(): Promise<SystemFont[]> {
 		return invokeHost('fonts_get_list');
 	},
 
-	/** Поиск шрифта по нормализованному имени (без -/_/пробелов, case-insensitive). */
-	async find(fontName: string): Promise<SystemFont | null> {
-		const normalize = (s: string) => s.toLowerCase().replace(/[-_ ]/g, '');
-		const target = normalize(fontName);
+	/**
+	 * Поиск шрифта по нормализованному имени (без -/_/пробелов, case-insensitive).
+	 *
+	 * `projectPath` (это `_description.projectPathGD`) включает главный источник —
+	 * `<project>/options/fonts`, и он идёт ПЕРВЫМ: шрифт, положенный туда модалкой
+	 * титров, должен побеждать системного тёзку, иначе на разных машинах один и тот
+	 * же проект рисовался бы разными файлами.
+	 */
+	async find(fontName: string, projectPath?: string): Promise<SystemFont | null> {
+		if (projectPath) {
+			const own = await ensureProjectFont(projectPath, fontName);
+			if (own) return own;
+		}
+		const target = normalizeFontName(fontName);
 		const all = await fonts.list();
-		return all.find((f) => normalize(f.name) === target) ?? null;
+		return all.find((f) => normalizeFontName(f.name) === target) ?? null;
+	},
+
+	/** Папка шрифтов приложения (`app_data/fonts`) — куда качаем и куда класть руками. */
+	dir(): Promise<string> {
+		return invokeHost('deps_fonts_dir');
+	},
+
+	/** Папка шрифтов ПРОЕКТА (`<project>/options/fonts`) — та, что едет с проектом. */
+	projectDir(projectPath: string): string {
+		return projectFontsDir(projectPath);
+	},
+
+	/**
+	 * Найти шрифт, а если его нигде нет — скачать с Google Fonts в папку приложения.
+	 *
+	 * Порядок: папка проекта → машинная папка и система → Google Fonts. Первое звено
+	 * и есть ответ на «на второй машине шрифта нет»: проект едет целиком, значит
+	 * шрифт приезжает вместе с ним. Google Fonts остаётся последним звеном — им
+	 * закрыты старые флоу, где в `options/fonts` ещё ничего не лежит.
+	 *
+	 * Догрузка здесь, а не в плагине, намеренно: папку просматривает `fonts_get_list`,
+	 * то есть после скачивания шрифт виден всем одинаково — и ноде, и панели настроек.
+	 * Свободного шрифта нет на Google Fonts (фирменный, платный) → `null`, и решает
+	 * уже вызывающий: тихо подменить шрифт нельзя, это ломает картинку молча.
+	 */
+	async ensure(fontName: string, projectPath?: string): Promise<SystemFont | null> {
+		const found = await fonts.find(fontName, projectPath);
+		if (found) return found;
+		try {
+			await invokeHost('deps_download_font', { family: fontName });
+		} catch {
+			return null; // нет сети или нет такого свободного шрифта — отвечает вызывающий
+		}
+		return fonts.find(fontName);
 	},
 };
 

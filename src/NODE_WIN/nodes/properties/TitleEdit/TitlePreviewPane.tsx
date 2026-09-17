@@ -141,7 +141,7 @@ export default function TitlePreviewPane({
 
 	// ── ASS для превью — той же сборкой, что и финальный рендер ──────────────
 
-	const { assPath, graphKey, error } = useTitleAssPreview({
+	const { assPath, fontsDir, graphKey, error } = useTitleAssPreview({
 		settings,
 		text: placeholderText,
 		frameWidth: meta.width,
@@ -158,9 +158,15 @@ export default function TitlePreviewPane({
 	const buildSpec = useCallback(
 		(t: number): PreviewRenderSpec | null => {
 			if (!source || !assPath) return null;
+			// `fontsdir` — как у ноды: libass своим провайдером знает только шрифты
+			// системы, а выбранный может лежать в проекте (`options/fonts`). Без него
+			// панель показывала бы системного тёзку вместо того файла, которым рисует
+			// нода, и разойтись они могли бы молча.
 			return {
 				inputs: [{ path: source, seek: t }],
-				filterGraph: `ass=${escapeFilterPath(assPath)}`,
+				filterGraph: fontsDir
+					? `ass=${escapeFilterPath(assPath)}:fontsdir=${escapeFilterPath(fontsDir)}`
+					: `ass=${escapeFilterPath(assPath)}`,
 				complex: false,
 				outLabel: null,
 				time: t,
@@ -168,7 +174,7 @@ export default function TitlePreviewPane({
 				namespace: 'title',
 			};
 		},
-		[source, assPath],
+		[source, assPath, fontsDir],
 	);
 
 	const { cellStates, frameUrl, frameState, requestFrame } = usePreviewCache({
