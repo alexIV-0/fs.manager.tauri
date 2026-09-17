@@ -147,8 +147,16 @@ const checks = [
 		cmd: `grep -rl 'projectPathGD' distr-plugins | sed 's#/[^/]*$##' | sort -u | wc -l`,
 	},
 	{
-		id: 'D3', claim: 'пять превью-канвасов = 3 345 строк', expect: 3345, tol: 0.02,
-		cmd: `wc -l src/NODE_WIN/nodes/properties/ConvertEdit/ConvertPreview.tsx src/NODE_WIN/nodes/properties/KeyingEdit/KeyingPreview.tsx src/NODE_WIN/nodes/properties/VideoAdjustEdit/VideoAdjustPreview.tsx src/NODE_WIN/nodes/properties/OverlayEdit/OverlayCanvas.tsx src/NODE_WIN/nodes/properties/TitleEdit/TitleCanvas.tsx | tail -1`,
+		// WS-C закрыт 2026-09-17. Сторожим НЕ объём пяти файлов (он законно растёт и
+		// падает вместе с возможностями), а возврат дубля: формула зума «шаг 0.9/1.1» обязана
+		// жить только в двух хуках — `useCanvasTransform` (canvas-семейство) и
+		// `useViewportTransform` (DOM-семейство). Третье вхождение = кто-то снова
+		// скопировал зум/пан в превью, а копии в прошлый раз молча разошлись по
+		// пределам масштаба (0.1…10 против 0.05…5) и отступу вписывания.
+		// Общий «просмотрщик кадра» при этом сознательно НЕ делался: у пяти превью
+		// разные источники кадра и две несовместимые модели координат.
+		id: 'D3', claim: 'копий формулы зума вне двух хуков = 0', expect: 0, tol: 0,
+		cmd: `grep -rl 'e.deltaY > 0 ? 0.9 : 1.1' src --include='*.ts' --include='*.tsx' | grep -v 'src/NODE_WIN/hooks/' | wc -l`,
 	},
 	{
 		id: 'D4', claim: 'createPersistentStore используют 2 стора', expect: 2, tol: 0,
