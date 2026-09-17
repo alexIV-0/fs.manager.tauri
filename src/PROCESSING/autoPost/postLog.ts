@@ -35,14 +35,25 @@ export async function readAllRecords(projectPath: string): Promise<PostRecord[]>
 			try {
 				// Здесь нужны БАЙТЫ — читаем содержимое, значит гидратируем.
 				const content = unwrap(await commands.readFileSync(await ensureLocal(joinPath(dir, name))));
+				let broken = 0;
 				for (const line of String(content).split('\n')) {
 					const t = line.trim();
 					if (!t) continue;
 					try {
 						out.push(JSON.parse(t));
-					} catch {}
+					} catch {
+						// Битая строка журнала: считаем, а жалуемся один раз на файл —
+						// иначе один порванный файл забьёт консоль тысячей сообщений.
+						broken++;
+					}
 				}
-			} catch {}
+				if (broken) console.warn(`[postLog] ${name}: строк не разобрано — ${broken}, эти посты в дедуп не попадут`);
+			} catch (e) {
+				// Молчать нельзя: непрочитанный файл = потерянный месяц журнала. Дедуп
+				// решит, что файл ещё не постился, а интервал — что пауза давно вышла,
+				// и повтор уедет в соцсеть без единого следа, почему так вышло.
+				console.warn(`[postLog] месячный файл журнала не прочитан, его записи потеряны: ${name}`, e);
+			}
 		}
 	} catch {
 		/* папки нет / не прочиталась — пустой лог */

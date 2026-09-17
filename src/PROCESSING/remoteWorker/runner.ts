@@ -71,7 +71,10 @@ function logWin(level: 'info' | 'warn' | 'error', text: string): void {
 	console.log(`[remoteWorker:${level}] ${text}`);
 	try {
 		void commands.sendLog(level, text).catch(() => {});
-	} catch {}
+	} catch {
+		// Сам логгер: жаловаться на его сбой можно только через него же. Строка выше уже
+		// ушла в `console.log`, теряется лишь копия в окне логов.
+	}
 }
 
 // Регистрация в области ресурсных пулов + гашение флага прерывания СВОЕЙ полосы. Без

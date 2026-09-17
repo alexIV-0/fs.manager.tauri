@@ -121,7 +121,11 @@ const checks = [
 		cmd: `a=$(grep -rno 'commands\\.[a-zA-Z]*(' ${TS} src | ${noBindings} | wc -l); b=$(grep -rn 'commands\\.[a-zA-Z]*(' ${TS} src | ${noBindings} | grep -c unwrap); echo $((a-b))`,
 	},
 	{
-		id: 'C4', claim: 'пустых catch в src/PROCESSING = 9', expect: 9, tol: 0,
+		// WS-D (часть 1) закрыт 2026-09-17: было 9, стало 0. Каждый из девяти либо получил
+		// `console.warn` с объяснением последствия, либо комментарий, почему молчит законно
+		// (три из них — сами логгеры: пожаловаться на свой сбой они могут только через себя).
+		// Порог 0, а не «9», потому что сторожить теперь надо возврат немоты, а не её объём.
+		id: 'C4', claim: 'пустых catch в src/PROCESSING = 0', expect: 0, tol: 0,
 		cmd: `grep -rn 'catch\\s*{\\s*}\\|catch\\s*([^)]*)\\s*{\\s*}' ${TS} src/PROCESSING | wc -l`,
 	},
 	{

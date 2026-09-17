@@ -209,7 +209,12 @@ export async function processItem(item: any, signal: AbortSignal, runId: string)
 		// Локальная шина (для startProcessing'овского handleProcessingEvent)
 		try {
 			window.dispatchEvent(new CustomEvent('processing:event', { detail: { type, payload } }));
-		} catch {}
+		} catch {
+			// Молчим намеренно: локальная шина — вспомогательная, её слушает только
+			// `handleProcessingEvent` в том же окне. Форвард в log_win идёт ниже отдельно
+			// и от этого сбоя не зависит, а шуметь здесь означало бы шуметь на КАЖДОЕ
+			// событие каждого элемента.
+		}
 
 		// Forward в logWindow через Rust emit-команды
 		if (type === 'item:start') {
@@ -825,7 +830,12 @@ async function collectOutputInfo(
 				const stream = streams.find((s: any) => s.codec_type === 'video')
 				            ?? streams.find((s: any) => s.codec_type === 'audio');
 				if (stream?.duration) totalSecs += parseFloat(stream.duration) || 0;
-			} catch {}
+			} catch (e) {
+				// Файл в список выходов всё равно попал — молчать нельзя: сбой ffprobe
+				// тихо вычитает хронометраж этого файла из статистики прогона, и потом
+				// в архиве видно «12 файлов, 4 минуты» без единого следа, почему мало.
+				console.warn(`[processItem] хронометраж не прочитан, файл не учтён в длительности: ${filePath}`, e);
+			}
 		}
 	}
 	return { secs: totalSecs, files };
