@@ -57,6 +57,15 @@ pub struct MockState {
     /// это счётчик версии для оптимистической блокировки, а не хеш состояния.
     pub settings: HashMap<String, Vec<SettingsEntry>>,
     pub settings_revision: i64,
+    /// Живые multipart-сессии: `upload_id` → ключ объекта. Сессия, которой здесь
+    /// нет, — брошенная: `complete` по ней обязан отказать, как настоящий S3.
+    pub multipart: HashMap<String, String>,
+    /// Сколько раз заводили сессию. По нему видно, возобновилась заливка или
+    /// началась заново, — а это и есть главное свойство возобновления.
+    pub multipart_creates: usize,
+    pub multipart_aborts: usize,
+    /// Части последнего `complete` — тест проверяет их номера и порядок.
+    pub last_multipart_parts: Vec<MultipartPart>,
 }
 
 #[derive(Debug, Clone)]
@@ -410,6 +419,129 @@ impl MockApi {
             ));
         });
         Ok(file)
+    }
+
+    // ─── Multipart ───────────────────────────────────────────────────────────
+
+    /// Ключ здесь **всегда новый**, как у бэкенда (`startMultipartUpload` минтит
+    /// `{uuid}-{имя}` и принять чужой ключ не умеет). Мок обязан повторять именно
+    /// это: на нём держится правило «перезаливка известного файла идёт одиночным
+    /// PUT», и мок, умеющий больше живого бэкенда, спрятал бы его.
+    pub async fn multipart_create(
+        &self,
+        project_id: &str,
+        folder_path: &str,
+        file_name: &str,
+        _content_type: &str,
+    ) -> StorageResult<MultipartSession> {
+        if let Some(e) = self.take_failure() {
+            return Err(e);
+        }
+        let (upload_id, s3_key) = self.with(|s| {
+            s.multipart_creates += 1;
+            let n = s.multipart_creates;
+            let key = format!(
+                "innohub/projects/{}/{project_id}/{folder_path}/0000000{n}-{file_name}",
+                owner_of(project_id)
+            );
+            let id = format!("upload-{n}");
+            s.multipart.insert(id.clone(), key.clone());
+            (id, key)
+        });
+        Ok(MultipartSession { upload_id, s3_key })
+    }
+
+    pub async fn multipart_presign_part(
+        &self,
+        _project_id: &str,
+        s3_key: &str,
+        upload_id: &str,
+        part_number: i64,
+        _ttl_sec: Option<i64>,
+    ) -> StorageResult<String> {
+        if let Some(e) = self.take_failure() {
+            return Err(e);
+        }
+        if !self.with(|s| s.multipart.contains_key(upload_id)) {
+            return Err(StorageError::Other(format!(
+                "нет такой multipart-сессии: {upload_id}"
+            )));
+        }
+        let base = self.with(|s| s.presign_base.clone());
+        Ok(match base {
+            Some(b) => format!("{}/{s3_key}?part={part_number}", b.trim_end_matches('/')),
+            None => format!("https://mock.invalid/part/{s3_key}/{part_number}"),
+        })
+    }
+
+    /// Завершение = то же, что `notify`: бэкенд зовёт ровно тот же
+    /// `writeNotifyUpload`. Поэтому и здесь — поиск строки по `s3_key`, и та же
+    /// запись в `last_notify`, чтобы тесты про хэш и время работали для обоих путей.
+    pub async fn multipart_complete(
+        &self,
+        args: super::client::MultipartCompleteArgs<'_>,
+    ) -> StorageResult<ProjectFile> {
+        if let Some(e) = self.take_failure() {
+            return Err(e);
+        }
+        if !self.with(|s| s.multipart.contains_key(args.upload_id)) {
+            return Err(StorageError::Other(format!(
+                "нет такой multipart-сессии: {}",
+                args.upload_id
+            )));
+        }
+        if args.parts.is_empty() {
+            return Err(StorageError::Other("complete без частей".into()));
+        }
+        let existing_id = self.with(|s| {
+            s.trees
+                .get(args.project_id)
+                .and_then(|entries| {
+                    entries
+                        .iter()
+                        .find(|e| e.s3_key.as_deref() == Some(args.s3_key))
+                })
+                .map(|e| e.id.clone())
+        });
+        let file = ProjectFile {
+            id: existing_id
+                .unwrap_or_else(|| format!("mock-{}-{}", args.folder_path, args.file_name)),
+            project_id: args.project_id.to_string(),
+            folder_path: args.folder_path.to_string(),
+            name: args.file_name.to_string(),
+            is_folder: false,
+            s3_key: Some(args.s3_key.to_string()),
+            size_bytes: args.size_bytes,
+            content_type: args.content_type.map(|s| s.to_string()),
+            created_at: None,
+        };
+        self.with(|s| {
+            s.multipart.remove(args.upload_id);
+            s.notify_calls += 1;
+            s.last_multipart_parts = args.parts.to_vec();
+            s.last_notify = Some((
+                args.s3_key.to_string(),
+                args.content_hash.map(|v| v.to_string()),
+                args.origin_mtime,
+            ));
+        });
+        Ok(file)
+    }
+
+    pub async fn multipart_abort(
+        &self,
+        _project_id: &str,
+        _s3_key: &str,
+        upload_id: &str,
+    ) -> StorageResult<()> {
+        if let Some(e) = self.take_failure() {
+            return Err(e);
+        }
+        self.with(|s| {
+            s.multipart_aborts += 1;
+            s.multipart.remove(upload_id);
+        });
+        Ok(())
     }
 
     pub async fn presign_get(

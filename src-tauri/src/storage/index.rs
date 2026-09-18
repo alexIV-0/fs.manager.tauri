@@ -20,7 +20,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use super::types::*;
 
 /// Версия схемы. Растёт при каждом изменении; миграции идут по `user_version`.
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 5;
 
 pub struct Index {
     conn: Connection,
@@ -97,6 +97,11 @@ impl Index {
             self.conn
                 .execute_batch(SCHEMA_V4)
                 .map_err(|e| format!("миграция 3→4: {e}"))?;
+        }
+        if from <= 4 {
+            self.conn
+                .execute_batch(SCHEMA_V5)
+                .map_err(|e| format!("миграция 4→5: {e}"))?;
         }
         self.conn
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))
@@ -181,8 +186,8 @@ CREATE TABLE transfers (
     bytes_total INTEGER,
     bytes_done  INTEGER NOT NULL DEFAULT 0,
     strategy    TEXT NOT NULL DEFAULT 'single',   -- 'single' | 'multipart'
-    upload_id   TEXT,                -- для multipart; пока всегда NULL
-    parts_done  TEXT,                -- JSON [[partNumber, etag], …]; пока NULL
+    upload_id   TEXT,                -- сессия multipart; у одиночного PUT NULL
+    parts_done  TEXT,                -- JSON [[partNumber, etag], …] — принятые части
     attempts    INTEGER NOT NULL DEFAULT 0,
     state       TEXT NOT NULL,       -- queued|active|paused|error|done
     error       TEXT,
@@ -251,6 +256,21 @@ ALTER TABLE remote_users ADD COLUMN full_name TEXT NOT NULL DEFAULT '';
 const SCHEMA_V4: &str = r#"
 ALTER TABLE remote_projects ADD COLUMN is_archived INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE remote_projects ADD COLUMN archived_at TEXT;
+"#;
+
+// Две колонки — ровно то, чего не хватало multipart'у, чтобы пережить перезапуск.
+//
+// `s3_key`: без него возобновление невозможно в принципе — и `presign-part`, и
+// `complete` адресуют объект ключом, а ключ назначает бэкенд в `create`, и второй
+// раз его не спросишь.
+//
+// `source_mtime`: отпечаток файла, из которого нарезаны части. Совпадения одного
+// размера мало — перекодированный файл бывает ровно того же размера, и склеить
+// части от двух разных версий значит получить объект, которого никогда не
+// существовало, причём молча.
+const SCHEMA_V5: &str = r#"
+ALTER TABLE transfers ADD COLUMN s3_key TEXT;
+ALTER TABLE transfers ADD COLUMN source_mtime INTEGER;
 "#;
 
 // ─── Клиенты и проекты ───────────────────────────────────────────────────────
@@ -1550,8 +1570,10 @@ impl Index {
 
     /// Поставить передачу в очередь. Возвращает её id.
     ///
-    /// `strategy` = `single` пока: multipart-эндпоинтов на бэкенде нет, но поля
-    /// `upload_id`/`parts_done` в схеме уже есть, чтобы потом не менять её.
+    /// Заводится всегда как `single`: какой стратегией поедет файл, решает
+    /// `upload_local`, и multipart переписывает строку своим
+    /// `start_multipart_transfer`. Так строка существует с первого мгновения —
+    /// в том числе если создать сессию не удалось.
     pub fn enqueue_transfer(
         &self,
         file_id: Option<&str>,
@@ -1679,6 +1701,153 @@ impl Index {
             )
             .map(|_| ())
             .map_err(|e| format!("finish_transfer {id}: {e}"))
+    }
+
+    // ─── Multipart ───────────────────────────────────────────────────────────
+    //
+    // Строка передачи здесь перестаёт быть только индикатором для панели и
+    // становится СОСТОЯНИЕМ заливки: по ней и только по ней заливка продолжается
+    // после перезапуска программы. Отсюда и запись после каждой части — потерять
+    // можно ровно ту часть, что ехала в момент обрыва.
+
+    /// Запомнить сессию: с этого момента передача возобновляема.
+    pub fn start_multipart_transfer(
+        &self,
+        id: i64,
+        upload_id: &str,
+        s3_key: &str,
+        source_mtime: i64,
+    ) -> Result<(), String> {
+        self.conn
+            .execute(
+                "UPDATE transfers
+                    SET strategy = 'multipart', upload_id = ?2, s3_key = ?3,
+                        source_mtime = ?4, parts_done = '[]', state = 'active',
+                        attempts = attempts + 1, updated_at = ?5
+                  WHERE id = ?1",
+                params![id, upload_id, s3_key, source_mtime, now_sec()],
+            )
+            .map(|_| ())
+            .map_err(|e| format!("start_multipart_transfer {id}: {e}"))
+    }
+
+    /// Часть принята хранилищем. Пишем сразу, а не пачкой в конце: пачка в конце
+    /// означает, что обрыв стирает всю работу, то есть возобновления нет.
+    pub fn record_part(
+        &self,
+        id: i64,
+        part_number: i64,
+        etag: &str,
+        bytes_done: i64,
+    ) -> Result<(), String> {
+        let mut parts = self.transfer_parts(id)?;
+        // Повтор части (переотправили после ошибки) обязан заменить прежний etag,
+        // а не лечь рядом: `complete` с двумя записями одного номера отвергнут.
+        parts.retain(|p| p.part_number != part_number);
+        parts.push(MultipartPart {
+            part_number,
+            etag: etag.to_string(),
+        });
+        parts.sort_by_key(|p| p.part_number);
+        let json = serde_json::to_string(
+            &parts
+                .iter()
+                .map(|p| (p.part_number, p.etag.clone()))
+                .collect::<Vec<_>>(),
+        )
+        .map_err(|e| format!("record_part {id}: {e}"))?;
+        self.conn
+            .execute(
+                "UPDATE transfers SET parts_done = ?2, bytes_done = ?3, state = 'active',
+                        updated_at = ?4
+                  WHERE id = ?1",
+                params![id, json, bytes_done, now_sec()],
+            )
+            .map(|_| ())
+            .map_err(|e| format!("record_part {id}: {e}"))
+    }
+
+    /// Уже принятые части одной передачи.
+    pub fn transfer_parts(&self, id: i64) -> Result<Vec<MultipartPart>, String> {
+        let raw: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT parts_done FROM transfers WHERE id = ?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| format!("transfer_parts {id}: {e}"))?
+            .flatten();
+        let Some(raw) = raw else {
+            return Ok(Vec::new());
+        };
+        // Битый JSON — не повод падать: хуже начатой заливки только заливка,
+        // которую нельзя начать заново. Считаем, что частей нет.
+        let rows: Vec<(i64, String)> = serde_json::from_str(&raw).unwrap_or_default();
+        Ok(rows
+            .into_iter()
+            .map(|(part_number, etag)| MultipartPart { part_number, etag })
+            .collect())
+    }
+
+    /// Забыть сессию, оставив саму строку передачи.
+    ///
+    /// Нужно ровно для отмены: сообщение «отменено» человек должен видеть, как и у
+    /// одиночного PUT, — но продолжать эту заливку больше нельзя, сессию мы
+    /// бросили. Строка без `upload_id` для `resumable_multipart` не существует.
+    pub fn clear_multipart(&self, id: i64) -> Result<(), String> {
+        self.conn
+            .execute(
+                "UPDATE transfers SET upload_id = NULL, s3_key = NULL, parts_done = NULL,
+                        updated_at = ?2
+                  WHERE id = ?1",
+                params![id, now_sec()],
+            )
+            .map(|_| ())
+            .map_err(|e| format!("clear_multipart {id}: {e}"))
+    }
+
+    /// Незаконченная multipart-заливка этого пути, если она есть.
+    ///
+    /// Ищем по ПУТИ, а не по `file_id`: у нового файла его ещё нет, а именно новые
+    /// файлы multipart и возит (перезаливка известного идёт одиночным PUT — ключ
+    /// нельзя переиспользовать, `multipart/create` его не принимает).
+    pub fn resumable_multipart(&self, local_path: &str) -> Result<Option<ResumableUpload>, String> {
+        let row = self
+            .conn
+            .query_row(
+                "SELECT id, upload_id, s3_key, bytes_total, source_mtime
+                   FROM transfers
+                  WHERE local_path = ?1 AND direction = 'up' AND strategy = 'multipart'
+                    AND upload_id IS NOT NULL AND s3_key IS NOT NULL
+                    AND state <> 'done'
+                  ORDER BY id DESC LIMIT 1",
+                params![local_path],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, Option<i64>>(3)?,
+                        r.get::<_, Option<i64>>(4)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|e| format!("resumable_multipart {local_path}: {e}"))?;
+
+        let Some((id, upload_id, s3_key, bytes_total, source_mtime)) = row else {
+            return Ok(None);
+        };
+        Ok(Some(ResumableUpload {
+            transfer_id: id,
+            upload_id,
+            s3_key,
+            bytes_total: bytes_total.unwrap_or(0),
+            source_mtime: source_mtime.unwrap_or(0),
+            parts: self.transfer_parts(id)?,
+        }))
     }
 }
 

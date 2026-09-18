@@ -1,6 +1,33 @@
-// Заливка байтов в R2: обычные файлы и сайдкары.
+// Заливка байтов в R2: обычные файлы, части и сайдкары.
 
 use super::*;
+
+/// Чем кончилась попытка залить частями.
+///
+/// Три исхода, а не два, потому что реакция на них противоположная: обычную
+/// ошибку надо ПЕРЕЖИТЬ, сохранив сессию для возобновления; отмену — понять как
+/// «в облаке ничего нет»; а исчезнувшую сессию — забыть и начать заново.
+enum MultipartFail {
+    /// Сессии больше нет (`NoSuchUpload`): её оборвал lifecycle бакета или чужая
+    /// машина. Продолжать нечего.
+    Gone,
+    /// Человек нажал «Остановить».
+    Cancelled,
+    Real {
+        msg: String,
+        /// Заливка не сдвинулась вовсе: части отправлять было нужно, и ни одна не
+        /// уехала. Отличать это от «оборвалось на середине» обязательно — от
+        /// этого зависит, откатываться на одиночный PUT или продолжать частями.
+        stalled: bool,
+    },
+}
+
+impl MultipartFail {
+    /// Ошибка, после которой возобновлять осмысленно.
+    fn real(msg: String) -> Self {
+        MultipartFail::Real { msg, stalled: false }
+    }
+}
 
 impl StorageService {
     /// Залить файл из зеркала в облако.
@@ -35,27 +62,43 @@ impl StorageService {
             .map_err(|e| format!("Нет файла {}: {e}", path.display()))?;
         let size = meta.len() as i64;
 
-        // Стратегия и отказ — ДО передачи байтов. Если файл больше 5 ГиБ, а
-        // multipart бэкендом не поддерживается, узнать об этом надо здесь, а не
-        // на четвёртом гигабайте.
+        // Стратегия и отказ — ДО передачи байтов. Если файл крупнее потолка
+        // одиночного PUT, узнать об этом надо здесь, а не на четвёртом гигабайте.
         let caps = self.with_sync(|s| Ok(s.caps().clone())).await?;
         let threshold = *self.multipart_threshold.lock().unwrap();
         let strategy = crate::storage::upload::choose_strategy(size, threshold, &caps)
             .map_err(|e| e.to_string())?;
-        if strategy == crate::storage::upload::UploadStrategy::Multipart {
-            return Err(
-                "Multipart-загрузка ещё не реализована на нашей стороне (эндпоинты \
-                 бэкенда появились, стратегия — следующий шаг)"
-                    .into(),
-            );
-        }
 
         // Single-flight по пути: file_id у нового файла ещё нет.
         let key = path.to_string_lossy().to_string();
         let lock = self.file_lock(&key);
         let _guard = lock.lock().await;
 
-        let res = self.do_single_put(&loc, path, size).await;
+        // Известный ключ = файл в каталоге уже есть, и это ПЕРЕзаливка.
+        //
+        // Она обязана идти одиночным PUT, каким бы крупным файл ни был:
+        // `multipart/create` чужой ключ не принимает и всегда минтит новый
+        // (`startMultipartUpload` у бэкенда), а `complete` по новому ключу упрётся
+        // в занятое логическое имя и ответит 409, убрав за собой объект. То есть
+        // multipart здесь не «хуже», а не работает вовсе.
+        let known_key = self.known_s3_key(&loc).await?;
+        let multipart =
+            strategy == crate::storage::upload::UploadStrategy::Multipart && known_key.is_none();
+
+        let res = if multipart {
+            self.do_multipart_put(&loc, path, size).await
+        } else if known_key.is_some() && size > crate::storage::upload::SINGLE_PUT_LIMIT {
+            // Единственный случай, который сейчас не умеет никто: перезалить файл
+            // крупнее 5 ГиБ. Называем причину прямо — она не про размер как таковой.
+            Err(format!(
+                "Файл {} уже есть в каталоге, а перезаливка идёт одиночным PUT — \
+                 он ограничен 5 ГиБ. Multipart сюда не годится: бэкенд не умеет \
+                 начинать его с известным ключом.",
+                crate::storage::upload::human_size(size)
+            ))
+        } else {
+            self.do_single_put(&loc, path, size, known_key).await
+        };
         self.drop_file_lock(&key);
         if res.is_ok() {
             // Заливку почти всегда начинает демон, а не человек: без события
@@ -65,11 +108,30 @@ impl StorageService {
         res
     }
 
+    /// Ключ, под которым файл уже лежит в каталоге. `None` — файла там нет.
+    ///
+    /// Отвечает сразу на два вопроса, и оба решающие: можно ли брать multipart
+    /// (нельзя, если ключ известен) и куда лить одиночным PUT (в тот же объект,
+    /// иначе в каталоге появится дубль с тем же именем).
+    async fn known_s3_key(
+        &self,
+        loc: &crate::storage::paths::MirrorLocation,
+    ) -> Result<Option<String>, String> {
+        let loc = loc.clone();
+        self.with_sync(move |s| {
+            Ok(s.index
+                .entry_by_path(&loc.project_id, &loc.folder_path, &loc.name)?
+                .and_then(|e| e.s3_key))
+        })
+        .await
+    }
+
     async fn do_single_put(
         &self,
         loc: &crate::storage::paths::MirrorLocation,
         path: &Path,
         size: i64,
+        known_key: Option<String>,
     ) -> Result<UploadResult, String> {
         let provider = self
             .provider()
@@ -82,23 +144,11 @@ impl StorageService {
         let sha = crate::storage::upload::sha256_file(path)?;
         let mtime = file_mtime(path);
 
-        // Ключ уже известного файла — обязателен при перезаливке.
-        //
-        // Без него бэкенд выписывает новый `{uuid}-{имя}`, `notify` не находит
-        // строку по `s3_key` и ЗАВОДИТ ВТОРУЮ с тем же логическим именем: в
-        // каталоге дубль, прежний объект в R2 осиротел, `file_id` сменился.
-        // А перезапись результата в тот же путь — самый частый вид заливки.
-        let known_key = self
-            .with_sync({
-                let loc = loc.clone();
-                move |s| {
-                    Ok(s.index
-                        .entry_by_path(&loc.project_id, &loc.folder_path, &loc.name)?
-                        .and_then(|e| e.s3_key))
-                }
-            })
-            .await?;
-
+        // Ключ уже известного файла обязателен при перезаливке — его посчитал
+        // `known_s3_key` до входа сюда. Без него бэкенд выписывает новый
+        // `{uuid}-{имя}`, `notify` не находит строку по `s3_key` и ЗАВОДИТ ВТОРУЮ
+        // с тем же логическим именем: в каталоге дубль, прежний объект в R2
+        // осиротел, `file_id` сменился.
         let project_id = loc.project_id.clone();
         let local = path.to_string_lossy().to_string();
         let transfer_id = self
@@ -166,6 +216,423 @@ impl StorageService {
                 Err(e)
             }
         }
+    }
+
+    // ─── Multipart ───────────────────────────────────────────────────────────
+    //
+    // Отличие от одиночного PUT не в числе запросов, а в том, что заливка обретает
+    // СОСТОЯНИЕ: `uploadId`, ключ и список принятых частей живут в строке
+    // `transfers` и переживают перезапуск программы. Ради этого всё и делалось —
+    // обрыв на двадцатом гигабайте перестаёт стоить двадцать гигабайт.
+    //
+    // Части идут последовательно. Параллель дала бы скорость, но не то, ради чего
+    // multipart брали, а цена ошибки здесь высокая: перепутанный номер или
+    // потерянный etag дают объект, которого никогда не существовало, причём молча.
+    // Параллельность — отдельный шаг с отдельными тестами (`MULTIPART_UPLOAD_PLAN.md`).
+
+    /// Чем кончилась попытка залить частями.
+    ///
+    /// `Gone` отделён от обычной ошибки, потому что требует противоположного:
+    /// обычную ошибку надо ПЕРЕЖИТЬ, сохранив сессию для возобновления, а
+    /// исчезнувшую сессию — забыть и начать заново.
+    async fn do_multipart_put(
+        &self,
+        loc: &crate::storage::paths::MirrorLocation,
+        path: &Path,
+        size: i64,
+    ) -> Result<UploadResult, String> {
+        let provider = self
+            .provider()
+            .ok_or_else(|| "Хранилище не подключено".to_string())?;
+        let content_type = crate::storage::upload::guess_content_type(&loc.name);
+        // Хэш всего файла — один раз на заливку, он поедет в `complete` как
+        // `contentHash`. У multipart-объекта `etag` составной (`<hex>-<N>`) и
+        // хэшем содержимого быть перестаёт, так что сравнивать локальную копию с
+        // облаком больше не по чему.
+        let sha = crate::storage::upload::sha256_file(path)?;
+        let mtime = file_mtime(path).unwrap_or(0);
+        let local = path.to_string_lossy().to_string();
+
+        let part_size = self.part_size_for_file(size);
+        let specs = crate::storage::upload::plan_parts(size, part_size);
+        if specs.is_empty() {
+            return Err("Нечего заливать: файл пуст".into());
+        }
+
+        // Две попытки, и вторая — только на случай «сессии больше нет». Больше
+        // незачем: если она пропадает и во второй раз, дело не в сессии.
+        for _ in 0..2 {
+            let (transfer_id, session, accepted) = self
+                .prepare_multipart(&provider, loc, &local, size, mtime, content_type)
+                .await?;
+
+            match self
+                .multipart_run(
+                    loc, path, &specs, transfer_id, &session, accepted, size, content_type, &sha,
+                    mtime,
+                )
+                .await
+            {
+                Ok(file) => {
+                    return self
+                        .finish_multipart(file, transfer_id, path, size, &sha, mtime)
+                        .await;
+                }
+                Err(MultipartFail::Gone) => {
+                    // Сессию оборвали снаружи: lifecycle бакета («abort incomplete»
+                    // через неделю) или другая машина. Части, если они и были, уже
+                    // не существуют — строку сносим, чтобы следующий заход начал с
+                    // чистого листа, а не пытался продолжить несуществующее.
+                    let _ = provider
+                        .multipart_abort(&loc.project_id, &session.s3_key, &session.upload_id)
+                        .await;
+                    self.with_sync(move |s| s.index.delete_transfer(transfer_id))
+                        .await?;
+                    continue;
+                }
+                Err(MultipartFail::Cancelled) => {
+                    // «Остановить» значит «в облаке ничего нет» — как у одиночного
+                    // PUT. Уехавшие части в листинге объектов не видны, заметить их
+                    // некому, поэтому бросаем сессию явно.
+                    let _ = provider
+                        .multipart_abort(&loc.project_id, &session.s3_key, &session.upload_id)
+                        .await;
+                    self.forget_cancel(transfer_id);
+                    // Строку оставляем: человек должен видеть «отменено». А вот
+                    // возобновляемой она быть больше не может.
+                    let _ = self
+                        .with_sync(move |s| s.index.clear_multipart(transfer_id))
+                        .await;
+                    return Err("Передача отменена".into());
+                }
+                Err(MultipartFail::Real { msg, stalled }) => {
+                    // ── Откат на одиночный PUT — последняя мера ──────────────
+                    //
+                    // Берём её, только когда заливка не сдвинулась ВОВСЕ: части
+                    // отправлять было нужно, и ни одна не уехала. Это говорит не
+                    // про сеть, а про то, что этим способом файл здесь не увезти —
+                    // например, приёмка частей на той стороне не работает, хотя
+                    // `capabilities` обещает обратное (флаг там константа, он ничего
+                    // не проверяет).
+                    //
+                    // Если хоть одна часть уехала, откат был бы ХУЖЕ ошибки: он
+                    // выбрасывает уже сделанную работу и лишает файл возобновления —
+                    // ровно того, ради чего multipart и брали. Такую ошибку надо
+                    // пережить, сохранив сессию.
+                    if stalled && size <= crate::storage::upload::SINGLE_PUT_LIMIT {
+                        println!(
+                            "[storage] заливка частями не пошла ({msg}) — пробуем одним куском: {}",
+                            path.display()
+                        );
+                        let _ = provider
+                            .multipart_abort(&loc.project_id, &session.s3_key, &session.upload_id)
+                            .await;
+                        // Строку сносим: сессия брошена, продолжать по ней нельзя, а
+                        // одиночный PUT заведёт свою.
+                        self.with_sync(move |s| s.index.delete_transfer(transfer_id))
+                            .await?;
+                        return self.do_single_put(loc, path, size, None).await;
+                    }
+
+                    // Сессию НЕ бросаем: следующая попытка продолжит с той части,
+                    // на которой споткнулись. В этом весь смысл упражнения.
+                    let m = msg.clone();
+                    let _ = self
+                        .with_sync(move |s| s.index.finish_transfer(transfer_id, Some(&m)))
+                        .await;
+                    return Err(msg);
+                }
+            }
+        }
+        Err("Заливка частями не удалась: сессия пропадает повторно".into())
+    }
+
+    /// Поднять сессию: продолжить уцелевшую или завести новую.
+    async fn prepare_multipart(
+        &self,
+        provider: &Provider,
+        loc: &crate::storage::paths::MirrorLocation,
+        local: &str,
+        size: i64,
+        mtime: i64,
+        content_type: &str,
+    ) -> Result<(i64, MultipartSession, Vec<MultipartPart>), String> {
+        let found = {
+            let l = local.to_string();
+            self.with_sync(move |s| s.index.resumable_multipart(&l))
+                .await?
+        };
+
+        // Возобновляемся, ТОЛЬКО если файл тот же. Размер и mtime вместе — весь
+        // отпечаток, который у нас есть; одного размера мало, перекодированный
+        // файл бывает ровно такой же длины. Склеить части двух разных версий —
+        // получить объект, которого никогда не существовало, и молча.
+        if let Some(r) = found {
+            if r.bytes_total == size && r.source_mtime == mtime {
+                return Ok((
+                    r.transfer_id,
+                    MultipartSession {
+                        upload_id: r.upload_id,
+                        s3_key: r.s3_key,
+                    },
+                    r.parts,
+                ));
+            }
+            let _ = provider
+                .multipart_abort(&loc.project_id, &r.s3_key, &r.upload_id)
+                .await;
+            let id = r.transfer_id;
+            self.with_sync(move |s| s.index.delete_transfer(id)).await?;
+        }
+
+        let session = provider
+            .multipart_create(&loc.project_id, &loc.folder_path, &loc.name, content_type)
+            .await
+            .map_err(|e| format!("сессия заливки не создана: {e}"))?;
+
+        let project_id = loc.project_id.clone();
+        let local_owned = local.to_string();
+        let upload_id = session.upload_id.clone();
+        let s3_key = session.s3_key.clone();
+        let transfer_id = self
+            .with_sync(move |s| {
+                let id = s
+                    .index
+                    .enqueue_transfer(None, &project_id, "up", &local_owned, Some(size))?;
+                s.index
+                    .start_multipart_transfer(id, &upload_id, &s3_key, mtime)?;
+                Ok(id)
+            })
+            .await?;
+
+        Ok((transfer_id, session, Vec::new()))
+    }
+
+    /// Отправить недостающие части и склеить объект.
+    #[allow(clippy::too_many_arguments)]
+    async fn multipart_run(
+        &self,
+        loc: &crate::storage::paths::MirrorLocation,
+        path: &Path,
+        specs: &[crate::storage::upload::PartSpec],
+        transfer_id: i64,
+        session: &MultipartSession,
+        mut accepted: Vec<MultipartPart>,
+        size: i64,
+        content_type: &str,
+        sha: &str,
+        mtime: i64,
+    ) -> Result<ProjectFile, MultipartFail> {
+        let provider = self
+            .provider()
+            .ok_or_else(|| MultipartFail::real("Хранилище не подключено".into()))?;
+
+        // Сколько частей в этом заходе надо было отправить и сколько уехало.
+        // Разница между «не смогли начать» и «оборвалось на середине» решает,
+        // откатываться ли на одиночный PUT.
+        let mut needed = 0usize;
+        let mut moved = 0usize;
+        let stalled = |needed: usize, moved: usize| needed > 0 && moved == 0;
+
+        let done: std::collections::HashSet<i64> =
+            accepted.iter().map(|p| p.part_number).collect();
+        let done_bytes: i64 = specs
+            .iter()
+            .filter(|s| done.contains(&s.number))
+            .map(|s| s.len)
+            .sum();
+
+        // Прогресс возобновлённой заливки начинается с уже уехавшего. Иначе строка
+        // откатывается на ноль, и продолжение с середины неотличимо от «начали
+        // заново» — то есть главное свойство не видно там, где его смотрят.
+        let sent = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(done_bytes));
+        let _ = self
+            .with_sync(move |s| s.index.set_transfer_progress(transfer_id, done_bytes))
+            .await;
+
+        for spec in specs {
+            if done.contains(&spec.number) {
+                continue;
+            }
+            needed += 1;
+
+            // Подпись на часть берём в момент её отправки — по той же причине, что
+            // и у одиночного PUT: выписанная заранее пачка протухнет на хвосте.
+            let url = provider
+                .multipart_presign_part(
+                    &loc.project_id,
+                    &session.s3_key,
+                    &session.upload_id,
+                    spec.number,
+                    Some(3600),
+                )
+                .await
+                .map_err(|e| MultipartFail::Real {
+                    msg: format!("подпись части {}: {e}", spec.number),
+                    stalled: stalled(needed, moved),
+                })?;
+
+            let etag = self
+                .put_one_part(path, spec, &url, transfer_id, &sent)
+                .await
+                .map_err(|e| match e {
+                    MultipartFail::Real { msg, .. } => MultipartFail::Real {
+                        msg,
+                        stalled: stalled(needed, moved),
+                    },
+                    other => other,
+                })?;
+            moved += 1;
+
+            let done_now = sent.load(std::sync::atomic::Ordering::Relaxed);
+            let number = spec.number;
+            let etag_for_db = etag.clone();
+            self.with_sync(move |s| s.index.record_part(transfer_id, number, &etag_for_db, done_now))
+                .await
+                .map_err(MultipartFail::real)?;
+            accepted.push(MultipartPart {
+                part_number: spec.number,
+                etag,
+            });
+        }
+
+        accepted.sort_by_key(|p| p.part_number);
+        provider
+            .multipart_complete(crate::storage::client::MultipartCompleteArgs {
+                project_id: &loc.project_id,
+                s3_key: &session.s3_key,
+                upload_id: &session.upload_id,
+                file_name: &loc.name,
+                folder_path: &loc.folder_path,
+                parts: &accepted,
+                size_bytes: Some(size),
+                content_type: Some(content_type),
+                content_hash: Some(sha),
+                origin_mtime: Some(mtime),
+            })
+            .await
+            .map_err(|e| {
+                MultipartFail::real(format!(
+                    "Части залиты, но склеить объект не удалось ({e}). \
+                     Незавершённая заливка занимает место в бакете, пока её не уберёт \
+                     правило «abort incomplete»."
+                ))
+            })
+    }
+
+    /// Одна часть: кусок файла потоком, ответ — её `ETag`.
+    async fn put_one_part(
+        &self,
+        path: &Path,
+        spec: &crate::storage::upload::PartSpec,
+        url: &str,
+        transfer_id: i64,
+        sent: &std::sync::Arc<std::sync::atomic::AtomicI64>,
+    ) -> Result<String, MultipartFail> {
+        use tokio::io::AsyncSeekExt;
+
+        // Кусок читается потоком с нужного смещения, а не целиком в память:
+        // часть крупного файла — это сотни мегабайт.
+        let mut file = tokio::fs::File::open(path)
+            .await
+            .map_err(|e| MultipartFail::real(format!("open {}: {e}", path.display())))?;
+        file.seek(std::io::SeekFrom::Start(spec.offset as u64))
+            .await
+            .map_err(|e| MultipartFail::real(format!("seek {}: {e}", spec.offset)))?;
+        let reader = tokio::io::AsyncReadExt::take(file, spec.len as u64);
+
+        let sent2 = sent.clone();
+        let stream = futures_util::StreamExt::map(
+            tokio_util::io::ReaderStream::new(reader),
+            move |chunk| {
+                if let Ok(b) = &chunk {
+                    sent2.fetch_add(b.len() as i64, std::sync::atomic::Ordering::Relaxed);
+                }
+                chunk
+            },
+        );
+
+        let out = self
+            .report_progress_while(
+                transfer_id,
+                sent,
+                PROGRESS_TICK,
+                self.http
+                    .put(url)
+                    .header("Content-Length", spec.len.to_string())
+                    .body(reqwest::Body::wrap_stream(stream))
+                    .send(),
+            )
+            .await;
+
+        let Some(res) = out else {
+            return Err(MultipartFail::Cancelled);
+        };
+        let res = res.map_err(|e| MultipartFail::real(format!("часть {}: {e}", spec.number)))?;
+
+        // 404 на часть — это `NoSuchUpload`: сессии больше нет. Отличать её от
+        // прочих отказов обязательно, иначе файл встанет навсегда, пытаясь
+        // продолжить то, чего не существует.
+        if res.status() == reqwest::StatusCode::NOT_FOUND {
+            return Err(MultipartFail::Gone);
+        }
+        if !res.status().is_success() {
+            return Err(MultipartFail::real(format!(
+                "часть {} вернула {}",
+                spec.number,
+                res.status().as_u16()
+            )));
+        }
+
+        // Без `ETag` часть бесполезна: `complete` склеивает объект именно по ним.
+        res.headers()
+            .get(reqwest::header::ETAG)
+            .and_then(|v| v.to_str().ok())
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| {
+                MultipartFail::real(format!(
+                    "часть {} принята без ETag — склеить объект нечем",
+                    spec.number
+                ))
+            })
+    }
+
+    /// Успех: каталог, локальное состояние и закрытая строка передачи.
+    ///
+    /// Один в один с хвостом `do_single_put` — и это намеренно: с точки зрения
+    /// индекса способ доставки байтов не значит ничего.
+    async fn finish_multipart(
+        &self,
+        file: ProjectFile,
+        transfer_id: i64,
+        path: &Path,
+        size: i64,
+        sha: &str,
+        mtime: i64,
+    ) -> Result<UploadResult, String> {
+        let file_id = file.id.clone();
+        let s3_key = file.s3_key.clone().unwrap_or_default();
+        let local_path = path.to_string_lossy().to_string();
+        let baseline = sha.to_string();
+        let f = file.clone();
+
+        self.with_sync(move |s| {
+            s.index.finish_transfer(transfer_id, None)?;
+            s.index.upsert_from_file(&f)?;
+            s.index.set_remote_version(&f.id, &baseline)?;
+            s.index
+                .mark_synced(&f.id, "Fresh", &local_path, size, mtime, Some(&baseline))
+        })
+        .await?;
+
+        Ok(UploadResult {
+            file_id,
+            s3_key,
+            bytes: size,
+            strategy: crate::storage::upload::UploadStrategy::Multipart,
+            sidecar: false,
+        })
     }
 
     // ─── Сайдкары: служебные JSON-ы проекта ──────────────────────────────────

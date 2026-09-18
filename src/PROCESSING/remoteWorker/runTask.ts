@@ -25,6 +25,7 @@ import { sendFindItemToRegistrationProcessDatabase } from '../utils/sendFindItem
 import { processItem } from '../processItem';
 import { RUN_WORKER } from '../runLanes';
 import { refreshMirrorLayout, showTaskInColumns } from './showTaskInColumns';
+import { useWorker_store } from '@/Store/Processing/useWorker_store';
 
 /**
  * Как часто продлеваем аренду, пока ИДЁТ ШАГ.
@@ -162,12 +163,18 @@ function reportSteps(
 	let current: { id: string; since: number; waiting: boolean } | null = null;
 
 	// Отчёт не должен ронять обработку: сайт может лежать, а работа уже сделана и её
-	// надо довести. Поэтому fire-and-forget с записью в лог.
-	const report = (stepId: string, status: 'running' | 'done' | 'error', message?: string) => {
-		void queue.progress(taskId, stepId, status, message).catch((e: any) => {
-			log('warn', `[worker] отчёт о шаге ${stepId} не ушёл: ${e?.message ?? e}`);
-		});
-	};
+	// надо довести. Поэтому промис никогда не отклоняется — неудача уходит в лог и
+	// возвращается `false`, а ждать его никто не обязан. Единственный, кому исход
+	// нужен, — пульс аренды (`LEASE_RENEW_MS`): продление в статусбаре отражаем,
+	// только если отчёт реально дошёл.
+	const report = (stepId: string, status: 'running' | 'done' | 'error', message?: string): Promise<boolean> =>
+		queue.progress(taskId, stepId, status, message).then(
+			() => true,
+			(e: any) => {
+				log('warn', `[worker] отчёт о шаге ${stepId} не ушёл: ${e?.message ?? e}`);
+				return false;
+			},
+		);
 
 	const onEvent = (ev: Event) => {
 		const detail = (ev as CustomEvent).detail ?? {};
@@ -240,7 +247,7 @@ function logicalOutFiles(
 }
 
 export async function runTask(
-	task: { taskId: string; projectId: string; payload: any },
+	task: { taskId: string; projectId: string; payload: any; leaseExpiresAt?: string | null },
 	queue: { progress: (t: string, s: string, st: any, m?: string) => Promise<void> },
 	signal: AbortSignal,
 	log: (level: 'info' | 'warn' | 'error', text: string) => void,
@@ -367,6 +374,15 @@ export async function runTask(
 	//    начаться молча.
 	const steps = reportSteps(task.taskId, queue, log);
 
+	// Срок аренды выводим из ответа claim, а не константой: TTL задаёт сервер, и
+	// зашитые 15 минут начали бы врать, когда он его поменяет. Ответ `progress`
+	// срок не возвращает (Rust его разбирает и выбрасывает), поэтому продление
+	// считаем тем же TTL, с которым задача была взята. Нужен только для отражения
+	// продления в статусбаре (шаг 5).
+	const leaseSec = task.leaseExpiresAt
+		? Math.floor((new Date(task.leaseExpiresAt).getTime() - Date.now()) / 1000)
+		: null;
+
 	// Шаг-источник закрываем сами: `processItem` идёт по очереди с ВТОРОГО элемента
 	// (первый — `mainSearch`, его выход подставляется до входа в движок). Без этого отчёта
 	// шаг остался бы `queued` навсегда, и полоса прогресса на сайте не дошла бы до конца
@@ -378,11 +394,28 @@ export async function runTask(
 	}
 
 	// 5. Продление аренды — только пока реально идёт шаг (см. `LEASE_RENEW_MS`).
+	//
+	// Дошедшее продление отражаем в статусбаре (`leaseUntil`): иначе локальный отсчёт
+	// честно доходит до 00:00 на любом шаге длиннее срока аренды, хотя сервер её
+	// продлевает, — и «в работе» по счётчику неотличимо от «завис». А вот НЕдошедшее
+	// отражать нельзя: тогда 00:00 — правда, отчёты до сайта не идут, и задача
+	// действительно может уйти другой машине по протуханию.
+	let renewBusy = false;
 	const renew = setInterval(() => {
 		const cur = steps.current();
-		if (!cur) return; // между шагами и на ожидании заливки аренду не двигаем
+		if (!cur || renewBusy) return; // между шагами и на ожидании заливки аренду не двигаем
 		const mins = Math.round((Date.now() - cur.since) / 60000);
-		steps.report(cur.id, 'running', cur.waiting ? `ждёт свободный слот ${mins} мин` : `шаг идёт ${mins} мин`);
+		renewBusy = true;
+		void steps
+			.report(cur.id, 'running', cur.waiting ? `ждёт свободный слот ${mins} мин` : `шаг идёт ${mins} мин`)
+			.then((ok) => {
+				if (ok && leaseSec && leaseSec > 0) {
+					useWorker_store.getState().setStatus({ leaseUntil: Math.floor(Date.now() / 1000) + leaseSec });
+				}
+			})
+			.finally(() => {
+				renewBusy = false;
+			});
 	}, LEASE_RENEW_MS);
 
 	try {
