@@ -50,6 +50,54 @@ impl Provider {
         dispatch!(self, settings_put(base_revision, domains.clone()))
     }
 
+    // ─── Multipart ───────────────────────────────────────────────────────────
+
+    pub async fn multipart_create(
+        &self,
+        project_id: &str,
+        folder_path: &str,
+        file_name: &str,
+        content_type: &str,
+    ) -> StorageResult<MultipartSession> {
+        dispatch!(
+            self,
+            multipart_create(project_id, folder_path, file_name, content_type)
+        )
+    }
+
+    pub async fn multipart_presign_part(
+        &self,
+        project_id: &str,
+        s3_key: &str,
+        upload_id: &str,
+        part_number: i64,
+        ttl_sec: Option<i64>,
+    ) -> StorageResult<String> {
+        dispatch!(
+            self,
+            multipart_presign_part(project_id, s3_key, upload_id, part_number, ttl_sec)
+        )
+    }
+
+    pub async fn multipart_complete(
+        &self,
+        args: super::client::MultipartCompleteArgs<'_>,
+    ) -> StorageResult<ProjectFile> {
+        match self {
+            Provider::Api(a) => a.multipart_complete(args).await,
+            Provider::Mock(m) => m.multipart_complete(args).await,
+        }
+    }
+
+    pub async fn multipart_abort(
+        &self,
+        project_id: &str,
+        s3_key: &str,
+        upload_id: &str,
+    ) -> StorageResult<()> {
+        dispatch!(self, multipart_abort(project_id, s3_key, upload_id))
+    }
+
     // ─── Очередь задач ───────────────────────────────────────────────────────
 
     pub async fn queue_ping(&self, machine: &MachineRef<'_>) -> StorageResult<i64> {

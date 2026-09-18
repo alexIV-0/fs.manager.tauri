@@ -576,6 +576,49 @@ pub struct PresignResponse {
     pub expires_in: Option<i64>,
 }
 
+// ─── Multipart ───────────────────────────────────────────────────────────────
+
+/// Ответ `POST /multipart/create`: сессия заливки заведена.
+///
+/// `s3_key` назначает бэкенд и **всегда новый** (`{uuid}-{имя}`) — принять
+/// известный ключ `create` не умеет. Отсюда правило маршрутизации в `put.rs`:
+/// перезаливка известного файла идёт одиночным PUT, multipart — только для тех,
+/// кого в каталоге ещё нет.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MultipartSession {
+    pub upload_id: String,
+    pub s3_key: String,
+}
+
+/// Ответ `POST /multipart/presign-part`. Остальные поля ответа (`method`,
+/// `partNumber`, `expiresIn`) нам не нужны: номер мы и так знаем, метод всегда PUT.
+#[derive(Debug, Clone, Deserialize)]
+pub struct MultipartPartUrl {
+    pub url: String,
+}
+
+/// Часть, которую приняло хранилище. `etag` кладём ровно таким, каким его вернул
+/// заголовок ответа, вместе с кавычками: S3 сверяет его буквально.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MultipartPart {
+    pub part_number: i64,
+    pub etag: String,
+}
+
+/// Уцелевшая после перезапуска заливка: всё, что нужно, чтобы её продолжить.
+#[derive(Debug, Clone)]
+pub struct ResumableUpload {
+    pub transfer_id: i64,
+    pub upload_id: String,
+    pub s3_key: String,
+    /// Размер файла на момент нарезки — вместе с `source_mtime` это его отпечаток.
+    pub bytes_total: i64,
+    pub source_mtime: i64,
+    pub parts: Vec<MultipartPart>,
+}
+
 // ─── Файл после мутации ──────────────────────────────────────────────────────
 
 /// Что возвращают `/notify`, `/mkdir`, `/rename`.

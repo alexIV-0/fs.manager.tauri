@@ -3798,8 +3798,8 @@ s3Key: string; bytes: number; strategy: UploadStrategy;
  */
 sidecar?: boolean }
 /**
- * Как заливать. `Multipart` пока не реализован — поля `upload_id`/`parts_done`
- * в `transfers` уже есть, чтобы при появлении эндпоинтов не менять схему.
+ * Как заливать. Состояние `Multipart`-передачи живёт в строке `transfers`
+ * (`upload_id`, `s3_key`, `parts_done`) и переживает перезапуск программы.
  */
 export type UploadStrategy = "singlePut" | "multipart"
 /**

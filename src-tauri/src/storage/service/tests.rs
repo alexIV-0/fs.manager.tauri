@@ -13,6 +13,28 @@
     struct TestServer {
         addr: String,
         hits: Arc<AtomicUsize>,
+        /// Номер обращения, на котором ответить 500. `0` — отвечать всем успешно.
+        /// Нужен заливке частями: возобновление не проверить, пока какая-то часть
+        /// не упадёт по-настоящему.
+        fail_on: Arc<AtomicUsize>,
+        /// Номер обращения, на котором ответить 404. Для S3 это `NoSuchUpload` —
+        /// «сессии больше нет», и реакция на него противоположна обычной ошибке.
+        gone_on: Arc<AtomicUsize>,
+    }
+
+    impl TestServer {
+        /// Ронять `n`-е по счёту обращение (нумерация с единицы).
+        fn fail_on(&self, n: usize) {
+            self.fail_on.store(n, Ordering::SeqCst);
+        }
+        /// Ответить на `n`-е обращение «такой сессии нет».
+        fn gone_on(&self, n: usize) {
+            self.gone_on.store(n, Ordering::SeqCst);
+        }
+        fn heal(&self) {
+            self.fail_on.store(0, Ordering::SeqCst);
+            self.gone_on.store(0, Ordering::SeqCst);
+        }
     }
 
     async fn spawn_server(body: Vec<u8>) -> TestServer {
@@ -20,6 +42,10 @@
         let addr = format!("http://{}", listener.local_addr().unwrap());
         let hits = Arc::new(AtomicUsize::new(0));
         let hits2 = hits.clone();
+        let fail_on = Arc::new(AtomicUsize::new(0));
+        let fail_on2 = fail_on.clone();
+        let gone_on = Arc::new(AtomicUsize::new(0));
+        let gone_on2 = gone_on.clone();
 
         tokio::spawn(async move {
             loop {
@@ -28,15 +54,37 @@
                 };
                 let body = body.clone();
                 let hits = hits2.clone();
+                let fail_on = fail_on2.clone();
+                let gone_on = gone_on2.clone();
                 tokio::spawn(async move {
                     let mut buf = [0u8; 2048];
                     let _ = sock.read(&mut buf).await;
-                    hits.fetch_add(1, Ordering::SeqCst);
+                    let n = hits.fetch_add(1, Ordering::SeqCst) + 1;
                     // Небольшая задержка, чтобы второй запрос успел упереться в
                     // single-flight, а не проскочить мимо.
                     tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+                    if gone_on.load(Ordering::SeqCst) == n {
+                        let _ = sock
+                            .write_all(
+                                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                            )
+                            .await;
+                        let _ = sock.flush().await;
+                        return;
+                    }
+                    if fail_on.load(Ordering::SeqCst) == n {
+                        let _ = sock
+                            .write_all(
+                                b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                            )
+                            .await;
+                        let _ = sock.flush().await;
+                        return;
+                    }
+                    // ETag отдаём всегда: заливке частями без него нечем склеивать
+                    // объект, а одиночному PUT лишний заголовок не мешает.
                     let head = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nETag: \"part{n}\"\r\nConnection: close\r\n\r\n",
                         body.len()
                     );
                     let _ = sock.write_all(head.as_bytes()).await;
@@ -46,7 +94,12 @@
             }
         });
 
-        TestServer { addr, hits }
+        TestServer {
+            addr,
+            hits,
+            fail_on,
+            gone_on,
+        }
     }
 
     /// Владелец и проект, из которых складывается раскладка зеркала в тестах:
@@ -752,29 +805,275 @@
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
-    #[tokio::test]
-    async fn отказ_по_размеру_приходит_до_передачи_байтов() {
-        let tmp = tmpdir("gate");
-        let srv = spawn_server(b"ok".to_vec()).await;
-        let svc = service(Some(&srv.addr), &tmp).await;
+    // ─── Заливка частями ─────────────────────────────────────────────────────
 
-        // Порог = 1 байт и multipart «поддерживается» бэкендом → стратегия
-        // Multipart, которой у нас пока нет.
+    /// Служба, настроенная на заливку частями: порог занижен, бэкенд «умеет»,
+    /// часть — 4 байта, чтобы файл в 10 байт дал три части.
+    async fn service_multipart(url_base: &str, tmp: &Path) -> StorageService {
+        let svc = service(Some(url_base), tmp).await;
         svc.set_multipart_threshold(1);
-        svc.with_sync(|_s| Ok(())).await.unwrap();
+        svc.set_multipart_part_size(4);
         svc.force_caps_multipart(true).await;
+        svc
+    }
+
+    #[tokio::test]
+    async fn файл_уезжает_частями_и_попадает_в_каталог() {
+        let tmp = tmpdir("mp-ok");
+        let srv = spawn_server(b"ok".to_vec()).await;
+        let svc = service_multipart(&srv.addr, &tmp).await;
 
         let target = mpath(&tmp, "OUT", "big.mov");
         std::fs::create_dir_all(target.parent().unwrap()).unwrap();
-        std::fs::write(&target, b"hello world").unwrap();
+        std::fs::write(&target, b"0123456789").unwrap();
 
+        let r = svc.upload_local(&target).await.unwrap();
+        assert_eq!(r.strategy, crate::storage::upload::UploadStrategy::Multipart);
+        assert_eq!(r.bytes, 10);
+        assert_eq!(srv.hits.load(Ordering::SeqCst), 3, "10 байт по 4 = три части");
+
+        // Части уехали по порядку и все до одной — иначе объект склеится не тем.
+        let parts = svc.mock_parts().await;
+        assert_eq!(
+            parts.iter().map(|p| p.part_number).collect::<Vec<_>>(),
+            vec![1, 2, 3]
+        );
+
+        // Дальше всё как у одиночного PUT: файл в дереве, копия свежая.
+        let listed = svc
+            .with_sync(|s| s.index.list_dir("p1", "OUT"))
+            .await
+            .unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].name, "big.mov");
+        let st = svc
+            .with_sync(|s| s.index.local_state(&r.file_id))
+            .await
+            .unwrap()
+            .map(|(st, _)| st);
+        assert_eq!(st.as_deref(), Some("Fresh"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Ради этого multipart и заводили: обрыв стоит одной части, а не файла.
+    #[tokio::test]
+    async fn возобновление_продолжает_с_середины_той_же_сессией() {
+        let tmp = tmpdir("mp-resume");
+        let srv = spawn_server(b"ok".to_vec()).await;
+        let svc = service_multipart(&srv.addr, &tmp).await;
+
+        let target = mpath(&tmp, "OUT", "big.mov");
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(&target, b"0123456789").unwrap();
+
+        // Вторая часть падает — первая к этому моменту уже принята.
+        srv.fail_on(2);
         let err = svc.upload_local(&target).await.unwrap_err();
-        assert!(err.contains("Multipart"), "получили: {err}");
+        assert!(err.contains("часть 2"), "получили: {err}");
+        assert_eq!(srv.hits.load(Ordering::SeqCst), 2);
+
+        // Принятая часть обязана пережить ошибку — иначе возобновлять нечего.
+        let resumable = {
+            let p = target.to_string_lossy().to_string();
+            svc.with_sync(move |s| s.index.resumable_multipart(&p))
+                .await
+                .unwrap()
+                .expect("сессия обязана уцелеть для продолжения")
+        };
+        assert_eq!(resumable.parts.len(), 1, "первая часть принята и записана");
+        assert_eq!(resumable.parts[0].part_number, 1);
+
+        srv.heal();
+        let r = svc.upload_local(&target).await.unwrap();
+        assert_eq!(r.strategy, crate::storage::upload::UploadStrategy::Multipart);
         assert_eq!(
             srv.hits.load(Ordering::SeqCst),
-            0,
-            "ни одного байта не должно было уехать"
+            4,
+            "переотправлены только части 2 и 3, первая не поехала заново"
         );
+        assert_eq!(
+            svc.mock_creates().await,
+            1,
+            "сессия та же самая — иначе это не возобновление, а вторая заливка"
+        );
+        let parts = svc.mock_parts().await;
+        assert_eq!(
+            parts.iter().map(|p| p.part_number).collect::<Vec<_>>(),
+            vec![1, 2, 3],
+            "в complete идут все части, включая принятую в прошлый заход"
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Файл на диске сменился между попытками — прежние части относятся к другому
+    /// содержимому. Склеить их значит получить объект, которого не существовало.
+    #[tokio::test]
+    async fn сменившийся_файл_бросает_сессию_и_начинает_заново() {
+        let tmp = tmpdir("mp-changed");
+        let srv = spawn_server(b"ok".to_vec()).await;
+        let svc = service_multipart(&srv.addr, &tmp).await;
+
+        let target = mpath(&tmp, "OUT", "big.mov");
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(&target, b"0123456789").unwrap();
+
+        srv.fail_on(2);
+        assert!(svc.upload_local(&target).await.is_err());
+
+        // Перерендерили: другой размер, другое время.
+        std::fs::write(&target, b"xxxxxxxxxxxxxxxx").unwrap();
+        srv.heal();
+
+        let r = svc.upload_local(&target).await.unwrap();
+        assert_eq!(r.bytes, 16);
+        assert_eq!(
+            svc.mock_creates().await,
+            2,
+            "сессия обязана быть новой: прежние части — от другого файла"
+        );
+        assert_eq!(
+            svc.mock_aborts().await,
+            1,
+            "и старую надо бросить явно — её куски в листинге объектов не видны"
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Последняя мера: заливка частями не сдвинулась вовсе — везём одним куском.
+    ///
+    /// Это страховка на случай, когда приёмка частей на той стороне не работает,
+    /// хотя `capabilities` обещает обратное: флаг там **константа**, он ничего не
+    /// проверяет. Файл важнее способа доставки — он обязан уехать.
+    #[tokio::test]
+    async fn если_части_не_идут_вовсе_файл_уезжает_одним_куском() {
+        let tmp = tmpdir("mp-fallback");
+        let srv = spawn_server(b"ok".to_vec()).await;
+        let svc = service_multipart(&srv.addr, &tmp).await;
+
+        let target = mpath(&tmp, "OUT", "big.mov");
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(&target, b"0123456789").unwrap();
+
+        // Падает самая первая часть — то есть частями не уехало ничего.
+        srv.fail_on(1);
+
+        let r = svc.upload_local(&target).await.unwrap();
+        assert_eq!(
+            r.strategy,
+            crate::storage::upload::UploadStrategy::SinglePut,
+            "откат обязан состояться, а не оставить файл лежать"
+        );
+        assert_eq!(r.bytes, 10);
+        assert_eq!(svc.mock_aborts().await, 1, "брошенную сессию надо убрать");
+        assert_eq!(
+            srv.hits.load(Ordering::SeqCst),
+            2,
+            "упавшая часть и один целый PUT"
+        );
+
+        // И файл дошёл до каталога — иначе откат бессмыслен.
+        let st = svc
+            .with_sync(|s| s.index.local_state(&r.file_id))
+            .await
+            .unwrap()
+            .map(|(st, _)| st);
+        assert_eq!(st.as_deref(), Some("Fresh"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// А вот если часть уже уехала, откат — это ХУЖЕ ошибки: он выбрасывает
+    /// сделанную работу и лишает файл возобновления, ради которого всё затевалось.
+    #[tokio::test]
+    async fn оборванная_на_середине_заливка_не_откатывается_на_один_кусок() {
+        let tmp = tmpdir("mp-nofallback");
+        let srv = spawn_server(b"ok".to_vec()).await;
+        let svc = service_multipart(&srv.addr, &tmp).await;
+
+        let target = mpath(&tmp, "OUT", "big.mov");
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(&target, b"0123456789").unwrap();
+
+        // Первая часть уехала, падает вторая.
+        srv.fail_on(2);
+        let err = svc.upload_local(&target).await.unwrap_err();
+        assert!(err.contains("часть 2"), "получили: {err}");
+
+        assert_eq!(svc.mock_aborts().await, 0, "сессию бросать нельзя — она ещё нужна");
+        let resumable = {
+            let p = target.to_string_lossy().to_string();
+            svc.with_sync(move |p2| p2.index.resumable_multipart(&p))
+                .await
+                .unwrap()
+        };
+        assert!(
+            resumable.is_some(),
+            "заливка обязана остаться возобновляемой, а не уехать заново одним куском"
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Сессию оборвали снаружи — продолжать нечего, надо начинать заново.
+    ///
+    /// Так бывает не в теории: незавершённые multipart-заливки убирает правило
+    /// бакета «abort incomplete» (через неделю), и залитые части исчезают вместе с
+    /// сессией. Без этой ветки файл встал бы навсегда, каждый раз пытаясь
+    /// продолжить то, чего больше нет, — ровно тот сорт тихого залипания, ради
+    /// которого весь разбор и затевался.
+    #[tokio::test]
+    async fn пропавшая_сессия_не_вешает_файл_а_начинается_заново() {
+        let tmp = tmpdir("mp-gone");
+        let srv = spawn_server(b"ok".to_vec()).await;
+        let svc = service_multipart(&srv.addr, &tmp).await;
+
+        let target = mpath(&tmp, "OUT", "big.mov");
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(&target, b"0123456789").unwrap();
+
+        // Вторая часть: «нет такой сессии».
+        srv.gone_on(2);
+
+        let r = svc.upload_local(&target).await.unwrap();
+        assert_eq!(
+            r.strategy,
+            crate::storage::upload::UploadStrategy::Multipart,
+            "файл обязан уехать, а не встать"
+        );
+        assert_eq!(
+            svc.mock_creates().await,
+            2,
+            "первая сессия мертва — заливка начата заново со второй"
+        );
+        assert_eq!(srv.hits.load(Ordering::SeqCst), 5, "часть 1, мёртвая часть 2, и все три заново");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Перезаливка известного файла идёт одиночным PUT при любом размере:
+    /// `multipart/create` не принимает известный ключ и выписал бы новый, а
+    /// `complete` по нему упёрся бы в занятое логическое имя.
+    #[tokio::test]
+    async fn перезаливка_известного_файла_идёт_одиночным_put() {
+        let tmp = tmpdir("mp-known");
+        let srv = spawn_server(b"ok".to_vec()).await;
+        let svc = service_multipart(&srv.addr, &tmp).await;
+
+        // `f1` из фикстуры уже лежит в каталоге по пути IN/a.mov.
+        let target = mpath(&tmp, "IN", "a.mov");
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(&target, b"0123456789").unwrap();
+
+        let r = svc.upload_local(&target).await.unwrap();
+        assert_eq!(
+            r.strategy,
+            crate::storage::upload::UploadStrategy::SinglePut,
+            "известный ключ обязан ехать в ТОТ ЖЕ объект, а multipart так не умеет"
+        );
+        assert_eq!(svc.mock_creates().await, 0, "сессию заводить было незачем");
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

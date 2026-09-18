@@ -514,6 +514,120 @@ impl StorageApi {
         Ok(env.file)
     }
 
+    // ─── Multipart ───────────────────────────────────────────────────────────
+    //
+    // Четыре эндпоинта вместо одного `presign` + `notify`, и разница не только в
+    // числе: подпись выписывается НА КАЖДУЮ ЧАСТЬ, а завершает дело `complete`,
+    // который сам делает то же, что `/notify` (`writeNotifyUpload` у бэкенда) —
+    // отдельного подтверждения не нужно.
+
+    /// Завести сессию заливки. Ключ назначает бэкенд, и он всегда новый.
+    pub async fn multipart_create(
+        &self,
+        project_id: &str,
+        folder_path: &str,
+        file_name: &str,
+        content_type: &str,
+    ) -> StorageResult<MultipartSession> {
+        self.send(
+            Method::POST,
+            "multipart/create",
+            &[],
+            Some(json!({
+                "projectId": project_id,
+                "folderPath": folder_path,
+                "fileName": file_name,
+                "contentType": content_type,
+            })),
+        )
+        .await
+    }
+
+    /// Подпись на одну часть. Как и у одиночного PUT, берётся в момент отправки
+    /// части: выписать их пачкой заранее — значит протухнуть на хвосте длинного
+    /// файла.
+    pub async fn multipart_presign_part(
+        &self,
+        project_id: &str,
+        s3_key: &str,
+        upload_id: &str,
+        part_number: i64,
+        ttl_sec: Option<i64>,
+    ) -> StorageResult<String> {
+        let mut body = json!({
+            "projectId": project_id,
+            "s3Key": s3_key,
+            "uploadId": upload_id,
+            "partNumber": part_number,
+        });
+        if let Some(ttl) = ttl_sec {
+            body["ttlSec"] = json!(ttl);
+        }
+        let r: MultipartPartUrl = self
+            .send(Method::POST, "multipart/presign-part", &[], Some(body))
+            .await?;
+        Ok(r.url)
+    }
+
+    /// Склеить части в объект и зарегистрировать его в каталоге.
+    ///
+    /// Порядок частей бэкенд сортирует сам, но шлём по возрастанию всё равно:
+    /// список читают люди, когда разбираются с застрявшей заливкой.
+    pub async fn multipart_complete(
+        &self,
+        args: MultipartCompleteArgs<'_>,
+    ) -> StorageResult<ProjectFile> {
+        let mut body = json!({
+            "projectId": args.project_id,
+            "s3Key": args.s3_key,
+            "uploadId": args.upload_id,
+            "folderPath": args.folder_path,
+            "fileName": args.file_name,
+            "parts": args.parts,
+        });
+        if let Some(v) = args.content_type {
+            body["contentType"] = json!(v);
+        }
+        if let Some(v) = args.size_bytes {
+            body["sizeBytes"] = json!(v);
+        }
+        // sha256, а не составной etag: у multipart-объекта `etag` вида `<hex>-<N>`
+        // хэшем содержимого быть перестаёт, а на нём держится ответ «копия устарела».
+        if let Some(v) = args.content_hash {
+            body["contentHash"] = json!(v);
+        }
+        if let Some(v) = args.origin_mtime {
+            body["originMtime"] = json!(v);
+        }
+        let env: FileEnvelope = self
+            .send(Method::POST, "multipart/complete", &[], Some(body))
+            .await?;
+        Ok(env.file)
+    }
+
+    /// Бросить сессию. Без этого залитые части остаются в бакете, занимают место
+    /// и **не видны в листинге объектов** — заметить их некому.
+    pub async fn multipart_abort(
+        &self,
+        project_id: &str,
+        s3_key: &str,
+        upload_id: &str,
+    ) -> StorageResult<()> {
+        let _: serde_json::Value = self
+            .send(
+                Method::POST,
+                "multipart/abort",
+                &[],
+                Some(json!({
+                    "projectId": project_id,
+                    "s3Key": s3_key,
+                    "uploadId": upload_id,
+                })),
+            )
+            .await?;
+        Ok(())
+    }
+
     /// Создать логическую папку. Объекта в R2 не появится — папки живут в Postgres.
     /// Имя `options` зарезервировано бэкендом (403).
     // Ниже — эндпоинты контракта, которые реализованы, но интерфейсом пока не
@@ -632,6 +746,22 @@ impl StorageApi {
 
 /// Аргументы `/notify` — их много, и позиционные легко перепутать местами.
 #[derive(Debug, Clone, Serialize)]
+/// Аргументы `multipart/complete`. Структурой, а не десятком параметров: у неё
+/// половина полей необязательна, и на позиционном вызове их легко перепутать.
+pub struct MultipartCompleteArgs<'a> {
+    pub project_id: &'a str,
+    pub s3_key: &'a str,
+    pub upload_id: &'a str,
+    pub file_name: &'a str,
+    pub folder_path: &'a str,
+    pub parts: &'a [MultipartPart],
+    pub size_bytes: Option<i64>,
+    pub content_type: Option<&'a str>,
+    /// sha256 всего файла. Считается один раз при нарезке.
+    pub content_hash: Option<&'a str>,
+    pub origin_mtime: Option<i64>,
+}
+
 pub struct NotifyArgs<'a> {
     pub project_id: &'a str,
     pub s3_key: &'a str,

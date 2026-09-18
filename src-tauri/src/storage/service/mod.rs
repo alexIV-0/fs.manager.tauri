@@ -249,6 +249,11 @@ pub struct StorageService {
     /// Выше этого размера выгоднее multipart. Из настроек; в тестах занижаем,
     /// чтобы проверить, что гейт срабатывает ДО передачи байтов.
     multipart_threshold: StdMutex<i64>,
+    /// Размер части, если его назначили снаружи. `None` — считаем по файлу
+    /// (`part_size_for`). Нужен тестам: иначе любой файл, который можно завести в
+    /// тесте, укладывается в одну часть, и ни возобновление, ни порядок частей не
+    /// проверить вовсе.
+    multipart_part_size: StdMutex<Option<i64>>,
     /// Single-flight: два запроса одного файла качают его один раз, второй ждёт.
     inflight: StdMutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Отменённые передачи. Цикл чтения смотрит сюда между кусками — иначе
@@ -306,6 +311,7 @@ impl StorageService {
             provider: StdMutex::new(None),
             mirror_root: StdMutex::new(PathBuf::new()),
             multipart_threshold: StdMutex::new(96 * 1024 * 1024),
+            multipart_part_size: StdMutex::new(None),
             inflight: StdMutex::new(HashMap::new()),
             cancelled: StdMutex::new(std::collections::HashSet::new()),
             dirs: StdMutex::new(Default::default()),
@@ -669,6 +675,28 @@ impl StorageService {
         *self.multipart_threshold.lock().unwrap() = bytes;
     }
 
+    #[cfg(test)]
+    pub fn set_multipart_part_size(&self, bytes: i64) {
+        *self.multipart_part_size.lock().unwrap() = Some(bytes);
+    }
+
+    /// Размер части для этого файла: назначенный снаружи, если он годится, иначе
+    /// расчётный. Негодный (файл не влезает в потолок числа частей) молча
+    /// заменяем расчётным — назначение размера это подсказка, а не приказ ценой
+    /// отказа протокола.
+    pub(super) fn part_size_for_file(&self, size: i64) -> i64 {
+        let forced = *self.multipart_part_size.lock().unwrap();
+        match forced {
+            Some(p)
+                if p > 0 && crate::storage::upload::parts_count(size, p)
+                    <= crate::storage::upload::MAX_PARTS =>
+            {
+                p
+            }
+            _ => crate::storage::upload::part_size_for(size),
+        }
+    }
+
     pub fn mirror_root_str(&self) -> String {
         self.mirror_root.lock().unwrap().to_string_lossy().to_string()
     }
@@ -892,6 +920,34 @@ impl StorageService {
         let mut g = self.sync.lock().await;
         if let Some(s) = g.as_mut() {
             let _ = s.refresh_capabilities().await;
+        }
+    }
+
+    /// Части, с которыми пришёл последний `complete`. Только для тестов: порядок
+    /// и полнота списка — то, из чего хранилище склеивает объект.
+    #[cfg(test)]
+    pub async fn mock_parts(&self) -> Vec<super::types::MultipartPart> {
+        match self.provider() {
+            Some(Provider::Mock(m)) => m.with(|s| s.last_multipart_parts.clone()),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Сколько раз заводили multipart-сессию. По этому числу отличается
+    /// возобновление от заливки заново — снаружи они выглядят одинаково.
+    #[cfg(test)]
+    pub async fn mock_creates(&self) -> usize {
+        match self.provider() {
+            Some(Provider::Mock(m)) => m.with(|s| s.multipart_creates),
+            _ => 0,
+        }
+    }
+
+    #[cfg(test)]
+    pub async fn mock_aborts(&self) -> usize {
+        match self.provider() {
+            Some(Provider::Mock(m)) => m.with(|s| s.multipart_aborts),
+            _ => 0,
         }
     }
 
