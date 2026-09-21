@@ -9,6 +9,7 @@
 	"data": {
 		"label": "Keying",
 		"colorType": "ffmpeg",
+		"isFinal": false,
 		"comment": "Настраиваем Keying для видео или картинки",
 		"properties": [
 			{

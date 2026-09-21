@@ -111,10 +111,21 @@ fn file_ext(name: &str) -> String {
 /// Путь относительно корня проекта: strip project_path_gd, разделители → "/".
 /// Файл не под корнем (нетипично) → оставляем абсолютный путь как есть.
 fn rel_to_project(abs: &str, project_root: &str) -> String {
-    Path::new(abs)
-        .strip_prefix(Path::new(project_root))
-        .map(|rel| rel.to_string_lossy().replace('\\', "/"))
-        .unwrap_or_else(|_| abs.to_string())
+    let path = Path::new(abs);
+    let root = Path::new(project_root);
+    if let Ok(rel) = path.strip_prefix(root) {
+        return rel.to_string_lossy().replace('\\', "/");
+    }
+    // Файл мог уехать в СОСЕДНИЙ проект ('../../srtEdit/IN') — так строятся цепочки
+    // проектов. Тогда режем от главной папки и возвращаем путь с '../': иначе в архив
+    // попал бы абсолютный путь этой машины, а .jsonl уезжает в облако и читается сайтом,
+    // где `/Users/<кто-то>/...` не значит ничего и вдобавок светит локальную раскладку.
+    if let Some(main_root) = root.parent() {
+        if let Ok(rel) = path.strip_prefix(main_root) {
+            return format!("../{}", rel.to_string_lossy().replace('\\', "/"));
+        }
+    }
+    abs.to_string()
 }
 
 // ── Вспомогательные функции ───────────────────────────────────────────────────
@@ -759,7 +770,12 @@ mod tests {
             rel_to_project("/Users/x/newMainFolder/reels from vid/OUT/shorts/clip_01.mp4", root),
             "OUT/shorts/clip_01.mp4"
         );
-        // файл не под корнем — оставляем абсолютный путь
+        // соседний проект в той же главной папке — режем от неё, с '../'
+        assert_eq!(
+            rel_to_project("/Users/x/newMainFolder/srtEdit/IN/clip_01.mp4", root),
+            "../srtEdit/IN/clip_01.mp4"
+        );
+        // файл вне главной папки — оставляем абсолютный путь
         assert_eq!(rel_to_project("/tmp/other.mp4", root), "/tmp/other.mp4");
     }
 

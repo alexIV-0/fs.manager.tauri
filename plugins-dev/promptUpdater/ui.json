@@ -9,6 +9,7 @@
 	"data": {
 		"label": "Prompt Updater",
 		"colorType": "helpers",
+		"isFinal": false,
 		"comment": "Обновляем готовый промпт данными из других источников.&nbsp;<br>Данные, которые обновляются в тексте должны быть взяты в квадратные скобки. в квадратных скобках должно быть прописано имя того input откуда будут браться данные.<div><br>например&nbsp;<i><u><font color=\"#ffff00\">newText</font></u></i>&nbsp;= месту в тесте <i><u><b><font color=\"#89b4fa\">[newText]</font></b></u></i></div>",
 		"properties": [
 			{

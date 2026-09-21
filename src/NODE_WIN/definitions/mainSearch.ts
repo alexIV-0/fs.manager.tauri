@@ -6,6 +6,10 @@ export const mainSearch = {
 	height: 480,
 	data: {
 		colorType: 'main',
+		// Явный false — как у всех нод, кроме saveFileOnGD. Для источника флаг всё равно
+		// инертен (у него всегда есть исходящее ребро), но отсутствие поля означало бы
+		// legacy-правило, и новая нода светилась бы зелёной.
+		isFinal: false,
 		label: 'Search IN',
 		comment: 'Описание процесса автоматизации в общих чертах',
 		properties: [

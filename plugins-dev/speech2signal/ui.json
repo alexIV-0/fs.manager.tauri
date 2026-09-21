@@ -9,6 +9,7 @@
 	"data": {
 		"label": "Speech to signal",
 		"colorType": "helpers",
+		"isFinal": false,
 		"comment": "Из голосового стема (ffmpeg astats) считает огибающую громкости, интервалы речи, пик энергии и прокси возбуждённости (arousal) по блокам. Выход — сигнальный JSON для скорера (эмоциональная ось).",
 		"properties": [
 			{

@@ -127,7 +127,13 @@ function buildExecutionObject(
 		console.warn(`[createProcessQueue] getNeededPropsFromNode failed for node "${id}":`, e);
 	}
 
-	const isTerminal = !allEdges.some((e) => e.source === id);
+	// Финальность = явный флаг data.isFinal (см. ideasAndTest/PROJECT_CHAINS_LOCAL_PLAN.md §1).
+	// Нода с исходящим ребром финальной быть не может — флаг игнорируется, а не стирается.
+	// Поля нет (флоу, сохранённые до введения флага) → прежнее правило «нет исходящих = финал»:
+	// иначе постинг-флоу, где терминал это Poster, молча потеряли бы outFiles, заливку и статистику.
+	const hasOutgoing = allEdges.some((e) => e.source === id);
+	const explicitFinal = (node as any)?.data?.isFinal;
+	const isTerminal = hasOutgoing ? false : typeof explicitFinal === 'boolean' ? explicitFinal : true;
 
 	return {
 		id,
@@ -409,5 +415,17 @@ export function createProcessQueue(
 		if (node) involvedNodesMap.set(id, node);
 	}
 
-	return orderedIds.map((id) => buildExecutionObject(id, involvedNodesMap, nodes, edges, onWarn)).filter(Boolean);
+	const executionObjects = orderedIds.map((id) => buildExecutionObject(id, involvedNodesMap, nodes, edges, onWarn)).filter(Boolean);
+
+	// 7. Граф без единой финальной ноды молотит исправно и не оставляет НИЧЕГО: ни outFiles,
+	//    ни заливки, ни строки в статистике. Заметно это становится очень нескоро, поэтому
+	//    предупреждаем сразу. См. ideasAndTest/PROJECT_CHAINS_LOCAL_PLAN.md §1.
+	if (onWarn && executionObjects.length > 0 && !executionObjects.some((o: any) => o?.isTerminal)) {
+		onWarn(
+			'В графе нет ни одной финальной ноды: результат прогона не попадёт ни в статистику, ни в заливку. ' +
+				'Отметьте галочкой в шапке ноду, чей файл считается результатом.',
+		);
+	}
+
+	return executionObjects;
 }

@@ -9,6 +9,7 @@
 	"data": {
 		"label": "YouTube Post Video",
 		"colorType": "posting",
+		"isFinal": false,
 		"comment": "Нода Poster: публикует ОДИН входной файл на YouTube-канал.&nbsp;<div>Вход — видео (обычно от ноды Find). Title/Description/Tags можно напечатать (с паттернами вроде $clearName) ИЛИ подать связью (связь главнее). Канал выбирается из подключённых. Выход — запощенный файл.</div><div>Публикуется как public; до прохождения аудита проекта Google залочит видео в private.</div>",
 		"properties": [
 			{

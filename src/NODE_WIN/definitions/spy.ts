@@ -9,6 +9,7 @@ export const spy = {
 	height: 28,
 	data: {
 		colorType: 'main',
+		isFinal: false,
 		label: 'Spy',
 		comment: '',
 		properties: [],

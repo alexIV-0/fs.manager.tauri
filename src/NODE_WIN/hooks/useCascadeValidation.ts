@@ -203,12 +203,20 @@ export const useCascadeValidation = () => {
 				const loopInputEdge = incoming.find((e) => e.targetHandle === 'loopInput');
 				// outputInLoop (результат последней ноды тела) → тип выхода Loop наружу.
 				const outputInLoopEdge = incoming.find((e) => e.targetHandle === 'outputInLoop');
+				// inputInLoop → первая нода тела: признак того, что внутри цикла вообще что-то есть.
+				const bodyStartEdge = getOutgoingEdges(nodeId).find((e) => e.sourceHandle === 'inputInLoop');
 
 				const inputInLoopType = typeFromEdge(loopInputEdge);
 				const outputType = typeFromEdge(outputInLoopEdge);
 
-				// Валидность Loop = обе внутренние связи на месте (как было в LoopGroupProperty).
-				const isValid = !!loopInputEdge && !!outputInLoopEdge;
+				// Валидность Loop = вход снаружи + непустое тело. Выход (`outputInLoop`)
+				// НЕ обязателен: цикл имеет полное право быть концом ветки, когда тело само
+				// доводит работу до конца (типовой случай — сохранение файла внутри итерации).
+				// Раннер это давно допускает: `executeLoop` берёт результат итерации только
+				// `if (loopOutputSourceId)` (processItem.ts), а сборка очереди кладёт
+				// `loopOutputSource: null` без единой жалобы (createProcessQueue.ts). Требование
+				// выхода жило только здесь и делало невалидным рабочий граф.
+				const isValid = !!loopInputEdge && !!bodyStartEdge;
 
 				const computedOutput = {
 					inputInLoop: { value: null, type: inputInLoopType },
@@ -483,7 +491,7 @@ export const useCascadeValidation = () => {
 
 			return { isValid, updatedProperties, computedOutput };
 		},
-		[getIncomingEdges, clearInheritedValue, setInheritedValue, reactFlow],
+		[getIncomingEdges, getOutgoingEdges, clearInheritedValue, setInheritedValue, reactFlow],
 	);
 
 	/**

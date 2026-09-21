@@ -9,6 +9,7 @@
 	"data": {
 		"label": "Moho Render",
 		"colorType": "moho",
+		"isFinal": false,
 		"comment": "",
 		"properties": [
 			{

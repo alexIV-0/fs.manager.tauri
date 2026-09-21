@@ -9,6 +9,7 @@
 	"data": {
 		"label": "Create Path",
 		"colorType": "helpers",
+		"isFinal": false,
 		"comment": "Cоздаем путь для копирования файла",
 		"properties": [
 			{

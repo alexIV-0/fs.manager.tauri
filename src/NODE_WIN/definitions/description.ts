@@ -9,6 +9,7 @@ export const description = {
 	data: {
 		label: 'Description',
 		colorType: 'main',
+		isFinal: false,
 		properties: [
 			{
 				id: `contact`,

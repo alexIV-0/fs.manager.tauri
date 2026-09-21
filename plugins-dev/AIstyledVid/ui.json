@@ -9,6 +9,7 @@
 	"data": {
 		"label": "AI styled Vid",
 		"colorType": "ai",
+		"isFinal": false,
 		"comment": "Отправляем видео на стилизацию в мультяшный вид",
 		"properties": [
 			{

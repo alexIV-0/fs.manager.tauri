@@ -3,13 +3,14 @@ import { useCascadeValidation } from '@/NODE_WIN/hooks/useCascadeValidation';
 import { complimentColor } from '@/NODE_WIN/utils/complimentColor';
 import { getMultiVersionPlugins } from '@/NODE_WIN/definitions';
 import { colorTypes_store } from '@/Store/Color/colorTypes_store';
+import { defGray } from '@/Store/Color/grayColor';
 import { IconButton, Stack, Typography } from '@mui/material';
 import { useNodesData, useReactFlow } from '@xyflow/react';
 import { Power, X } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { NodeName } from './NodeName';
-import NodeCost from './NodeCost';
+import NodeFinalFlag, { useFinalState } from './NodeFinalFlag';
 import NodeEncodeSettings from './NodeEncodeSettings';
 import { afterFlowCommit } from '@/NODE_WIN/utils/afterFlowCommit';
 
@@ -26,6 +27,8 @@ function NodeHeader() {
 	const [backgroundColor, setBackgroundColor] = useState<string>(defColor);
 
 	const textColor = complimentColor(backgroundColor);
+
+	const { hasOutgoing, isFinal } = useFinalState(nodeId);
 
 	const { deleteElements, getNodes, setNodes, setEdges } = useReactFlow();
 	const { handleNodePropertyChange } = useCascadeValidation();
@@ -126,8 +129,28 @@ function NodeHeader() {
 		return getMultiVersionPlugins().has(pid) ? pver : null;
 	}, [node.data?.pluginId, node.data?.pluginVersion]);
 
+	// Правый край шапки показывает финальность: зелёный (цвет main-нод) — результат витка,
+	// серый — тупик, чей результат нигде не учитывается, однотонная шапка — нода отдаёт дальше
+	// по ребру и финалом быть не может. Градиент СТАТИЧЕСКИЙ: любые transition/анимации внутри
+	// ноды перекрашивают весь слой канваса и полотно мигает (см. NODE_WIN/CLAUDE.md).
+	const headerBackground = useMemo(() => {
+		if (hasOutgoing) return backgroundColor;
+		const edgeColor = isFinal ? ((colorTypes.main as string) ?? backgroundColor) : defGray;
+		// Переход короткий и завершается ДО правого края: дальше идёт сплошной edgeColor.
+		// Если растягивать градиент до 100%, чистый цвет есть только в крайнем пикселе,
+		// и серый на тёмных colorType не читается вовсе.
+		return `linear-gradient(to right, ${backgroundColor} 0%, ${backgroundColor} 68%, ${edgeColor} 87%, ${edgeColor} 100%)`;
+	}, [hasOutgoing, isFinal, backgroundColor, colorTypes.main]);
+
 	return (
-		<Stack direction={'row'} alignItems={'center'} p={'6px 14px'} bgcolor={backgroundColor} borderRadius={'4px 4px 0 0'} color={textColor}>
+		<Stack
+			direction={'row'}
+			alignItems={'center'}
+			p={'6px 14px'}
+			sx={{ background: headerBackground, transition: 'none' }}
+			borderRadius={'4px 4px 0 0'}
+			color={textColor}
+		>
 			{(!node.data.isUnique || (node.data as any).disablable) && (
 				<IconButton
 					onClick={handleToggleDisabled}
@@ -144,7 +167,7 @@ function NodeHeader() {
 				</Typography>
 			)}
 			<NodeName />
-			<NodeCost textColor={textColor} />
+			<NodeFinalFlag textColor={textColor} />
 			<NodeEncodeSettings textColor={textColor} />
 			{node.data.isUnique ? null : (
 				<IconButton onClick={handleRemove} size='small' sx={{ color: textColor }}>
