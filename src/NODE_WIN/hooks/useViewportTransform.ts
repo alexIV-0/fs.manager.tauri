@@ -4,7 +4,9 @@
 // Зачем отдельно от `useCanvasTransform`: там трансформ — параметр рисования ВНУТРИ
 // canvas, здесь — CSS-бокс. Арифметика одна, а точка приложения разная, поэтому
 // объединять их в один хук нельзя: hit-test, курсоры и порядок слоёв устроены
-// несовместимо. Общее у них ровно то, что лежит ниже.
+// несовместимо. Общая арифметика вынесена в `@/NODE_WIN/utils/viewTransform` — оба
+// хука считают вписывание и перенос вида ей, иначе одно и то же действие двигало бы
+// кадр в соседних модалках по-разному.
 //
 // До этого хука тот же код жил тремя посимвольными копиями — в ConvertPreview,
 // KeyingPreview и VideoAdjustPreview, — и копии успели разойтись: пределы зума
@@ -18,12 +20,9 @@
 // приходит колбэком `getSourceSize`, и хук читает его в момент вписывания.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { fitTransform, refitPreservingView, type Size, type ViewTransform } from '@/NODE_WIN/utils/viewTransform';
 
-export interface ViewportTransform {
-	scale: number;
-	offsetX: number;
-	offsetY: number;
-}
+export type ViewportTransform = ViewTransform;
 
 interface UseViewportTransformProps {
 	/** Область просмотра: на неё вешаются колесо и пан, от неё считается вписывание. */
@@ -62,21 +61,56 @@ export function useViewportTransform({
 	const getSourceSizeRef = useRef(getSourceSize);
 	getSourceSizeRef.current = getSourceSize;
 
+	/** Кадр, под который вид считали в прошлый раз, — от него отталкивается `refitToSource`. */
+	const lastSizeRef = useRef<Size | null>(null);
+
 	const fitToView = useCallback(() => {
 		const area = areaRef.current;
 		if (!area) return;
 		const src = getSourceSizeRef.current();
 		if (!src || !src.w || !src.h) return;
 
-		const areaW = area.clientWidth;
-		const areaH = area.clientHeight;
-		const scale = Math.min((areaW - padding) / src.w, (areaH - padding) / src.h);
-		apply({
-			scale,
-			offsetX: (areaW - src.w * scale) / 2,
-			offsetY: (areaH - src.h * scale) / 2,
-		});
+		const t = fitTransform({ source: src, area: { w: area.clientWidth, h: area.clientHeight }, padding });
+		if (!t) return;
+		lastSizeRef.current = { ...src };
+		apply(t);
 	}, [areaRef, padding, apply]);
+
+	/**
+	 * Кадр сменил размер — перенести на него текущий вид, а не вписывать заново.
+	 *
+	 * Размер кадра здесь меняется прямо во время работы: у одного превью это смена
+	 * формата вывода, у других — кроп и скейл, которые крутят слайдером. Вписывание
+	 * на каждое такое изменение выбрасывало из приближения, в котором человек как раз
+	 * и разглядывал результат. Сохраняем кратность приближения и точку в центре
+	 * экрана — обе в долях кадра (см. `refitPreservingView`).
+	 *
+	 * Первый расчёт вида (прошлого кадра ещё не было) — обычное вписывание: переносить
+	 * нечего. Вписывание по требованию осталось за `fitToView` (двойной клик).
+	 */
+	const refitToSource = useCallback(() => {
+		const area = areaRef.current;
+		if (!area) return;
+		const src = getSourceSizeRef.current();
+		if (!src || !src.w || !src.h) return;
+
+		const prevSource = lastSizeRef.current;
+		if (!prevSource) {
+			fitToView();
+			return;
+		}
+
+		const t = refitPreservingView({
+			prevSource,
+			prevTransform: transformRef.current,
+			source: src,
+			area: { w: area.clientWidth, h: area.clientHeight },
+			padding,
+		});
+		if (!t) return;
+		lastSizeRef.current = { ...src };
+		apply(t);
+	}, [areaRef, padding, apply, fitToView]);
 
 	// ── Зум колесом: точка под курсором остаётся на месте ────────────────────
 
@@ -141,5 +175,5 @@ export function useViewportTransform({
 		};
 	}, [areaRef, apply]);
 
-	return { transform, transformRef, fitToView };
+	return { transform, transformRef, fitToView, refitToSource };
 }

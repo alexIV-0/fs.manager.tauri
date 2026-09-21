@@ -12,11 +12,9 @@ import { Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, Toggl
 import { Inbox } from 'lucide-react';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { useUpdateFlow } from '@/NODE_WIN/hooks/useUpdateFlow';
-import { colorTypes_store } from '@/Store/Color/colorTypes_store';
 import { greyColor } from '@/Store/Color/grayColor';
 import { CollectSchemeProperty } from '@/NODE_WIN/definitions/types';
-import MyToolTip from './CustomTooltip';
-import ExposeToSiteToggle from './ExposeToSiteToggle';
+import ModalPropertyHeader from './ModalPropertyHeader';
 
 const TYPES = ['video', 'photo', 'audio', 'document', 'text', 'folder'] as const;
 
@@ -27,9 +25,6 @@ interface Props {
 function CollectProperty({ property }: Props) {
 	const nodeId = useNodeContext();
 	const { updateNodeProperty } = useUpdateFlow();
-	const colorTypes = colorTypes_store((s) => s.colorTypes);
-	const defColor = colorTypes.default as string;
-	const tooltip = property.controlProps?.tooltip ?? '';
 
 	const value = (property.controlProps?.value ?? {}) as { type?: string };
 	const currentType = value?.type ?? 'video';
@@ -49,15 +44,7 @@ function CollectProperty({ property }: Props) {
 
 	return (
 		<Stack direction='column' px='12px' className='nodrag' gap={0.5}>
-			<Stack direction='row' alignItems='center' gap={1}>
-				<Typography variant='subtitle2' fontWeight={400} noWrap color={defColor}>
-					{property.controlProps.label}
-				</Typography>
-				<Stack direction='row' alignItems='center' sx={{ ml: 'auto' }} className='nodrag'>
-					<ExposeToSiteToggle property={property} />
-					<MyToolTip tooltip={tooltip} />
-				</Stack>
-			</Stack>
+			<ModalPropertyHeader property={property} />
 
 			<Button
 				variant='outlined'
