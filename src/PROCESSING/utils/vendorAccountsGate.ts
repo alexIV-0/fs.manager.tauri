@@ -90,7 +90,57 @@ const lastSync = new Map<string, number>();
  * чтобы протухшая копия обновилась ДО старта, а не после.
  */
 export async function checkVendorAccounts(nodesProps: any, queue: any[]): Promise<AccountProblem[]> {
-	const required = collectRequiredAccounts(nodesProps, queue);
+	return checkRequiredAccounts(collectRequiredAccounts(nodesProps, queue));
+}
+
+/**
+ * Пары «сервис + метка», которые понадобятся задаче воркера.
+ *
+ * У задачи с сайта нет графа нод (`nodesProps`) — есть только `processingQueue` и уже
+ * РАЗРЕШЁННЫЕ параметры шагов (`payload[stepId].account`, а не `controlProps.options`).
+ * Поэтому слаг сервиса узнаём не из задачи, а из `ui.json` самого плагина — того же
+ * источника, где стоит тег `#services:<slug>` у поля учётки.
+ */
+export async function collectRequiredAccountsFromPayload(payload: any): Promise<RequiredAccount[]> {
+	const queue: string[] = Array.isArray(payload?.processingQueue) ? payload.processingQueue : [];
+	if (queue.length <= 1) return [];
+
+	// `plugins:get-all-ui-nodes` — тот же источник, что у `loadAllUINodes` (NODE_WIN):
+	// Rust сканирует диск и отдаёт ui.json всех плагинов. Зовём напрямую, а не через
+	// `loadAllUINodes`, чтобы не терять плагин из-за фильтра `enabled` — задача с сайта
+	// плагин не спрашивает, включён ли он в настройках интерфейса.
+	const nodes = ((await window.tauriAPI.invoke<any[]>('plugins:get-all-ui-nodes')) ?? []) as any[];
+	const vendorFieldsByPlugin = new Map<string, Array<{ propId: string; slug: string }>>();
+	for (const node of nodes) {
+		const key = `${node?.plugin_id}@${node?.plugin_version}`;
+		const props: any[] = node?.data?.properties ?? [];
+		for (const p of props) {
+			const slug = serviceSlugFromOptions(p?.controlProps?.options);
+			if (!slug || !p?.id) continue;
+			const list = vendorFieldsByPlugin.get(key) ?? [];
+			list.push({ propId: p.id, slug });
+			vendorFieldsByPlugin.set(key, list);
+		}
+	}
+
+	const out: RequiredAccount[] = [];
+	for (const key of queue.slice(1)) {
+		const step = payload?.[key];
+		if (!step?.pluginId || !step?.pluginVersion) continue;
+		const fields = vendorFieldsByPlugin.get(`${step.pluginId}@${step.pluginVersion}`) ?? [];
+		for (const f of fields) {
+			out.push({
+				slug: f.slug,
+				label: typeof step[f.propId] === 'string' ? step[f.propId].trim() : '',
+				node: step.nodeLabel || key,
+			});
+		}
+	}
+	return out;
+}
+
+/** Тело проверки — общее для локального гейта и задачи воркера. */
+export async function checkRequiredAccounts(required: RequiredAccount[]): Promise<AccountProblem[]> {
 	if (required.length === 0) return [];
 
 	const now = Date.now();

@@ -22,6 +22,7 @@ import { ensureLocal, flushUploads, pathInfo } from '@/Utils/storageSeam';
 import { clearFileNameAndID } from '../utils/clearFileNameAndID';
 import { injectMachineLocals } from '../utils/machineLocals';
 import { sendFindItemToRegistrationProcessDatabase } from '../utils/sendFindItemToRegistrationProcessDatabase';
+import { checkRequiredAccounts, collectRequiredAccountsFromPayload, describeProblem } from '../utils/vendorAccountsGate';
 import { processItem } from '../processItem';
 import { RUN_WORKER } from '../runLanes';
 import { refreshMirrorLayout, showTaskInColumns } from './showTaskInColumns';
@@ -259,6 +260,20 @@ export async function runTask(
 		// Без `fileId` путь в зеркале не построить. Это ошибка сборки задачи на сайте,
 		// а не сбой машины, — поэтому сообщаем внятно, а не падаем внутри processItem.
 		return { status: 'error', outFiles: [], totalCost: 0, error: 'в задаче нет fileId источника' };
+	}
+
+	// 0. Гейт учёток внешних сервисов — ДО скачивания файла и любой другой работы.
+	//
+	// Тот же смысл, что у `vendorAccountsGate.ts` для локального прогона (VENDOR_KEYS_CONTRACT.md
+	// §6.6): плагин упал бы тоже, но посреди работы, с наполовину скачанным файлом и
+	// начатым рендером. Здесь же ключей может не быть ПРОСТО ПОТОМУ, что программу только
+	// что перезапустили — они живут в памяти процесса и после старта их ещё не спрашивали.
+	// Поэтому сперва идём на сайт за нужными сервисами (внутри `checkRequiredAccounts`),
+	// и только если ключа нет и там — отдаём задачу как проваленную.
+	const accountProblems = await checkRequiredAccounts(await collectRequiredAccountsFromPayload(payload));
+	if (accountProblems.length > 0) {
+		const reason = accountProblems.map(describeProblem).join('; ');
+		return { status: 'error', outFiles: [], totalCost: 0, error: reason };
 	}
 
 	// 1. Каталог проекта в локальном индексе. Без этого `mirror_path_for` не знает, где
