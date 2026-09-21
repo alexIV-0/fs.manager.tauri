@@ -2,15 +2,14 @@
 
 import { memo, useState, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { Box, Button, Stack, Typography } from '@mui/material';
+import { Box, Button, Stack } from '@mui/material';
 import { SlidersHorizontal } from 'lucide-react';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { useUpdateFlow } from '@/NODE_WIN/hooks/useUpdateFlow';
-import { colorTypes_store } from '@/Store/Color/colorTypes_store';
 import { greyColor } from '@/Store/Color/grayColor';
 import { VideoAdjustmentProperty } from '@/NODE_WIN/definitions/types';
 import VideoAdjustModal from './VideoAdjustEdit/VideoAdjustModal';
-import ExposeToSiteToggle from './ExposeToSiteToggle';
+import ModalPropertyHeader from './ModalPropertyHeader';
 
 interface VideoAdjustmentPropertyProps {
 	property: VideoAdjustmentProperty;
@@ -19,8 +18,6 @@ interface VideoAdjustmentPropertyProps {
 function VideoAdjustmentPropertyComponent({ property }: VideoAdjustmentPropertyProps) {
 	const nodeId = useNodeContext();
 	const { updateNodeProperty } = useUpdateFlow();
-	const colorTypes = colorTypes_store((s) => s.colorTypes);
-	const defColor = colorTypes.default as string;
 
 	const [isOpen, setIsOpen] = useState(false);
 
@@ -50,14 +47,7 @@ function VideoAdjustmentPropertyComponent({ property }: VideoAdjustmentPropertyP
 
 	return (
 		<Stack direction='column' px='12px' className='nodrag' gap={0.5}>
-			<Stack direction='row' alignItems='center' gap={1}>
-				<Typography variant='subtitle2' fontWeight={400} noWrap color={defColor}>
-					{property.controlProps.label}
-				</Typography>
-				<Stack direction='row' alignItems='center' sx={{ ml: 'auto' }} className='nodrag'>
-					<ExposeToSiteToggle property={property} />
-				</Stack>
-			</Stack>
+			<ModalPropertyHeader property={property} />
 
 			<Button
 				variant='outlined'

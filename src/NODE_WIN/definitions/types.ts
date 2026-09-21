@@ -131,10 +131,14 @@ export const EXPOSABLE_CONTROL_TYPES: ReadonlySet<string> = new Set([
 
 /**
  * controlType'ы «модальных» контролов — тех, у которых значение это целый JSON
- * настроек, а на ноде стоит только кнопка «Open … Settings». Им галочка «на сайт»
- * тоже нужна, но держим их отдельным набором от простых контролов: простой контрол
- * сайт рисует одним полем, а модальный — своим редактором, и правка имени/подсказки
- * (`isPropertyTextEditable`) на них не распространяется.
+ * настроек, а на ноде стоит только кнопка «Open … Settings». Набор держим отдельно
+ * от простых контролов, потому что сайт рисует их по-разному: простой контрол —
+ * одним полем, модальный — своим редактором.
+ *
+ * А вот правка имени и подсказки (`isPropertyTextEditable`) на них распространяется
+ * — с 2026-09-21. Раньше не распространялась, и это было ошибкой: на ноде у такого
+ * свойства нет ничего, кроме имени и кнопки, то есть объяснить клиенту, что за
+ * «Video Adjust Settings» он видит, было нечем вообще.
  */
 export const EXPOSABLE_MODAL_CONTROL_TYPES: ReadonlySet<string> = new Set([
 	'titleSettings',
@@ -160,7 +164,8 @@ export function isExposableControlType(controlType: string): boolean {
  *   - у свойства из `ui.json` ключ — всегда `id`, а label только показывается.
  *     Его правка нужна, чтобы на сайте параметр назывался понятно клиенту, поэтому
  *     разрешена ровно тем контролам, которые сайт умеет рисовать
- *     (`EXPOSABLE_CONTROL_TYPES`) — остальным переименование некуда девать.
+ *     (`isExposableControlType` — простые И модальные) — остальным переименование
+ *     некуда девать.
  *
  * Правка живёт в `options.json` конкретного проекта: загруженный флоу не
  * пере-мержится с `ui.json` (см. `NODE_WIN/CLAUDE.md`), поэтому обновление плагина
@@ -174,7 +179,7 @@ export function isPropertyTextEditable(property: {
 	// становится «слабым типом» и контролы без `editLabel` (ddm, loop) не проходят.
 	controlProps?: { editLabel?: boolean; label?: string; tooltip?: string };
 }): boolean {
-	return !!property.controlProps?.editLabel || EXPOSABLE_CONTROL_TYPES.has(property.controlType);
+	return !!property.controlProps?.editLabel || isExposableControlType(property.controlType);
 }
 
 /**

@@ -125,7 +125,7 @@ export default function KeyingPreview({
 	// клиентского рендера (keyed-выход может быть НЕ равен размеру источника —
 	// кроп и скейл живут внутри фильтра), и только если его нет — берём оригинал.
 	// Порядок кандидатов важен: поменять его местами значит вписывать не то.
-	const { transform, transformRef, fitToView } = useViewportTransform({
+	const { transform, transformRef, fitToView, refitToSource } = useViewportTransform({
 		areaRef: previewAreaRef,
 		getSourceSize: () => {
 			const v = videoRef.current;
@@ -220,12 +220,14 @@ export default function KeyingPreview({
 			const size = { w: rendered.width, h: rendered.height };
 			keyedImageSizeRef.current = size;
 			setKeyedImageSize(size);
-			if (!hasAutoFitRef.current || !prev || prev.w !== size.w || prev.h !== size.h) {
-				hasAutoFitRef.current = true;
-				requestAnimationFrame(() => fitToView());
-			}
+			// Первый расчёт — вписывание, дальше ПЕРЕНОС вида: размер keyed-выхода
+			// меняется от кропа и скейла внутри фильтра, и бросать приближение, в
+			// котором смотрят на край маски, нельзя.
+			const first = !hasAutoFitRef.current;
+			hasAutoFitRef.current = true;
+			requestAnimationFrame(() => (first ? fitToView() : refitToSource()));
 		}
-	}, [isImage, fitToView]);
+	}, [isImage, fitToView, refitToSource]);
 
 	// ── RAF loop: progress + timeline playhead + live keyed render ──────────
 

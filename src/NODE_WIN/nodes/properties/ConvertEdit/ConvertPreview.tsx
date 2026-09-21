@@ -166,7 +166,7 @@ export default function ConvertPreview({ filePath, settings, onTimecodeChange, o
 	// клиентского рендера. Порядок кандидатов менять нельзя — вписывать будет не то.
 	// `transformRef` не нужен: геометрия для полосы сравнения отдельно копится в
 	// `wipeGeomRef` при рендере, а ручки кропа считают координаты сами.
-	const { transform, fitToView } = useViewportTransform({
+	const { transform, fitToView, refitToSource } = useViewportTransform({
 		areaRef: previewAreaRef,
 		getSourceSize: () => {
 			const v = videoRef.current;
@@ -267,13 +267,15 @@ export default function ConvertPreview({ filePath, settings, onTimecodeChange, o
 			const size = { w: rendered.width, h: rendered.height };
 			convertedSizeRef.current = size;
 			setConvertedSize(size);
-			// Re-fit on first load or when output dimensions change.
-			if (!hasAutoFitRef.current || !prev || prev.w !== size.w || prev.h !== size.h) {
-				hasAutoFitRef.current = true;
-				requestAnimationFrame(() => fitToView());
-			}
+			// Первый расчёт — вписывание, дальше ПЕРЕНОС вида. Размер выхода здесь
+			// меняется от кропа и скейла, которые крутят слайдером: вписывание на
+			// каждое движение выбрасывало бы из приближения, в котором человек как
+			// раз и разглядывает результат.
+			const first = !hasAutoFitRef.current;
+			hasAutoFitRef.current = true;
+			requestAnimationFrame(() => (first ? fitToView() : refitToSource()));
 		}
-	}, [isImage, fitToView]);
+	}, [isImage, fitToView, refitToSource]);
 
 	// ── RAF loop: progress + timeline playhead + live converted render ──────
 

@@ -167,7 +167,7 @@ export default function VideoAdjustPreview({ fgFilePath, bgFilePath, settings }:
 	// заранее из настроек, поэтому рефит по смене формата ниже честно срабатывает.
 	// `transformRef` здесь не нужен: кадр позиционируется стилями по `transform`,
 	// а обратного пересчёта экран→кадр (пипетки, перетаскивания) в этом превью нет.
-	const { transform, fitToView } = useViewportTransform({
+	const { transform, fitToView, refitToSource } = useViewportTransform({
 		areaRef: previewAreaRef,
 		getSourceSize: () => (fwRef.current && fhRef.current ? { w: fwRef.current, h: fhRef.current } : null),
 		padding: 20,
@@ -186,11 +186,13 @@ export default function VideoAdjustPreview({ fgFilePath, bgFilePath, settings }:
 		return () => ro.disconnect();
 	}, [fitToView]);
 
-	// ── Re-fit when format changes ────────────────────────────────────────────────
-
+	// ── Сменился формат вывода → переносим вид на новый кадр ─────────────────────
+	//
+	// Не вписываем: формат меняют, чтобы посмотреть на то же место в кадре другой
+	// формы, а вписывание каждый раз отбрасывало бы к общему плану.
 	useEffect(() => {
-		fitToView();
-	}, [fw, fh, fitToView]);
+		refitToSource();
+	}, [fw, fh, refitToSource]);
 
 	// ── Autoplay при выборе FG файла ──────────────────────────────────────────────
 

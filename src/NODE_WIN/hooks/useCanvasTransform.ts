@@ -1,15 +1,19 @@
-// src/NODE_WIN/nodes/properties/TitleEdit/useCanvasTransform.ts
+// Зум / пан / вписывание для превью, которые рисуют кадр ВНУТРИ canvas: трансформ
+// здесь — параметр рисования, а не CSS-бокс. Парный хук для DOM-узлов лежит рядом
+// (`useViewportTransform`), объединять их нельзя — hit-test, курсоры и порядок слоёв
+// устроены несовместимо. Общая у них только арифметика, и она вынесена в
+// `@/NODE_WIN/utils/viewTransform`.
 
 import { useRef, useState, useCallback, useEffect } from 'react';
+import { fitTransform, refitPreservingView, type Size, type ViewTransform } from '@/NODE_WIN/utils/viewTransform';
 
-export interface Transform {
-	scale: number;
-	offsetX: number;
-	offsetY: number;
-}
+export type Transform = ViewTransform;
 
 const MIN_SCALE = 0.05;
 const MAX_SCALE = 5;
+
+/** Поля вокруг вписанного кадра. Было зашито числом в формулу — не менять заодно. */
+const FIT_PADDING = 40;
 
 interface UseCanvasTransformProps {
 	canvasRef: React.RefObject<HTMLCanvasElement | null>;
@@ -42,21 +46,55 @@ export function useCanvasTransform({
 
 	// ── Fit to container ────────────────────────────────────────────────────────
 
+	/** Размер области просмотра. `null` — контейнера ещё нет. */
+	const areaSize = useCallback((): Size | null => {
+		const el = containerRef.current;
+		return el ? { w: el.clientWidth, h: el.clientHeight } : null;
+	}, [containerRef]);
+
 	const fitToContainer = useCallback(() => {
-		if (!containerRef.current) return;
-		const containerW = containerRef.current.clientWidth;
-		const containerH = containerRef.current.clientHeight;
+		const area = areaSize();
+		if (!area) return;
+		const t = fitTransform({ source: { w: videoWidth, h: videoHeight }, area, padding: FIT_PADDING });
+		if (t) applyTransform(t);
+	}, [areaSize, videoWidth, videoHeight, applyTransform]);
 
-		const scaleX = (containerW - 40) / videoWidth;
-		const scaleY = (containerH - 40) / videoHeight;
-		const scale = Math.min(scaleX, scaleY);
+	// ── Кадр сменил размер → переносим вид на новый ──────────────────────────
+	//
+	// Переключение формата (landscape ↔ portrait ↔ square) холст НЕ перемонтирует:
+	// меняются только `videoWidth`/`videoHeight`, а трансформ остаётся прежним —
+	// посчитанным от старой геометрии. Приблизившись к титру в горизонтальном кадре
+	// и переключившись на вертикальный, человек оказывался в случайном углу нового
+	// кадра, и искать себя приходилось руками.
+	//
+	// Не вписываем, а ПЕРЕНОСИМ: формат переключают, чтобы посмотреть на то же самое
+	// место в кадре другой формы, поэтому сохраняем и кратность приближения, и точку
+	// в центре экрана — обе в долях кадра (см. `refitPreservingView`). Вписывание
+	// осталось там, где его просят явно, — двойной клик мимо кадра.
+	//
+	// Сравниваем размер, а не полагаемся на список зависимостей: `fitToContainer` —
+	// колбэк, и его личность может смениться сама по себе. Переносить вид надо
+	// тогда, когда изменился КАДР.
+	//
+	// Начальное значение — размер первого рендера, поэтому на монтировании эффект
+	// молчит: там холст вписывает сам вызывающий, уже установив ему ширину и высоту.
+	const lastSizeRef = useRef<Size>({ w: videoWidth, h: videoHeight });
+	useEffect(() => {
+		const prevSource = lastSizeRef.current;
+		if (prevSource.w === videoWidth && prevSource.h === videoHeight) return;
+		lastSizeRef.current = { w: videoWidth, h: videoHeight };
 
-		applyTransform({
-			scale,
-			offsetX: (containerW - videoWidth * scale) / 2,
-			offsetY: (containerH - videoHeight * scale) / 2,
+		const area = areaSize();
+		if (!area) return;
+		const t = refitPreservingView({
+			prevSource,
+			prevTransform: transformRef.current,
+			source: { w: videoWidth, h: videoHeight },
+			area,
+			padding: FIT_PADDING,
 		});
-	}, [containerRef, videoWidth, videoHeight, applyTransform]);
+		if (t) applyTransform(t);
+	}, [videoWidth, videoHeight, areaSize, applyTransform]);
 
 	// ── Zoom ────────────────────────────────────────────────────────────────────
 

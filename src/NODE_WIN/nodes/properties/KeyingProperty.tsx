@@ -2,17 +2,14 @@
 
 import { memo, useState, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { Box, Button, Stack, Typography } from '@mui/material';
+import { Box, Button, Stack } from '@mui/material';
 import { Scissors } from 'lucide-react';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { useUpdateFlow } from '@/NODE_WIN/hooks/useUpdateFlow';
-import { colorTypes_store } from '@/Store/Color/colorTypes_store';
 import { greyColor } from '@/Store/Color/grayColor';
 import { KeyingProperty } from '@/NODE_WIN/definitions/types';
 import KeyingModal from './KeyingEdit/KeyingModal';
-import InputHandle from '../components/InputHandle';
-import MyToolTip from './CustomTooltip';
-import ExposeToSiteToggle from './ExposeToSiteToggle';
+import ModalPropertyHeader from './ModalPropertyHeader';
 
 interface KeyingPropertyProps {
 	property: KeyingProperty;
@@ -21,9 +18,6 @@ interface KeyingPropertyProps {
 function KeyingPropertyComponent({ property }: KeyingPropertyProps) {
 	const nodeId = useNodeContext();
 	const { updateNodeProperty } = useUpdateFlow();
-	const colorTypes = colorTypes_store((s) => s.colorTypes);
-	const defColor = colorTypes.default as string;
-	const tooltip = property.controlProps?.tooltip ?? '';
 
 	const [isOpen, setIsOpen] = useState(false);
 
@@ -57,16 +51,7 @@ function KeyingPropertyComponent({ property }: KeyingPropertyProps) {
 
 	return (
 		<Stack direction='column' px='12px' className='nodrag' gap={0.5}>
-			<Stack direction='row' alignItems='center' position='relative' gap={1}>
-				{property.isInput && <InputHandle property={property} />}
-				<Typography variant='subtitle2' fontWeight={400} noWrap color={defColor}>
-					{property.controlProps.label}
-				</Typography>
-				<Stack direction='row' alignItems='center' sx={{ ml: 'auto' }} className='nodrag'>
-					<ExposeToSiteToggle property={property} />
-					<MyToolTip tooltip={tooltip} />
-				</Stack>
-			</Stack>
+			<ModalPropertyHeader property={property} />
 			<Button
 				variant='outlined'
 				size='small'
