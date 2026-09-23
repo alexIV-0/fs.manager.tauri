@@ -1147,17 +1147,15 @@ fn now_sec() -> i64 {
 ///
 /// Файла может не быть штатно: облачный файл не скачан, или прошлый прогон
 /// оборвался. Возвращает 1, если что-то реально удалили.
+///
+/// Раньше здесь был свой `std::fs::remove_*`, а ЛЮБАЯ ошибка `metadata` — включая
+/// «отказано в доступе» — трактовалась как «файла нет» и возвращала `Ok(0)`, то
+/// есть успех. Теперь «нет» означает только `NotFound`, всё остальное уезжает
+/// наверх ошибкой: молчаливый успех при живом файле на диске — ровно то, из-за
+/// чего исходники переживали «удалить после обработки».
 fn remove_path(path: &Path) -> Result<usize, String> {
-    let meta = match std::fs::metadata(path) {
-        Ok(m) => m,
-        Err(_) => return Ok(0),
-    };
-    if meta.is_dir() {
-        std::fs::remove_dir_all(path).map_err(|e| format!("remove_dir_all {}: {e}", path.display()))?;
-    } else {
-        std::fs::remove_file(path).map_err(|e| format!("remove_file {}: {e}", path.display()))?;
-    }
-    Ok(1)
+    let removed = crate::commands::fs_remove::remove_with_retry(path)?;
+    Ok(if removed { 1 } else { 0 })
 }
 
 /// Осмотр кандидата для очереди заливки: размер и время, либо `None`.

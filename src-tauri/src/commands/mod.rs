@@ -1,5 +1,6 @@
 pub mod db_analytics;
 pub mod fs_commands;
+pub mod fs_remove;
 pub mod window_commands;
 pub mod log_archive;
 pub mod diag_log;

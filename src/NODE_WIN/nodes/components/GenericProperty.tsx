@@ -21,6 +21,7 @@ import TgAccountDDM from '../properties/TgAccountDDM';
 import TgChannelsProperty from '../properties/TgChannelsProperty';
 import TgSourceProperty from '../properties/TgSourceProperty';
 import CollectProperty from '../properties/CollectProperty';
+import FolderRequirementsPropertyComponent from '../properties/FolderRequirementsProperty';
 import PathNavigator from '../properties/PathNavigator';
 import JsonNavigator from '../properties/JsonNavigator';
 import AddPathPropertyButton from '../properties/AddPathPropertyButton';
@@ -95,6 +96,8 @@ function GenericProperty({ property }: { property: Property }) {
 				return <ConvertPropertyComponent property={property as ConvertSettingsProperty} />;
 			case 'collectScheme':
 				return <CollectProperty property={property} />;
+			case 'folderRequirements':
+				return <FolderRequirementsPropertyComponent property={property} />;
 			// Невидимое свойство: существует ради попапа «настройки кодирования» в шапке ноды
 			// (`NodeEncodeSettings`). Ветка явная, а не через `default`, чтобы при чтении
 			// свитча было видно, что тип учтён и рисовать его не забыли.

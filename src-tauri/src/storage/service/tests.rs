@@ -1321,6 +1321,158 @@
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
+    /// РЕГРЕССИЯ. Не удалились байты — каталог не смеет считать копию ушедшей.
+    ///
+    /// Так выглядел баг на Windows: занятый файл не удалялся (sharing violation),
+    /// ошибка проглатывалась, а `mark_evicted` ставился безусловно. Следующий вызов
+    /// видел «локальной копии нет», уходил удалять в облаке — и оставлял файл на
+    /// диске без записи в каталоге, после чего синхронизатор заливал его обратно как
+    /// новый, а `mainSearch` обрабатывал повторно.
+    ///
+    /// Занятый файл кроссплатформенно не смоделировать (на unix открытый файл
+    /// удаляется штатно — в этом и разница платформ), поэтому отказ ФС изображаем
+    /// правами родительской папки. Проверяется логика, а не код ошибки.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn неудача_удаления_не_помечает_копию_вытесненной() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tmpdir("del_busy");
+        let svc = service(None, &tmp).await;
+        let p = seed_hydrated(&svc, &tmp, "f1", b"hello world").await;
+
+        // Папку только читать — удалить из неё нельзя.
+        let dir = p.parent().unwrap().to_path_buf();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+
+        let res = svc.delete_in_cloud(&p, false).await;
+
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        assert!(res.is_err(), "отказ ФС обязан дойти наверх, а не стать успехом");
+        assert!(p.exists(), "файл остался на диске — это и есть условие теста");
+
+        // Главное: baseline цел. Иначе следующий вызов сочтёт копию отсутствующей.
+        let base = svc.with_sync(|s| s.index.local_baseline("f1")).await.unwrap();
+        assert!(
+            base.is_some(),
+            "при живом файле на диске каталог не должен считать копию вытесненной"
+        );
+        assert!(
+            svc.with_sync(|s| s.index.entry("f1")).await.unwrap().is_some(),
+            "запись в каталоге обязана остаться"
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    // ─── Полное удаление для раннера (`delete_fully`) ────────────────────────
+
+    /// Полное удаление не останавливается на ступени «убрали локальную копию»:
+    /// байты уходят сразу, без промежуточного состояния.
+    ///
+    /// Двухступенчатость здесь вредна: файл, оставшийся в каталоге, найдёт
+    /// следующий скан — и обработает его повторно.
+    ///
+    /// Мок удаление в облаке не поддерживает осознанно (на этом стоит проверка
+    /// выжигания проекта), поэтому вызов завершается отказом бэкенда — и тем точнее
+    /// видно главное: к моменту обращения в облако диск уже чист, то есть порядок
+    /// «сначала байты» соблюдён, а `LocalCopy` не возвращается ни при каком исходе.
+    #[tokio::test]
+    async fn полное_удаление_сносит_байты_до_обращения_в_облако() {
+        let tmp = tmpdir("del_force");
+        let svc = service(None, &tmp).await;
+        let p = seed_hydrated(&svc, &tmp, "f1", b"hello world").await;
+
+        let res = svc.delete_fully(&p).await;
+
+        assert!(!p.exists(), "байты обязаны уйти с диска первыми");
+        assert!(
+            res.is_err(),
+            "мок в облаке удалять не умеет — отказ обязан дойти наверх, а не стать LocalCopy: {res:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// РЕГРЕССИЯ. Не ушли байты — облако не трогаем вовсе.
+    ///
+    /// Порядок у полного удаления обратный человеческому (сначала диск, потом
+    /// облако) именно ради этого случая: пометить файл удалённым, оставив его
+    /// лежать на диске, — худший исход из возможных.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn полное_удаление_при_отказе_диска_не_трогает_облако() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tmpdir("del_force_fail");
+        let svc = service(None, &tmp).await;
+        let p = seed_hydrated(&svc, &tmp, "f1", b"hello world").await;
+
+        let dir = p.parent().unwrap().to_path_buf();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+
+        let res = svc.delete_fully(&p).await;
+
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        assert!(res.is_err(), "отказ обязан быть виден раннеру");
+        assert!(p.exists());
+        assert!(
+            svc.with_sync(|s| s.index.entry("f1")).await.unwrap().is_some(),
+            "запись в каталоге должна уцелеть: в облаке ничего не трогали"
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Файла нет в каталоге (локальная папка, а не зеркало проекта) — полное
+    /// удаление ведёт себя так же, как обычное: просто сносит с диска.
+    #[tokio::test]
+    async fn полное_удаление_незалитого_сносит_с_диска() {
+        let tmp = tmpdir("del_force_local");
+        let svc = service(None, &tmp).await;
+
+        let p = mpath(&tmp, "OUT", "черновик.mov");
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, b"draft").unwrap();
+
+        let stage = svc.delete_fully(&p).await.unwrap();
+        assert_eq!(stage, Some(crate::storage::DeleteStage::LocalOnly));
+        assert!(!p.exists());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Карантин переименовывает СНАЧАЛА диск — и откатывает его, если каталог
+    /// переименование не принял.
+    ///
+    /// Иначе получается связка, которую не догнать: на диске новое имя, в каталоге
+    /// старое, запись со своим `local_path` указывает в пустоту, а файл без записи
+    /// уезжает в облако дублем при первой же заливке. Переименование бэкенд не
+    /// журналит, так что дельты об этом расхождении не узнают никогда.
+    ///
+    /// Мок `rename` не поддерживает — это и есть нужный отказ сервера (гейт
+    /// `caps.rename` у него при этом включён, так что до локального шага доходим).
+    #[tokio::test]
+    async fn карантин_откатывает_локальное_имя_при_отказе_каталога() {
+        let tmp = tmpdir("ren_rollback");
+        let svc = service(None, &tmp).await;
+        let p = seed_hydrated(&svc, &tmp, "f1", b"hello world").await;
+        let карантинный = p.parent().unwrap().join("-a.mov");
+
+        let res = svc.rename_in_cloud(&p, "-a.mov", true).await;
+
+        assert!(res.is_err(), "отказ каталога обязан дойти наверх: {res:?}");
+        assert!(
+            p.exists(),
+            "локальное имя обязано вернуться — иначе путь и запись каталога разъедутся"
+        );
+        assert!(!карантинный.exists(), "карантинного имени остаться не должно");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
     // ─── Выжигание проекта ───────────────────────────────────────────────────
 
     /// Отказ в облаке НЕ должен уносить локальную папку.
@@ -1485,11 +1637,14 @@
         let svc = service(None, &tmp).await;
 
         let owner = tmp.join("Клиент");
-        let err = svc.rename_in_cloud(&owner, "Другой").await.unwrap_err();
+        let err = svc.rename_in_cloud(&owner, "Другой", false).await.unwrap_err();
         assert!(err.contains("на сайте"), "получили: {err}");
 
         let project = owner.join("Проект");
-        let err = svc.rename_in_cloud(&project, "Проект 2").await.unwrap_err();
+        let err = svc
+            .rename_in_cloud(&project, "Проект 2", false)
+            .await
+            .unwrap_err();
         assert!(err.contains("на сайте"), "получили: {err}");
 
         let _ = std::fs::remove_dir_all(&tmp);
@@ -1500,7 +1655,7 @@
         let tmp = tmpdir("rename-outside");
         let svc = service(None, &tmp).await;
         assert!(svc
-            .rename_in_cloud(Path::new("/Users/x/Work/файл.mov"), "новое.mov")
+            .rename_in_cloud(Path::new("/Users/x/Work/файл.mov"), "новое.mov", false)
             .await
             .unwrap()
             .is_none());
@@ -1512,7 +1667,7 @@
         let tmp = tmpdir("rename-slash");
         let svc = service(None, &tmp).await;
         let p = mpath(&tmp, "IN", "a.mov");
-        assert!(svc.rename_in_cloud(&p, "под/папку").await.is_err());
+        assert!(svc.rename_in_cloud(&p, "под/папку", false).await.is_err());
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

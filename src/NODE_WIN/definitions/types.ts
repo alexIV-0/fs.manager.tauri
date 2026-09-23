@@ -31,6 +31,14 @@ export interface Handler {
 
 export interface CustomNodeData {
 	isUnique?: boolean;
+
+	// Нода, которой во флоу положено быть в ЕДИНСТВЕННОМ экземпляре.
+	//
+	// Не путать с `isUnique` выше: тот про шапку (нет кнопки удаления и переключателя,
+	// так помечены корневые `mainSearch` и `description`), а этот про количество на
+	// холсте. Проверка — `utils/singletonGuard.ts`, стоит на обоих путях добавления
+	// ноды и ещё раз при сборке сайдкара для сайта.
+	singleton?: boolean;
 	required?: boolean;
 	colorType: string;
 	label: string;
@@ -157,6 +165,10 @@ export const EXPOSABLE_MODAL_CONTROL_TYPES: ReadonlySet<string> = new Set([
 	'keying',
 	'convertSettings',
 	'collectScheme',
+	// Значение — дерево требований к папке. Своим редактором рисует и нода, и сайт:
+	// сайт разворачивает это дерево в форму сбора файлов, поэтому ему нужны и имя
+	// свойства, и подсказка, и галочка «на сайт».
+	'folderRequirements',
 ]);
 
 /** Свойству доступна галочка «показать на сайте» по его типу контрола. */
@@ -465,6 +477,53 @@ export interface CollectSchemePropertyControlProps {
 export type CollectSchemeProperty = PropertyBase<'collectScheme', CollectSchemePropertyControlProps>;
 
 /**
+ * Одна строка требования к содержимому папки: «чего и сколько должно лежать».
+ *
+ * `type` — имя типа файла из настроек проекта (`typeOfFile_store`, он же
+ * `_description.typeOfFile`), либо служебное `folder` — «должна быть подпапка».
+ * Для `folder` у строки появляются `children`: требования уже к содержимому той
+ * подпапки, и так на любую глубину.
+ *
+ * Дерево живёт ЦЕЛИКОМ внутри значения одного свойства, а не отдельными
+ * Property на ноде (как у `addLink`), ровно из-за вложенности: плоский список
+ * свойств ноды её не выражает, и «папка внутри папки» всё равно потребовала бы
+ * дерева внутри значения. Значит лучше одно дерево, чем дерево, склеенное с
+ * плоским списком.
+ *
+ * Поэтому имя/подсказка/«на сайте» у строки — её собственные поля, а не
+ * `controlProps.label` / `exposedToSite` свойства: у строки нет своего Property,
+ * которому эта машинерия принадлежит.
+ */
+export interface FolderRequirementRow {
+	id: string;
+	/** Имя поля формы на сайте. */
+	label?: string;
+	/** Подсказка для того, кто заполняет папку на сайте (Markdown). */
+	tooltip?: string;
+	/** Имя типа файла из настроек проекта, либо `folder`. */
+	type: string;
+	/** Только эти два: «ровно столько» и «не меньше». Остальные сравнения тут бессмысленны. */
+	op: '=' | '>=';
+	/** Сколько штук. Всегда >= 1. */
+	count: number;
+	/** Показывать это поле в форме на сайте. */
+	exposed?: boolean;
+	/** Требования к содержимому подпапки — только при `type === 'folder'`. */
+	children?: FolderRequirementRow[];
+}
+
+/** Служебное значение `type`, означающее «подпапка», а не тип файла. */
+export const FOLDER_REQUIREMENT_FOLDER_TYPE = 'folder';
+
+export interface FolderRequirementsPropertyControlProps {
+	label?: string;
+	tooltip?: string;
+	value: { rows: FolderRequirementRow[] };
+}
+
+export type FolderRequirementsProperty = PropertyBase<'folderRequirements', FolderRequirementsPropertyControlProps>;
+
+/**
  * Невидимое свойство «настройки кодирования» — для ffmpeg-нод БЕЗ своего окна настроек
  * (`splitFile` и подобные). В теле ноды не рисуется, правится шестерёнкой в шапке.
  *
@@ -502,7 +561,8 @@ export type Property =
 	| ConvertSettingsProperty
 	| EncodeSettingsProperty
 	| ValueRangeProperty
-	| CollectSchemeProperty;
+	| CollectSchemeProperty
+	| FolderRequirementsProperty;
 
 // export enum SearchType {
 // 	IMAGE = 'image',

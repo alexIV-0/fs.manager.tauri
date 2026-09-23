@@ -37,11 +37,16 @@ export function useCopyPaste() {
 	const copy = useCallback(() => {
 		const all = reactFlow.getNodes();
 
+		// Копипаст — ТРЕТИЙ путь вставки ноды, мимо `useDragAndDrop` и `useQuickAdd`.
+		// Ноду-одиночку отсекаем здесь же, на копировании: иначе Ctrl+C/Ctrl+V размножил
+		// бы её в обход обоих guard'ов. На `required`/`isUnique` полагаться было нельзя —
+		// у `checkFolder` нет ни того, ни другого, она просто singleton.
 		const selected = all.filter(
 			(n) =>
 				n.selected &&
 				(n.data as any)?.required !== true &&
 				(n.data as any)?.isUnique !== true &&
+				(n.data as any)?.singleton !== true &&
 				n.deletable !== false,
 		);
 		if (selected.length === 0) return;

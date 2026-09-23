@@ -6,6 +6,8 @@ import { getPropertyValueAndType } from '../utils/getPropertyData';
 import { Property } from '../definitions/types';
 import { isValueValid } from '../utils/validation';
 import { getNodeDefinitions } from '../definitions';
+import { findSingletonDuplicate } from '../utils/singletonGuard';
+import { useNodeWarning_store } from '@/Store/Node/useNodeWarning_store';
 
 export const useDragAndDrop = () => {
 	const reactFlow = useReactFlow();
@@ -23,6 +25,17 @@ export const useDragAndDrop = () => {
 			const nodeReference = getNodeDefinitions().find((node) => node.type === nodeType);
 
 			if (!nodeReference) return;
+
+			// Нода-одиночка уже на холсте — второй такой во флоу быть не должно.
+			// Не молчим: без модалки это выглядит как «перетащил, а она не появилась».
+			const duplicate = findSingletonDuplicate(reactFlow.getNodes(), nodeReference);
+			if (duplicate) {
+				const label = (nodeReference.data as { label?: string })?.label ?? nodeReference.type;
+				useNodeWarning_store
+					.getState()
+					.showWarning(`Нода «${label}» может быть во флоу только одна — она уже есть на холсте.`);
+				return;
+			}
 
 			const nodeWidth = typeof nodeReference.width === 'number' ? nodeReference.width : 0;
 

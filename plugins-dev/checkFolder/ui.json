@@ -1,0 +1,68 @@
+{
+	"type": "checkFolder",
+	"position": {
+		"x": 0,
+		"y": 0
+	},
+	"width": 420,
+	"height": 500,
+	"data": {
+		"label": "Check Folder",
+		"colorType": "helpers",
+		"comment": "Проверяем состав папки и пропускаем её дальше без изменений.",
+		"properties": [
+			{
+				"id": "inputFolder",
+				"controlType": "link",
+				"controlProps": {
+					"label": "Input Folder",
+					"tooltip": "Папка, состав которой проверяем. Приходит коннектором (обычно прямо из mainSearch). Сама папка не меняется — нода отдаёт её дальше как есть.",
+					"value": ""
+				},
+				"isInput": true,
+				"isOutput": false,
+				"acceptedTypes": [
+					"folders",
+					"path",
+					"all"
+				],
+				"outputType": "accepted",
+				"required": true
+			},
+			{
+				"id": "folderNameTemplate",
+				"controlType": "textedit",
+				"controlProps": {
+					"label": "Шаблон имени папки",
+					"tooltip": "Как назвать папку, которую сайт создаёт под новый элемент. Поддерживаются ТОЛЬКО временные маски ($YYYY, $MM, $DD, $HH, $mm, $ss) и $random(N) — остальные маски зависят от обрабатываемого файла, а его в момент создания папки ещё нет.<br><br>Папка всегда создаётся с дефисом в начале имени: дефис = «в обработку не брать». Снимает его кнопка «Запустить» в инструменте, когда собраны все файлы.<br><br>Пусто — сайт возьмёт имя ноды.",
+					"value": "$MM.$DD-$HH.$mm",
+					"language": "plaintext"
+				},
+				"isInput": false,
+				"isOutput": false,
+				"outputType": "string",
+				"required": false,
+				"exposedToSite": false
+			},
+			{
+				"id": "requirements",
+				"controlType": "folderRequirements",
+				"controlProps": {
+					"label": "Что должно быть в папке",
+					"tooltip": "Список требований: тип файла, знак сравнения (>= или =) и количество. Тип <b>folder</b> означает «должна быть подпапка» — у такой строки раскрывается вложенный список требований к её содержимому.<br><br>Все строки обязательны: папка проходит дальше, только если выполнены ВСЕ. Иначе шаг падает с ошибкой, и ядро возвращает папке дефис в начало имени — повторно в обработку она не пойдёт.<br><br>Строки с галочкой «на сайте» сайт разворачивает в форму сбора файлов.",
+					"value": {
+						"rows": []
+					}
+				},
+				"isInput": false,
+				"isOutput": false,
+				"outputType": "string",
+				"required": true
+			}
+		],
+		"output": {
+			"sourceProperty": "inputFolder"
+		},
+		"isValid": false
+	}
+}

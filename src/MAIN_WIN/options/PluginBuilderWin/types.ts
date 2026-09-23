@@ -331,6 +331,17 @@ export const CONTROL_TYPE_REGISTRY: ControlTypeConfig[] = [
 			required: true,
 		},
 	},
+	{
+		controlType: 'folderRequirements',
+		label: 'Folder Requirements',
+		color: '#dfa761',
+		defaultProps: {
+			controlType: 'folderRequirements',
+			controlProps: { label: 'Требования к папке', tooltip: '', value: { rows: [] } },
+			outputType: 'string',
+			required: true,
+		},
+	},
 ];
 
 // Derived constants — kept for backward compatibility with existing consumers.

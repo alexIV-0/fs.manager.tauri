@@ -2,6 +2,19 @@
 
 use super::*;
 
+/// Как удалять: с оглядкой на человека или начисто.
+///
+/// Обе моды делят один код (`delete_impl`), потому что гейты, разбор зеркального
+/// пути и работа с каталогом у них общие, а разойтись они могут только в одном —
+/// когда останавливаться. Две копии этой логики немедленно начали бы расходиться.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DeleteMode {
+    /// Человек: первое нажатие — локальная копия, второе — облако с подтверждением.
+    Staged,
+    /// Раннер: за один вызов и диск, и облако. Ступеней нет.
+    Force,
+}
+
 impl StorageService {
     /// Создать папку **в каталоге**, а потом на диске.
     ///
@@ -197,9 +210,36 @@ impl StorageService {
     ///
     /// `NeedsConfirm` — вторая ступень, и её надо подтвердить: пока у бэкенда нет
     /// корзины (просьба 6), удаление в облаке необратимо.
+    ///
+    /// Это фасад для ЧЕЛОВЕКА. Раннеру нужно другое — см. `delete_fully`.
     pub async fn delete_in_cloud(
         &self,
         path: &Path,
+        allow_online: bool,
+    ) -> Result<Option<DeleteStage>, String> {
+        self.delete_impl(path, DeleteMode::Staged, allow_online)
+            .await
+    }
+
+    /// Удалить ПОЛНОСТЬЮ за один вызов: и байты на диске, и запись в каталоге.
+    ///
+    /// Для раннера («удалить после обработки»), где двухступенчатость не защищает, а
+    /// вредит: промежуточное состояние «локальной копии нет, запись жива» означает,
+    /// что следующий скан найдёт файл снова и обработает повторно.
+    ///
+    /// **Порядок обратный человеческому: сначала диск, потом облако.** У этой
+    /// операции цель — «на диске не осталось ничего», и если байты не ушли, трогать
+    /// облако нельзя: пометить файл удалённым, оставив его лежать, — это ровно тот
+    /// круг, который команда и разрывает. Обратный риск (диск чист, а бэкенд не
+    /// ответил) лечится повторной гидрацией; прежний не лечился ничем.
+    pub async fn delete_fully(&self, path: &Path) -> Result<Option<DeleteStage>, String> {
+        self.delete_impl(path, DeleteMode::Force, true).await
+    }
+
+    async fn delete_impl(
+        &self,
+        path: &Path,
+        mode: DeleteMode,
         allow_online: bool,
     ) -> Result<Option<DeleteStage>, String> {
         let root = self.mirror_root();
@@ -232,11 +272,12 @@ impl StorageService {
             return Ok(Some(DeleteStage::LocalOnly));
         };
 
-        // ── Ступень 1: есть локальная копия — убираем только её ─────────────
-        // Для папки «локальная копия» означает, что внутри есть хоть один
-        // скачанный файл: удалить папку целиком по первому нажатию значило бы
-        // потерять всё поддерево в облаке.
-        let local_paths: Vec<String> = if entry.is_folder {
+        // Поддерево читаем ОДИН раз и храним парами `(id, Option<путь на диске>)`.
+        // Раньше `subtree_ids` звался дважды — отдельно за пути, отдельно за id, — и
+        // связь между ними терялась. Из-за этого `mark_evicted` нельзя было
+        // привязать к факту удаления конкретного файла, и он ставился пачкой на всё
+        // поддерево независимо от того, что реально ушло с диска.
+        let subtree: Vec<(String, Option<String>)> = if entry.is_folder {
             let prefix = if loc.folder_path.is_empty() {
                 loc.name.clone()
             } else {
@@ -247,49 +288,126 @@ impl StorageService {
                 move |s| s.index.subtree_ids(&pid, &prefix)
             })
             .await?
-            .into_iter()
-            .filter_map(|(_, p)| p)
-            .collect()
         } else {
-            self.with_sync({
-                let id = entry.id.clone();
-                move |s| Ok(s.index.local_baseline(&id)?.map(|(_, p, _, _)| p))
-            })
-            .await?
-            .into_iter()
-            .collect()
+            let local = self
+                .with_sync({
+                    let id = entry.id.clone();
+                    move |s| Ok(s.index.local_baseline(&id)?.map(|(_, p, _, _)| p))
+                })
+                .await?;
+            vec![(entry.id.clone(), local)]
         };
 
-        let has_local = local_paths.iter().any(|p| Path::new(p).exists());
-        if has_local {
-            let ids: Vec<String> = if entry.is_folder {
-                let prefix = if loc.folder_path.is_empty() {
-                    loc.name.clone()
-                } else {
-                    format!("{}/{}", loc.folder_path, loc.name)
-                };
-                self.with_sync({
-                    let pid = loc.project_id.clone();
-                    move |s| s.index.subtree_ids(&pid, &prefix)
-                })
-                .await?
-                .into_iter()
-                .map(|(id, _)| id)
-                .collect()
-            } else {
-                vec![entry.id.clone()]
-            };
+        // Только то, что реально лежит на диске: записи без `local_path` и пути,
+        // которых уже нет, удалять не нужно, а считать их отказом — тем более.
+        let local_paths: Vec<String> = subtree
+            .iter()
+            .filter_map(|(_, p)| p.clone())
+            .filter(|p| Path::new(p).exists())
+            .collect();
 
-            for p in &local_paths {
-                let _ = std::fs::remove_file(p);
+        if let DeleteMode::Force = mode {
+            // ── Шаг 1: диск. До ответа бэкенда, а не после ──────────────────
+            let mut failed = crate::commands::fs_remove::remove_paths_with_retry(&local_paths);
+
+            // Остаток дерева на диске: незалитое, мусор шагов, файлы без записи в
+            // каталоге. Раннер просил «удалить исходник», а не «удалить то, что
+            // успело попасть в каталог».
+            if failed.is_empty() {
+                if let Err(e) = crate::commands::fs_remove::remove_with_retry(path) {
+                    failed.push((path.to_string_lossy().to_string(), e));
+                }
             }
+
+            // ── Шаг 2: не ушли байты — не трогаем ни облако, ни каталог ─────
+            // Иначе получается худшее из состояний: в каталоге файла нет, на диске
+            // он есть, и синхронизатор зальёт его обратно как новый.
+            if !failed.is_empty() {
+                let перечень = failed
+                    .iter()
+                    .map(|(p, e)| format!("{p} — {e}"))
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                return Err(format!(
+                    "Не удалось удалить с диска, в облаке ничего не тронуто: {перечень}"
+                ));
+            }
+
+            // ── Шаг 3: облако и каталог ─────────────────────────────────────
+            // Тот же `delete_online`, что у второй ступени: логика удаления в
+            // облаке обязана быть одна. Его финальный `remove_path` здесь уже
+            // ничего не найдёт и это штатно.
+            if let Err(e) = self.delete_online(&loc, &entry, path).await {
+                // Байты уже снесены, а запись в каталоге жива. Оставить как есть
+                // нельзя: состав облачной папки скан читает ИЗ КАТАЛОГА, и файл
+                // был бы найден снова, скачан заново и обработан второй раз.
+                // Поэтому помечаем запись карантинным именем — тем же дефисом,
+                // который скан пропускает. Локального шага тут нет вовсе: с диска
+                // всё ушло, так что порядок значения не имеет.
+                let карантин = format!("-{}", loc.name);
+                // Провайдера берём здесь: `delete_online` держит свой внутри, а без
+                // подключения он бы и не дошёл до отказа сервера.
+                let помечено = if loc.name.starts_with('-') {
+                    true // уже помечена прошлой попыткой
+                } else if let Some(provider) = self.provider() {
+                    match provider
+                        .rename(&loc.project_id, &entry.id, Some(&карантин), None, None)
+                        .await
+                    {
+                        Ok(f) => {
+                            // Каталог обязан узнать новое имя сразу: иначе следующий
+                            // скан прочитает старое из индекса и снова возьмёт файл.
+                            self.with_sync(move |s| s.index.upsert_from_file(&f).map(|_| ()))
+                                .await
+                                .is_ok()
+                        }
+                        Err(_) => false,
+                    }
+                } else {
+                    false
+                };
+
+                return Err(if помечено {
+                    format!(
+                        "Байты удалены, но запись в каталоге убрать не удалось ({e}). \
+                         Запись помечена как «{карантин}» — повторно файл обработан не будет."
+                    )
+                } else {
+                    format!(
+                        "Байты удалены, а запись в каталоге осталась ({e}) и пометить её \
+                         тоже не удалось: файл будет скачан и обработан повторно."
+                    )
+                });
+            }
+            return Ok(Some(DeleteStage::Online));
+        }
+
+        // ── Ступень 1: есть локальная копия — убираем только её ─────────────
+        // Для папки «локальная копия» означает, что внутри есть хоть один
+        // скачанный файл: удалить папку целиком по первому нажатию значило бы
+        // потерять всё поддерево в облаке.
+        if !local_paths.is_empty() {
+            let mut failed = crate::commands::fs_remove::remove_paths_with_retry(&local_paths);
+
             // Папка на диске могла остаться пустой — уносим и её, в каталоге она
             // при этом остаётся.
-            if entry.is_folder {
-                let _ = std::fs::remove_dir_all(path);
+            if entry.is_folder && failed.is_empty() {
+                if let Err(e) = crate::commands::fs_remove::remove_with_retry(path) {
+                    failed.push((path.to_string_lossy().to_string(), e));
+                }
             }
+
+            // Помечаем вытесненным РОВНО то, чего на диске больше нет. Прежде
+            // `mark_evicted` ставился безусловно, и на Windows занятый файл давал
+            // состояние «в каталоге копии нет, на диске есть»: следующий вызов
+            // считал локальную копию отсутствующей и уходил удалять в облако.
+            let evict: Vec<String> = subtree
+                .iter()
+                .filter(|(_, p)| p.as_ref().map_or(true, |p| !Path::new(p).exists()))
+                .map(|(id, _)| id.clone())
+                .collect();
             self.with_sync(move |s| {
-                for id in &ids {
+                for id in &evict {
                     // Именно `mark_evicted`, а не `forget_files`: файл в облаке
                     // остался, ушла только копия. Baseline обнуляется, иначе
                     // повторное скачивание сочтёт файл «локально изменённым».
@@ -299,6 +417,15 @@ impl StorageService {
             })
             .await?;
             self.emit_changed(&[path.to_string_lossy().to_string()]);
+
+            if !failed.is_empty() {
+                let перечень = failed
+                    .iter()
+                    .map(|(p, e)| format!("{p} — {e}"))
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                return Err(format!("Локальная копия удалена не полностью: {перечень}"));
+            }
             return Ok(Some(DeleteStage::LocalCopy));
         }
 
@@ -760,10 +887,17 @@ impl StorageService {
     ///
     /// Байты не двигаются: `s3Key` бэкенд не трогает, это `UPDATE` одной строки (у
     /// папки — плюс `UPDATE` по потомкам).
+    ///
+    /// `local_first` переворачивает порядок и нужен ровно одному зовущему — карантину
+    /// неудалённого исходника. Там переименование на диске и есть то, что может не
+    /// получиться (файл занят), и узнать об этом надо ДО обращения к бэкенду: иначе в
+    /// каталоге окажется новое имя, на диске старое, а рассинхрон этот не догнать
+    /// дельтами — переименование бэкенд не журналит.
     pub async fn rename_in_cloud(
         &self,
         path: &Path,
         new_name: &str,
+        local_first: bool,
     ) -> Result<Option<RenameReport>, String> {
         let root = self.mirror_root();
         if !under_mirror(&root, path) {
@@ -818,10 +952,6 @@ impl StorageService {
         let provider = self
             .provider()
             .ok_or_else(|| "Хранилище не подключено".to_string())?;
-        let file = provider
-            .rename(&loc.project_id, &entry.id, Some(new_name), None, None)
-            .await
-            .map_err(|e| e.to_string())?;
 
         let new_path = path
             .parent()
@@ -831,10 +961,37 @@ impl StorageService {
         let new_str = new_path.to_string_lossy().to_string();
         let is_folder = entry.is_folder;
 
-        // Диск двигаем ПОСЛЕ успешного ответа каталога: обратный порядок оставил бы
-        // переименованную локальную копию при неудаче на сервере.
-        if path.exists() {
-            std::fs::rename(path, &new_path)
+        // Обычный порядок — диск ПОСЛЕ успешного ответа каталога: иначе неудача на
+        // сервере оставила бы переименованную локальную копию.
+        //
+        // `local_first` — наоборот, и только для карантина: там локальный шаг ровно
+        // тот, что может провалиться, и провалиться он обязан до того, как имя
+        // изменится в каталоге.
+        let moved_locally = if local_first && path.exists() {
+            crate::commands::fs_remove::rename_with_retry(path, &new_path)?;
+            true
+        } else {
+            false
+        };
+
+        let file = match provider
+            .rename(&loc.project_id, &entry.id, Some(new_name), None, None)
+            .await
+        {
+            Ok(f) => f,
+            Err(e) => {
+                // Откатываем диск: оставить локально новое имя при старом в каталоге
+                // значит порвать связь пути с записью — и файл без записи уедет в
+                // облако дублем при первой же заливке.
+                if moved_locally {
+                    let _ = crate::commands::fs_remove::rename_with_retry(&new_path, path);
+                }
+                return Err(e.to_string());
+            }
+        };
+
+        if !moved_locally && path.exists() {
+            crate::commands::fs_remove::rename_with_retry(path, &new_path)
                 .map_err(|e| format!("переименование на диске {old_str}: {e}"))?;
         }
 
