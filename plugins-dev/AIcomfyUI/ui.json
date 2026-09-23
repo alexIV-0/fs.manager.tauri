@@ -9,6 +9,7 @@
 	"data": {
 		"label": "ComfyUI",
 		"colorType": "ai",
+		"isFinal": false,
 		"comment": "Отправляет workflow на ComfyUI сервер с подменой нужных значений",
 		"properties": [
 			{

@@ -706,6 +706,14 @@ async hashFile(path: string, algo: string | null) : Promise<Result<string, strin
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Переименовать файл или папку.
+ * 
+ * Имя историческое — зовут и для файлов (например, карантин неудалённого
+ * исходника дефисом). Реализация общая с удалением (`fs_remove`): на Windows
+ * переименование упирается в тех же держателей файла и лечится тем же ретраем, а
+ * существующий приёмник больше не затирается молча.
+ */
 async renameFolder(oldPath: string, newPath: string) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("rename_folder", { oldPath, newPath }) };
@@ -743,6 +751,15 @@ async moveItem(sourcePath: string, destinationPath: string, options: CopyMoveOpt
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Удалить файл или папку. `false` — удалять было нечего.
+ * 
+ * Вся механика (ретрай по «файл занят», readonly на Windows) живёт в
+ * `fs_remove::remove_with_retry` — здесь только уход в блокирующий пул, потому что
+ * ретрай спит до ~2.3 с и на потоке рантайма это застопорило бы интерфейс.
+ * Проверки `exists()` перед удалением больше нет: она сама по себе гонка, а
+ * отсутствие пути честно разбирается внутри.
+ */
 async deleteItem(itemPath: string) : Promise<Result<boolean, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("delete_item", { itemPath }) };
@@ -2227,9 +2244,9 @@ async storageProjectInfo(path: string) : Promise<Result<ProjectInfo | null, stri
  * `None` — путь не в зеркале, зовущий переименовывает как обычно. Уровни выше
  * проекта (владелец, сам проект) дают понятный отказ: их имена живут на сайте.
  */
-async storageRename(path: string, newName: string) : Promise<Result<RenameReport | null, string>> {
+async storageRename(path: string, newName: string, localFirst: boolean | null) : Promise<Result<RenameReport | null, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("storage_rename", { path, newName }) };
+    return { status: "ok", data: await TAURI_INVOKE("storage_rename", { path, newName, localFirst }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -2296,11 +2313,17 @@ async storageMkdir(path: string) : Promise<Result<string | null, string>> {
  * удаляет в облаке. Вторая ступень возвращает `needsConfirm`, пока `allow_online`
  * не выставлен: у бэкенда нет корзины, и удаление в облаке необратимо.
  * 
+ * `force` ломает двухступенчатость осознанно и только для раннера: «удалить
+ * исходник после обработки» — инструкция пайплайна, а не случайное нажатие, и
+ * остановка на полпути там означает, что следующий скан найдёт файл снова.
+ * `force` подразумевает согласие на удаление в облаке, отдельный `allow_online`
+ * при нём не смотрится.
+ * 
  * `None` — путь не в зеркале, зовущий удаляет как обычно.
  */
-async storageDelete(path: string, allowOnline: boolean | null) : Promise<Result<DeleteStage | null, string>> {
+async storageDelete(path: string, allowOnline: boolean | null, force: boolean | null) : Promise<Result<DeleteStage | null, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("storage_delete", { path, allowOnline }) };
+    return { status: "ok", data: await TAURI_INVOKE("storage_delete", { path, allowOnline, force }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -2516,7 +2539,11 @@ async addProcessingError(error: string) : Promise<Result<null, string>> {
 }
 },
 /**
- * Удалить файл/папку (processing)
+ * Удалить файл/папку (processing).
+ * 
+ * Дословный дубль `delete_item` из `fs_commands` здесь когда-то и был; теперь обе
+ * команды зовут одну реализацию — `fs_remove::remove_with_retry`. Расходиться им
+ * нельзя: раннер зовёт эту, человек — ту, а удаление обязано вести себя одинаково.
  */
 async processingDeleteItem(itemPath: string) : Promise<Result<boolean, string>> {
     try {

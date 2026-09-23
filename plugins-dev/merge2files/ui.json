@@ -9,6 +9,7 @@
 	"data": {
 		"label": "Merge 2 Files",
 		"colorType": "ffmpeg",
+		"isFinal": false,
 		"comment": "Объединяем 2 файла в один путем наложения. Можно объединить видео и аудио, или же 2 аудио",
 		"properties": [
 			{

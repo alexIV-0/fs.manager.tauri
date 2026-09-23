@@ -9,6 +9,7 @@
 	"data": {
 		"label": "Sorting By Type",
 		"colorType": "helpers",
+		"isFinal": false,
 		"comment": "Сортируем поступившие файлы по типу",
 		"properties": [
 			{

@@ -16,6 +16,7 @@ import { readFileTypesSnapshot } from '@/Utils/fileTypesSnapshot';
 import { ensureProjectFolders } from './ensureProjectFolders';
 import { syncTgSearchSidecar } from './syncTgSearchSidecar';
 import { syncPostSourcesSidecar } from './syncPostSourcesSidecar';
+import { syncSiteFormSidecar } from './syncSiteFormSidecar';
 
 export async function saveFlow(path: string, flow: any): Promise<void> {
 	if (!path) return;
@@ -49,4 +50,5 @@ export async function saveFlow(path: string, flow: any): Promise<void> {
 	await ensureProjectFolders(path, flow);
 	await syncTgSearchSidecar(path, flow);
 	await syncPostSourcesSidecar(path, flow);
+	await syncSiteFormSidecar(path, flow);
 }

@@ -334,27 +334,25 @@ fn copy_dir_all(src: impl AsRef<std::path::Path>, dst: impl AsRef<std::path::Pat
     Ok(())
 }
 
-/// Удалить файл/папку (processing)
+/// Удалить файл/папку (processing).
+///
+/// Дословный дубль `delete_item` из `fs_commands` здесь когда-то и был; теперь обе
+/// команды зовут одну реализацию — `fs_remove::remove_with_retry`. Расходиться им
+/// нельзя: раннер зовёт эту, человек — ту, а удаление обязано вести себя одинаково.
 #[tauri::command]
 #[specta::specta]
-pub fn processing_delete_item(item_path: String) -> Result<bool, String> {
-    use std::fs;
-    use std::path::Path;
-    
-    let path = Path::new(&item_path);
-    
-    if !path.exists() {
-        return Ok(false);
+pub async fn processing_delete_item(item_path: String) -> Result<bool, String> {
+    let removed = tauri::async_runtime::spawn_blocking({
+        let item_path = item_path.clone();
+        move || crate::commands::fs_remove::remove_with_retry(std::path::Path::new(&item_path))
+    })
+    .await
+    .map_err(|e| format!("processing_delete_item: задача прервана: {e}"))??;
+
+    if removed {
+        println!("[Processing] Deleted: {}", item_path);
     }
-    
-    if path.is_dir() {
-        fs::remove_dir_all(path).map_err(|e| e.to_string())?;
-    } else {
-        fs::remove_file(path).map_err(|e| e.to_string())?;
-    }
-    
-    println!("[Processing] Deleted: {}", item_path);
-    Ok(true)
+    Ok(removed)
 }
 
 /// Проверить существует ли путь

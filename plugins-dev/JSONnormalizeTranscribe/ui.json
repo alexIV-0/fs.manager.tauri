@@ -9,6 +9,7 @@
 	"data": {
 		"label": "JSON normalize (Transcribe)",
 		"colorType": "helpers",
+		"isFinal": false,
 		"comment": "Превращает «жирный» пословный JSON whisper (--output-json-full) в лёгкий сигнальный файл { lang, dur, words?, sentences }. words — пословные тайминги (для снапа границ реза); sentences — предложения (или титр-блоки с переносами строк под After Effects).",
 		"properties": [
 			{

@@ -5,6 +5,7 @@
 	"data": {
 		"label": "-= Loop =-",
 		"colorType": "helpers",
+		"isFinal": false,
 		"comment": "",
 		"executionType": "loop",
 		"properties": [

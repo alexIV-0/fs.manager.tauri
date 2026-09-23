@@ -64,6 +64,7 @@
 | документ | роль |
 |---|---|
 | `VENDOR_KEYS_CONTRACT.md` | 📖 ключи внешних сервисов с сайта + отчёт о потреблении вместо `costUsd`. По §1–4 **сторона сайта готова 2026-08-28** (миграция не применена), **наша сделана и проверена вживую 2026-09-02** (`vault_commands.rs`, `AIcomfyUI_v2` на настоящем сервере); серверная ветка выдачи ключей вживую не проверялась; §6 (учётки под сервисом, галочка = чей ключ, гейт) требует правки схемы и у сайта. Отменяет §3 из `BILLING_NODE_CONTRACT_PLAN.md`. Запрос к сайту — `../innovation-hub/docs/VENDOR_KEYS_CLIENT_REQUESTS.md` |
+| `FOLDER_REQUIREMENTS_CONTRACT.md` | 📖 дерево требований к папке (нода `checkFolder`, `controlType: 'folderRequirements'`) → форма сбора файлов на сайте. Наша сторона сделана 2026-09-23; задание на инструмент написано и лежит у сайта — `../innovation-hub/docs/TOOLS_FOLDER_ASSEMBLY_PLAN.md`, кода там ещё нет |
 | `DESCRIPTION_FORMAT_CONTRACT.md` + `description.example.md` | 📖 контракт формата описания для нас и сайта + эталонный файл |
 | `DIALOG_FORMAT_CONTRACT.md` | 📖 `dialog.json` со стороны клиента. Канонический текст правил намеренно **не дублируется** — он в `innovation-hub/docs/DIALOG_FORMAT.md`, здесь только наша специфика |
 | `STORAGE_BACKEND_REQUESTS.md` | 📖 замороженная копия; главная редакция — `innovation-hub/docs/STORAGE_CLIENT_REQUESTS.md` |

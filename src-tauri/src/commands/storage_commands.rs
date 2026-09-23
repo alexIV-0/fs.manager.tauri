@@ -1045,6 +1045,12 @@ pub async fn storage_resolve_conflict(
 /// удаляет в облаке. Вторая ступень возвращает `needsConfirm`, пока `allow_online`
 /// не выставлен: у бэкенда нет корзины, и удаление в облаке необратимо.
 ///
+/// `force` ломает двухступенчатость осознанно и только для раннера: «удалить
+/// исходник после обработки» — инструкция пайплайна, а не случайное нажатие, и
+/// остановка на полпути там означает, что следующий скан найдёт файл снова.
+/// `force` подразумевает согласие на удаление в облаке, отдельный `allow_online`
+/// при нём не смотрится.
+///
 /// `None` — путь не в зеркале, зовущий удаляет как обычно.
 #[tauri::command]
 #[specta::specta]
@@ -1052,9 +1058,14 @@ pub async fn storage_delete(
     state: State<'_, StorageService>,
     path: String,
     allow_online: Option<bool>,
+    force: Option<bool>,
 ) -> Result<Option<crate::storage::DeleteStage>, String> {
+    let path = std::path::Path::new(&path);
+    if force.unwrap_or(false) {
+        return state.delete_fully(path).await;
+    }
     state
-        .delete_in_cloud(std::path::Path::new(&path), allow_online.unwrap_or(false))
+        .delete_in_cloud(path, allow_online.unwrap_or(false))
         .await
 }
 
@@ -1134,9 +1145,14 @@ pub async fn storage_rename(
     state: State<'_, StorageService>,
     path: String,
     new_name: String,
+    local_first: Option<bool>,
 ) -> Result<Option<crate::storage::RenameReport>, String> {
     state
-        .rename_in_cloud(std::path::Path::new(&path), &new_name)
+        .rename_in_cloud(
+            std::path::Path::new(&path),
+            &new_name,
+            local_first.unwrap_or(false),
+        )
         .await
 }
 

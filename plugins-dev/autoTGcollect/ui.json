@@ -9,6 +9,7 @@
 	"data": {
 		"label": "TG Collect",
 		"colorType": "posting",
+		"isFinal": false,
 		"comment": "Конфиг-нода сбора медиа из Telegram в папку IN проекта.&nbsp;<div>Без входов/выходов: задаёт правила (бот сбора, чат-источник, что собираем, имя). Сам сбор делает core-раннер.</div><div>При сохранении флоу: включённая нода пишет options/tgSearch.json, выключенная/удалённая — удаляет его.</div>",
 		"properties": [
 			{

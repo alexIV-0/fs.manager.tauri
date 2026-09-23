@@ -9,6 +9,7 @@
 	"data": {
 		"label": "Split File",
 		"colorType": "ffmpeg",
+		"isFinal": false,
 		"comment": "Нарезаем файл на отдельные части, либо по заданному таймкоду, либо с учетом сцен (стыков)",
 		"properties": [
 			{

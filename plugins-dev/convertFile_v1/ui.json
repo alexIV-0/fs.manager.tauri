@@ -9,6 +9,7 @@
 	"data": {
 		"label": "Convert File (v1)",
 		"colorType": "ffmpeg",
+		"isFinal": false,
 		"comment": "Конвертируем файл в другой формат или с другими параметрами. Все параметры выставляются вручную",
 		"properties": [
 			{

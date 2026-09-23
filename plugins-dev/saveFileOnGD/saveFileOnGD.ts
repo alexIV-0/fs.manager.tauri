@@ -1,5 +1,8 @@
 // saveFileOnGD — копирует файл на «GD»-сторону (mainFolderPath/projectName/OUT/...).
-// Видео-файлы копируются ffmpeg-ом с записью метаданных (department, project, contact).
+// Видео-файлы копируются ffmpeg-ом с записью метаданных (department, project, contact) —
+// но ТОЛЬКО когда нода помечена финальной. Метаданные это штамп поставки: промежуточному
+// файлу, который дальше подхватит другая нода, он не нужен, а ремукс через ffmpeg (пусть и
+// `-c copy`, без перекодирования) всё равно заметно дороже обычного копирования.
 // При коллизии имени — добавляется числовой суффикс.
 // Tauri-port: fs / ffmpeg / mkdir — через @plugin-api/tauri helper.
 
@@ -58,6 +61,29 @@ async function copyVideoWithMetadata(
 	}
 }
 
+/** Лежит ли `target` внутри `root` (или равен ему).
+ *
+ * Сравнение по сегментам, а не по префиксу строки: `startsWith` считает, что
+ * `/work/reels2/OUT` лежит внутри `/work/reels`, — то есть соседняя папка с похожим
+ * именем прошла бы гейт. Регистр игнорируем: на macOS и Windows ФС регистронезависимы,
+ * и `/Work/...` — тот же путь.
+ *
+ * НЕ экспортируется: раннер резолвит точку входа как первую экспортированную функцию
+ * (`resolveCallable`), и экспортированный хелпер тихо стал бы точкой входа плагина.
+ */
+function isInsideRoot(root: string, target: string): boolean {
+	const norm = (p: string) =>
+		path
+			.normalize(p)
+			.replace(/[\\/]+$/, '')
+			.toLowerCase()
+			.split(/[\\/]/);
+	const rootSeg = norm(root);
+	const targetSeg = norm(target);
+	if (targetSeg.length < rootSeg.length) return false;
+	return rootSeg.every((seg, i) => seg === targetSeg[i]);
+}
+
 export async function saveFileOnGDFunc(_item: any, _description: any, ctx: PluginContext): Promise<string[]> {
 	const { fs, sendToMW } = ctx;
 	const finalFile: string[] = [];
@@ -73,6 +99,20 @@ export async function saveFileOnGDFunc(_item: any, _description: any, ctx: Plugi
 
 	for (const fileFrom of _item.import.inputFile as string[]) {
 		let fileTo = createPathForFileByPattern(curPath, _description, fileFrom);
+
+		// Путь может подниматься выше OUT ('../../srtEdit/IN') — так строятся цепочки проектов:
+		// результат одного проекта кладётся во входную папку соседнего, и тот подхватит его
+		// своим сканом. Предел — главная папка (та, где лежат все проекты пользователя):
+		// выше начинается другая главная папка с другим облачным префиксом, и адресация
+		// outFiles/заливки не сойдётся. См. ideasAndTest/PROJECT_CHAINS_LOCAL_PLAN.md §2.
+		const mainRoot = _description.mainFolderPath;
+		if (mainRoot && !isInsideRoot(mainRoot, fileTo)) {
+			throw new Error(
+				`[saveFileOnGD] Путь сохранения выходит за пределы главной папки.\n` +
+					`  получилось: ${fileTo}\n  предел:     ${mainRoot}\n` +
+					`Подниматься через '../' можно только до главной папки — соседний проект указывайте как '../../<проект>/IN'.`,
+			);
+		}
 
 		// При коллизии (на диске или среди уже зарезервированных) — добавляем индекс.
 		if ((await fs.exists(fileTo)) || finalFile.includes(fileTo)) {
@@ -107,7 +147,9 @@ export async function saveFileOnGDFunc(_item: any, _description: any, ctx: Plugi
 			text: `[saveFileOnGD DIAG] mkdir target=${targetDir}\n  existedBefore=${existedBefore} existsAfter=${existsAfter}`,
 		});
 
-		if (fileType === 'video') {
+		// `_item` — это execution-объект из createProcessQueue (processItem.ts:619),
+		// поэтому флаг финальности ноды доступен здесь как есть.
+		if (fileType === 'video' && _item.isTerminal) {
 			await copyVideoWithMetadata(fileFrom, fileTo, _description, ctx, _item.id);
 		} else {
 			// `copyFromCloud`, а не `copy`: тот гидратирует ВСЕГДА, то есть качает

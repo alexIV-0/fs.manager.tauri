@@ -14,7 +14,7 @@ import { hostServices, invokeHost, execOnLane, ffmpegOnLane, isHostAbort, type P
 import { acquirePool, releasePool, resolvePool } from './ResourcePool';
 import { typeOfFile_store } from '@/Store/MainWin/pathPattern_store';
 import { commands, unwrap } from '@/Utils/specta';
-import { pathExists as seamPathExists, markUploads, deleteEverywhere } from '@/Utils/storageSeam';
+import { pathExists as seamPathExists, markUploads, deleteEverywhere, renameInCloud } from '@/Utils/storageSeam';
 import { getHwCaps } from '@/Utils/hwaccel';
 import { buildStatsTargets } from './utils/statsArchivePaths';
 import { RUN_WORKER } from './runLanes';
@@ -97,90 +97,73 @@ async function assertOutputsExist(output: unknown[], stepId: string): Promise<vo
 }
 
 /**
- * Помечает папку, упавшую в обработке, дефисом в начале имени. mainSearch при
- * следующей итерации пропускает папки, начинающиеся с `-` (см. findFilesForSingleFolder),
- * поэтому такой "мягкий ban" удобнее, чем переносить целую папку в errors/.
- * Если папка уже начинается с `-` — ничего не делаем.
+ * Пометить исходник дефисом в начале имени — «мягкий бан».
+ *
+ * ОДИН механизм на два исхода, и это осознанно:
+ *
+ * - `failed` — шаг упал. Раньше файл уезжал в `errors/` отдельной папкой, а папка
+ *   просто префиксовалась дефисом; теперь и файл, и папка обходятся одинаково.
+ *   Перенос файла стоил дороже, чем давал: в зеркале это лишнее движение записи
+ *   каталога, а человеку — исходник, пропавший из IN.
+ * - `undeleted` — обработка прошла, но удалить исходник не вышло (на Windows файл
+ *   держит чужой хэндл, или запрет на уровне прав). Оставить его в IN как есть
+ *   нельзя: следующий скан обработал бы его второй раз, и так по кругу.
+ *
+ * Дефис читают ОБЕ линии сборки: локальный скан (`findFilesForSingleFolder`, фильтр
+ * на top-level и повторная проверка в рекурсивном обходе) и конвейер сайта
+ * (`isHeldBack` в `lib/pipeline/scan.ts`). Поэтому помеченный объект остаётся на
+ * виду у человека в IN, но в обработку больше не идёт ни у нас, ни у них.
+ *
+ * В зеркале переименование идёт ЗАПИСЬЮ КАТАЛОГА вместе с диском (`localFirst` —
+ * сначала диск, потому что именно он и может отказать). Голый локальный rename там
+ * запрещён: для синхронизатора это «в IN удалили, рядом появился новый файл», то
+ * есть заливка дубля. Через каталог же у объекта сохраняется тот же `fileId`, и
+ * байты не перезаливаются — меняется только логическое имя.
  */
-async function markFolderAsError(
-	folderPath: string,
-	send: SendFn,
-	itemId: string,
-): Promise<void> {
-	try {
-		send('log', { level: 'debug', text: `[markFolderAsError] ENTER: ${folderPath}`, itemId });
-		const name = basename(folderPath);
-		if (name.startsWith('-')) {
-			send('log', {
-				level: 'debug',
-				text: `[processItem] Folder already marked with "-": ${name}`,
-				itemId,
-			});
-			return;
-		}
-
-		const newName = `-${name}`;
-		const newPath = join(dirname(folderPath), newName);
-
-		send('log', { level: 'debug', text: `[markFolderAsError] invoke renameFolder: ${folderPath} -> ${newPath}`, itemId });
-		const renameResult = unwrap(await commands.renameFolder(folderPath, newPath));
-		send('log', { level: 'debug', text: `[markFolderAsError] renameFolder result: ${JSON.stringify(renameResult)}`, itemId });
-
-		send('log', {
-			level: 'warn',
-			text: `[processItem] Error — folder marked as skipped: "${name}" → "${newName}"`,
-			itemId,
-		});
-		send('statusbar', { text: `⚠️ Error — marked folder: "${newName}"` });
-	} catch (e: any) {
-		send('log', {
-			level: 'warn',
-			text: `[processItem] markFolderAsError failed: ${e?.message ?? String(e)}`,
-			itemId,
-		});
-	}
-}
-
-async function moveToErrorsFolder(
+async function markSkippedWithDash(
 	pathForDelete: string,
-	projectPath: string,
 	send: SendFn,
 	itemId: string,
+	reason: 'failed' | 'undeleted',
 ): Promise<void> {
+	const name = basename(pathForDelete);
+	if (name.trim().startsWith('-')) return; // уже помечен прошлой попыткой
+
+	const newName = `-${name}`;
 	try {
-		send('log', {
-			level: 'debug',
-			text: `[moveToErrorsFolder] ENTER: pathForDelete=${pathForDelete} projectPath=${projectPath}`,
-			itemId,
-		});
-		// Делегируем в Rust (`move_to_errors`) — он сам ищет/создаёт папку errors*,
-		// переносит файл и переименовывает папку с датой. JS-реализация существовала
-		// исторически (порт из Electron), но дублировала логику и ломалась на
-		// несоответствии формы ответа `getSomeFromFolder`.
-		const res = unwrap(await commands.moveToErrors(pathForDelete, projectPath));
-		send('log', { level: 'debug', text: `[moveToErrorsFolder] moveToErrors result: ${JSON.stringify(res)}`, itemId });
-
-		if (!res?.success) {
-			send('log', {
-				level: 'warn',
-				text: `[processItem] moveToErrors failed: ${res?.error ?? 'unknown error'}`,
-				itemId,
-			});
-			return;
+		if (!(await renameInCloud(pathForDelete, newName, true))) {
+			// Вне зеркала — обычное переименование на диске. Команда зовётся
+			// `renameFolder` по историческим причинам, но работает и для файлов.
+			unwrap(await commands.renameFolder(pathForDelete, join(dirname(pathForDelete), newName)));
 		}
-
 		send('log', {
 			level: 'warn',
-			text: `[processItem] Error — moved to errors: ${basename(pathForDelete)}`,
+			text:
+				reason === 'failed'
+					? `[processItem] Ошибка обработки — помечен как пропускаемый: "${name}" → "${newName}"`
+					: `[processItem] Исходник не удалён, помечен как пропускаемый: "${name}" → "${newName}"`,
 			itemId,
 		});
 		send('statusbar', {
-			text: `⚠️ Error — moved to errors: ${basename(pathForDelete)}`,
+			text: reason === 'failed' ? `⚠️ Ошибка — помечен: "${newName}"` : `⚠️ Не удалён, помечен: "${newName}"`,
 		});
 	} catch (e: any) {
-		send('log', { level: 'warn', text: `[processItem] moveToErrors failed: ${e?.message ?? String(e)}`, itemId });
+		// Пометить не вышло — честно говорим, чем это кончится.
+		send('log', {
+			level: 'error',
+			text:
+				`[processItem] Исходник "${name}" не помечен (${e?.message ?? String(e)}). ` +
+				`Он останется в IN и будет обработан повторно.`,
+			itemId,
+		});
+		send('statusbar', { text: `⚠️ Исходник "${name}" будет обработан повторно` });
 	}
 }
+
+// Переноса упавшего исходника в `errors/` здесь больше нет (2026-09-23): единственным
+// обращением с браком стала пометка дефисом (`markSkippedWithDash`) — одинаково для
+// файла и папки, и то же самое делает сайт (`lib/pipeline/quarantine.ts`). Rust-команда
+// `move_to_errors` осталась в реестре неиспользуемой — её судьбу решать отдельно.
 
 // ─── Главный orchestrator ────────────────────────────────────────────────────
 
@@ -404,8 +387,19 @@ export async function processItem(item: any, signal: AbortSignal, runId: string)
 					unwrap(await commands.deleteItem(pathForDelete));
 				}
 				send('log', { level: 'info', text: `[processItem] Deleted original: ${basename(pathForDelete)}`, itemId });
-			} catch {
-				send('log', { level: 'warn', text: `[processItem] Failed to delete original: ${basename(pathForDelete)}`, itemId });
+			} catch (e) {
+					// Причину печатаем обязательно. Раньше здесь стоял `catch` без
+					// переменной, и текст ошибки ОС («файл занят другим процессом»)
+					// терялся целиком: наружу уходило только имя файла, а понять, почему
+					// исходник остался в IN и был обработан повторно, было невозможно.
+					const причина = e instanceof Error ? e.message : String(e);
+					send('log', {
+						level: 'error',
+						text: `[processItem] Не удалён исходник ${basename(pathForDelete)}: ${причина}`,
+						itemId,
+					});
+					// Удалить не вышло — по крайней мере не дадим обработать его снова.
+					await markSkippedWithDash(pathForDelete, send, itemId, 'undeleted');
 			}
 		} else if (!allStepsSucceeded && !aborted && deleteAfter) {
 			if (runId === RUN_WORKER) {
@@ -422,20 +416,13 @@ export async function processItem(item: any, signal: AbortSignal, runId: string)
 					itemId,
 				});
 			}
-			// Папку не двигаем в errors/ — просто префиксуем имя `-`, чтобы mainSearch
-			// её пропустил на следующей итерации. Для файла — обычный перенос в errors/.
-			else if (isFolder) {
-				send('log', { level: 'debug', text: `[processItem.postProcess] → MARK-FOLDER branch`, itemId });
-				await markFolderAsError(pathForDelete, send, itemId);
-			} else if (projectPath) {
-				send('log', { level: 'debug', text: `[processItem.postProcess] → MOVE-TO-ERRORS branch`, itemId });
-				await moveToErrorsFolder(pathForDelete, projectPath, send, itemId);
-			} else {
-				send('log', {
-					level: 'debug',
-					text: `[processItem.postProcess] → NO-OP: file error but projectPath is empty`,
-					itemId,
-				});
+			// Ни папку, ни файл в errors/ не двигаем — префиксуем имя дефисом, и
+			// следующий скан их пропустит. До 2026-09-23 файл уезжал в errors/, а папка
+			// помечалась дефисом; разное обращение с одним и тем же исходом только
+			// путало, а в зеркале перенос вдобавок двигал запись каталога впустую.
+			else {
+				send('log', { level: 'debug', text: `[processItem.postProcess] → MARK-WITH-DASH branch`, itemId });
+				await markSkippedWithDash(pathForDelete, send, itemId, 'failed');
 			}
 		} else {
 			send('log', {

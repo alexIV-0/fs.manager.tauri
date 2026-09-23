@@ -288,10 +288,20 @@ pub fn create_text_file(path: String) -> Result<(), String> {
     fs::write(&path, "").map_err(|e| e.to_string())
 }
 
+/// Переименовать файл или папку.
+///
+/// Имя историческое — зовут и для файлов (например, карантин неудалённого
+/// исходника дефисом). Реализация общая с удалением (`fs_remove`): на Windows
+/// переименование упирается в тех же держателей файла и лечится тем же ретраем, а
+/// существующий приёмник больше не затирается молча.
 #[tauri::command]
 #[specta::specta]
-pub fn rename_folder(old_path: String, new_path: String) -> Result<(), String> {
-    fs::rename(&old_path, &new_path).map_err(|e| e.to_string())
+pub async fn rename_folder(old_path: String, new_path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::commands::fs_remove::rename_with_retry(Path::new(&old_path), Path::new(&new_path))
+    })
+    .await
+    .map_err(|e| format!("rename_folder: задача прервана: {e}"))?
 }
 
 /// Устанавливает mtime файла/папки на указанный момент времени в миллисекундах от Unix epoch.
@@ -504,22 +514,21 @@ pub fn move_item(
     Ok(())
 }
 
+/// Удалить файл или папку. `false` — удалять было нечего.
+///
+/// Вся механика (ретрай по «файл занят», readonly на Windows) живёт в
+/// `fs_remove::remove_with_retry` — здесь только уход в блокирующий пул, потому что
+/// ретрай спит до ~2.3 с и на потоке рантайма это застопорило бы интерфейс.
+/// Проверки `exists()` перед удалением больше нет: она сама по себе гонка, а
+/// отсутствие пути честно разбирается внутри.
 #[tauri::command]
 #[specta::specta]
-pub fn delete_item(item_path: String) -> Result<bool, String> {
-    let path = Path::new(&item_path);
-    
-    if !path.exists() {
-        return Ok(false);
-    }
-
-    if path.is_dir() {
-        fs::remove_dir_all(path).map_err(|e| e.to_string())?;
-    } else {
-        fs::remove_file(path).map_err(|e| e.to_string())?;
-    }
-
-    Ok(true)
+pub async fn delete_item(item_path: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::commands::fs_remove::remove_with_retry(Path::new(&item_path))
+    })
+    .await
+    .map_err(|e| format!("delete_item: задача прервана: {e}"))?
 }
 
 

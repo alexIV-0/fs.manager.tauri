@@ -10,8 +10,6 @@ use serde::Deserialize;
 use std::fs;
 use std::path::Path;
 use tauri::{Emitter, Manager};
-#[cfg(target_os = "windows")]
-use super::process_utils::HiddenConsole;
 
 #[derive(Debug, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]

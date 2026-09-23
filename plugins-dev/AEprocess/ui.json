@@ -9,6 +9,7 @@
 	"data": {
 		"label": "AE process",
 		"colorType": "afterEffect",
+		"isFinal": false,
 		"comment": "Союираем необходимые данные и отправляем все в After Effects для обработки. Сама нода ничего не делает, только вставляет входные данные в аргумент для скрипта в АЕ",
 		"properties": [
 			{

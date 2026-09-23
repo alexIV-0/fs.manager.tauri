@@ -9,6 +9,7 @@
 	"data": {
 		"label": "ComfyUI v2",
 		"colorType": "ai",
+		"isFinal": false,
 		"comment": "Отправляет workflow на ComfyUI сервер с подменой нужных значений. Ключ сервера — из сейфа учёток, по выбранной метке",
 		"properties": [
 			{

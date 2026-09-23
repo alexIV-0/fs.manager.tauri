@@ -9,6 +9,7 @@
 	"data": {
 		"label": "AI revoicer",
 		"colorType": "ai",
+		"isFinal": false,
 		"comment": "Отправляем текст для озвучивания в revoicer. на выходе получаем mp3 файл",
 		"properties": [
 			{

@@ -9,6 +9,7 @@
 	"data": {
 		"label": "Get File From Folder",
 		"colorType": "helpers",
+		"isFinal": false,
 		"comment": "Ищем файлы в папке.",
 		"properties": [
 			{

@@ -9,6 +9,7 @@
 	"data": {
 		"label": "Copy File",
 		"colorType": "helpers",
+		"isFinal": false,
 		"comment": "Копируем элемент в нужную папку",
 		"properties": [
 			{

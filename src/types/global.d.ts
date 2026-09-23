@@ -73,6 +73,8 @@ export interface PluginUINode {
 			sourceProperty?: string;
 		};
 		isUnique?: boolean;
+		/** Во флоу только одна такая нода. Не то же, что `isUnique` (тот про шапку). */
+		singleton?: boolean;
 		required?: boolean;
 		isValid?: boolean;
 		description?: string;

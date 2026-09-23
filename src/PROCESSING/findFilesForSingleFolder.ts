@@ -68,8 +68,16 @@ export async function findFilesForSingleFolder(
 		return;
 	}
 
-	const validFolders = (inItems?.folders ?? []).filter((name) => !name.trim().startsWith('-'));
-	const validFiles = inItems?.files ?? [];
+	// Дефис в начале имени — «мягкий бан»: объект остаётся на виду в IN, но на
+	// обработку больше не идёт. Для папок так было всегда, для ФАЙЛОВ правило
+	// распространено 2026-09-23, когда пометка дефисом стала ЕДИНСТВЕННЫМ
+	// обращением с браком (`markSkippedWithDash` в processItem.ts) — и для упавшей
+	// обработки, и для исходника, который не удалось удалить. До этого упавший файл
+	// уезжал в `errors/`; от переноса отказались. Ту же конвенцию читает конвейер
+	// сайта (`isHeldBack` в innovation-hub/lib/pipeline/scan.ts).
+	const бан = (name: string) => !name.trim().startsWith('-');
+	const validFolders = (inItems?.folders ?? []).filter(бан);
+	const validFiles = (inItems?.files ?? []).filter(бан);
 	if (validFiles.length === 0 && validFolders.length === 0) {
 		return; // пусто — выходим до чтения options.json
 	}
@@ -174,7 +182,10 @@ export async function findFilesForSingleFolder(
 		const isDir: boolean = Boolean(fileInfo?.is_dir ?? fileInfo?.isDirectory);
 		const isFile: boolean = Boolean(fileInfo?.is_file ?? fileInfo?.isFile);
 
-		if (isDir && curItemName.trim().startsWith('-')) {
+		// Дефисный бан — и для папок, и для файлов (см. фильтр `validFiles` выше).
+		// Рекурсивный обход приходит сюда со своими именами, мимо того фильтра,
+		// поэтому проверка нужна в обоих местах.
+		if (curItemName.trim().startsWith('-')) {
 			continue;
 		}
 

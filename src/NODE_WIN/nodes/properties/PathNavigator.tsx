@@ -15,6 +15,7 @@ import InputHandle from '../components/InputHandle';
 import PropertyLabelEditor from './PropertyLabelEditor';
 import TooltipOrDelete from './TooltipOrDelete';
 import { joinPath } from '@/Utils/joinPath';
+import { toStoredPath } from '@/Utils/projectPath';
 import { afterFlowCommit } from '@/NODE_WIN/utils/afterFlowCommit';
 
 interface PathNavigatorProps {
@@ -120,7 +121,10 @@ function PathNavigator({ property, onChange }: PathNavigatorProps) {
 			if (item.name === 'Custom File...') {
 				const paths = unwrap(await commands.selectFiles({ multiSelect: false }));
 				if (paths?.length) {
-					const newValue = paths[0];
+					// Диалог отдаёт абсолютный путь этой машины — если он внутри проекта,
+					// сохраняем относительным (как при обычном browse), иначе граф не переживёт
+					// перенос проекта на другую машину/диск.
+					const newValue = toStoredPath(paths[0], projectPath ?? '');
 					setValue(newValue);
 					onChange?.(newValue);
 					const nodeData = reactFlow.getNode(nodeId)?.data as CustomNodeData;
@@ -139,7 +143,8 @@ function PathNavigator({ property, onChange }: PathNavigatorProps) {
 			if (item.name === 'Custom Folder...') {
 				const paths = unwrap(await commands.selectFolders({ multiSelect: false }));
 				if (paths?.length) {
-					const newValue = paths[0];
+					// См. комментарий в ветке 'Custom File...' выше.
+					const newValue = toStoredPath(paths[0], projectPath ?? '');
 					setValue(newValue);
 					onChange?.(newValue);
 					const nodeData = reactFlow.getNode(nodeId)?.data as CustomNodeData;

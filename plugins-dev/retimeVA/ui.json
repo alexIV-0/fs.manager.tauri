@@ -9,6 +9,7 @@
 	"data": {
 		"label": "Retime VA",
 		"colorType": "ffmpeg",
+		"isFinal": false,
 		"comment": "Изменяем длительность видео файла или аудиофайла",
 		"properties": [
 			{

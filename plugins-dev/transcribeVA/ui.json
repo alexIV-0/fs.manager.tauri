@@ -9,6 +9,7 @@
 	"data": {
 		"label": "Transcribe VA",
 		"colorType": "ai",
+		"isFinal": false,
 		"comment": "Транскрипция аудио/видео в текст или титры через Whisper (локально). Модели подключаются в Настройках → Пути.",
 		"properties": [
 			{

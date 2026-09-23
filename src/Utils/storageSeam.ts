@@ -440,10 +440,14 @@ export async function ensureDir(path: string): Promise<void> {
  * (просьба 6), значит удаление в облаке необратимо. Подтвердил — зови с
  * `allowOnline = true`.
  */
-export async function deleteInCloud(path: string, allowOnline = false): Promise<import('@/bindings').DeleteStage | null> {
+export async function deleteInCloud(
+	path: string,
+	allowOnline = false,
+	force = false,
+): Promise<import('@/bindings').DeleteStage | null> {
 	await ensureProbed();
 	if (!maybeMirror(path)) return null;
-	const r = await commands.storageDelete(path, allowOnline);
+	const r = await commands.storageDelete(path, allowOnline, force);
 	if (r.status !== 'ok') throw new Error(String(r.error));
 	return r.data;
 }
@@ -640,11 +644,20 @@ export async function resolveConflict(path: string, takeCloud: boolean): Promise
 export async function deleteEverywhere(path: string): Promise<boolean> {
 	await ensureProbed();
 	if (!maybeMirror(path)) return false;
-	// Первый вызов снимает локальную копию, если она есть; второй — запись в каталоге.
-	// Разрешение на облако передаём сразу: спрашивать в раннере некого.
-	const first = await deleteInCloud(path, true);
-	if (first === 'localCopy') await deleteInCloud(path, true);
-	return true;
+	// ОДИН вызов с `force`: Rust сносит и байты, и запись в каталоге, причём байты
+	// первыми — не ушли они, не тронется и облако.
+	//
+	// Двух вызовов подряд здесь больше нет, и это не упрощение ради красоты. Первый
+	// снимал локальную копию, второй — запись; между ними состояние «копии в каталоге
+	// нет, файл на диске есть» было наблюдаемым, и на Windows, где занятый файл не
+	// удаляется, оно становилось постоянным: второй вызов считал копию отсутствующей,
+	// сносил файл в облаке, а исходник оставался на диске — и приезжал обратно
+	// заливкой как новый.
+	//
+	// Человеку двухступенчатость остаётся: она живёт в `fileSystemActions` и в
+	// Staged-моде команды.
+	const stage = await deleteInCloud(path, true, true);
+	return stage === 'online' || stage === 'localOnly';
 }
 
 /**
@@ -668,10 +681,14 @@ export async function isInMirror(p: string): Promise<boolean> {
  * Бросает с понятным текстом на уровнях выше проекта (владелец, сам проект): их
  * имена меняются на сайте.
  */
-export async function renameInCloud(path: string, newName: string): Promise<boolean> {
+export async function renameInCloud(
+	path: string,
+	newName: string,
+	localFirst = false,
+): Promise<boolean> {
 	await ensureProbed();
 	if (!maybeMirror(path)) return false;
-	const r = await commands.storageRename(path, newName);
+	const r = await commands.storageRename(path, newName, localFirst);
 	if (r.status !== 'ok') throw new Error(String(r.error));
 	return r.data !== null;
 }

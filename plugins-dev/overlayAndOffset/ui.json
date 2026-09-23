@@ -9,6 +9,7 @@
 	"data": {
 		"label": "Overlay And Offset",
 		"colorType": "ffmpeg",
+		"isFinal": false,
 		"comment": "Накладываем видео или изображение поверх другого со смещением. Как логотип в угол кадра.",
 		"properties": [
 			{

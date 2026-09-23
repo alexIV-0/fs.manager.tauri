@@ -5,6 +5,8 @@ import { getNodeDefinitions } from '../definitions';
 import { Property } from '../definitions/types';
 import { isValueValid } from '../utils/validation';
 import { getPropertyValueAndType } from '../utils/getPropertyData';
+import { findSingletonDuplicate } from '../utils/singletonGuard';
+import { useNodeWarning_store } from '@/Store/Node/useNodeWarning_store';
 import { useNodeQuickAdd_store } from '@/Store/Node/useNodeQuickAdd_store';
 
 const MODAL_W = 280;
@@ -77,6 +79,18 @@ export function useQuickAdd() {
 			const defs = getNodeDefinitions();
 			const nodeReference = defs.find((node) => (node.id ?? node.type) === defId) ?? defs.find((node) => node.type === defId);
 			if (!nodeReference) return;
+
+			// Нода-одиночка уже на холсте — второй такой во флоу быть не должно.
+			// Модалку показываем ПОСЛЕ закрытия списка: иначе она откроется под ним.
+			const duplicate = findSingletonDuplicate(reactFlow.getNodes(), nodeReference);
+			if (duplicate) {
+				const label = (nodeReference.data as { label?: string })?.label ?? nodeReference.type;
+				setOpen(false);
+				useNodeWarning_store
+					.getState()
+					.showWarning(`Нода «${label}» может быть во флоу только одна — она уже есть на холсте.`);
+				return;
+			}
 
 			const nodeWidth = typeof nodeReference.width === 'number' ? nodeReference.width : 0;
 			const screenPos = capturedScreenPosRef.current;

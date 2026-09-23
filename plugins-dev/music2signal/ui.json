@@ -9,6 +9,7 @@
 	"data": {
 		"label": "Music to signal",
 		"colorType": "helpers",
+		"isFinal": false,
 		"comment": "Из музыкального стема (ffmpeg astats) считает огибающую громкости, интервалы «звучит», пик энергии и события динамики (buildup / drop / dropout). Выход — сигнальный JSON для скорера и точек реза.",
 		"properties": [
 			{

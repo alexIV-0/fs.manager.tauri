@@ -9,6 +9,7 @@
 	"data": {
 		"label": "Add Title",
 		"colorType": "ffmpeg",
+		"isFinal": false,
 		"comment": "Накладываем титры на видео. Настройте стили для каждого формата отдельно.",
 		"properties": [
 			{

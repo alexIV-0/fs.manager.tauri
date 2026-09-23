@@ -9,6 +9,7 @@
 	"data": {
 		"label": "AI parser Vid",
 		"colorType": "ai",
+		"isFinal": false,
 		"comment": "Отправляем видео для распознавания в parser. на выходе получаем текст в виде файла",
 		"properties": [
 			{

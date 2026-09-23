@@ -9,6 +9,7 @@
 	"data": {
 		"label": "Get Pic From Video",
 		"colorType": "ffmpeg",
+		"isFinal": false,
 		"comment": "Сохраняем скриншоты из видеофайла, либо по заданному таймкоду, либо с учетом сцен (стыков)",
 		"properties": [
 			{

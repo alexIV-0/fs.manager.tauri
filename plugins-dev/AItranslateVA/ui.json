@@ -9,6 +9,7 @@
 	"data": {
 		"label": "AI Translate VA",
 		"colorType": "ai",
+		"isFinal": false,
 		"comment": "Перевод видео/аудио через сайт 11labs.<br><div>можно переводить как сразу видео файл, так и только аудио.&nbsp;<br>Только аудио - предпочтительнее.<br><br>Поддерживаемые языки&nbsp;<br><font color=\"#74c7ec\">Arabic, Bulgarian, Chinese, Croatian, Czech, Danish, Dutch, English, Filipino, Finnish, French, German, Greek, Hindi, Indonesian, Italian, Japanese, Korean, Malay, Polish, Portuguese, Romanian, Russian, Slovak, Spanish, Swedish, Tamil, Turkish, Ukrainian</font><br><br>так же можно переводить нескольких спикеров сразу.&nbsp;<br>а так же автоматически убрать бэграунд</div>",
 		"properties": [
 			{

@@ -9,6 +9,7 @@
 	"data": {
 		"label": "File Info",
 		"colorType": "helpers",
+		"isFinal": false,
 		"comment": "",
 		"properties": [
 			{

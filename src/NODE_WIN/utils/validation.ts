@@ -78,6 +78,13 @@ export const isValueValid = (property: Property): boolean => {
 		return typeof value === 'object' && value !== null && typeof (value as any).type === 'string' && (value as any).type !== '';
 	}
 
+	// folderRequirements (checkFolder) — value это { rows }. Валидно, пока есть хотя бы
+	// одна строка: пустая проверка ничего не проверяет и форму на сайте не порождает.
+	if (property.controlType === 'folderRequirements') {
+		const rows = (value as any)?.rows;
+		return Array.isArray(rows) && rows.length > 0;
+	}
+
 	// Числовые/диапазонные контролы: значение есть (проверено выше) — значит валидно.
 	//
 	// Раньше их здесь не было, и они падали в финальный `return false`. Не стреляло

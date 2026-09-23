@@ -8,6 +8,7 @@ import { greyColor, steelColor } from '@/Store/Color/grayColor';
 import { useQuickAdd } from '../hooks/useQuickAdd';
 import { useCopyPaste } from '../hooks/useCopyPaste';
 import QuickAddModal from './QuickAddModal';
+import NodeWarningDialog from './NodeWarningDialog';
 // import { getAllNodes } from '@/NODE_WIN/definitions';
 
 export default function NodeView() {
@@ -56,6 +57,8 @@ export default function NodeView() {
 				<FlowBackground />
 			</ReactFlow>
 			<QuickAddModal open={open} position={modalPos} onClose={close} onAddNode={addNodeToCanvas} />
+			{/* Одна на весь редактор: отказы вставки говорят через неё, а не в консоль. */}
+			<NodeWarningDialog />
 		</>
 	);
 }
