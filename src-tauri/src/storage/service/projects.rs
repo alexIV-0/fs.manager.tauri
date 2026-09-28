@@ -197,6 +197,12 @@ impl StorageService {
             }
         }
 
+        // Папки двигаем ДО эмита: интерфейс должен перечитать уже переехавшее.
+        if !report.folder_moves.is_empty() {
+            self.move_folders_on_disk(project_id, &report.folder_moves)
+                .await;
+        }
+
         // Сказать интерфейсу, что изменилось. Без этого дельта применялась МОЛЧА:
         // строка появлялась в каталоге, а колонка показывала прежнее содержимое,
         // пока её не перечитают по другому поводу. Именно так выглядело «нет
@@ -219,6 +225,69 @@ impl StorageService {
             }
         }
         Ok(report)
+    }
+
+    /// Перенести на диске папки, которые переехали в каталоге по дельте.
+    ///
+    /// Каталог каскад уже принял (`apply_delta`), а диск — нет. Двигаем папку
+    /// ЦЕЛИКОМ одним `rename`, как это делает собственное переименование
+    /// (`mutate.rs`), а не пофайлово: `reconcile_local_paths` знает только файлы
+    /// из `local_state`, и всё прочее — пустые подпапки, незалитые файлы — осталось
+    /// бы в старой папке. Её было бы видно рядом с новой, а незалитое уехало бы на
+    /// сайт под старым путём и воскресило бы переименованную папку там.
+    ///
+    /// Если новая папка на диске уже есть, сливать не пытаемся: переезд файлов из
+    /// `local_state` сделает `reconcile_local_paths`, остальное — решение человека.
+    async fn move_folders_on_disk(
+        &self,
+        project_id: &str,
+        moves: &[((String, String), (String, String))],
+    ) {
+        let root = self.mirror_root();
+        if root.as_os_str().is_empty() {
+            return;
+        }
+        let dirs = self.dirs();
+        for ((of, on), (nf, nn)) in moves {
+            let (Some(old), Some(new)) = (
+                paths::mirror_path(&root, &dirs, project_id, of, on),
+                paths::mirror_path(&root, &dirs, project_id, nf, nn),
+            ) else {
+                continue;
+            };
+            if !old.is_dir() {
+                // Локально папки не было (или уже переехала) — двигать нечего.
+                continue;
+            }
+            if new.exists() {
+                eprintln!(
+                    "[storage] перенос папки {} → {}: новая уже есть на диске, \
+                     переедут только скачанные копии",
+                    old.display(),
+                    new.display()
+                );
+                continue;
+            }
+            if let Some(parent) = new.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            if let Err(e) = crate::commands::fs_remove::rename_with_retry(&old, &new) {
+                eprintln!("[storage] перенос папки {}: {e}", old.display());
+                continue;
+            }
+            let (a, b) = (
+                old.to_string_lossy().to_string(),
+                new.to_string_lossy().to_string(),
+            );
+            if let Err(e) = self
+                .with_sync(move |s| s.index.rebase_local_paths(&a, &b).map(|_| ()))
+                .await
+            {
+                // Диск уже переехал; запись выправит `reconcile_local_paths` —
+                // старого пути на диске нет, и она просто перепишет его.
+                eprintln!("[storage] пути копий после переноса {}: {e}", old.display());
+            }
+        }
     }
 
     /// Привести локальные копии в соответствие с каталогом.

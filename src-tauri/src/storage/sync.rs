@@ -41,6 +41,9 @@ pub struct SyncReport {
     /// Этот слой не знает ни про зеркало, ни про интерфейс и превратить их в пути
     /// на диске не может — только доносит наверх, где есть корень зеркала.
     pub touched: Vec<(String, String)>,
+    /// Переносы папок из дельт (см. `ApplyStats::folder_moves`) — папку на диске
+    /// двигает `StorageService`, этот слой зеркала не знает.
+    pub folder_moves: Vec<((String, String), (String, String))>,
 }
 
 pub struct Sync {
@@ -142,6 +145,7 @@ impl Sync {
                 // Как и в ветке `needs_resync` ниже: применённое до обрыва интерфейсу
                 // показать обязаны — полный обход о том, что изменилось, молчит.
                 boot.touched.extend(std::mem::take(&mut report.touched));
+                boot.folder_moves.extend(std::mem::take(&mut report.folder_moves));
                 return Ok(boot);
             }
 
@@ -173,6 +177,7 @@ impl Sync {
             report.skipped += st.skipped;
             report.sidecars_dirty |= st.sidecars_dirty;
             report.touched.extend(st.touched);
+            report.folder_moves.extend(st.folder_moves);
             cursor = page.cursor;
 
             if st.needs_resync {
@@ -183,6 +188,9 @@ impl Sync {
                 // Пересбор дерева не рассказывает, что именно изменилось, но всё,
                 // что мы успели применить до дыры, интерфейсу показать обязаны.
                 boot.touched.extend(std::mem::take(&mut report.touched));
+                // Переносы папок тоже: полный обход выправит каталог, но папку на
+                // диске он не сдвинет.
+                boot.folder_moves.extend(std::mem::take(&mut report.folder_moves));
                 // Сайдкары к дереву отношения не имеют, полный обход о них ничего не
                 // скажет — сигнал обязан выжить и после пересбора.
                 boot.sidecars_dirty |= report.sidecars_dirty;

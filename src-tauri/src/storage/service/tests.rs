@@ -1152,6 +1152,101 @@
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
+    /// Папку переименовали на сайте («Запустить» в News shorts): в журнале ОДНО
+    /// событие на саму папку. Каталог обязан принять каскад, а диск — сдвинуть
+    /// папку ЦЕЛИКОМ: пофайловая сверка знает только скачанное, и незалитый файл
+    /// или пустая подпапка остались бы в старой папке рядом с новой.
+    #[tokio::test]
+    async fn перенос_папки_из_дельты_двигает_папку_на_диске() {
+        let tmp = tmpdir("delta-folder-move");
+        let mut trees = Map::new();
+        trees.insert(
+            "p1".to_string(),
+            vec![
+                dir_entry("d1", "", "IN"),
+                dir_entry("d2", "IN", "-news"),
+                entry("f1", "IN/-news", "a.mov", 11),
+            ],
+        );
+        let mock = MockApi::new(MockState {
+            trees,
+            projects: demo_projects(),
+            ..Default::default()
+        });
+        let idx = Index::open_in_memory().unwrap();
+        let mut sync = Sync::new(Provider::Mock(mock.clone()), idx);
+        sync.refresh_projects().await.unwrap();
+        sync.bootstrap("p1").await.unwrap();
+        let svc = StorageService::new();
+        svc.attach(sync, tmp.to_path_buf()).await;
+
+        // Скачанная копия + то, чего `local_state` не знает: незалитый файл и
+        // пустая подпапка.
+        let old_dir = mpath(&tmp, "IN", "-news");
+        std::fs::create_dir_all(old_dir.join("пустая")).unwrap();
+        let a = old_dir.join("a.mov");
+        std::fs::write(&a, b"hello world").unwrap();
+        std::fs::write(old_dir.join("незалитый.mov"), b"x").unwrap();
+        let (path_s, mtime) = (a.to_string_lossy().to_string(), file_mtime(&a).unwrap());
+        svc.with_sync(move |s| s.index.mark_synced("f1", "Fresh", &path_s, 11, mtime, Some("e1")))
+            .await
+            .unwrap();
+
+        let seq = svc.with_sync(|s| s.index.cursor("p1")).await.unwrap() + 1;
+        let loc = |name: &str| crate::storage::types::ChangeLoc {
+            name: Some(name.into()),
+            folder_path: Some("IN".into()),
+        };
+        mock.with(|m| {
+            m.journal.insert(
+                "p1".to_string(),
+                vec![Change {
+                    seq,
+                    op: ChangeOp::Move,
+                    key: "IN/news".into(),
+                    project_id: "p1".into(),
+                    file_id: Some("d2".into()),
+                    name: Some("news".into()),
+                    folder_path: Some("IN".into()),
+                    is_folder: Some(true),
+                    from: Some(loc("-news")),
+                    to: Some(loc("news")),
+                    size: None,
+                    etag: None,
+                    content_hash: None,
+                    content_type: None,
+                    event_time: None,
+                }],
+            )
+        });
+
+        svc.catch_up_project("p1").await.unwrap();
+
+        let new_dir = mpath(&tmp, "IN", "news");
+        assert!(!old_dir.exists(), "старой папки на диске остаться не должно");
+        assert!(new_dir.join("a.mov").exists());
+        assert!(new_dir.join("незалитый.mov").exists(), "незалитое переехало вместе с папкой");
+        assert!(new_dir.join("пустая").is_dir());
+
+        // Каталог: потомок под новым путём.
+        let listed = svc
+            .with_sync(|s| s.index.list_dir("p1", "IN/news"))
+            .await
+            .unwrap();
+        assert_eq!(listed.len(), 1);
+
+        // Запись копии выправлена — иначе сверка решила бы «удалён руками».
+        let (_, local_path, _, _) = svc
+            .with_sync(|s| s.index.local_baseline("f1"))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(local_path, new_dir.join("a.mov").to_string_lossy());
+        assert_eq!(svc.reconcile_local_paths().await.unwrap(), 0, "двигать больше нечего");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
     // ─── Убрать владельца с этой машины ──────────────────────────────────────
 
     /// Убрать владельца из колонки = освободить диск, но **онлайн не тронуть**, и

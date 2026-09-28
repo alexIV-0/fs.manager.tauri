@@ -67,6 +67,9 @@ export async function deleteItem(path: string): Promise<void> {
 		}
 	} catch (err) {
 		console.error('deleteItem failed:', err);
+		// Только в консоль — значит, никак: отказ сайта (403 на служебное) или
+		// занятый файл выглядели как «программа просто ничего не сделала».
+		reportDeleteFailures([[path, err]]);
 		return;
 	}
 
@@ -91,6 +94,9 @@ export async function deleteItems(paths: string[]): Promise<void> {
 
 	const store = useColumnView_Store.getState();
 	const нужноПодтвердить: string[] = [];
+	// Отказы копим и показываем одним окном в конце — по `alert` на файл был бы
+	// тот же поток окон, от которого спасает общее подтверждение.
+	const отказы: [string, unknown][] = [];
 
 	for (const path of paths) {
 		try {
@@ -113,6 +119,7 @@ export async function deleteItems(paths: string[]): Promise<void> {
 			await store.removeItemAndTrimColumns(getInstanceType(path), path);
 		} catch (err) {
 			console.error('deleteItems failed:', path, err);
+			отказы.push([path, err]);
 		}
 	}
 
@@ -131,6 +138,7 @@ export async function deleteItems(paths: string[]): Promise<void> {
 					await store.removeItemAndTrimColumns(getInstanceType(path), path);
 				} catch (err) {
 					console.error('deleteItems (облако) failed:', path, err);
+					отказы.push([path, err]);
 				}
 			}
 		}
@@ -140,6 +148,21 @@ export async function deleteItems(paths: string[]): Promise<void> {
 	// следующему действию сработать по призракам.
 	store.clearMultiSelection('gd');
 	store.clearMultiSelection('local');
+
+	reportDeleteFailures(отказы);
+}
+
+/** Сказать человеку, что именно не удалилось и почему — текстом ответа как есть. */
+function reportDeleteFailures(failures: [string, unknown][]): void {
+	if (failures.length === 0) return;
+	const text = (err: unknown) =>
+		err instanceof Error ? err.message : typeof err === 'string' ? err : JSON.stringify(err);
+	const lines = failures.slice(0, 10).map(([p, err]) => `«${basename(p)}»: ${text(err)}`);
+	if (failures.length > 10) lines.push(`…и ещё ${failures.length - 10}`);
+	window.alert(
+		(failures.length === 1 ? 'Не удалось удалить:\n\n' : `Не удалось удалить ${failures.length}:\n\n`) +
+			lines.join('\n'),
+	);
 }
 
 // ── Копировать путь в буфер ─────────────────────────────────────────────────
