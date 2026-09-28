@@ -1,4 +1,5 @@
 import esbuild from 'esbuild';
+import ts from 'typescript';
 import path from 'path';
 import fs from 'fs/promises';
 
@@ -11,10 +12,23 @@ import fs from 'fs/promises';
 // кладёт результат в jsx/distr/<name>.jsx с тем же именем.
 //
 // ВАЖНО (ограничения ExtendScript):
-// ExtendScript — это движок ES3. esbuild НЕ умеет транспилировать ниже es2015,
-// поэтому он не превратит arrow-функции / let / const / template-строки в ES3.
-// Пишите dev-код в ES3-стиле: var, обычные function(), без `=>`, без `let/const`,
-// без `` ` ``-строк. TS-типы (`: any`, `: string`) писать МОЖНО — esbuild их снимает.
+// ExtendScript — это движок ES3, и писать dev-код можно на современном синтаксисе:
+// стрелки, let/const, шаблонные строки, деструктуризация, for-of, классы, значения
+// аргументов по умолчанию, spread и rest — всё это понижается автоматически.
+//
+// Понижает НЕ esbuild: ниже es2015 его target — это запрет, а не трансляция
+// («Transforming const … is not supported yet»). Понижение делает TypeScript
+// (ts.transpileModule с target ES5) отдельным шагом после сборки, см. buildEntry.
+//
+// ⚠️ Понижается СИНТАКСИС, но не БИБЛИОТЕКА. В ExtendScript всё равно нет
+// Array.prototype.indexOf/map/forEach, String.prototype.trim, JSON, Set, Map,
+// Promise, Object.defineProperty (в него превращаются геттеры классов) — то есть
+// async/await и геттеры не использовать, а для методов массива брать полифил
+// (jsx/utils/prototips/) внутри той функции, которая их зовёт.
+//
+// ⚠️ Зарезервированные слова ES3 сборка НЕ ловит: `var char = …` (а также int,
+// byte, boolean, double, float, long, short, final, goto, enum) роняет ВЕСЬ файл
+// на разборе в AE. Это остаётся на авторе.
 //
 // КОНТРАКТ entry-файла (jsx/dev/<name>.ts):
 //   import { ... } from '../utils/...';   // утилиты можно экспортировать как угодно
@@ -156,7 +170,11 @@ export async function buildEntry(entryFile) {
 		// плоский top-level код; entry-export снимаем сами (см. finalizeForAE),
 		// утилитные импорты esbuild инлайнит как обычные function/var
 		format: 'esm',
-		// es2015 — минимально доступный target esbuild (ниже = ES3 esbuild не умеет)
+		// es2015 — просто вход для следующего шага: до ES3 доводит TypeScript (см. ниже).
+		// Карта supported здесь НЕ нужна и вредна: esbuild ES6 не понижает, а отвергает,
+		// и `'rest-argument': false` валил сборку на overload-объявлениях в
+		// utils/fs/path/{join,resolve}.ts. Шорткат `{ props }`, который esbuild вводит сам,
+		// TypeScript разворачивает обратно в `{ props: props }`.
 		target: 'es2015',
 
 		treeShaking: true,
@@ -172,7 +190,30 @@ export async function buildEntry(entryFile) {
 		legalComments: 'none',
 	});
 
-	const finalCode = finalizeForAE(result.outputFiles[0].text, baseName);
+	const bundled = finalizeForAE(result.outputFiles[0].text, baseName);
+
+	// Понижение до ES5-синтаксиса, который ExtendScript уже переваривает.
+	// Делается ПОСЛЕ finalizeForAE: тот снимает `export { … }`, поэтому сюда приходит
+	// обычный скрипт и module: None не спорит с модульным синтаксисом.
+	// removeComments НЕ включать — иначе исчезнет маркер /* @AE_ENTRY */, по которому
+	// Rust (ae_commands.rs) находит вызов entry-функции.
+	const transpiled = ts.transpileModule(bundled, {
+		compilerOptions: {
+			target: ts.ScriptTarget.ES5,
+			module: ts.ModuleKind.None,
+			removeComments: false,
+			newLine: ts.NewLineKind.LineFeed,
+		},
+	});
+	const finalCode = transpiled.outputText;
+
+	if (!finalCode.includes(AE_ENTRY_MARKER)) {
+		throw new Error(
+			`[jsx ${baseName}] после понижения пропал маркер ${AE_ENTRY_MARKER} — ` +
+				'Rust не найдёт вызов entry-функции. Проверь removeComments в transpileModule.'
+		);
+	}
+
 
 	// ExtendScript (ES3-движок AE) НЕ имеет нативного JSON, а обвязка lock/result
 	// (ae_commands.rs) пишет результат через JSON.stringify. Поэтому в КАЖДЫЙ собранный

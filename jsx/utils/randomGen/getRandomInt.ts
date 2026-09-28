@@ -1,8 +1,28 @@
-export function getRandomInt(min: number, max?: number) {
-	if (typeof max == 'undefined') {
-		max = min;
-		min = 0;
-	}
+import { normalizeRange } from './normalizeRange';
+
+// =========================================================================================
+// случайное ЦЕЛОЕ число в диапазоне, оба конца включительно
+//
+// Парная функция — getRandomFloat: та же логика аргументов, но результат дробный
+// и верхняя граница НЕ включается.
+//
+// _min  — нижняя граница. Если _max не передан, трактуется как ВЕРХНЯЯ, а нижней
+//         становится 0: getRandomInt(10) — это 0..10
+// _max  — верхняя граница, необязательна. Перевёрнутые границы меняются местами
+// → целое число. Дробные границы округляются ДО расчёта: иначе при дробном _min
+//   результат тоже выходил дробным и ломал выравнивание по кадрам
+//   в getDurationInSeconds
+//
+// Мусор (NaN в обеих границах) даёт NaN без исключения. Побочных эффектов нет.
+// =========================================================================================
+export function getRandomInt(_min: number, _max?: number) {
+	var range = normalizeRange(_min, _max);
+
+	// округляем ДО расчёта — иначе дробная граница утекает в результат
+	var min = Math.round(range.min);
+	var max = Math.round(range.max);
+
+	// округление могло перевернуть границы: 1.6 → 2, а 1.4 → 1
 	if (max < min) {
 		var temp = max;
 		max = min;
@@ -11,6 +31,6 @@ export function getRandomInt(min: number, max?: number) {
 	if (min === max) {
 		return min;
 	}
-	var randNum = Math.floor(Math.random() * (max - min + 1)) + min;
-	return randNum;
+
+	return Math.floor(Math.random() * (max - min + 1)) + min;
 }

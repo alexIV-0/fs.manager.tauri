@@ -1,12 +1,12 @@
 // ====================================================================
-// join(...paths) — склеить сегменты разделителем ОС и нормализовать.
+// pathJoin(...paths) — склеить сегменты разделителем ОС и нормализовать.
 // path.join('/a', 'b', '../c') → '/a/c'  ;  path.join('C:\\a', 'b') → 'C:\\a\\b'
 // ====================================================================
 import { validateString, SEP } from './_core';
-import { normalize } from './normalize';
+import { pathNormalize } from './pathNormalize';
 
-export function join(...paths: string[]): string;
-export function join(): string {
+export function pathJoin(...paths: string[]): string;
+export function pathJoin(): string {
 	if (arguments.length === 0) {
 		return '.';
 	}
@@ -25,5 +25,5 @@ export function join(): string {
 	if (joined === undefined) {
 		return '.';
 	}
-	return normalize(joined);
+	return pathNormalize(joined);
 }

@@ -66,6 +66,16 @@ export const useCascadeValidation = () => {
 			} as Property;
 		}
 
+		if (property.controlType === 'pathNavigator') {
+			return {
+				...property,
+				controlProps: {
+					...property.controlProps,
+					inheritedValue: undefined,
+				},
+			} as Property;
+		}
+
 		// link: значение хранится прямо в value, а не в inheritedValue (см. setInheritedValue ниже).
 		// Без очистки value downstream-нода с link-входом остаётся "валидной" после удаления связи.
 		if (property.controlType === 'link') {
@@ -99,6 +109,18 @@ export const useCascadeValidation = () => {
 				controlProps: {
 					...property.controlProps,
 					value: inheritedValue,
+				},
+			} as Property;
+		}
+
+		// pathNavigator: пути с входа кладём рядом со своим значением, не затирая его —
+		// выбранное вручную должно пережить отключение связи.
+		if (property.controlType === 'pathNavigator') {
+			return {
+				...property,
+				controlProps: {
+					...property.controlProps,
+					inheritedValue,
 				},
 			} as Property;
 		}

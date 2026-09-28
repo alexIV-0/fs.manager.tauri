@@ -1,11 +1,11 @@
 // ====================================================================
-// relative(from, to) — относительный путь от from к to.
+// pathRelative(from, to) — относительный путь от from к to.
 // path.relative('/a/b', '/a/c') → '../c'
 // ====================================================================
 import { validateString, isSep, IS_WIN, SEP, CHAR_FORWARD_SLASH } from './_core';
-import { resolve } from './resolve';
+import { pathResolve } from './pathResolve';
 
-export function relative(from: string, to: string): string {
+export function pathRelative(from: string, to: string): string {
 	validateString(from, 'from');
 	validateString(to, 'to');
 
@@ -13,8 +13,8 @@ export function relative(from: string, to: string): string {
 		return '';
 	}
 
-	from = resolve(from);
-	to = resolve(to);
+	from = pathResolve(from);
+	to = pathResolve(to);
 
 	if (from === to) {
 		return '';

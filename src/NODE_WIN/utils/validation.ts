@@ -10,6 +10,16 @@ export const isValueValid = (property: Property): boolean => {
 		return typeof property.controlProps.value === 'string' ? property.controlProps.value !== '' : false;
 	}
 
+	// pathNavigator — как textedit выше: собственное значение может быть пустым,
+	// когда путь приходит с подключённого входа. Общий `!value` ниже сработал бы
+	// раньше ветки pathNavigator и сделал такую ноду невалидной навсегда.
+	if (property.controlType === 'pathNavigator') {
+		const inherited = property.controlProps.inheritedValue;
+		const hasInherited = Array.isArray(inherited) ? inherited.length > 0 : inherited !== undefined && inherited !== '';
+		if (hasInherited) return true;
+		return typeof property.controlProps.value === 'string' ? property.controlProps.value !== '' : false;
+	}
+
 	// encodeSettings — невидимое свойство под попап кодирования. Пустое значение
 	// законно: дефолт берётся из профиля, объявленного в ui.json, поэтому «нет значения»
 	// это не «не настроено». Ветка нужна на случай `required: true` в чьём-то ui.json —
@@ -45,10 +55,6 @@ export const isValueValid = (property: Property): boolean => {
 
 	if (property.controlType === 'checkbox') {
 		return Boolean(value);
-	}
-
-	if (property.controlType === 'pathNavigator') {
-		return typeof value === 'string' ? value !== '' : false;
 	}
 
 	if (property.controlType === 'addLink' || property.controlType === 'addPathLink') {

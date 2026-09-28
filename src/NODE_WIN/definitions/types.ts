@@ -366,6 +366,15 @@ export interface PathNavigatorControlProps {
 	tooltip?: string;
 	value: string; // итоговый путь: "folder/subfolder/file.json"
 	editLabel?: boolean;
+	/** Пути, пришедшие с подключённого входа (свойство с `isInput`). */
+	inheritedValue?: string | string[];
+	/**
+	 * Выбрана папка, а не файл. Пишется в момент выбора — по настоящему признаку
+	 * (isDir из листинга либо тип системного диалога), а не угадывается из имени:
+	 * точка в имени папки ("aeProject.v2") и файл без расширения ("README")
+	 * ломали прежнюю эвристику `name.includes('.')`.
+	 */
+	isFolder?: boolean;
 }
 
 export interface JsonNavigatorControlProps {

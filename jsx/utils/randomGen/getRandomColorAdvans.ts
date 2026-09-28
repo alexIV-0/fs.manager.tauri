@@ -1,33 +1,54 @@
 import { getRandomColor } from './getRandomColor';
 
-// Версия с передачей предыдущего цвета как параметра
-export function getRandomColorAdvans(previousColor: any, _diff: any) {
-	let newColor;
-	let attempts = 0;
-	const maxAttempts = 50;
+// =========================================================================================
+// случайный цвет, заметно отличающийся от предыдущего
+//
+// Нужно, когда цвета идут подряд (подсветка реплик, метки слоёв) и два соседних
+// не должны оказаться почти одинаковыми.
+//
+// _previousColor  — предыдущий цвет [r, g, b] в 0–1, либо null/undefined если его ещё
+//                   не было (тогда подойдёт первый же случайный)
+// _diff           — минимальная разница, 0–1: нормированное евклидово расстояние между
+//                   цветами. 0.4 — заметно разные. Если не передать, условие никогда
+//                   не выполнится и вернётся последний случайный цвет
+// → [r, g, b] в 0–1
+//
+// Побочных эффектов нет.
+//
+// ⚠️ Попыток максимум 50. Если за них подходящий цвет не нашёлся, возвращается
+//    последний сгенерированный — БЕЗ признака того, что порог не выдержан.
+// =========================================================================================
+export function getRandomColorAdvans(_previousColor: any, _diff: number) {
+	var newColor: number[] = getRandomColor();
+	var attempts = 0;
+	var maxAttempts = 50;
 
-	do {
+	// нет предыдущего цвета — сравнивать не с чем, первый же подходит.
+	// Проверяем именно «нет пригодного значения», а не === null: undefined
+	// (необъявленное поле, пустая переменная) тоже должен считаться отсутствием
+	if (!_previousColor || !(_previousColor instanceof Array)) {
+		return newColor;
+	}
+
+	while (attempts < maxAttempts) {
 		newColor = getRandomColor();
 		attempts++;
 
-		if (previousColor === null || getColorDifference(newColor, previousColor) >= _diff) {
+		if (getColorDifference(newColor, _previousColor) >= _diff) {
 			break;
 		}
-
-		if (attempts >= maxAttempts) {
-			break;
-		}
-	} while (true);
-
-	// Функция для вычисления разницы между цветами
-	function getColorDifference(color1: number[] | [any, any, any], color2: [any, any, any]) {
-		var [r1, g1, b1] = color1;
-		var [r2, g2, b2] = color2;
-
-		var diff = Math.sqrt(Math.pow(r1 - r2, 2) + Math.pow(g1 - g2, 2) + Math.pow(b1 - b2, 2));
-
-		return diff / Math.sqrt(3);
 	}
 
 	return newColor;
+
+	// расстояние между цветами, приведённое к 0–1:
+	// делим на sqrt(3) — длину диагонали единичного куба RGB
+	function getColorDifference(_color1: number[], _color2: number[]) {
+		var dr = _color1[0] - _color2[0];
+		var dg = _color1[1] - _color2[1];
+		var db = _color1[2] - _color2[2];
+
+		var diff = Math.sqrt(dr * dr + dg * dg + db * db);
+		return diff / Math.sqrt(3);
+	}
 }

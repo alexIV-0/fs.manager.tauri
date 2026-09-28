@@ -57,8 +57,14 @@ export const getPropertyValueAndType = (property: Property, sourceValue?: any) =
 	if (property?.controlType === 'pathNavigator') {
 		value = property.controlProps.value || '';
 		if (property.outputType === 'typeByExtension') {
-			const ext = (value as string).match(/\.([^./\\]+)$/)?.[1] ?? '';
-			type = ext ? resolveTypeByExtension(ext).color : '';
+			// У папки расширения нет — отдаём 'folders' (тот же тип, что у getFileFromFolder).
+			// Иначе коннектор оставался пустым и выбранную папку нельзя было передать дальше.
+			if (property.controlProps.isFolder) {
+				type = 'folders';
+			} else {
+				const ext = (value as string).match(/\.([^./\\]+)$/)?.[1] ?? '';
+				type = ext ? resolveTypeByExtension(ext).color : '';
+			}
 		} else {
 			type = property.outputType;
 		}

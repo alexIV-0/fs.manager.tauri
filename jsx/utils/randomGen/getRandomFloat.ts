@@ -1,16 +1,25 @@
-export function getRandomFloat(min: number, max?: number) {
-	if (typeof max == 'undefined') {
-		max = min;
-		min = 0;
+import { normalizeRange } from './normalizeRange';
+
+// =========================================================================================
+// случайное ДРОБНОЕ число в диапазоне
+//
+// Парная функция — getRandomInt: та же логика аргументов, но результат целый
+// и верхняя граница включается.
+//
+// _min  — нижняя граница. Если _max не передан, трактуется как ВЕРХНЯЯ, а нижней
+//         становится 0: getRandomFloat(1) — это 0..1
+// _max  — верхняя граница, необязательна. Перевёрнутые границы меняются местами
+// → число в диапазоне. Верхняя граница НЕ включается. При равных границах
+//   возвращается сама граница
+//
+// Побочных эффектов нет.
+// =========================================================================================
+export function getRandomFloat(_min: number, _max?: number) {
+	var range = normalizeRange(_min, _max);
+
+	if (range.min === range.max) {
+		return range.min;
 	}
-	if (max < min) {
-		var temp = max;
-		max = min;
-		min = temp;
-	}
-	if (min === max) {
-		return min;
-	}
-	var randNum = Math.random() * (max - min) + min;
-	return parseFloat(randNum.toString());
+
+	return Math.random() * (range.max - range.min) + range.min;
 }

@@ -1,5 +1,5 @@
 // ====================================================================
-// normalize(path) — свернуть '.', '..' и лишние разделители.
+// pathNormalize(path) — свернуть '.', '..' и лишние разделители.
 // posix:   '/a/b/../c' → '/a/c'
 // Windows: 'C:\\a\\..\\b' → 'C:\\b'
 // (UNC-корень '\\server\share' как особый случай НЕ обрабатывается —
@@ -7,7 +7,7 @@
 // ====================================================================
 import { validateString, isSep, isWinDeviceRoot, normalizeString, IS_WIN, CHAR_FORWARD_SLASH, CHAR_COLON } from './_core';
 
-export function normalize(path: string): string {
+export function pathNormalize(path: string): string {
 	validateString(path, 'path');
 	var len = path.length;
 	if (len === 0) {

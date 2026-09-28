@@ -13,6 +13,9 @@ dist
 dist-ssr
 dist-electron
 distr-plugins
+
+# кэш генератора индекса утилит (jsx:map). Сам индекс jsx/UTILS_INDEX.md — в репозитории.
+jsx/_packScripts/.map-cache.json
 release
 
 # Tauri

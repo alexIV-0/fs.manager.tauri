@@ -18,6 +18,7 @@
 		"jsx:build": "node jsx/_packScripts/build-jsx.js",
 		"jsx:watch": "node jsx/_packScripts/build-jsx-watch.js",
 		"jsx:play": "node jsx/_packScripts/build-playground.js",
+		"jsx:map": "node jsx/_packScripts/build-map.js",
 		"ffmpeg:scan": "node scripts/ffmpeg-scan.mjs",
 		"masks:docs": "node scripts/gen-masks-doc.mjs",
 		"audit:check": "node scripts/audit-verify.mjs"

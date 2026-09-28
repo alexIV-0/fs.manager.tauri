@@ -28,6 +28,9 @@ interface FsItem {
 	isDir: boolean;
 }
 
+const CUSTOM_FILE = 'Custom File...';
+const CUSTOM_FOLDER = 'Custom Folder...';
+
 function PathNavigator({ property, onChange }: PathNavigatorProps) {
 	const nodeId = useNodeContext();
 	const reactFlow = useReactFlow();
@@ -55,6 +58,11 @@ function PathNavigator({ property, onChange }: PathNavigatorProps) {
 	const segRefs = useRef<Map<number, HTMLElement>>(new Map());
 
 	const segments = value ? value.split('/').filter(Boolean) : [];
+
+	// Флаг пишется при выборе. У графов, сохранённых до его появления, его нет —
+	// для них откатываемся на старую эвристику, иначе уже выбранный файл начал бы
+	// рисоваться папкой.
+	const isFolderValue = controlProps.isFolder ?? (segments.length > 0 ? !segments[segments.length - 1].includes('.') : false);
 
 	useEffect(() => {
 		setValue(controlProps.value ?? '');
@@ -114,46 +122,37 @@ function PathNavigator({ property, onChange }: PathNavigatorProps) {
 		[activeSegIndex, segments, loadItems],
 	);
 
+	// Единая запись значения (стейт + нода). Раньше этот блок лежал тремя копиями —
+	// по одной на каждую ветку выбора, и флаг папки пришлось бы дублировать так же.
+	const commitValue = useCallback(
+		(newValue: string, isFolder: boolean) => {
+			setValue(newValue);
+			onChange?.(newValue);
+			const nodeData = reactFlow.getNode(nodeId)?.data as CustomNodeData;
+			if (!nodeData) return;
+			const updatedProps = (nodeData.properties as Property[]).map((p) =>
+				p.id === property.id ? { ...p, controlProps: { ...p.controlProps, value: newValue, isFolder } } : p,
+			);
+			reactFlow.updateNode(nodeId, (n) => ({ ...n, data: { ...n.data, properties: updatedProps } }));
+			afterFlowCommit(() => handleNodePropertyChange(nodeId));
+		},
+		[nodeId, property.id, reactFlow, onChange, handleNodePropertyChange],
+	);
+
 	const handleSelectItem = useCallback(
 		async (item: FsItem) => {
 			if (activeSegIndex === null) return;
 
-			if (item.name === 'Custom File...') {
-				const paths = unwrap(await commands.selectFiles({ multiSelect: false }));
+			if (item.name === CUSTOM_FILE || item.name === CUSTOM_FOLDER) {
+				const pickFolder = item.name === CUSTOM_FOLDER;
+				const paths = unwrap(
+					pickFolder ? await commands.selectFolders({ multiSelect: false }) : await commands.selectFiles({ multiSelect: false }),
+				);
 				if (paths?.length) {
 					// Диалог отдаёт абсолютный путь этой машины — если он внутри проекта,
 					// сохраняем относительным (как при обычном browse), иначе граф не переживёт
 					// перенос проекта на другую машину/диск.
-					const newValue = toStoredPath(paths[0], projectPath ?? '');
-					setValue(newValue);
-					onChange?.(newValue);
-					const nodeData = reactFlow.getNode(nodeId)?.data as CustomNodeData;
-					if (!nodeData) return;
-					const updatedProps = (nodeData.properties as Property[]).map((p) =>
-						p.id === property.id ? { ...p, controlProps: { ...p.controlProps, value: newValue } } : p,
-					);
-					reactFlow.updateNode(nodeId, (n) => ({ ...n, data: { ...n.data, properties: updatedProps } }));
-					afterFlowCommit(() => handleNodePropertyChange(nodeId));
-				}
-				setActiveSegIndex(null);
-				setAnchorEl(null);
-				return;
-			}
-
-			if (item.name === 'Custom Folder...') {
-				const paths = unwrap(await commands.selectFolders({ multiSelect: false }));
-				if (paths?.length) {
-					// См. комментарий в ветке 'Custom File...' выше.
-					const newValue = toStoredPath(paths[0], projectPath ?? '');
-					setValue(newValue);
-					onChange?.(newValue);
-					const nodeData = reactFlow.getNode(nodeId)?.data as CustomNodeData;
-					if (!nodeData) return;
-					const updatedProps = (nodeData.properties as Property[]).map((p) =>
-						p.id === property.id ? { ...p, controlProps: { ...p.controlProps, value: newValue } } : p,
-					);
-					reactFlow.updateNode(nodeId, (n) => ({ ...n, data: { ...n.data, properties: updatedProps } }));
-					afterFlowCommit(() => handleNodePropertyChange(nodeId));
+					commitValue(toStoredPath(paths[0], projectPath ?? ''), pickFolder);
 				}
 				setActiveSegIndex(null);
 				setAnchorEl(null);
@@ -161,18 +160,7 @@ function PathNavigator({ property, onChange }: PathNavigatorProps) {
 			}
 
 			const newSegs = [...segments.slice(0, activeSegIndex), item.name];
-			const newValue = newSegs.join('/');
-
-			setValue(newValue);
-			onChange?.(newValue);
-
-			const nodeData = reactFlow.getNode(nodeId)?.data as CustomNodeData;
-			if (!nodeData) return;
-			const updatedProps = (nodeData.properties as Property[]).map((p) =>
-				p.id === property.id ? { ...p, controlProps: { ...p.controlProps, value: newValue } } : p,
-			);
-			reactFlow.updateNode(nodeId, (n) => ({ ...n, data: { ...n.data, properties: updatedProps } }));
-			afterFlowCommit(() => handleNodePropertyChange(nodeId));
+			commitValue(newSegs.join('/'), item.isDir);
 
 			if (item.isDir) {
 				await loadItems(newSegs);
@@ -184,7 +172,7 @@ function PathNavigator({ property, onChange }: PathNavigatorProps) {
 			setActiveSegIndex(null);
 			setAnchorEl(null);
 		},
-		[activeSegIndex, segments, nodeId, property.id, reactFlow, onChange, handleNodePropertyChange, loadItems],
+		[activeSegIndex, segments, projectPath, commitValue, loadItems],
 	);
 
 	useEffect(() => {
@@ -287,14 +275,14 @@ function PathNavigator({ property, onChange }: PathNavigatorProps) {
 									transition: 'background-color 0.15s',
 								}}
 							>
-								{isLast && !seg.includes('.') ? <Folder size={12} /> : isLast ? <File size={12} /> : null}
+								{isLast ? isFolderValue ? <Folder size={12} /> : <File size={12} /> : null}
 								{seg}
 							</Box>
 						</Box>
 					);
 				})}
 
-				{segments.length > 0 && !segments[segments.length - 1].includes('.') && (
+				{segments.length > 0 && isFolderValue && (
 					<Box
 						onClick={(e) => e.stopPropagation()}
 						sx={{
@@ -380,7 +368,10 @@ function PathNavigator({ property, onChange }: PathNavigatorProps) {
 								</ListItem>
 							);
 						})}
-						{[{ name: 'Custom File...', isDir: false }].map((item) => (
+						{[
+							{ name: CUSTOM_FILE, isDir: false },
+							{ name: CUSTOM_FOLDER, isDir: true },
+						].map((item) => (
 							<ListItem key={item.name} disablePadding>
 								<ListItemButton
 									onMouseDown={(e) => {

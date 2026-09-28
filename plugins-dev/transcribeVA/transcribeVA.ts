@@ -249,6 +249,9 @@ const NEAR_SEGMENT_MS = 1000;
 // Какую долю своей длины слово должно провести в речи, чтобы считаться её частью.
 const MIN_OVERLAP_RATIO = 0.5;
 
+// Сколько времени отдаём слову без таймингов, когда место для него есть с запасом.
+const REPAIR_WORD_MS = 90;
+
 const GROUP = {
 	pauseGapMs:     600,  // пауза между словами больше этого → новая строка,
 	minCharsForGap: 25,   // ...но только если строка успела набрать текст: короткие паузы
@@ -326,6 +329,10 @@ function parseWhisperWords(jsonText: string, vadMap: VadSeg[], offsetMs = 0): Wh
 	// слова к ближайшей границе нельзя: уедут в чужую реплику и схлопнутся в точку.
 	const clip = (from: number, to: number): [number, number] => {
 		if (!vadMap.length) return [from, to];
+		// Слово нулевой длины сюда доходить не должно (его чинит repairBrokenTimings ниже),
+		// но если дошло — геометрию VAD к нему применять нельзя: ни пересечения, ни
+		// длительности у точки нет, и ветка `near` уносит её к чужому речевому куску.
+		if (to <= from) return [from, to];
 		let best: VadSeg | null = null;
 		let bestOverlap = 0;
 		for (const s of vadMap) {
@@ -365,7 +372,14 @@ function parseWhisperWords(jsonText: string, vadMap: VadSeg[], offsetMs = 0): Wh
 	};
 
 	const data = JSON.parse(jsonText);
-	const words: WhisperWord[] = [];
+
+	// Первый проход — сырые тайминги в таймлинии ЭТОГО куска аудио (без смещения блока).
+	// Слово, которому whisper не дал таймингов (`offsets: 0/0`, а шире — любая схлопнутая
+	// или вывернутая пара), помечается сломанным и чинится ниже по соседям. Прибавлять к
+	// такому нулю смещение блока нельзя: замерено, слова «a», «at», «Its» уезжали ровно в
+	// начало своего блока (90 мс и 11170 мс), ломая монотонность всего массива.
+	type RawWord = { text: string; from: number; to: number; broken: boolean };
+	const raw: RawWord[] = [];
 	for (const seg of data?.transcription ?? []) {
 		const text = (seg?.text ?? '').trim();
 		if (!text) continue;
@@ -374,10 +388,53 @@ function parseWhisperWords(jsonText: string, vadMap: VadSeg[], offsetMs = 0): Wh
 		const froms = tokens.map((t: any) => t?.offsets?.from).filter((n: any) => typeof n === 'number');
 		const tos   = tokens.map((t: any) => t?.offsets?.to).filter((n: any) => typeof n === 'number');
 		if (!froms.length || !tos.length) continue;
-		const [from, to] = clip(Math.min(...froms) + offsetMs, Math.max(...tos) + offsetMs);
-		words.push({ text, from, to });
+		const from = Math.min(...froms);
+		const to   = Math.max(...tos);
+		raw.push({ text, from, to, broken: to <= from });
+	}
+
+	repairBrokenTimings(raw);
+
+	const words: WhisperWord[] = [];
+	for (const w of raw) {
+		const [from, to] = clip(w.from + offsetMs, w.to + offsetMs);
+		words.push({ text: w.text, from, to });
 	}
 	return words;
+}
+
+// Слова без таймингов ставим МЕЖДУ соседями, а не по карте речи: соседи известны точно
+// (whisper выдаёт слова в порядке речи), а место в тишине — нет. Так порядок массива
+// остаётся монотонным при любом исходе, а на это опирается всё ниже по течению —
+// и groupWords, и нода JSONnormalize.
+function repairBrokenTimings(raw: Array<{ from: number; to: number; broken: boolean }>): void {
+	for (let i = 0; i < raw.length; i++) {
+		if (!raw[i].broken) continue;
+		// Вся серия подряд идущих сломанных слов делит один промежуток между соседями.
+		let j = i;
+		while (j + 1 < raw.length && raw[j + 1].broken) j++;
+		const prev = i > 0 ? raw[i - 1] : null;
+		const next = j + 1 < raw.length ? raw[j + 1] : null;
+		const n = j - i + 1;
+
+		// Края: якоримся за единственного соседа. Первым словам файла отдаём время ПЕРЕД
+		// следующим словом (не после нуля — там может быть длинная тишина), последним —
+		// сразу после предыдущего.
+		const lo = prev ? prev.to : Math.max(0, (next ? next.from : 0) - n * REPAIR_WORD_MS);
+		const hi = next ? next.from : lo + n * REPAIR_WORD_MS;
+
+		// Места может не быть вовсе (соседи стоят встык) — тогда серия схлопывается в точку
+		// на границе. Это честно: длительности мы не знаем, а порядок важнее.
+		const span = Math.max(0, hi - lo);
+		const step = Math.min(REPAIR_WORD_MS, Math.floor(span / n));
+		for (let k = 0; k < n; k++) {
+			const from = lo + Math.floor((span * k) / n);
+			raw[i + k].from = from;
+			raw[i + k].to = from + step;
+			raw[i + k].broken = false;
+		}
+		i = j;
+	}
 }
 
 function groupWords(words: WhisperWord[]): SubLine[] {
