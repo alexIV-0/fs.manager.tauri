@@ -1,14 +1,14 @@
 // ====================================================================
-// resolve(...paths) — собрать абсолютный путь (справа налево).
+// pathResolve(...paths) — собрать абсолютный путь (справа налево).
 // Базой для относительных служит cwd() (Folder.current.fsName) — см. _core.
 // (Per-drive cwd и 'C:relative' на Windows НЕ поддерживаются — редкие кейсы.)
 // ====================================================================
 import { validateString, normalizeString, cwd, IS_WIN, SEP, CHAR_BACKWARD_SLASH } from './_core';
-import { isAbsolute } from './isAbsolute';
-import { normalize } from './normalize';
+import { pathIsAbsolute } from './pathIsAbsolute';
+import { pathNormalize } from './pathNormalize';
 
-export function resolve(...paths: string[]): string;
-export function resolve(): string {
+export function pathResolve(...paths: string[]): string;
+export function pathResolve(): string {
 	var resolved = '';
 	var isAbs = false;
 
@@ -19,7 +19,7 @@ export function resolve(): string {
 			continue;
 		}
 		resolved = p + SEP + resolved;
-		isAbs = isAbsolute(p);
+		isAbs = pathIsAbsolute(p);
 	}
 
 	if (!IS_WIN) {
@@ -30,9 +30,9 @@ export function resolve(): string {
 		return resolved.length > 0 ? resolved : '.';
 	}
 
-	// Windows: normalize() сам разбирает диск/ведущий разделитель.
+	// Windows: pathNormalize() сам разбирает диск/ведущий разделитель.
 	// resolved всегда оканчивается на SEP — снимаем возможный хвост.
-	var n = normalize(resolved);
+	var n = pathNormalize(resolved);
 	if (n.length > 1 && n.charCodeAt(n.length - 1) === CHAR_BACKWARD_SLASH) {
 		n = n.slice(0, n.length - 1);
 	}

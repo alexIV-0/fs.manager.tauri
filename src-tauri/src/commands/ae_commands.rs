@@ -121,7 +121,7 @@ fn run_script_in_ae_blocking(
     // Ждём результата
     let timeout = Duration::from_secs(args.timeout_sec.unwrap_or(120));
     println!("[aeProcess] ожидание результата (до {}s): {}", timeout.as_secs(), result_path.display());
-    let mut result = wait_for_result(&result_path, &lock_path, timeout, &abort_flag)?;
+    let mut result = wait_for_result(&result_path, &lock_path, timeout, &abort_flag, &args.ae_path)?;
     // Возвращаем путь сохранённого скрипта в плагин (для лога в окне приложения)
     result.temp_script_path = Some(temp_script_path.to_string_lossy().replace('\\', "/"));
 
@@ -281,18 +281,15 @@ fn launch_in_ae(
             // прошлого айтема мог остаться с открытым проектом/модалкой и подхватить
             // DoScriptFile в грязном состоянии). Отключается флагом (галка в ноде).
             if kill_previous_instance {
-                // Точечно бьём по .app-бандлу из пути AE: pkill -f матчит по полному
+                // Точечно бьём по .app-бандлу из пути AE: pgrep/pkill -f матчат по полному
                 // пути исполняемого процесса (…/Adobe After Effects 2026.app/Contents/
                 // MacOS/After Effects), поэтому имя бандла в паттерне не заденет
-                // посторонние процессы. -9 = форс-килл (аналог taskkill /F на Windows).
+                // посторонние процессы.
                 let bundle = Path::new(ae_path)
                     .file_name()
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_else(|| format!("{}.app", app_name));
-                let _ = Command::new("pkill").args(["-9", "-f", &bundle]).status();
-                // Даём системе освободить хендлы прошлого процесса перед новым запуском
-                // (тот же приём, что и на Windows).
-                std::thread::sleep(Duration::from_millis(800));
+                quit_ae_macos(&app_name, &bundle);
             }
 
             // Запускаем через osascript. `tell application` сам поднимет AE, если он
@@ -326,17 +323,7 @@ fn launch_in_ae(
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_else(|| "AfterFX.exe".to_string());
-            let _ = Command::new("taskkill")
-                .args(["/F", "/IM", &exe_name])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .creation_flags(CREATE_NO_WINDOW)
-                .status();
-            // Даём Windows время освободить mutex/хендлы предыдущего процесса перед
-            // новым запуском — без паузы новый AE иногда стартует раньше, чем ОС
-            // полностью освободила single-instance lock прошлого.
-            std::thread::sleep(Duration::from_millis(800));
+            quit_ae_windows(&exe_name);
         }
 
         // У AfterFX.exe кастомный парсер аргументов: всё, что идёт после `-r`, он
@@ -370,15 +357,195 @@ fn launch_in_ae(
     }
 }
 
+/// Сколько ждём, пока AE закроется по-хорошему, прежде чем добить форс-киллом.
+const GRACEFUL_QUIT_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Пауза после завершения процесса — дать ОС освободить хендлы и single-instance lock.
+const AFTER_KILL_SETTLE: Duration = Duration::from_millis(800);
+
+/// Завершает After Effects НЕ форс-киллом: сначала просит закрыться сам.
+///
+/// Зачем: `pkill -9` (SIGKILL) не даёт AE закрыться корректно, и тот оставляет метку
+/// аварийного завершения. При следующем старте AE показывает модалку «Crash Repair
+/// Options», а пришедший в этот момент DoScriptFile отваливается с «Unable to execute
+/// script file. Scripting Plugin is not installed» — скрипт не выполняется, result-файл
+/// не появляется, и пайплайн висит до таймаута. То есть форс-килл сам создавал краш,
+/// на котором спотыкался следующий запуск.
+///
+/// Форс-килл остаётся ЗАПАСНЫМ вариантом: если AE за GRACEFUL_QUIT_TIMEOUT не закрылся
+/// (завис или показывает модалку «сохранить изменения?»), добиваем — иначе пайплайн
+/// встанет насовсем.
+#[cfg(target_os = "macos")]
+fn quit_ae_macos(app_name: &str, bundle: &str) {
+    if !ae_alive_macos(bundle) {
+        return;
+    }
+
+    println!("[aeProcess] закрываю предыдущий AE по-хорошему (quit)");
+    let quit = Command::new("osascript")
+        .args(["-e", &format!(r#"tell application "{}" to quit"#, app_name)])
+        .output();
+
+    // AppleScript-ошибка -128 («User canceled») означает, что AE ОТКАЗАЛСЯ закрываться:
+    // почти всегда потому, что у него висит модалка (диалог AE, вопрос о сохранении).
+    // Ждать GRACEFUL_QUIT_TIMEOUT в этом случае бессмысленно — сам он не закроется,
+    // поэтому добиваем сразу, не тратя 15 секунд впустую.
+    let refused = match &quit {
+        Ok(out) => {
+            let err = String::from_utf8_lossy(&out.stderr);
+            if !err.trim().is_empty() {
+                eprintln!("[aeProcess] quit вернул: {}", err.trim());
+            }
+            err.contains("-128")
+        }
+        Err(e) => {
+            eprintln!("[aeProcess] не удалось отправить quit: {}", e);
+            true
+        }
+    };
+
+    if refused {
+        eprintln!("[aeProcess] AE отказался закрываться (скорее всего висит модалка) — добиваю сразу");
+        let _ = Command::new("pkill").args(["-9", "-f", bundle]).status();
+        std::thread::sleep(AFTER_KILL_SETTLE);
+        return;
+    }
+
+    let deadline = Instant::now() + GRACEFUL_QUIT_TIMEOUT;
+    while Instant::now() < deadline {
+        if !ae_alive_macos(bundle) {
+            println!("[aeProcess] предыдущий AE закрылся корректно");
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+
+    eprintln!(
+        "[aeProcess] AE не закрылся за {}s — добиваю форс-киллом (следующий старт покажет Crash Repair)",
+        GRACEFUL_QUIT_TIMEOUT.as_secs()
+    );
+    let _ = Command::new("pkill").args(["-9", "-f", bundle]).status();
+    std::thread::sleep(AFTER_KILL_SETTLE);
+}
+
+/// Жив ли процесс AE. Паттерн — имя .app-бандла из пути к AE.
+#[cfg(target_os = "macos")]
+fn ae_alive_macos(bundle: &str) -> bool {
+    Command::new("pgrep")
+        .args(["-f", bundle])
+        .output()
+        .map(|o| !o.stdout.is_empty())
+        .unwrap_or(false)
+}
+
+/// Windows-аналог: `taskkill /IM` БЕЗ `/F` шлёт окну WM_CLOSE — приложение закрывается
+/// штатно. `/F` — это принудительное завершение, аналог SIGKILL, и оно так же оставляет
+/// метку краша. Логика та же: вежливо → ждём → добиваем.
+#[cfg(target_os = "windows")]
+fn quit_ae_windows(exe_name: &str) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+    if !ae_alive_windows(exe_name) {
+        return;
+    }
+
+    println!("[aeProcess] закрываю предыдущий AE по-хорошему (taskkill без /F)");
+    let _ = Command::new("taskkill")
+        .args(["/IM", exe_name])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .status();
+
+    let deadline = Instant::now() + GRACEFUL_QUIT_TIMEOUT;
+    while Instant::now() < deadline {
+        if !ae_alive_windows(exe_name) {
+            println!("[aeProcess] предыдущий AE закрылся корректно");
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+
+    eprintln!(
+        "[aeProcess] AE не закрылся за {}s — добиваю /F (следующий старт покажет Crash Repair)",
+        GRACEFUL_QUIT_TIMEOUT.as_secs()
+    );
+    let _ = Command::new("taskkill")
+        .args(["/F", "/IM", exe_name])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .status();
+    std::thread::sleep(AFTER_KILL_SETTLE);
+}
+
+/// Жив ли процесс AE на Windows. `tasklist` при отсутствии процесса печатает
+/// «INFO: No tasks...», поэтому ищем само имя экзешника в выводе.
+#[cfg(target_os = "windows")]
+fn ae_alive_windows(exe_name: &str) -> bool {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+    Command::new("tasklist")
+        .args(["/FI", &format!("IMAGENAME eq {}", exe_name), "/NH"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).contains(exe_name))
+        .unwrap_or(false)
+}
+
+/// Жив ли AE — для проверки во время ожидания результата.
+///
+/// На неподдерживаемых платформах возвращает true: лучше дождаться таймаута, чем
+/// оборвать живой рендер из-за того, что мы не умеем проверить процесс.
+fn ae_process_alive(ae_path: &str) -> bool {
+    let name = Path::new(ae_path)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+
+    #[cfg(target_os = "macos")]
+    {
+        return ae_alive_macos(&name);
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        return ae_alive_windows(&name);
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = name;
+        true
+    }
+}
+
 /// Ждёт появления result-файла (polling каждые 200ms), читает и парсит его.
 fn wait_for_result(
     result_path: &Path,
     lock_path: &Path,
     timeout: Duration,
     abort_flag: &std::sync::atomic::AtomicBool,
+    ae_path: &str,
 ) -> Result<AEResult, String> {
     let start = Instant::now();
     let poll = Duration::from_millis(200);
+
+    // Проверка живости AE. Раз в несколько секунд, а не на каждый поллинг: каждая
+    // проверка — это запуск pgrep/tasklist, и 5 раз в секунду на протяжении таймаута
+    // вылились бы в сотни лишних процессов.
+    const LIVENESS_EVERY: Duration = Duration::from_secs(3);
+    let mut last_liveness = Instant::now();
+    // AE поднимается асинхронно (на macOS через osascript), поэтому в первые секунды
+    // процесса может ещё не быть. Считаем исчезновение фатальным ТОЛЬКО после того,
+    // как увидели его живым хотя бы раз — иначе оборвём запуск на старте.
+    let mut seen_alive = false;
 
     loop {
         // Прерывание. Сам AfterFX НЕ убиваем: рендер принадлежит чужому приложению, и
@@ -399,6 +566,23 @@ fn wait_for_result(
                 "Timeout waiting for AE result after {}s",
                 timeout.as_secs()
             ));
+        }
+
+        // AE умер, не записав результат — ждать оставшийся таймаут бессмысленно.
+        // Самый частый случай: скрипт вообще не выполнился (AE встретил модалку
+        // Crash Repair), и тогда lock-файла тоже нет — это видно в тексте ошибки.
+        if last_liveness.elapsed() >= LIVENESS_EVERY {
+            last_liveness = Instant::now();
+            if ae_process_alive(ae_path) {
+                seen_alive = true;
+            } else if seen_alive {
+                let started = lock_path.exists();
+                eprintln!("[aeProcess] процесс AE исчез до появления результата");
+                return Err(format!(
+                    "AE завершился, не записав результат (скрипт {}). Проверь, не показывает ли AE диалог при старте",
+                    if started { "успел начаться" } else { "даже не начался: lock-файла нет" }
+                ));
+            }
         }
 
         // Результат появляется когда lock-файл удалён и result-файл существует

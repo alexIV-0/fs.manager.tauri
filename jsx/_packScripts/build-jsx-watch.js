@@ -2,6 +2,7 @@ import chokidar from 'chokidar';
 import path from 'path';
 import { buildEntry, listEntries, devDir, root, SUPPORTED_EXT } from './jsx-builder.js';
 import { buildPlayground, ensurePlaygroundConfig, playgroundConfig } from './build-playground.js';
+import { buildMap } from './build-map.js';
 
 // Следим за jsx/dev (пересобираем изменившийся entry → distr/<name>.jsx) и за
 // jsx/_playground/playground.js. На каждое изменение dev-скрипта ИЛИ конфига
@@ -48,6 +49,10 @@ async function rebuildAllEntries() {
 await ensurePlaygroundConfig();
 await buildPlayground().catch((e) => console.error(`❌ playground: ${e.message}`));
 
+// Стартовая сборка индекса утилит (jsx/UTILS_INDEX.md). Дальше он обновляется
+// сам на любое изменение в jsx/utils — см. ниже.
+await buildMap().catch((e) => console.error(`❌ индекс утилит: ${e.message}`));
+
 // 1. dev-скрипты → distr/<name>.jsx + обновление __run.jsx
 const devWatcher = chokidar.watch(devDir, {
 	ignoreInitial: true,
@@ -84,4 +89,7 @@ utilsWatcher.on('all', (event, filePath) => {
 	if (!SUPPORTED_EXT.includes(path.extname(filePath))) return;
 	console.log(`🔁 ${event}: utils/${path.relative(utilsDir, filePath)} → пересборка всех entry`);
 	schedule('__utils__', rebuildAllEntries);
+	// индекс утилит пересобираем отдельной задачей: разбор кэшируется по mtime,
+	// поэтому перечитывается только изменившийся файл, а не все полсотни
+	schedule('__map__', buildMap);
 });

@@ -1,11 +1,11 @@
 // ====================================================================
-// parse(path) → { root, dir, base, ext, name }
+// pathParse(path) → { root, dir, base, ext, name }
 // path.parse('/a/b/clip.mov') → { root:'/', dir:'/a/b', base:'clip.mov', ext:'.mov', name:'clip' }
 // (UNC-корень '\\server\share' как особый случай НЕ выделяется — см. _core.)
 // ====================================================================
 import { ParsedPath, validateString, isSep, isWinDeviceRoot, IS_WIN, CHAR_DOT, CHAR_FORWARD_SLASH, CHAR_COLON } from './_core';
 
-export function parse(path: string): ParsedPath {
+export function pathParse(path: string): ParsedPath {
 	validateString(path, 'path');
 
 	var ret: ParsedPath = { root: '', dir: '', base: '', ext: '', name: '' };

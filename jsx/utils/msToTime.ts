@@ -1,13 +1,22 @@
-export function msToTime(duration: number) {
-    // var milliseconds, seconds, minutes, hours;
-    var milliseconds = Math.floor((duration % 1000) / 100);
-    var seconds = Math.floor((duration / 1000) % 60);
-    var minutes = Math.floor((duration / (1000 * 60)) % 60);
-    var hours = Math.floor((duration / (1000 * 60 * 60)) % 24);
+// =========================================================================================
+// миллисекунды → строка 'HH:MM:SS'
+//
+// Применяется для хронометража: сколько занял рендер, сколько длится результат.
+//
+// _duration  — длительность в МИЛЛИСЕКУНДАХ. Мусор даёт 'NaN:NaN:NaN' без исключения
+// → строка вида '01:02:03'. Часы НЕ заворачиваются на сутках: 25 часов дадут '25',
+//   а не '01', и трёхзначное число часов не обрезается
+// =========================================================================================
+export function msToTime(_duration: number) {
+	var seconds = Math.floor((_duration / 1000) % 60);
+	var minutes = Math.floor((_duration / (1000 * 60)) % 60);
+	// без остатка по 24: длинный прогон должен показывать реальные часы
+	var hours = Math.floor(_duration / (1000 * 60 * 60));
 
-    function addZero(_numm: number) {
-        return ('0' + _numm).slice(-2);
-    }
+	// паддим только однозначные — иначе ('0' + 100).slice(-2) срежет старшую цифру
+	function addZero(_numm: number) {
+		return _numm < 10 ? '0' + _numm : String(_numm);
+	}
 
-    return addZero(hours) + ':' + addZero(minutes) + ':' + addZero(seconds);
+	return addZero(hours) + ':' + addZero(minutes) + ':' + addZero(seconds);
 }

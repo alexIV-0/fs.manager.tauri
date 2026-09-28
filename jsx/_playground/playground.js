@@ -13,46 +13,43 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 // Имя dev-скрипта (файл jsx/dev/<script>.ts), который хочешь гонять.
-export const script = 'robloxSplitScreen';
+export const script = 'autoNews(sw)';
 
 // Параметры — подставятся вместо `var inObj = {}` внутри скрипта (как в продакшене).
 export const inObj = {
-	clearName: 'Алина - 1 воровство Алины',
-	curItem: 'Алина - 1 воровство Алины.mkv',
-	findTime: '19.06-15.16',
+	clearName: 'news 09.24-10',
+	curItem: 'news 09.24-10.43',
+	findTime: '24.09-14.40',
 	localFolder: '/Users/aleksey.ivanov/Desktop/work-local',
 	mainFolderName: 'newMainFolder',
 	mainFolderPath: '/Users/aleksey.ivanov/Desktop/newMainFolder',
-	mainWorkFolder: '/Users/aleksey.ivanov/Desktop/work-local/newMainFolder/ROBLOX test',
-	pathForDelete: '/Users/aleksey.ivanov/Desktop/newMainFolder/ROBLOX test/IN/Алина - 1 воровство Алины.mkv',
-	projectPathGD: '/Users/aleksey.ivanov/Desktop/newMainFolder/ROBLOX test',
+	mainWorkFolder: '/Users/aleksey.ivanov/Desktop/work-local/newMainFolder/autoNews',
+	pathForDelete: '/Users/aleksey.ivanov/Desktop/newMainFolder/autoNews/IN/news 09.24-10.43',
+	projectPathGD: '/Users/aleksey.ivanov/Desktop/newMainFolder/autoNews',
 	typeOfFile: {
-		video: ['avi', 'mov', 'mp4', 'mpeg', 'mpg', 'm2v', 'm4v', 'ts', 'mxf', 'mkv'],
-		audio: ['mp3', 'wav'],
-		image: ['jpg', 'jpeg', 'png', 'tiff', 'tga', 'pdf', 'gif', 'pgf'],
-		text: ['txt', 'json'],
-		title: ['lrc', 'srt'],
-		xlsx: ['tsv', 'csv'],
+		video: ['avi', 'mov', 'mp4', 'mpeg', 'mpg', 'm2v', 'm4v', 'ts', 'mxf', 'wmv', 'mkv', 'webm'],
+		audio: ['wav', 'mp3', 'aac', 'm4a', 'flac', 'ogg', 'aiff', 'aif', 'opus', 'wma'],
+		image: ['jpg', 'jpeg', 'png', 'tiff', 'tga', 'pdf', 'gif', 'pgf', 'bmp', 'webp', 'svg'],
+		text: ['txt', 'json', 'md', 'log', 'yaml', 'yml', 'xml', 'ini', 'toml', 'env'],
+		title: ['vtt', 'lrc', 'srt'],
+		xlsx: ['xlsx', 'tsv', 'csv'],
 		aep: ['aep'],
 		moho: ['moho'],
+		ai: ['ai', 'eps'],
+		psd: ['psd', 'psb'],
 		scripts: ['js', 'jsx', 'lua'],
 	},
 	year: '2026',
 	aeInput: {
-		video: ['/Users/aleksey.ivanov/Desktop/work-local/newMainFolder/ROBLOX test/19.06-15.16/Алина - 1 воровство Алины.mp4'],
-		mems: ['/Users/aleksey.ivanov/Desktop/work-local/newMainFolder/ROBLOX test/mems/Hitube_cEfmLbEmse_2026_06_17_15_39_45.mov'],
-		statBG: [
-			'/Users/aleksey.ivanov/Desktop/work-local/newMainFolder/ROBLOX test/statBG/bg1.mp4',
-			'/Users/aleksey.ivanov/Desktop/work-local/newMainFolder/ROBLOX test/statBG/bg2.mp4',
-			'/Users/aleksey.ivanov/Desktop/work-local/newMainFolder/ROBLOX test/statBG/bg3.mp4',
-			'/Users/aleksey.ivanov/Desktop/work-local/newMainFolder/ROBLOX test/statBG/bg4.mp4',
-			'/Users/aleksey.ivanov/Desktop/work-local/newMainFolder/ROBLOX test/statBG/bg5.mp4',
-			'/Users/aleksey.ivanov/Desktop/work-local/newMainFolder/ROBLOX test/statBG/bg6.mp4',
-			'/Users/aleksey.ivanov/Desktop/work-local/newMainFolder/ROBLOX test/statBG/bg7.mp4',
-			'/Users/aleksey.ivanov/Desktop/work-local/newMainFolder/ROBLOX test/statBG/bg8.mp4',
+		video: ['/Users/aleksey.ivanov/Desktop/work-local/newMainFolder/autoNews/24.09-14.40/original/01 Ведущий - 001_Bilfinger.mp4'],
+		pic: [
+			'/Users/aleksey.ivanov/Desktop/work-local/newMainFolder/autoNews/24.09-14.40/original/01 Картинки новостей - 2026-09-24_10-48-22.jpg',
+			'/Users/aleksey.ivanov/Desktop/work-local/newMainFolder/autoNews/24.09-14.40/original/02 Картинки новостей - 2026-09-24_10-48-55.jpg',
+			'/Users/aleksey.ivanov/Desktop/work-local/newMainFolder/autoNews/24.09-14.40/original/03 Картинки новостей - 2026-09-24_10-49-14.jpg',
 		],
-		compDuration: [35, 60],
-		randScenes: [3, 5],
+		newsText: ['Bilfinger <plunges 24%>[#ED4C07]'],
+		title: ['/Users/aleksey.ivanov/Desktop/work-local/newMainFolder/autoNews/24.09-14.40/news 09.24-10 (normalized).json'],
+		project: ['/Users/aleksey.ivanov/Desktop/newMainFolder/autoNews/options/aeProject/project 1 template (v26).aep'],
 	},
-	targetPath: '/Users/aleksey.ivanov/Desktop/work-local/newMainFolder/ROBLOX test/19.06-15.16/Алина - 1 воровство Алины (3Rn).mkv',
+	targetPath: '/Users/aleksey.ivanov/Desktop/work-local/newMainFolder/autoNews/24.09-14.40/aeFin/autoNews 14.40.43',
 };

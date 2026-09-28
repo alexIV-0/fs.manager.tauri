@@ -5,10 +5,10 @@ import { manyImportFile } from '../utils/aep/manyImportFile';
 import { saveProject } from '../utils/aep/saveProject';
 import { scaleCurLayer } from '../utils/aep/scaleCurLayer';
 import { osSep } from '../utils/fs/osSep';
-import { basename } from '../utils/fs/path/basename';
-import { dirname } from '../utils/fs/path/dirname';
-import { extname } from '../utils/fs/path/extname';
-import { getDurationInSecconds } from '../utils/randomGen/getDurationInSecconds';
+import { pathBasename } from '../utils/fs/path/pathBasename';
+import { pathDirname } from '../utils/fs/path/pathDirname';
+import { pathExtname } from '../utils/fs/path/pathExtname';
+import { getDurationInSeconds } from '../utils/randomGen/getDurationInSeconds';
 import { getRandomInt } from '../utils/randomGen/getRandomInt';
 
 export function robloxSplitScreen() {
@@ -26,7 +26,7 @@ export function robloxSplitScreen() {
 	var fps = 25;
 	var compW = 1080;
 	var compH = 960;
-	var mainCompDuration = getDurationInSecconds(input.compDuration, fps);
+	var mainCompDuration = getDurationInSeconds(input.compDuration, fps);
 
 	var mainComp = app.project.items.addComp('mainComp', compW, 1920, 1, mainCompDuration, fps);
 
@@ -65,7 +65,7 @@ export function robloxSplitScreen() {
 	clearRenderQueue();
 	var fileToRender = RQ.items.add(mainComp); //добавляем активный проект в RQ
 	fileToRender.outputModule(1).file = File(
-		dirname(inObj.targetPath) + _S + basename(inObj.targetPath, extname(inObj.targetPath)) + '.[fileExtension]',
+		pathDirname(inObj.targetPath) + _S + pathBasename(inObj.targetPath, pathExtname(inObj.targetPath)) + '.[fileExtension]',
 	);
 	// fileToRender.outputModule(1).applyTemplate('-=QT_alfa (hapQ)=-');
 
@@ -86,7 +86,7 @@ export function robloxSplitScreen() {
 	function setVideoToComp(_video: any[], _offset: number, _comp: any, _mems?: any) {
 		var prevTime = 0;
 		while (prevTime < _comp.duration) {
-			var randDur = getDurationInSecconds(input.randScenes, _comp.frameRate);
+			var randDur = getDurationInSeconds(input.randScenes, _comp.frameRate);
 			if (_comp.duration - (prevTime + randDur) < 1) {
 				randDur = _comp.duration - prevTime;
 			}
@@ -94,7 +94,7 @@ export function robloxSplitScreen() {
 			var video = _video[getRandomInt(_video.length - 1)];
 			var vidLay = _comp.layers.add(video);
 
-			var startTimeForVid = getDurationInSecconds([_offset, video.duration - _offset - randDur], _comp.frameRate);
+			var startTimeForVid = getDurationInSeconds([_offset, video.duration - _offset - randDur], _comp.frameRate);
 
 			vidLay.inPoint = startTimeForVid;
 			vidLay.outPoint = startTimeForVid + randDur;
@@ -105,13 +105,16 @@ export function robloxSplitScreen() {
 				var mems = _mems[getRandomInt(_mems.length - 1)];
 				var memsLay = _comp.layers.add(mems);
 
-				var startTimeForVid = getDurationInSecconds(mems.duration - randDur, _comp.frameRate);
+				var startTimeForVid = getDurationInSeconds(mems.duration - randDur, _comp.frameRate);
 
 				memsLay.inPoint = startTimeForVid;
 				memsLay.outPoint = startTimeForVid + randDur;
 				memsLay.startTime = prevTime - startTimeForVid;
 				var randScale = getRandomInt(_comp.height, _comp.height / 1.3);
-				var newScale = scaleCurLayer(memsLay, 'fit', [randScale, randScale]);
+				// scaleCurLayer отдаёт null, если масштабировать было нечем (режим не распознан
+				// или получился не конечный результат). Для 'fit' с нормальным слоем такого не
+				// бывает, но считать геометрию от null нельзя — падаем на 100% как на «как есть»
+				var newScale = scaleCurLayer(memsLay, 'fit', [randScale, randScale]) || 100;
 				var newH = (mems.height * newScale) / 100 / 2;
 				var newW = (mems.width * newScale) / 100 / 2;
 				var posX = getRandomInt(newW, _comp.width - newW);

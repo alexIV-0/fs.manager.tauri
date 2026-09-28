@@ -205,6 +205,12 @@ function OutputHandle() {
 		if (outputProperty.controlType === 'pathNavigator' && outputProperty.outputType === 'typeByExtension') {
 			const filePath = outputProperty.controlProps.value;
 			if (!filePath) return resetHandle();
+			// Папка — тип 'folders'; см. тот же разбор в getPropertyData.
+			if (outputProperty.controlProps.isFolder) {
+				setLabel('folders');
+				setColor('folders');
+				return;
+			}
 			const ext = filePath.match(/\.([^./\\]+)$/)?.[1] ?? '';
 			if (!ext) return resetHandle();
 			const { label, color } = resolveTypeByExtension(ext);

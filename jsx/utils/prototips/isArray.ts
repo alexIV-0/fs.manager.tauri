@@ -1,3 +1,15 @@
-export function isArray(element: any): element is any[] {
-	return element instanceof Array;
+// =========================================================================================
+// массив ли это
+//
+// Замена отсутствующего в ES3 Array.isArray. Нужна там, где аргумент может прийти
+// и числом, и диапазоном: getDurationInSeconds(5) против getDurationInSeconds([2, 6]).
+//
+// _element  — что угодно; undefined и null дают false без ошибки
+// → boolean. Для TypeScript это ещё и type-guard: внутри ветки значение сужается
+//   до массива
+//
+// Побочных эффектов нет.
+// =========================================================================================
+export function isArray(_element: any): _element is any[] {
+	return _element instanceof Array;
 }

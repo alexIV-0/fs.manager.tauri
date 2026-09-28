@@ -1,10 +1,10 @@
 // ====================================================================
-// extname(path) — расширение с точкой.
+// pathExtname(path) — расширение с точкой.
 // path.extname('a/clip.mov') → '.mov'  ;  path.extname('a/clip') → ''
 // ====================================================================
 import { validateString, isSep, isWinDeviceRoot, IS_WIN, CHAR_DOT, CHAR_COLON } from './_core';
 
-export function extname(path: string): string {
+export function pathExtname(path: string): string {
 	validateString(path, 'path');
 	var start = 0;
 	var startDot = -1;

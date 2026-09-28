@@ -1,10 +1,10 @@
 // ====================================================================
-// dirname(path) — каталог пути (всё до последнего сегмента).
+// pathDirname(path) — каталог пути (всё до последнего сегмента).
 // path.dirname('/a/b/c.mov') → '/a/b'   ;  path.dirname('C:\\a\\b') → 'C:\\a'
 // ====================================================================
 import { validateString, isSep, isWinDeviceRoot, IS_WIN, CHAR_FORWARD_SLASH, CHAR_COLON } from './_core';
 
-export function dirname(path: string): string {
+export function pathDirname(path: string): string {
 	validateString(path, 'path');
 	var len = path.length;
 	if (len === 0) {

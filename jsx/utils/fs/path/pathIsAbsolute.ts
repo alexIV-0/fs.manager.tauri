@@ -1,10 +1,10 @@
 // ====================================================================
-// isAbsolute(path) — абсолютный ли путь.
+// pathIsAbsolute(path) — абсолютный ли путь.
 // posix: '/x'→true ; Windows: 'C:\\x'→true, '\\x'→true, 'x'→false
 // ====================================================================
 import { validateString, isSep, isWinDeviceRoot, IS_WIN, CHAR_COLON } from './_core';
 
-export function isAbsolute(path: string): boolean {
+export function pathIsAbsolute(path: string): boolean {
 	validateString(path, 'path');
 	var len = path.length;
 	if (len === 0) {

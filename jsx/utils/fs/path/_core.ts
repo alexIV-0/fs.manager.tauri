@@ -15,7 +15,7 @@
 // явное { key: value } в объектах (без shorthand).
 // ====================================================================
 
-/** Результат parse(): как у node:path. */
+/** Результат pathParse(): как у node:path. */
 export interface ParsedPath {
 	/** Корень: '' | '/' | 'C:\\' … */
 	root: string;
@@ -29,7 +29,7 @@ export interface ParsedPath {
 	name: string;
 }
 
-/** Вход format(): все поля необязательны. */
+/** Вход pathFormat(): все поля необязательны. */
 export interface FormatInputPathObject {
 	root?: string;
 	dir?: string;
@@ -40,6 +40,9 @@ export interface FormatInputPathObject {
 
 /** Публичный API объекта 'path' — повторяет node:path. */
 export interface PathModule {
+	// ВАЖНО: имена здесь БЕЗ префикса path* — это ключи объекта `path`, и они
+	// повторяют node:path (path.basename, path.join). Префикс носят только
+	// именованные функции в отдельных файлах: pathBasename, pathJoin и т.д.
 	normalize(p: string): string;
 	basename(p: string, suffix?: string): string;
 	dirname(p: string): string;
@@ -92,6 +95,7 @@ export function isWinDeviceRoot(code: number): boolean {
 		(code >= CHAR_LOWERCASE_A && code <= CHAR_LOWERCASE_Z);
 }
 
+/** Аргумент обязан быть строкой — иначе бросаем с внятным сообщением, как node:path. */
 export function validateString(value: any, name: string): void {
 	if (typeof value !== 'string') {
 		throw new Error('The "' + name + '" argument must be of type string. Received ' + typeof value);
@@ -175,6 +179,7 @@ export function normalizeString(path: string, allowAboveRoot: boolean): string {
 	return res;
 }
 
+/** Нормализует расширение к виду с точкой: 'mov' и '.mov' дают '.mov'; пустое — ''. */
 export function formatExt(ext: any): string {
 	if (!ext) {
 		return '';
@@ -182,6 +187,7 @@ export function formatExt(ext: any): string {
 	return (ext.charAt(0) === '.' ? '' : '.') + ext;
 }
 
+/** Общее ядро pathFormat: склеивает { root|dir, base|name+ext } заданным разделителем. */
 export function _format(sep: string, pathObject: any): string {
 	var dir = pathObject.dir || pathObject.root;
 	var base = pathObject.base || ((pathObject.name || '') + formatExt(pathObject.ext));

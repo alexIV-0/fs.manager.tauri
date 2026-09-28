@@ -1,11 +1,11 @@
 // ====================================================================
-// basename(path[, suffix]) — последний сегмент пути.
+// pathBasename(path[, suffix]) — последний сегмент пути.
 // path.basename('/a/b/c.mov')        → 'c.mov'
 // path.basename('/a/b/c.mov', '.mov')→ 'c'
 // ====================================================================
 import { validateString, isSep, isWinDeviceRoot, IS_WIN, CHAR_COLON } from './_core';
 
-export function basename(path: string, suffix?: string): string {
+export function pathBasename(path: string, suffix?: string): string {
 	if (suffix !== undefined) {
 		validateString(suffix, 'suffix');
 	}

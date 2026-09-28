@@ -1,11 +1,11 @@
 import { clearRenderQueue } from '../utils/aep/clearRenderQueue';
 import { closeProject } from '../utils/aep/closeProject';
 import { compFromFootage } from '../utils/aep/compFromFootage';
-import { getEffectsFromLayer } from '../utils/aep/getEffectFromLayer';
+import { getEffectsFromLayer } from '../utils/aep/getEffectsFromLayer';
 import { importFile } from '../utils/aep/importFile';
 import { saveProject } from '../utils/aep/saveProject';
 import { osSep } from '../utils/fs/osSep';
-import { basename, dirname, extname } from '../utils/fs/path';
+import { pathBasename, pathDirname, pathExtname } from '../utils/fs/path';
 
 export function scaleAvatarByAudio() {
 	var inObj: any = {};
@@ -92,7 +92,7 @@ export function scaleAvatarByAudio() {
 	clearRenderQueue();
 	var fileToRender = RQ.items.add(mainComp); //добавляем активный проект в RQ
 	fileToRender.outputModule(1).file = File(
-		dirname(inObj.targetPath) + _S + basename(inObj.targetPath, extname(inObj.targetPath)) + '.[fileExtension]',
+		pathDirname(inObj.targetPath) + _S + pathBasename(inObj.targetPath, pathExtname(inObj.targetPath)) + '.[fileExtension]',
 	);
 	fileToRender.outputModule(1).applyTemplate('-=QT_alfa (hapQ)=-');
 
