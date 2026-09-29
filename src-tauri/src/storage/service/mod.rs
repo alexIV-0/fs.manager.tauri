@@ -969,6 +969,20 @@ impl StorageService {
             .ok_or_else(|| format!("Проект {} не найден в раскладке зеркала", e.project_id))
     }
 
+    /// Путь в зеркале по ЛОГИЧЕСКОМУ адресу — проект + `folder_path` + `name`, без
+    /// записи в каталоге. Нужен для источников, у которых записи нет вовсе: папка в
+    /// `IN` в каталоге не значится (папки там — производное от путей файлов), и
+    /// задача на неё приходит без `file_id`.
+    pub fn mirror_path_at(&self, project_id: &str, folder_path: &str, name: &str) -> Result<String, String> {
+        let root = self.mirror_root();
+        if root.as_os_str().is_empty() {
+            return Err("Папка зеркала не настроена".into());
+        }
+        paths::mirror_path(&root, &self.dirs(), project_id, folder_path, name)
+            .map(|p| p.to_string_lossy().to_string())
+            .ok_or_else(|| format!("Проект {project_id} не найден в раскладке зеркала"))
+    }
+
     /// Отменить передачу. Само прерывание происходит в цикле чтения: он проверяет
     /// флаг между кусками и бросает недокачанный `.part`.
     pub async fn cancel_transfer(&self, id: i64) -> Result<(), String> {

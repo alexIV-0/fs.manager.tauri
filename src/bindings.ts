@@ -2006,6 +2006,19 @@ async storageMirrorPath(fileId: string) : Promise<Result<string, string>> {
 }
 },
 /**
+ * Где лежал бы в зеркале элемент по логическому адресу (проект + папка + имя).
+ * Для источников без записи в каталоге — прежде всего папок: задача воркера на
+ * папку приходит без `file_id`.
+ */
+async storageMirrorPathAt(projectId: string, folderPath: string, name: string) : Promise<Result<string, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("storage_mirror_path_at", { projectId, folderPath, name }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Скачать файл по его `file_id` — обёртка над `ensure_local` для интерфейса.
  */
 async storageDownload(fileId: string) : Promise<Result<EnsureResult, string>> {
