@@ -28,8 +28,10 @@ export async function selectFileFunc(_item: any, _description: any, ctx: PluginC
 	for (const target of targets) {
 		const stat = await fs.stat(target);
 		if (stat.isDir) {
+			// recursiveFind отдаёт имена ОТНОСИТЕЛЬНО папки (`sub/file.ext`), не полные
+			// пути. Голое имя `fs.local` не узнаёт как путь зеркала и молча пропускает.
 			const found = await fs.recursiveFind(target, [{ type: 'files', ext: [] }]);
-			files.push(...(found?.files ?? []));
+			files.push(...(found?.files ?? []).map((name) => path.join(target, name)));
 		} else {
 			files.push(target);
 		}

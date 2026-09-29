@@ -41,10 +41,14 @@ export async function aeProcess(_item: any, _description: any, ctx: PluginContex
 	// Абсолютный путь («Custom File...» / импорт) берём как есть; относительный
 	// (листание папок в навигаторе) — от корня проекта на GD: pathNavigator листает
 	// именно projectPathGD.
-	const aeScript: string = path.isAbsolute(rawScript) ? rawScript : path.join(_description.projectPathGD, rawScript);
-	if (!(await fs.existsFile(aeScript))) {
-		throw new Error(`[aeProcess] AE-скрипт не найден: "${aeScript}"`);
+	const scriptRef: string = path.isAbsolute(rawScript) ? rawScript : path.join(_description.projectPathGD, rawScript);
+	if (!(await fs.existsFile(scriptRef))) {
+		throw new Error(`[aeProcess] AE-скрипт не найден: "${scriptRef}"`);
 	}
+	// existsFile для облачного файла отвечает по каталогу — байтов на диске может ещё
+	// не быть. Скрипт читает Rust (run_script_in_ae) напрямую с диска, поэтому
+	// гидрируем явно, как и файловые входы ниже.
+	const aeScript: string = await fs.local(scriptRef);
 
 	const aePath: string = _description.programmPath?.afterEffect?.[0];
 	if (!aePath) {
