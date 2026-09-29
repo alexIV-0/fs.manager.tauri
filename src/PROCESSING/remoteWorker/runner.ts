@@ -49,14 +49,19 @@ import { WORKER_PLUGIN_ID } from './useWorkerAvailable';
 import { runTask } from './runTask';
 
 /**
- * Пауза между запросами, когда очередь пуста.
+ * Пауза между запросами, когда очередь пуста — настройка «Воркер → Частота опроса очереди».
  *
- * В настройки не выносим намеренно: крутить эту ручку незачем, а лишний переключатель
- * пришлось бы объяснять. Задача после взятия идёт минуты и часы, поэтому лишние
- * секунды ожидания на её фоне не значат ничего — а вот частый холостой опрос сайта
- * стоит запросов на каждой машине парка.
+ * Читаем на каждом витке, а не раз при старте: правка в настройках применяется со
+ * следующего запроса, без перезапуска режима. Нижний порог — чтобы опечатка «0» не
+ * превратила воркер в долбёжку сайта с каждой машины парка.
  */
-const POLL_SEC = 10;
+const POLL_SEC_DEFAULT = 10;
+const POLL_SEC_MIN = 2;
+
+function pollSec(): number {
+	const v = Number(getAppSettings().worker?.pollSec);
+	return Number.isFinite(v) && v > 0 ? Math.max(POLL_SEC_MIN, v) : POLL_SEC_DEFAULT;
+}
 
 /**
  * Отладочный флаг: брать задачи из локального файла вместо очереди сайта.
@@ -160,8 +165,9 @@ async function pollLoop(queue: any, signal: AbortSignal): Promise<void> {
 
 		if (!task) {
 			// Пустая очередь — норма, а не ошибка.
-			store().setStatus({ phase: 'idle', nextPollAt: Math.floor(Date.now() / 1000) + POLL_SEC });
-			await sleepAbortable(POLL_SEC, signal);
+			const wait = pollSec();
+			store().setStatus({ phase: 'idle', nextPollAt: Math.floor(Date.now() / 1000) + wait });
+			await sleepAbortable(wait, signal);
 			continue;
 		}
 
