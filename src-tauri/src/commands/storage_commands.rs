@@ -738,6 +738,20 @@ pub async fn storage_mirror_path(
     state.mirror_path_for(&file_id).await
 }
 
+/// Где лежал бы в зеркале элемент по логическому адресу (проект + папка + имя).
+/// Для источников без записи в каталоге — прежде всего папок: задача воркера на
+/// папку приходит без `file_id`.
+#[tauri::command]
+#[specta::specta]
+pub async fn storage_mirror_path_at(
+    state: State<'_, StorageService>,
+    project_id: String,
+    folder_path: String,
+    name: String,
+) -> Result<String, String> {
+    state.mirror_path_at(&project_id, &folder_path, &name)
+}
+
 /// Скачать файл по его `file_id` — обёртка над `ensure_local` для интерфейса.
 #[tauri::command]
 #[specta::specta]

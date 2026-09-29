@@ -488,6 +488,14 @@ pub struct ApplyStats {
     /// Здесь, а не у вызывающего: у `Delete` в журнале нет ни имени, ни папки —
     /// они известны только этому слою, пока строка ещё не погашена.
     pub touched: Vec<(String, String)>,
+    /// Переносы ПАПОК из дельты: `((старая folder_path, старое имя), (новая, новое))`.
+    ///
+    /// Каталог каскад уже принял (`reprefix_children_in`), но папка на диске от
+    /// этого не сдвинулась. Двигать её обязан слой с зеркалом — и двигать ЦЕЛИКОМ:
+    /// пофайловая `reconcile_local_paths` переносит только файлы из `local_state`,
+    /// а пустые подпапки и незалитое осталось бы в старой папке, и заливка
+    /// воскресила бы её на сайте.
+    pub folder_moves: Vec<((String, String), (String, String))>,
 }
 
 impl Index {
@@ -640,6 +648,25 @@ impl Index {
                         continue;
                     };
 
+                    // Прежнее место ПАПКИ — до upsert, пока строка его помнит.
+                    // Своей строке верим больше, чем `from`: потомки у нас лежат
+                    // именно под её путём, а `from` в событии может и не прийти.
+                    let prev_folder = if c.is_folder == Some(true) {
+                        tx.query_row(
+                            "SELECT folder_path, name FROM remote_entries WHERE file_id = ?1",
+                            params![file_id],
+                            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                        )
+                        .optional()
+                        .map_err(|e| e.to_string())?
+                        .or_else(|| {
+                            let p = c.from.as_ref()?;
+                            Some((p.folder_path.clone()?, p.name.clone()?))
+                        })
+                    } else {
+                        None
+                    };
+
                     tx.execute(
                         "INSERT INTO remote_entries
                             (file_id, project_id, folder_path, name, is_folder, s3_key,
@@ -696,6 +723,27 @@ impl Index {
                             if (pf, pn) != (folder_path, name) {
                                 st.touched.push((pf.to_string(), pn.to_string()));
                             }
+                        }
+                    }
+                    // Каскад по потомкам. Бэкенд переносит их тем же `UPDATE`, что
+                    // и папку (`writeRename`), но в журнал пишет ОДНО событие — на
+                    // саму папку. Не примем каскад здесь — дети останутся под
+                    // старым путём, и в интерфейсе окажутся две папки: новая пустая
+                    // и старая, в которой лежит всё.
+                    if let Some((pf, pn)) = prev_folder {
+                        if (pf.as_str(), pn.as_str()) != (folder_path, name) {
+                            reprefix_children_in(
+                                &tx,
+                                project_id,
+                                &logical_path(&pf, &pn),
+                                &logical_path(folder_path, name),
+                            )?;
+                            let old = (pf, pn);
+                            if !st.touched.contains(&old) {
+                                st.touched.push(old.clone());
+                            }
+                            st.folder_moves
+                                .push((old, (folder_path.to_string(), name.to_string())));
                         }
                     }
                     st.upserted += 1;
@@ -762,18 +810,7 @@ impl Index {
         old_prefix: &str,
         new_prefix: &str,
     ) -> Result<usize, String> {
-        self.conn
-            .execute(
-                "UPDATE remote_entries
-                    SET folder_path = CASE
-                          WHEN folder_path = ?2 THEN ?3
-                          ELSE ?3 || substr(folder_path, length(?2) + 1)
-                        END
-                  WHERE project_id = ?1
-                    AND (folder_path = ?2 OR folder_path LIKE ?2 || '/%')",
-                params![project_id, old_prefix, new_prefix],
-            )
-            .map_err(|e| format!("reprefix_children {old_prefix} → {new_prefix}: {e}"))
+        reprefix_children_in(&self.conn, project_id, old_prefix, new_prefix)
     }
 
     /// Локальные копии переехали вместе с переименованной папкой на диске.
@@ -785,9 +822,13 @@ impl Index {
     pub fn rebase_local_paths(&self, old_prefix: &str, new_prefix: &str) -> Result<usize, String> {
         self.conn
             .execute(
+                // Префикс сравниваем `substr`, а не `LIKE`: у `LIKE` `_` — шаблон, и
+                // регистр ASCII он не различает, так что «news_1» задел бы «newsX1»,
+                // а «News» — «news».
                 "UPDATE local_state
                     SET local_path = ?2 || substr(local_path, length(?1) + 1)
-                  WHERE local_path = ?1 OR local_path LIKE ?1 || '/%'",
+                  WHERE local_path = ?1
+                     OR substr(local_path, 1, length(?1) + 1) = ?1 || '/'",
                 params![old_prefix, new_prefix],
             )
             .map_err(|e| format!("rebase_local_paths {old_prefix} → {new_prefix}: {e}"))
@@ -1863,6 +1904,47 @@ fn sidecar_of_change(c: &Change) -> Option<Sidecar> {
 }
 
 /// s3-ключ из события журнала — только у файлов (см. вызов в `apply_delta`).
+/// Логический путь записи — префикс для её потомков. Корень: `folder_path = ""`.
+///
+/// Склейка та же, что у переименования из программы (`mutate.rs`): иначе
+/// префиксы из дельты и из своего переименования разошлись бы на слэше.
+pub(crate) fn logical_path(folder_path: &str, name: &str) -> String {
+    if folder_path.is_empty() {
+        name.to_string()
+    } else {
+        format!("{folder_path}/{name}")
+    }
+}
+
+/// SQL каскада `reprefix_children` — от соединения, а не от `Index`.
+///
+/// Нужен в двух местах: переименование из программы (своё соединение) и перенос
+/// папки из дельты, где мы внутри открытой транзакции `apply_delta`. Второе
+/// соединение посреди транзакции получило бы `database is locked` либо не
+/// увидело бы её незакоммиченные строки; `Transaction` же разыменовывается в
+/// `Connection`, так что одна функция обслуживает обоих.
+///
+/// Префикс сравниваем `substr`, а не `LIKE`: у `LIKE` `_` — шаблон, и регистр
+/// ASCII он не различает.
+fn reprefix_children_in(
+    conn: &Connection,
+    project_id: &str,
+    old_prefix: &str,
+    new_prefix: &str,
+) -> Result<usize, String> {
+    conn.execute(
+        "UPDATE remote_entries
+            SET folder_path = CASE
+                  WHEN folder_path = ?2 THEN ?3
+                  ELSE ?3 || substr(folder_path, length(?2) + 1)
+                END
+          WHERE project_id = ?1
+            AND (folder_path = ?2 OR substr(folder_path, 1, length(?2) + 1) = ?2 || '/')",
+        params![project_id, old_prefix, new_prefix],
+    )
+    .map_err(|e| format!("reprefix_children {old_prefix} → {new_prefix}: {e}"))
+}
+
 fn delta_s3_key(c: &Change) -> Option<String> {
     if c.is_folder.unwrap_or(false) || c.key.trim().is_empty() {
         return None;
@@ -2021,6 +2103,122 @@ mod tests {
             "старую папку тоже надо перерисовать: {:?}",
             st.touched
         );
+    }
+
+    /// Ровно то, что делает кнопка «Запустить» на сайте (проект News shorts):
+    /// `writeRename` переносит папку и потомков одним `UPDATE`, а в журнал пишет
+    /// ОДНО событие — на саму папку. До правки дети оставались под старым путём,
+    /// и в программе было видно две папки: новую пустую и старую со всем внутри.
+    #[test]
+    fn перенос_папки_из_дельты_тянет_потомков() {
+        let mut idx = Index::open_in_memory().unwrap();
+        idx.apply_tree(
+            "p1",
+            &[
+                entry("d", "", "D", true, 0),
+                entry("f1", "D", "a.mov", false, 100),
+                entry("s", "D", "sub", true, 0),
+                entry("f2", "D/sub", "b.mov", false, 100),
+                // Сосед, чьё имя начинается так же, ехать не должен: префикс —
+                // это «D/», а не «D».
+                entry("n", "", "Dx", true, 0),
+                entry("f3", "Dx", "c.mov", false, 100),
+            ],
+            1,
+        )
+        .unwrap();
+
+        let mut c = change(2, ChangeOp::Move, "d", "", "E");
+        c.is_folder = Some(true);
+        c.from = Some(crate::storage::types::ChangeLoc {
+            name: Some("D".into()),
+            folder_path: Some("".into()),
+        });
+        c.to = Some(crate::storage::types::ChangeLoc {
+            name: Some("E".into()),
+            folder_path: Some("".into()),
+        });
+        let st = idx.apply_delta("p1", &[c], 2).unwrap();
+
+        assert!(!st.needs_resync);
+        let names = |folder: &str| -> Vec<String> {
+            idx.list_dir("p1", folder)
+                .unwrap()
+                .into_iter()
+                .map(|e| e.name)
+                .collect()
+        };
+        assert_eq!(names("E"), vec!["sub", "a.mov"]);
+        assert_eq!(names("E/sub"), vec!["b.mov"]);
+        assert!(names("D").is_empty(), "под старым путём не осталось ничего");
+        assert!(names("D/sub").is_empty());
+        assert_eq!(names("Dx"), vec!["c.mov"], "соседняя папка не поехала");
+
+        let left: i64 = idx
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM remote_entries
+                  WHERE folder_path = 'D' OR folder_path LIKE 'D/%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(left, 0, "строк со старым префиксом быть не должно");
+
+        // Перечитать обе папки родителя, а диску — сдвинуть папку целиком.
+        assert!(st.touched.contains(&("".to_string(), "D".to_string())));
+        assert!(st.touched.contains(&("".to_string(), "E".to_string())));
+        assert_eq!(
+            st.folder_moves,
+            vec![(
+                ("".to_string(), "D".to_string()),
+                ("".to_string(), "E".to_string())
+            )]
+        );
+    }
+
+    /// `from` в событии не пришёл — прежнее место папки берём из своей строки.
+    /// Потомки лежат именно под её путём, так что она и есть истина.
+    #[test]
+    fn перенос_папки_без_from_берёт_старый_путь_из_индекса() {
+        let mut idx = Index::open_in_memory().unwrap();
+        idx.apply_tree(
+            "p1",
+            &[
+                entry("d", "IN", "-news", true, 0),
+                entry("f1", "IN/-news", "a.mov", false, 100),
+            ],
+            1,
+        )
+        .unwrap();
+
+        let mut c = change(2, ChangeOp::Move, "d", "IN", "news");
+        c.is_folder = Some(true);
+        let st = idx.apply_delta("p1", &[c], 2).unwrap();
+
+        assert_eq!(idx.list_dir("p1", "IN/news").unwrap().len(), 1);
+        assert!(idx.list_dir("p1", "IN/-news").unwrap().is_empty());
+        assert!(st.touched.contains(&("IN".to_string(), "-news".to_string())));
+    }
+
+    /// Перенос ФАЙЛА каскада не порождает: его путь — не префикс ни для кого.
+    #[test]
+    fn перенос_файла_не_трогает_соседей() {
+        let mut idx = Index::open_in_memory().unwrap();
+        idx.apply_tree(
+            "p1",
+            &[
+                entry("f1", "IN", "a", false, 100),
+                entry("f2", "IN/a", "b.mov", false, 100),
+            ],
+            1,
+        )
+        .unwrap();
+        let st = idx
+            .apply_delta("p1", &[change(2, ChangeOp::Move, "f1", "OUT", "a")], 2)
+            .unwrap();
+        assert!(st.folder_moves.is_empty());
+        assert_eq!(idx.list_dir("p1", "IN/a").unwrap().len(), 1);
     }
 
     #[test]

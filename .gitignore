@@ -36,3 +36,4 @@ src-tauri/gen/schemas/
 # OS
 .DS_Store
 Thumbs.db
+src/bindings.ts

@@ -18,7 +18,7 @@ import { commands, unwrap } from '@/Utils/specta';
 import { basename, dirname } from '@/Utils/path';
 import { joinPath } from '@/Utils/joinPath';
 import { makeRunStampInfo } from '@/Utils/timeStamp';
-import { ensureLocal, flushUploads, pathInfo } from '@/Utils/storageSeam';
+import { ensureLocal, ensureLocalStrict, flushUploads, listFolderNames, pathInfo } from '@/Utils/storageSeam';
 import { clearFileNameAndID } from '../utils/clearFileNameAndID';
 import { injectMachineLocals } from '../utils/machineLocals';
 import { sendFindItemToRegistrationProcessDatabase } from '../utils/sendFindItemToRegistrationProcessDatabase';
@@ -58,6 +58,7 @@ type SourceIdentity = {
 	name?: string;
 	folderPath?: string;
 	sizeBytes?: number;
+	isFolder?: boolean;
 };
 
 /**
@@ -256,10 +257,20 @@ export async function runTask(
 	const payload = structuredClone(task.payload ?? {});
 	const source: SourceIdentity = payload?.mainSearch?.output?.[0] ?? {};
 
-	if (!source.fileId) {
-		// Без `fileId` путь в зеркале не построить. Это ошибка сборки задачи на сайте,
-		// а не сбой машины, — поэтому сообщаем внятно, а не падаем внутри processItem.
-		return { status: 'error', outFiles: [], totalCost: 0, error: 'в задаче нет fileId источника' };
+	// Адрес источника: у файла — `fileId`, у папки — логический путь (`folderPath` +
+	// `name`). Папка в `IN` в каталоге не значится, записи и `fileId` у неё нет, и сайт
+	// присылает задачу на неё без него. Нет ни того, ни другого — задачу собрал сайт
+	// неправильно, а не сбой машины: сообщаем внятно, а не падаем внутри processItem.
+	const byLocation = !source.fileId && Boolean(source.name);
+	if (!source.fileId && !byLocation) {
+		// В текст кладём то, что пришло вместо идентичности: без этого по одной строке
+		// не понять, пуст ли `mainSearch.output` целиком или источник другой формы.
+		const got = payload?.mainSearch?.output;
+		const what = !Array.isArray(got) || got.length === 0
+			? 'mainSearch.output пуст'
+			: `источник: ${JSON.stringify(got[0]).slice(0, 300)}`;
+		log('error', `[worker] задача ${task.taskId}: нет ни fileId, ни имени источника, ${what}`);
+		return { status: 'error', outFiles: [], totalCost: 0, error: `в задаче нет ни fileId, ни имени источника (${what})` };
 	}
 
 	// 0. Гейт учёток внешних сервисов — ДО скачивания файла и любой другой работы.
@@ -289,15 +300,41 @@ export async function runTask(
 	// ещё не значится — и первая задача по нему падала бы на «проект не найден в
 	// раскладке зеркала», хотя всё остальное на месте. Поэтому один раз пересобираем
 	// карту и пробуем снова.
+	const resolvePath = async () =>
+		byLocation
+			? unwrap(await commands.storageMirrorPathAt(task.projectId, source.folderPath ?? '', source.name ?? ''))
+			: unwrap(await commands.storageMirrorPath(source.fileId!));
 	let filePath: string;
 	try {
-		filePath = unwrap(await commands.storageMirrorPath(source.fileId));
+		filePath = await resolvePath();
 	} catch (e: any) {
 		log('info', `[worker] проекта нет в раскладке зеркала (${e?.message ?? e}) — обновляем список проектов`);
 		await refreshMirrorLayout();
-		filePath = unwrap(await commands.storageMirrorPath(source.fileId));
+		filePath = await resolvePath();
 	}
-	await ensureLocal(filePath);
+
+	// Папка — скачиваем всё содержимое ДО обработки, файл — только его. Ноды внутри
+	// папки ищут свои типы обычным обходом диска и чужих путей не гидрируют, поэтому
+	// недокачанный файл для них выглядел бы просто отсутствующим. Строго: партия,
+	// обработанная без части файлов, хуже проваленной задачи.
+	const srcInfo = await pathInfo(filePath);
+	// Адрес без `fileId` — это папка: у файла `fileId` есть всегда. Сведений о пути может
+	// не быть (папка только в каталоге), поэтому пустой ответ `pathInfo` тут не приговор.
+	if (srcInfo?.isFolder || source.isFolder || (byLocation && !srcInfo)) {
+		const { files } = await listFolderNames(filePath, true);
+		if (files.length === 0) {
+			// Пустая папка обработку не даст, а отсутствующая — тем более: отвечаем сразу,
+			// а не пустым прогоном, который сайт засчитал бы успехом.
+			return { status: 'error', outFiles: [], totalCost: 0, error: `папка источника пуста или её нет в каталоге: ${source.folderPath ?? ''}/${source.name ?? basename(filePath)}` };
+		}
+		for (const name of files) {
+			if (signal.aborted) break;
+			await ensureLocalStrict(joinPath(filePath, name));
+		}
+		log('info', `[worker] папка источника на диске: ${basename(filePath)}, файлов ${files.length}`);
+	} else {
+		await ensureLocal(filePath);
+	}
 
 	const projectPath = projectRootFromFile(filePath, source.folderPath ?? '');
 	const projectName = basename(projectPath);

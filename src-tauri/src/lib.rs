@@ -267,6 +267,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             storage_mirror_bytes,
             storage_copy_from_mirror,
             storage_mirror_path,
+            storage_mirror_path_at,
             storage_download,
             storage_detect_local_changes,
             storage_transfers,

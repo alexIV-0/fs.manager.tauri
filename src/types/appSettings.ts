@@ -22,6 +22,11 @@ export interface PostingSettings {
 	scanWaitMin: number;
 }
 
+// Режим воркера (очередь сайта). pollSec — пауза между запросами, пока очередь пуста.
+export interface WorkerSettings {
+	pollSec: number;
+}
+
 export interface LocalArchiveEntry {
 	enabled: boolean;
 	// Сегменты пути: литеральные папки + $-маски, например
@@ -73,6 +78,8 @@ export interface AppSettings {
 	scanSchedule: ScanScheduleSettings;
 	// Может отсутствовать в старых сохранённых настройках — читать как `posting?.scanWaitMin ?? <деф>`.
 	posting?: PostingSettings;
+	// Может отсутствовать в старых сохранённых настройках — читать как `worker?.pollSec ?? <деф>`.
+	worker?: WorkerSettings;
 	resourcePools: Record<string, number>;
 	storage: StorageSettings;
 	cleanup: CleanupSettings;
@@ -170,6 +177,9 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
 	},
 	posting: {
 		scanWaitMin: 0.5, // 30 c — как часто драйвер постинга обходит папки за материалом
+	},
+	worker: {
+		pollSec: 10, // как часто воркер спрашивает сайт, пока очередь пуста
 	},
 	resourcePools: {},
 	storage: {

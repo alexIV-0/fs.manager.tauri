@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { commands, unwrap } from '@/Utils/specta';
 import { Autocomplete, Box, Button, Checkbox, IconButton, MenuItem, Select, TextField, Typography } from '@mui/material';
-import { AlertTriangle, CheckCircle, RefreshCw, Trash2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { appSettings_client } from '@/Store/Settings/appSettings_client';
 import { pathPattern_store, typeOfNodes_store } from '@/Store/MainWin/pathPattern_store';
 import { cyanColor, greyColor } from '@/Store/Color/grayColor';
 import { usePostingAvailable } from '@/PROCESSING/autoPost/usePostingAvailable';
+import { useWorkerAvailable } from '@/PROCESSING/remoteWorker/useWorkerAvailable';
 import MySettingRow from './settings/MySettingRow';
 import MyTooltip from '@/MAIN_WIN/Universal/MyTooltip';
 import MyAutocomplete from '@/MAIN_WIN/Universal/MyAutocomplete';
@@ -59,6 +60,102 @@ function listTimeZones(): string[] {
 		}
 	}
 	return FALLBACK_ZONES;
+}
+
+// Смещение пояса на сейчас, в виде «+3», «+5:30», «0». Считается один раз при открытии
+// вкладки: летнее время сдвинет его, но для поиска и подписи это неважно.
+function zoneOffset(zone: string): string {
+	try {
+		const part = new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'shortOffset' })
+			.formatToParts(new Date())
+			.find((p) => p.type === 'timeZoneName')?.value;
+		const m = part?.match(/GMT([+-]\d{1,2}(?::\d{2})?)?/);
+		return m ? (m[1] ?? '0') : '';
+	} catch {
+		return '';
+	}
+}
+
+// Русские имена городов, где реально стоят машины, — чтобы поиск находил «москва»,
+// а не только «moscow». Полный перевод ~400 поясов не нужен: остальное ищется латиницей
+// или смещением.
+const ZONE_RU: Record<string, string> = {
+	'Europe/Moscow': 'москва',
+	'Europe/Kaliningrad': 'калининград',
+	'Europe/Samara': 'самара',
+	'Europe/Volgograd': 'волгоград',
+	'Europe/Minsk': 'минск',
+	'Europe/Kyiv': 'киев',
+	'Europe/Kiev': 'киев',
+	'Europe/Belgrade': 'белград',
+	'Europe/Berlin': 'берлин',
+	'Europe/London': 'лондон',
+	'Europe/Paris': 'париж',
+	'Europe/Istanbul': 'стамбул',
+	'Europe/Riga': 'рига',
+	'Europe/Vilnius': 'вильнюс',
+	'Europe/Tallinn': 'таллин',
+	'Europe/Warsaw': 'варшава',
+	'Europe/Prague': 'прага',
+	'Asia/Tbilisi': 'тбилиси',
+	'Asia/Yerevan': 'ереван',
+	'Asia/Baku': 'баку',
+	'Asia/Almaty': 'алматы',
+	'Asia/Tashkent': 'ташкент',
+	'Asia/Bishkek': 'бишкек',
+	'Asia/Dubai': 'дубай',
+	'Asia/Bangkok': 'бангкок',
+	'Asia/Yekaterinburg': 'екатеринбург',
+	'Asia/Omsk': 'омск',
+	'Asia/Novosibirsk': 'новосибирск',
+	'Asia/Krasnoyarsk': 'красноярск',
+	'Asia/Irkutsk': 'иркутск',
+	'Asia/Yakutsk': 'якутск',
+	'Asia/Vladivostok': 'владивосток',
+	'Asia/Magadan': 'магадан',
+	'Asia/Kamchatka': 'камчатка',
+	'Asia/Shanghai': 'шанхай пекин',
+	'Asia/Tokyo': 'токио',
+	'America/New_York': 'нью-йорк',
+	'America/Los_Angeles': 'лос-анджелес',
+	'UTC': 'утс гринвич',
+};
+
+interface TzOption {
+	zone: string; // '' — пояс машины
+	label: string;
+	offset: string;
+	haystack: string; // всё, по чему ищем, в нижнем регистре
+}
+
+function buildTzOptions(): TzOption[] {
+	const machine: TzOption = { zone: '', label: MACHINE_TZ, offset: '', haystack: 'пояс этой машины локальный' };
+	return [
+		machine,
+		...listTimeZones().map((zone) => {
+			const offset = zoneOffset(zone);
+			const haystack = [zone.toLowerCase().replace(/_/g, ' '), ZONE_RU[zone] ?? '', offset ? `utc${offset} gmt${offset}` : ''].join(' ');
+			return { zone, label: zone, offset, haystack };
+		}),
+	];
+}
+
+// Поиск: по имени пояса (с пробелами вместо «_»), по русскому имени города и по
+// смещению («+3», «utc+3», «gmt-5»). Слова запроса — через AND.
+function filterTz(options: TzOption[], query: string): TzOption[] {
+	const words = query.toLowerCase().replace(/_/g, ' ').trim().split(/\s+/).filter(Boolean);
+	if (!words.length) return options;
+	return options.filter((o) =>
+		words.every((w) => {
+			// Голое смещение («+3», «-5», «3») сверяем точно, иначе «+3» нашло бы «+3:30».
+			const off = w.replace(/^(utc|gmt)/, '');
+			if (/^[+-]?\d{1,2}(:\d{2})?$/.test(off)) {
+				const norm = off === '0' || off === '+0' || off === '-0' ? '0' : /^\d/.test(off) ? `+${off}` : off;
+				return o.offset === norm;
+			}
+			return o.haystack.includes(w);
+		}),
+	);
 }
 
 // Глубокий мердж по одному уровню — соответствует тому, что делает main-сторона
@@ -118,6 +215,8 @@ export default function TabMain({ draft, setDraft }: TabMainProps) {
 
 	// Секцию «Постинг» показываем только когда есть плагин-источник finder + хотя бы один постер.
 	const postingReady = usePostingAvailable();
+	// Секцию «Воркер» — только при установленном плагине очереди.
+	const workerReady = useWorkerAvailable();
 
 	const nodeTypes = typeOfNodes_store((s) => s.patternStore);
 	const nodeTypesAdd = typeOfNodes_store((s) => s.addPatternElement);
@@ -289,7 +388,11 @@ export default function TabMain({ draft, setDraft }: TabMainProps) {
 	};
 
 	// Пояса грузим один раз: `supportedValuesOf` отдаёт ~400 строк.
-	const tzOptions = useMemo(() => [MACHINE_TZ, ...listTimeZones()], []);
+	const tzOptions = useMemo(buildTzOptions, []);
+	const tzValue = useMemo(() => {
+		const zone = settings.time?.zone ?? '';
+		return tzOptions.find((o) => o.zone === zone) ?? { zone, label: zone, offset: '', haystack: zone.toLowerCase() };
+	}, [tzOptions, settings.time?.zone]);
 
 	// Живое превью метки прогона в выбранном поясе — чтобы выбор проверялся глазами,
 	// а не следующим витком обработки. Тикаем раз в 20 с: в метке есть минуты.
@@ -342,11 +445,32 @@ export default function TabMain({ draft, setDraft }: TabMainProps) {
 						<Autocomplete
 							size='small'
 							options={tzOptions}
-							value={settings.time?.zone ? settings.time.zone : MACHINE_TZ}
-							onChange={(_, v) => patch({ time: { zone: v === MACHINE_TZ || v == null ? '' : v } })}
+							value={tzValue}
+							onChange={(_, v) => patch({ time: { zone: v?.zone ?? '' } })}
+							getOptionLabel={(o) => o.label}
+							isOptionEqualToValue={(a, b) => a.zone === b.zone}
+							filterOptions={(opts, { inputValue }) => filterTz(opts, inputValue)}
 							disableClearable
+							openOnFocus
+							noOptionsText='не найдено'
 							sx={{ width: 230 }}
-							renderInput={(params) => <TextField {...params} variant='standard' />}
+							renderOption={(props, o) => (
+								<li {...props} key={o.zone || MACHINE_TZ}>
+									<Box sx={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>{o.label}</Box>
+									{o.offset && <Box sx={{ color: greyColor(55), fontSize: '0.8rem', ml: 1 }}>UTC{o.offset === '0' ? '' : o.offset}</Box>}
+								</li>
+							)}
+							renderInput={(params) => (
+								<TextField
+									{...params}
+									variant='standard'
+									placeholder='город или +3'
+									InputProps={{
+										...params.InputProps,
+										startAdornment: <Search size={14} style={{ marginRight: 4, opacity: 0.5, flexShrink: 0 }} />,
+									}}
+								/>
+							)}
 						/>
 					}
 				/>
@@ -426,6 +550,21 @@ export default function TabMain({ draft, setDraft }: TabMainProps) {
 						onChange={(v) => patch({ posting: { scanWaitMin: v } })}
 						unit='мин'
 						min={0}
+					/>
+				</Section>
+			)}
+
+			{/* ============ ВОРКЕР ============ */}
+			{workerReady && (
+				<Section title='Воркер'>
+					<MySettingRow
+						label='Частота опроса очереди'
+						tooltip='Пока очередь сайта пуста, воркер спрашивает её раз в указанное число секунд. Меньше — задача подхватывается быстрее, но каждая машина парка чаще дёргает сайт. Во время выполнения задачи не опрашивает. Применяется со следующего запроса, минимум 2 с.'
+						type='number'
+						value={settings.worker?.pollSec ?? 10}
+						onChange={(v) => patch({ worker: { pollSec: Math.max(2, v) } })}
+						unit='сек'
+						min={2}
 					/>
 				</Section>
 			)}

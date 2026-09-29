@@ -39,6 +39,9 @@ fn default_app_settings() -> Value {
             "maxScanWaitMin": 15,
             "foldersDelayMs": 200
         },
+        // Пауза опроса очереди воркером, пока она пуста.
+        // Держать синхронно с DEFAULT_APP_SETTINGS в src/types/appSettings.ts.
+        "worker": { "pollSec": 10 },
         "resourcePools": {},
         "storage": {
             // Пусто намеренно: архив статистики В ПАПКУ ПРОЕКТА
