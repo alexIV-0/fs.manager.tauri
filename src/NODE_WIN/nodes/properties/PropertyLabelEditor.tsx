@@ -39,7 +39,7 @@ export default function PropertyLabelEditor({ label, canRename = false, onSave }
 	return (
 		<Typography
 			variant='subtitle2'
-			className='nodrag'
+			className='nodrag node-prop-label'
 			fontWeight={400}
 			noWrap
 			color={defColor}

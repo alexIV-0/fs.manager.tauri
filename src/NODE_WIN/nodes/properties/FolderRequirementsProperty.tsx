@@ -22,12 +22,7 @@ import { memo, useCallback, useEffect, useState } from 'react';
 import { Box, Button, IconButton, Popover, Stack, TextField, Tooltip, Typography } from '@mui/material';
 import { CircleQuestionMark, Folder, Minus, Plus, Square, SquareCheck, Trash2 } from 'lucide-react';
 import { nanoid } from 'nanoid';
-import {
-	FOLDER_REQUIREMENT_FOLDER_TYPE,
-	FolderRequirementRow,
-	FolderRequirementsProperty,
-	rowTypes,
-} from '@/NODE_WIN/definitions/types';
+import { FOLDER_REQUIREMENT_FOLDER_TYPE, FolderRequirementRow, FolderRequirementsProperty, rowTypes } from '@/NODE_WIN/definitions/types';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { useUpdateFlow } from '@/NODE_WIN/hooks/useUpdateFlow';
 import { typeOfFile_store } from '@/Store/MainWin/pathPattern_store';
@@ -43,13 +38,7 @@ import { TooltipBody } from './CustomTooltip';
 // из двух пунктов стоит лишнего клика и открывает меню ради выбора, который всегда
 // «другой». От выпадашки типов отделяется собственной рамкой — вертикальной черты
 // между ними не нужно, она только дробит строку.
-function OpToggle({
-	value,
-	onChange,
-}: {
-	value: FolderRequirementRow['op'];
-	onChange: (v: FolderRequirementRow['op']) => void;
-}) {
+function OpToggle({ value, onChange }: { value: FolderRequirementRow['op']; onChange: (v: FolderRequirementRow['op']) => void }) {
 	const next: FolderRequirementRow['op'] = value === '>=' ? '=' : '>=';
 
 	return (
@@ -252,17 +241,10 @@ function RowEditor({
 	const exposed = row.exposed ?? false;
 
 	return (
-		<Stack
-			gap={0.5}
-			sx={{ border: `1px solid ${greyColor(22)}`, borderRadius: '6px', p: 0.75, backgroundColor: greyColor(10) }}
-		>
+		<Stack gap={0.5} sx={{ border: `1px solid ${greyColor(22)}`, borderRadius: '6px', p: 0.75, backgroundColor: greyColor(12) }}>
 			{/* Имя поля формы + трейлинг: «на сайт», подсказка, корзина */}
 			<Stack direction='row' alignItems='center' gap={0.5}>
-				<PropertyLabelEditor
-					label={row.label || 'без имени'}
-					canRename
-					onSave={(label) => onChange({ ...row, label })}
-				/>
+				<PropertyLabelEditor label={row.label || 'без имени'} canRename onSave={(label) => onChange({ ...row, label })} />
 				<Tooltip title={exposed ? 'Показывается на сайте' : 'Показать на сайте'} placement='top' arrow>
 					<IconButton
 						disableRipple
@@ -353,11 +335,7 @@ function RowEditor({
 					<Typography variant='caption' sx={{ color: greyColor(45) }}>
 						внутри каждой такой папки:
 					</Typography>
-					<RowList
-						rows={row.children ?? []}
-						fileTypeItems={fileTypeItems}
-						onChange={(children) => onChange({ ...row, children })}
-					/>
+					<RowList rows={row.children ?? []} fileTypeItems={fileTypeItems} onChange={(children) => onChange({ ...row, children })} />
 				</Box>
 			)}
 		</Stack>

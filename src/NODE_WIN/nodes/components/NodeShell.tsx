@@ -31,6 +31,9 @@ function NodeShell({ children, sx, nodeId }: NodeShellProps) {
 	return (
 		<Box
 			className='node-shell'
+			// Скин `site` ставит обычным нодам высоту по содержимому; loop — группа, её высоту задают руками.
+			data-autoheight={isLoop ? undefined : ''}
+			data-status={isError ? 'error' : isActive ? 'active' : isDone ? 'done' : undefined}
 			sx={{
 				boxShadow: getShadow(),
 				borderRadius: 'inherit',

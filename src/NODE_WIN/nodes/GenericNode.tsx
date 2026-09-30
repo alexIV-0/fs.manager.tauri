@@ -18,7 +18,7 @@ function GenericNode(props: NodeProps) {
 				<div className='nodrag output-handlers'>
 					<OutputHandle />
 				</div>
-				<NodeResize />
+				<NodeResize followSkin />
 			</NodeShell>
 		</NodeContextProvider>
 	);
