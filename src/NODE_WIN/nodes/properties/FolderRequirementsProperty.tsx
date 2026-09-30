@@ -1,9 +1,11 @@
 // FolderRequirementsProperty — редактор дерева требований к содержимому папки
 // (controlType 'folderRequirements', нода `checkFolder`).
 //
-// Строка требования = «тип файла» + «= / >=» + «сколько». Тип `folder` означает
-// «должна быть подпапка», и тогда у строки раскрывается вложенный такой же
-// редактор — требования к содержимому той подпапки, на любую глубину.
+// Строка требования = «типы файла» + «= / >=» + «сколько». Типов может быть
+// несколько (галками) — подходит файл любого из них. «Папка» — не галка, а
+// отдельная кнопка: слот либо файл, либо подпапка, смешивать нельзя. В режиме
+// папки у строки раскрывается вложенный такой же редактор — требования к
+// содержимому той подпапки, на любую глубину.
 //
 // Почему всё дерево лежит в ОДНОМ свойстве, а не добавляется отдельными Property
 // через «+» (как в AEprocess) — объяснено у `FolderRequirementRow` в
@@ -18,12 +20,13 @@
 
 import { memo, useCallback, useEffect, useState } from 'react';
 import { Box, Button, IconButton, Popover, Stack, TextField, Tooltip, Typography } from '@mui/material';
-import { CircleQuestionMark, Minus, Plus, Square, SquareCheck, Trash2 } from 'lucide-react';
+import { CircleQuestionMark, Folder, Minus, Plus, Square, SquareCheck, Trash2 } from 'lucide-react';
 import { nanoid } from 'nanoid';
 import {
 	FOLDER_REQUIREMENT_FOLDER_TYPE,
 	FolderRequirementRow,
 	FolderRequirementsProperty,
+	rowTypes,
 } from '@/NODE_WIN/definitions/types';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { useUpdateFlow } from '@/NODE_WIN/hooks/useUpdateFlow';
@@ -76,7 +79,13 @@ function OpToggle({
 }
 
 function makeRow(defaultType: string): FolderRequirementRow {
-	return { id: `req_${nanoid(5)}`, label: '', type: defaultType, op: '>=', count: 1 };
+	return { id: `req_${nanoid(5)}`, label: '', types: [defaultType], op: '>=', count: 1 };
+}
+
+/** Строка с новыми типами; устаревшее `type` при этом выбрасывается — граф переезжает на v2 при первой правке. */
+function withTypes(row: FolderRequirementRow, types: string[]): FolderRequirementRow {
+	const { type: _legacy, ...rest } = row;
+	return { ...rest, types };
 }
 
 // ── Подсказка строки ─────────────────────────────────────────────────────────
@@ -236,7 +245,10 @@ function RowEditor({
 	onChange: (next: FolderRequirementRow) => void;
 	onDelete: () => void;
 }) {
-	const isFolder = row.type === FOLDER_REQUIREMENT_FOLDER_TYPE;
+	const types = rowTypes(row);
+	const isFolder = types.includes(FOLDER_REQUIREMENT_FOLDER_TYPE);
+	// Прошлый набор типов файла — чтобы выключение «папки» вернуло его, а не первый попавшийся.
+	const [lastFileTypes, setLastFileTypes] = useState<string[]>(() => (isFolder ? [] : types));
 	const exposed = row.exposed ?? false;
 
 	return (
@@ -282,20 +294,55 @@ function RowEditor({
 			{/* Само условие: что / как сравнивать / сколько */}
 			<Stack direction='row' alignItems='center' gap={1}>
 				<Box sx={{ flex: 1, minWidth: 0 }}>
-					<DDMonly
-						items={fileTypeItems}
-						value={row.type}
-						onChange={(v) => {
-							const type = Array.isArray(v) ? (v[0] ?? '') : v;
-							// Ушли с `folder` на тип файла — вложенные требования больше не к чему
-							// применять, поэтому убираем их, а не прячем: скрытые правила, которые
-							// продолжают проверяться, — худший вид сюрприза.
-							const next: FolderRequirementRow = { ...row, type };
-							if (type !== FOLDER_REQUIREMENT_FOLDER_TYPE) delete next.children;
-							onChange(next);
-						}}
-					/>
+					{isFolder ? (
+						<Typography sx={{ fontSize: 15, color: greyColor(70), px: 0.5 }}>папка</Typography>
+					) : (
+						<DDMonly
+							items={fileTypeItems}
+							value={types}
+							multiSelect
+							onChange={(v) => {
+								const next = (Array.isArray(v) ? v : [v]).filter(Boolean);
+								// Пустой список — ошибка формы; последнюю галку снять нельзя.
+								if (next.length === 0) return;
+								setLastFileTypes(next);
+								onChange(withTypes(row, next));
+							}}
+						/>
+					)}
 				</Box>
+				<Tooltip title={isFolder ? 'Слот — подпапка. Нажать, чтобы вернуть файл' : 'Сделать слот подпапкой'} placement='top' arrow>
+					<IconButton
+						disableRipple
+						size='small'
+						className='nodrag'
+						onClick={() => {
+							if (isFolder) {
+								// Ушли с папки на файл — вложенные требования больше не к чему
+								// применять, поэтому убираем их, а не прячем: скрытые правила, которые
+								// продолжают проверяться, — худший вид сюрприза.
+								const fallback = lastFileTypes.length > 0 ? lastFileTypes : fileTypeItems[0] ? [fileTypeItems[0].value] : [];
+								const next = withTypes(row, fallback);
+								delete next.children;
+								onChange(next);
+							} else {
+								onChange(withTypes(row, [FOLDER_REQUIREMENT_FOLDER_TYPE]));
+							}
+						}}
+						sx={{
+							width: 26,
+							height: 24,
+							padding: 0,
+							borderRadius: '4px',
+							border: `1px solid ${isFolder ? greyColor(70) : greyColor(35)}`,
+							color: isFolder ? '#fff' : greyColor(55),
+							backgroundColor: isFolder ? greyColor(25) : 'transparent',
+							'&:hover': { borderColor: greyColor(70) },
+						}}
+					>
+						<Folder size={15} strokeWidth={1.25} />
+					</IconButton>
+				</Tooltip>
 				<OpToggle value={row.op} onChange={(op) => onChange({ ...row, op })} />
 				<RowCount value={row.count} onChange={(count) => onChange({ ...row, count })} />
 			</Stack>
@@ -377,11 +424,8 @@ function FolderRequirementsPropertyComponent({ property }: Props) {
 	const { updateNodeProperty } = useUpdateFlow();
 	const fileTypes = typeOfFile_store((s) => s.patternStore);
 
-	// `folder` — служебный пункт того же списка: «должна быть подпапка».
-	const fileTypeItems = [
-		...fileTypes.map((ft) => ({ value: ft.name, color: ft.color ?? undefined })),
-		{ value: FOLDER_REQUIREMENT_FOLDER_TYPE },
-	];
+	// Только типы файлов: «папка» — отдельная кнопка на строке, не пункт списка.
+	const fileTypeItems = fileTypes.map((ft) => ({ value: ft.name, color: ft.color ?? undefined }));
 
 	const rows = property.controlProps?.value?.rows ?? [];
 

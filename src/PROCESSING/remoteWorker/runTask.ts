@@ -393,7 +393,7 @@ export async function runTask(
 	const curItemName = basename(filePath) || source.name || '';
 	const cloud = await pathInfo(filePath);
 	const isFolder = Boolean(cloud?.isFolder);
-	const { id, clearName } = clearFileNameAndID(curItemName);
+	const { id, clearName } = clearFileNameAndID(curItemName, isFolder);
 
 	description.curItem = curItemName;
 	description.isFolder = isFolder;

@@ -509,20 +509,35 @@ export interface FolderRequirementRow {
 	label?: string;
 	/** Подсказка для того, кто заполняет папку на сайте (Markdown). */
 	tooltip?: string;
-	/** Имя типа файла из настроек проекта, либо `folder`. */
-	type: string;
+	/**
+	 * Имена типов файла из настроек проекта — подходит файл ЛЮБОГО из них; либо ровно
+	 * `['folder']` (подпапка). `folder` в паре с типом файла — ошибка: слот либо файл,
+	 * либо папка. Старые графы хранят `type: string` — читать через `rowTypes()`.
+	 */
+	types: string[];
+	/** @deprecated формат v1, один тип. Только для чтения старых графов, см. `rowTypes()`. */
+	type?: string;
 	/** Только эти два: «ровно столько» и «не меньше». Остальные сравнения тут бессмысленны. */
 	op: '=' | '>=';
 	/** Сколько штук. Всегда >= 1. */
 	count: number;
 	/** Показывать это поле в форме на сайте. */
 	exposed?: boolean;
-	/** Требования к содержимому подпапки — только при `type === 'folder'`. */
+	/** Требования к содержимому подпапки — только при `types = ['folder']`. */
 	children?: FolderRequirementRow[];
 }
 
 /** Служебное значение `type`, означающее «подпапка», а не тип файла. */
 export const FOLDER_REQUIREMENT_FOLDER_TYPE = 'folder';
+
+/**
+ * Типы строки с учётом старого формата: `types` приоритетнее, иначе `type` → `[type]`.
+ * Повторы и пустые имена убираются.
+ */
+export function rowTypes(row: { types?: unknown; type?: unknown }): string[] {
+	const raw = Array.isArray(row?.types) ? row.types : typeof row?.type === 'string' ? [row.type] : [];
+	return [...new Set(raw.filter((t): t is string => typeof t === 'string' && t !== ''))];
+}
 
 export interface FolderRequirementsPropertyControlProps {
 	label?: string;

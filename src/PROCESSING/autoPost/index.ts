@@ -245,7 +245,7 @@ async function buildPostDescription(route: PostRoute, file: string): Promise<Rec
 	}
 
 	const curItemName = basename(file);
-	const { id, clearName } = clearFileNameAndID(curItemName);
+	const { id, clearName } = clearFileNameAndID(curItemName, isFolder);
 
 	return {
 		...route.baseDescription,

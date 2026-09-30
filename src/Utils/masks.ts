@@ -29,6 +29,8 @@ export interface Description {
 	clearName?: string;
 	finalFile?: string[];
 	curItem?: string;
+	/** Найденный элемент — папка: у неё точка в имени не отделяет расширение. */
+	isFolder?: boolean;
 	projectName?: string;
 	projectPathGD?: string;
 	mainFolderName?: string;
@@ -91,8 +93,12 @@ export const MASKS: MaskDef[] = [
 	{
 		key: 'curItemName',
 		desc: 'Текущее имя элемента как есть (с эмодзи, без расширения)',
-		resolve: ({ description }) =>
-			description?.curItem ? path.basename(description.curItem, path.extname(description.curItem)) : nanoid(10),
+		resolve: ({ description }) => {
+			const cur = description?.curItem;
+			if (!cur) return nanoid(10);
+			// У папки точка — часть имени (`news 09.28-07.22`), а не расширение.
+			return description?.isFolder ? path.basename(cur) : path.basename(cur, path.extname(cur));
+		},
 	},
 	{
 		key: 'id',
