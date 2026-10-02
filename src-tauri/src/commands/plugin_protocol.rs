@@ -172,6 +172,9 @@ pub fn handle_plugin_request(
             return Response::builder()
                 .status(404)
                 .header(header::CONTENT_TYPE, "text/plain")
+                // Без ACAO webview считает ответ кросс-доменным отказом и отдаёт
+                // безликое «Failed to fetch» вместо честного 404 с именем файла.
+                .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
                 .body(format!("Plugin file not found: {}", uri_path).into_bytes())
                 .unwrap();
         }
@@ -184,6 +187,7 @@ pub fn handle_plugin_request(
             return Response::builder()
                 .status(500)
                 .header(header::CONTENT_TYPE, "text/plain")
+                .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
                 .body(format!("Read error: {}", e).into_bytes())
                 .unwrap();
         }

@@ -144,9 +144,12 @@ function NodeHeader() {
 
 	return (
 		<Stack
+			className='node-header'
 			direction={'row'}
 			alignItems={'center'}
 			p={'6px 14px'}
+			// Переменные — для скина `site` (nodes/skinSite.css): притемняет тот же фон поверх.
+			style={{ '--node-header-bg': headerBackground, '--node-type-color': backgroundColor } as React.CSSProperties}
 			sx={{ background: headerBackground, transition: 'none' }}
 			borderRadius={'4px 4px 0 0'}
 			color={textColor}

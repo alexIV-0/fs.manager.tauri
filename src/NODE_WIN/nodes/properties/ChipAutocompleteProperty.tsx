@@ -1,6 +1,6 @@
 import { AutocompletePropertyControlProps, CustomNodeData, Property, isPropertyTextEditable } from '@/NODE_WIN/definitions/types';
 import { commands, unwrap } from '@/Utils/specta';
-import { Box, Divider, IconButton, List, ListItem, ListItemButton, Paper, Popper, Stack, TextField, Typography } from '@mui/material';
+import { Box, Divider, IconButton, List, ListItem, ListItemButton, Paper, Popper, Stack, TextField, Tooltip, Typography } from '@mui/material';
 import { X } from 'lucide-react';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { useResolveOptions } from '@/NODE_WIN/hooks/useResolveOptions';
@@ -13,6 +13,8 @@ import TooltipOrDelete from './TooltipOrDelete';
 import PropertyLabelEditor from './PropertyLabelEditor';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { useReactFlow } from '@xyflow/react';
+import { MaskHint, maskHintOf } from '@/Utils/masks';
+import { pathPattern_store } from '@/Store/MainWin/pathPattern_store';
 
 const WORD_SPLIT_REGEX = /[\s\[\]\{\}\(\)"'`.,\-_/\\:;!?]+/;
 const EMPTY_ARRAY: string[] = [];
@@ -24,6 +26,29 @@ const isPathLike = (t: string) => /[\\/]/.test(t) || /^\s*\.\.?/.test(t);
 // Опция-разделитель: «---текст» (3+ тире) → заголовок группы, невыбираемый. Порог 3+,
 // чтобы реальные значения с одиночным «-» (имена/история) не принимались за разделитель.
 const isDivider = (opt: string): boolean => /^-{3,}/.test(opt.trim());
+
+/** Пояснение к пункту выпадашки: описание маски или путь пользовательского шаблона пути. */
+const optionHintOf = (opt: string): MaskHint | undefined => {
+	const mask = maskHintOf(opt);
+	if (mask) return mask;
+	if (!opt.startsWith('$')) return undefined;
+	const custom = pathPattern_store.getState().patternStore.find((p) => `$${p.name}` === opt);
+	if (!custom?.path?.length) return undefined;
+	const path = custom.path.join('/');
+	return { short: path, full: path };
+};
+
+/** Вид выпадашки: Popper уходит в портал вне холста, поэтому skinSite.css его не видит — стили здесь. */
+const SITE_PAPER_SX = {
+	mt: 0.5,
+	borderRadius: '12px',
+	border: '1px solid rgba(255,255,255,0.12)',
+	backgroundImage: 'none',
+	boxShadow: '0 12px 32px rgba(0,0,0,0.45)',
+	'& .MuiList-root': { py: 0.5 },
+	'& .MuiListItemButton-root': { mx: 0.5, borderRadius: '8px', py: 0.5, fontSize: 14 },
+	'& .opt-name': { fontWeight: 500 },
+} as const;
 const getDividerText = (opt: string): string =>
 	opt
 		.trim()
@@ -515,6 +540,7 @@ function ChipAutocompleteProperty(props: ChipAutocompletePropertyProps) {
 							width: boxRef.current?.getBoundingClientRect().width || 200,
 							maxHeight: 250,
 							overflowY: 'auto',
+							...SITE_PAPER_SX,
 						}}
 					>
 						<List dense>
@@ -530,7 +556,16 @@ function ChipAutocompleteProperty(props: ChipAutocompletePropertyProps) {
 										</Divider>
 									</ListItem>
 								) : (
-									<ListItem key={opt} disablePadding>
+									// Полное пояснение — по задержке курсора над ВСЕЙ строкой; справа в строке — короткое.
+									<Tooltip
+										key={opt}
+										title={optionHintOf(opt)?.full ?? ''}
+										placement='right'
+										enterDelay={600}
+										enterNextDelay={600}
+										disableInteractive
+									>
+										<ListItem disablePadding>
 										<ListItemButton
 											ref={(el) => {
 												itemRefs.current[i] = el;
@@ -546,7 +581,24 @@ function ChipAutocompleteProperty(props: ChipAutocompletePropertyProps) {
 												'&:hover .history-delete': { opacity: 1 },
 											}}
 										>
-											<Box sx={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>{opt}</Box>
+											<Box className='opt-name' sx={{ flexShrink: 0, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+												{opt}
+											</Box>
+											<Box
+												sx={{
+													flex: 1,
+													minWidth: 0,
+													ml: 1.5,
+													textAlign: 'right',
+													fontSize: '0.85em',
+													color: 'text.disabled',
+													whiteSpace: 'nowrap',
+													overflow: 'hidden',
+													textOverflow: 'ellipsis',
+												}}
+											>
+												{optionHintOf(opt)?.short}
+											</Box>
 											{deletableOptionsSet.has(opt) && (
 												<IconButton
 													className='history-delete'
@@ -568,7 +620,8 @@ function ChipAutocompleteProperty(props: ChipAutocompletePropertyProps) {
 												</IconButton>
 											)}
 										</ListItemButton>
-									</ListItem>
+										</ListItem>
+									</Tooltip>
 								),
 							)}
 						</List>

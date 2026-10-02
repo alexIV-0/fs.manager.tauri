@@ -18,7 +18,10 @@ import type { PluginContext } from '../../src/PluginAPI/host';
 interface RequirementRow {
 	id: string;
 	label?: string;
-	type: string;
+	/** Подходит файл любого из типов; подпапка — ровно `['folder']`. */
+	types?: string[];
+	/** Формат старых графов: один тип. Читается как `[type]`. */
+	type?: string;
 	op: '=' | '>=';
 	count: number;
 	children?: RequirementRow[];
@@ -26,13 +29,20 @@ interface RequirementRow {
 
 const FOLDER_TYPE = 'folder';
 
+/** Типы строки с учётом старого формата (двойник `rowTypes` из definitions/types.ts — плагин собирается отдельно). */
+function rowTypes(row: RequirementRow): string[] {
+	const raw = Array.isArray(row.types) ? row.types : typeof row.type === 'string' ? [row.type] : [];
+	return [...new Set(raw.filter((t) => typeof t === 'string' && t !== ''))];
+}
+
 function opHolds(actual: number, op: RequirementRow['op'], expected: number): boolean {
 	return op === '=' ? actual === expected : actual >= expected;
 }
 
 /** Человекочитаемое имя строки для текста ошибки. */
 function rowName(row: RequirementRow): string {
-	return row.label?.trim() ? `${row.label} (${row.type})` : row.type;
+	const types = rowTypes(row).join(' | ');
+	return row.label?.trim() ? `${row.label} (${types})` : types;
 }
 
 /**
@@ -49,7 +59,16 @@ async function checkLevel(
 	const problems: string[] = [];
 
 	for (const row of rows) {
-		if (row.type === FOLDER_TYPE) {
+		const types = rowTypes(row);
+		if (types.length === 0) {
+			problems.push(`${where}: у требования «${row.label || row.id}» не задан тип`);
+			continue;
+		}
+		if (types.includes(FOLDER_TYPE) && types.length > 1) {
+			problems.push(`${where}: требование «${rowName(row)}» смешивает папку с типами файлов — слот либо файл, либо папка`);
+			continue;
+		}
+		if (types[0] === FOLDER_TYPE) {
 			// Подпапка считается подходящей, только если её собственные требования
 			// выполнены целиком. Иначе «2 подпапки» проходило бы при двух пустых.
 			const names = await fs.folders(folder);
@@ -75,14 +94,16 @@ async function checkLevel(
 			continue;
 		}
 
-		const exts = typeOfFile?.[row.type] ?? [];
-		if (exts.length === 0) {
+		// Файл подходит, если его расширение есть у ЛЮБОГО из типов строки.
+		const missing = types.filter((t) => (typeOfFile?.[t] ?? []).length === 0);
+		if (missing.length > 0) {
 			// Тип есть в требовании, но не в настройках проекта — расширений нет, и
 			// подошло бы что угодно или ничто. Молчать тут нельзя: это рассинхрон
 			// словаря типов, а не «файлов не хватило».
-			problems.push(`${where}: тип «${row.type}» не найден в настройках типов файлов — проверить его нечем`);
+			problems.push(`${where}: тип «${missing.join('», «')}» не найден в настройках типов файлов — проверить его нечем`);
 			continue;
 		}
+		const exts = [...new Set(types.flatMap((t) => typeOfFile[t]))];
 
 		const files = await fs.filesByExt(folder, exts, false);
 		if (!opHolds(files.length, row.op, row.count)) {

@@ -29,6 +29,8 @@ export interface Description {
 	clearName?: string;
 	finalFile?: string[];
 	curItem?: string;
+	/** Найденный элемент — папка: у неё точка в имени не отделяет расширение. */
+	isFolder?: boolean;
 	projectName?: string;
 	projectPathGD?: string;
 	mainFolderName?: string;
@@ -58,6 +60,8 @@ export interface MaskDef {
 	key: string;
 	/** человекочитаемое описание (RU) — для тултипа и ui.md. */
 	desc: string;
+	/** короткая подпись в пару слов — справа в пункте выпадашки (полное `desc` — по наведению). */
+	short?: string;
 	/**
 	 * резолвер для основного прохода подстановки.
 	 * НЕ указывать для спец-масок (напр. `$random`), у которых своя логика в formatNameByPattern.
@@ -81,89 +85,108 @@ export const MASKS: MaskDef[] = [
 	{
 		key: 'clearName',
 		desc: 'Чистое имя найденного элемента в папке IN (без эмодзи, скобок и кавычек)',
+		short: 'чистое имя элемента',
 		resolve: ({ description }) => description?.clearName?.trim() ?? nanoid(10),
 	},
 	{
 		key: 'findTime',
 		desc: 'Время обнаружения элемента в папке IN',
+		short: 'время обнаружения',
 		resolve: ({ description }) => description?.findTime ?? formatStamp(FIND_TIME_PATTERN, stampFrom(description)),
 	},
 	{
 		key: 'curItemName',
 		desc: 'Текущее имя элемента как есть (с эмодзи, без расширения)',
-		resolve: ({ description }) =>
-			description?.curItem ? path.basename(description.curItem, path.extname(description.curItem)) : nanoid(10),
+		short: 'имя элемента как есть',
+		resolve: ({ description }) => {
+			const cur = description?.curItem;
+			if (!cur) return nanoid(10);
+			// У папки точка — часть имени (`news 09.28-07.22`), а не расширение.
+			return description?.isFolder ? path.basename(cur) : path.basename(cur, path.extname(cur));
+		},
 	},
 	{
 		key: 'id',
 		desc: 'Уникальный id элемента, если он есть в имени',
+		short: 'id элемента',
 		resolve: ({ description }) => description?.id ?? nanoid(10),
 	},
 	{
 		key: 'projectName',
 		desc: 'Название папки проекта (папка, в которой лежит папка IN)',
+		short: 'название проекта',
 		resolve: ({ description }) => description?.projectName ?? 'default',
 	},
 	{
 		key: 'projectPathGD',
 		desc: 'Полный путь до папки проекта на Google Drive',
+		short: 'путь до проекта',
 		resolve: ({ description }) => description?.projectPathGD ?? '',
 	},
 	{
 		key: 'mainFolderName',
 		desc: 'Название главной папки (верхний уровень)',
+		short: 'название главной папки',
 		resolve: ({ description }) => description?.mainFolderName ?? '',
 	},
 	{
 		key: 'mainFolderPath',
 		desc: 'Полный путь до главной папки',
+		short: 'путь до главной папки',
 		resolve: ({ description }) => description?.mainFolderPath ?? '',
 	},
 	{
 		key: 'index',
 		desc: 'Порядковый индекс элемента, если файлов несколько',
+		short: 'номер файла',
 		resolve: ({ description, file }) =>
 			file && description?.finalFile ? description.finalFile.indexOf(file) + 1 : 1,
 	},
 	{
 		key: 'loopIndex',
 		desc: 'Номер текущей итерации ближайшего Loop (1-based); доступен только внутри Loop-ноды',
+		short: 'номер итерации Loop',
 		resolve: ({ description }) => description?.loopIndex ?? '',
 		globalList: false,
 	},
 	{
 		key: 'fileName',
 		desc: 'Имя текущего файла без расширения как есть',
+		short: 'имя файла как есть',
 		resolve: ({ file }) => (file ? path.basename(file, path.extname(file)) : nanoid(10)),
 	},
 	{
 		key: 'clearFileName',
 		desc: 'Чистое имя файла без расширения, скобок и эмодзи',
+		short: 'чистое имя файла',
 		resolve: ({ file }) => (file ? getIDandNameFile(path.basename(file)).clearName : nanoid(10)),
 	},
 	{
 		key: 'curMonthStr',
 		desc: 'Текущий месяц строкой (January, February, ...)',
+		short: 'месяц словом',
 		resolve: ({ description }) => stampPartsOf(stampFrom(description)).monthStr,
 	},
 	{
 		key: 'localFolder',
 		desc: 'Рабочая локальная папка (из настроек)',
+		short: 'локальная рабочая папка',
 		resolve: ({ description }) => description?.localFolder ?? '',
 	},
 	// Все шесть — из ОДНОЙ метки прогона, а не из `new Date()` на каждое обращение:
 	// иначе имя папки и имя файла одного элемента расходятся на границе минуты, а
 	// две машины в разных поясах печатают разные цифры для одного момента.
 	// Пояс задаётся настройкой `time.zone`, см. `Utils/timeStamp.ts`.
-	{ key: 'YYYY', desc: 'Год (4 цифры)', resolve: ({ description }) => stampPartsOf(stampFrom(description)).YYYY },
-	{ key: 'MM', desc: 'Месяц (2 цифры)', resolve: ({ description }) => stampPartsOf(stampFrom(description)).MM },
-	{ key: 'DD', desc: 'День (2 цифры)', resolve: ({ description }) => stampPartsOf(stampFrom(description)).DD },
-	{ key: 'HH', desc: 'Часы (2 цифры)', resolve: ({ description }) => stampPartsOf(stampFrom(description)).HH },
-	{ key: 'mm', desc: 'Минуты (2 цифры)', resolve: ({ description }) => stampPartsOf(stampFrom(description)).mm },
-	{ key: 'ss', desc: 'Секунды (2 цифры)', resolve: ({ description }) => stampPartsOf(stampFrom(description)).ss },
+	{ key: 'YYYY', desc: 'Год (4 цифры)', short: 'год', resolve: ({ description }) => stampPartsOf(stampFrom(description)).YYYY },
+	{ key: 'MM', desc: 'Месяц (2 цифры)', short: 'месяц, 01', resolve: ({ description }) => stampPartsOf(stampFrom(description)).MM },
+	{ key: 'DD', desc: 'День (2 цифры)', short: 'день, 01', resolve: ({ description }) => stampPartsOf(stampFrom(description)).DD },
+	{ key: 'HH', desc: 'Часы (2 цифры)', short: 'часы, 00', resolve: ({ description }) => stampPartsOf(stampFrom(description)).HH },
+	{ key: 'mm', desc: 'Минуты (2 цифры)', short: 'минуты, 00', resolve: ({ description }) => stampPartsOf(stampFrom(description)).mm },
+	{ key: 'ss', desc: 'Секунды (2 цифры)', short: 'секунды, 00', resolve: ({ description }) => stampPartsOf(stampFrom(description)).ss },
 	{
 		key: 'random',
 		desc: 'Случайная строка: `$random()` = 10 символов, `$random(N)` = N символов',
+		short: 'случайные символы',
 		// В автокомплит вставляется НЕЗАКРЫТЫМ ('$random('), чтобы сразу дописать число и скобку.
 		tokens: ['$random('],
 		docTokens: ['$random()', '$random(N)'],
@@ -194,6 +217,21 @@ export const GLOBAL_MASK_TOKENS: string[] = MASKS.filter((m) => m.globalList !==
  */
 export function pathPatternTokens(insideLoop: boolean): string[] {
 	return MASKS.filter((m) => m.key !== 'loopIndex' || insideLoop).flatMap(tokensOf);
+}
+
+export type MaskHint = { short: string; full: string };
+
+/** Токен автокомплита → пояснение маски (для выпадающих списков). */
+const MASK_HINT_BY_TOKEN: Map<string, MaskHint> = new Map(
+	MASKS.flatMap((m) => {
+		const full = m.desc.replace(/`/g, '');
+		return tokensOf(m).map((t) => [t, { short: m.short ?? full, full }] as [string, MaskHint]);
+	}),
+);
+
+/** Пояснение маски по токену (`$runName` → короткое + полное), либо undefined, если это не маска. */
+export function maskHintOf(token: string): MaskHint | undefined {
+	return MASK_HINT_BY_TOKEN.get(token);
 }
 
 /** HTML-тултип со всеми масками (дефолт для autocomplete-свойств в PluginBuilder). */

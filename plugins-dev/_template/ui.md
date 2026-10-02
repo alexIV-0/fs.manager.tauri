@@ -363,7 +363,7 @@ await ffmpeg.run({ command: ['-y', '-i', fileFrom, ...buildEncodeArgs(enc), outF
   "tooltip": "…",
   "value": {
     "rows": [
-      { "id": "req_a1b2c", "label": "Исходник", "type": "video", "op": ">=", "count": 1, "exposed": true },
+      { "id": "req_a1b2c", "label": "Исходник", "types": ["video"], "op": ">=", "count": 1, "exposed": true },
       { "id": "req_d3e4f", "label": "Тексты",   "type": "text",  "op": "=",  "count": 3, "exposed": true },
       {
         "id": "req_g5h6i", "label": "Сцены", "type": "folder", "op": ">=", "count": 2, "exposed": true,

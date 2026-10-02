@@ -19,11 +19,15 @@
 import { commands, unwrap } from '@/Utils/specta';
 import { joinPath } from '@/Utils/joinPath';
 import { readFileTypesSnapshot } from '@/Utils/fileTypesSnapshot';
+import { rowTypes } from '@/NODE_WIN/definitions/types';
 
 const CHECK_FOLDER_NODE_TYPE = 'checkFolder';
 
-/** Версия формата. Поднимать при несовместимой правке — сайт сверяет и отказывается читать чужое. */
-const SITE_FORM_VERSION = 1;
+/**
+ * Версия формата. Поднимать при несовместимой правке — сайт сверяет и отказывается читать чужое.
+ * 2 — у строки `types: string[]` вместо `type: string` (несколько типов на слот).
+ */
+const SITE_FORM_VERSION = 2;
 
 function propValue(node: any, id: string): any {
 	const props = node?.data?.properties ?? [];
@@ -42,7 +46,8 @@ function normalizeRow(row: any): any {
 		id: String(row?.id ?? ''),
 		label: typeof row?.label === 'string' ? row.label : '',
 		tooltip: typeof row?.tooltip === 'string' ? row.tooltip : '',
-		type: String(row?.type ?? ''),
+		// Старые графы хранят `type` — отдаём уже списком.
+		types: rowTypes(row),
 		op: row?.op === '=' ? '=' : '>=',
 		count: Number.isFinite(row?.count) && row.count >= 1 ? Math.floor(row.count) : 1,
 	};

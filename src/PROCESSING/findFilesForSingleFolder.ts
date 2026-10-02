@@ -189,7 +189,7 @@ export async function findFilesForSingleFolder(
 			continue;
 		}
 
-		const clearNameAndId = clearFileNameAndID(curItemName);
+		const clearNameAndId = clearFileNameAndID(curItemName, isDir);
 
 		description.mainWorkFolder = joinPath(localFolder, mainFolderName, projectName);
 

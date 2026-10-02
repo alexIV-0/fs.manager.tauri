@@ -54,6 +54,7 @@ function CommentRichText() {
 	return (
 		<>
 			<Box
+				className='node-comment'
 				sx={{
 					position: 'relative',
 					px: '12px',
@@ -64,11 +65,11 @@ function CommentRichText() {
 					marginBottom: '40px',
 				}}
 			>
-				<Typography variant='body1' className='nodrag' fontSize={'12px'} mb='4px' color={defColor}>
+				<Typography variant='body1' className='nodrag node-comment-label' fontSize={'12px'} mb='4px' color={defColor}>
 					Comment
 				</Typography>
 				<Box
-					className='nodrag'
+					className='nodrag node-comment-preview'
 					onClick={handleOpen}
 					sx={{
 						width: '100%',
@@ -83,6 +84,7 @@ function CommentRichText() {
 					}}
 				>
 					<Typography
+						className='node-comment-text'
 						sx={{
 							fontSize: '12px',
 							color: previewText ? gray65 : gray40,
