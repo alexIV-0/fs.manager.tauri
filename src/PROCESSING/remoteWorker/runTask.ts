@@ -24,6 +24,7 @@ import { injectMachineLocals } from '../utils/machineLocals';
 import { sendFindItemToRegistrationProcessDatabase } from '../utils/sendFindItemToRegistrationProcessDatabase';
 import { checkRequiredAccounts, collectRequiredAccountsFromPayload, describeProblem } from '../utils/vendorAccountsGate';
 import { processItem } from '../processItem';
+import { toLogicalPath } from './logicalPath';
 import { RUN_WORKER } from '../runLanes';
 import { refreshMirrorLayout, showTaskInColumns } from './showTaskInColumns';
 import { useWorker_store } from '@/Store/Processing/useWorker_store';
@@ -98,7 +99,7 @@ async function waitUploads(
 	// объявляем всё готовым, а потом ждём, пока демон разгребёт.
 	await flushUploads();
 
-	const mine = (rows: any[]) => rows.filter((r) => typeof r?.path === 'string' && r.path.startsWith(projectPath));
+	const mine = (rows: any[]) => rows.filter((r) => typeof r?.path === 'string' && toLogicalPath(projectPath, r.path) !== null);
 
 	const until = Date.now() + UPLOAD_WAIT_MS;
 	let told = false;
@@ -227,25 +228,43 @@ function reportSteps(
  * локальной рабочей папке), и ссылаться на них сайту не на что. Молчать об этом нельзя —
  * пишем в лог, иначе «результат есть, а в отчёте пусто» превращается в загадку.
  */
-function logicalOutFiles(
+async function logicalOutFiles(
 	outFiles: string[],
 	projectPath: string,
 	log: (level: 'info' | 'warn' | 'error', text: string) => void,
-): string[] {
-	const prefix = projectPath.endsWith('/') ? projectPath : `${projectPath}/`;
+): Promise<string[]> {
 	const inside: string[] = [];
 	const outside: string[] = [];
 
 	for (const p of outFiles) {
 		if (typeof p !== 'string' || !p) continue;
-		if (p.startsWith(prefix)) inside.push(p.slice(prefix.length));
-		else outside.push(p);
+		const rel = toLogicalPath(projectPath, p);
+		if (rel === null) {
+			outside.push(p);
+			continue;
+		}
+		// Сайт сопоставляет по `folder_path` + `name` — только файлы. Терминальный шаг,
+		// вернувший папку, раскрываем в её файлы.
+		const info = await pathInfo(p);
+		if (info?.isFolder) {
+			try {
+				const { files } = await listFolderNames(p, true);
+				for (const name of files) {
+					const n = name.replace(/\\/g, '/');
+					inside.push(rel ? `${rel}/${n}` : n);
+				}
+			} catch (e) {
+				log('warn', `[worker] папка результата не прочитана, в отчёт не попала: ${p} (${e})`);
+			}
+			continue;
+		}
+		if (rel) inside.push(rel);
 	}
 
 	if (outside.length > 0) {
 		log('warn', `[worker] в отчёт не попали файлы вне папки проекта (их нет в облаке): ${outside.join(', ')}`);
 	}
-	return inside;
+	return [...new Set(inside)];
 }
 
 export async function runTask(
@@ -476,7 +495,7 @@ export async function runTask(
 		if (result.status !== 'done') {
 			return {
 				status: 'error',
-				outFiles: logicalOutFiles(result.outFiles, projectPath, log),
+				outFiles: await logicalOutFiles(result.outFiles, projectPath, log),
 				totalCost: result.totalCost ?? 0,
 				error: 'обработка завершилась с ошибкой',
 			};
@@ -490,7 +509,7 @@ export async function runTask(
 
 		return {
 			status: 'done',
-			outFiles: logicalOutFiles(result.outFiles, projectPath, log),
+			outFiles: await logicalOutFiles(result.outFiles, projectPath, log),
 			totalCost: result.totalCost ?? 0,
 		};
 	} finally {
