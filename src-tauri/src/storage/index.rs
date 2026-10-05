@@ -20,7 +20,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use super::types::*;
 
 /// Версия схемы. Растёт при каждом изменении; миграции идут по `user_version`.
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
 
 pub struct Index {
     conn: Connection,
@@ -102,6 +102,11 @@ impl Index {
             self.conn
                 .execute_batch(SCHEMA_V5)
                 .map_err(|e| format!("миграция 4→5: {e}"))?;
+        }
+        if from <= 5 {
+            self.conn
+                .execute_batch(SCHEMA_V6)
+                .map_err(|e| format!("миграция 5→6: {e}"))?;
         }
         self.conn
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))
@@ -273,6 +278,12 @@ ALTER TABLE transfers ADD COLUMN s3_key TEXT;
 ALTER TABLE transfers ADD COLUMN source_mtime INTEGER;
 "#;
 
+/// v6: команда профиля владельца. Личный и командные профили одного входа делят
+/// почту, и без подписи командой их папки не отличить (`layout.rs`).
+const SCHEMA_V6: &str = r#"
+ALTER TABLE remote_users ADD COLUMN company_title TEXT;
+"#;
+
 // ─── Клиенты и проекты ───────────────────────────────────────────────────────
 
 impl Index {
@@ -308,11 +319,11 @@ impl Index {
         }
         for u in &resp.users {
             tx.execute(
-                "INSERT INTO remote_users (id, display_name, email, full_name)
-                 VALUES (?1, ?2, ?3, ?4)
+                "INSERT INTO remote_users (id, display_name, email, full_name, company_title)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
                  ON CONFLICT(id) DO UPDATE SET
-                    display_name = ?2, email = ?3, full_name = ?4",
-                params![u.id, u.display_name, u.email, u.full_name],
+                    display_name = ?2, email = ?3, full_name = ?4, company_title = ?5",
+                params![u.id, u.display_name, u.email, u.full_name, u.team()],
             )
             .map_err(|e| format!("insert user {}: {e}", u.id))?;
         }
@@ -391,7 +402,7 @@ impl Index {
         let mut st = self
             .conn
             .prepare(
-                "SELECT id, display_name, email, full_name FROM remote_users
+                "SELECT id, display_name, email, full_name, company_title FROM remote_users
                   ORDER BY email, display_name",
             )
             .map_err(|e| e.to_string())?;
@@ -402,6 +413,8 @@ impl Index {
                     display_name: r.get(1)?,
                     email: r.get(2)?,
                     full_name: r.get(3)?,
+                    company_title: r.get(4)?,
+                    team_title: None,
                 })
             })
             .map_err(|e| e.to_string())?;

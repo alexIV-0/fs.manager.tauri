@@ -125,7 +125,17 @@ impl MirrorDirs {
                 }
             }
         }
-        owner_ids.sort();
+        // Личные профили — первыми: при совпадении почты чистое имя достаётся
+        // личному, а командный получает подпись командой. Внутри групп — по id,
+        // чтобы имена не «прыгали» между запусками.
+        let company_of: HashMap<&str, &str> = users
+            .iter()
+            .filter_map(|u| u.team().map(|t| (u.id.as_str(), t)))
+            .collect();
+        owner_ids.sort_by(|a, b| {
+            let team = |id: &String| company_of.contains_key(id.as_str());
+            team(a).cmp(&team(b)).then_with(|| a.cmp(b))
+        });
 
         // Имя папки владельца: **email**, иначе полное имя, иначе готовое
         // `displayName`. Выбор внутри `RemoteUser::label`, здесь только применение.
@@ -144,6 +154,16 @@ impl MirrorDirs {
                 .filter(|n| !n.trim().is_empty())
                 .map(|n| n.to_string())
                 .unwrap_or_else(|| format!("Пользователь {}", short_id(id)));
+            // Имя уже занято (тот же email у личного профиля) и профиль командный —
+            // подписываем командой, а не обрывком id: `почта (ffWorks)` понятно
+            // человеку. Без совпадения имя не трогаем — путь папки, уже добавленной
+            // в список, должен остаться прежним.
+            let label = match company_of.get(id.as_str()) {
+                Some(team) if taken_clients.contains(&lower(&sanitize(&label, id))) => {
+                    format!("{label} ({team})")
+                }
+                _ => label,
+            };
             let dir = unique(sanitize(&label, id), id, &mut taken_clients);
             client_dir_by_id.insert(id.clone(), dir.clone());
             me.clients.push(ClientDir {
@@ -287,6 +307,8 @@ mod tests {
             email: email.into(),
             full_name: String::new(),
             display_name: String::new(),
+            company_title: None,
+            team_title: None,
         }
     }
 
@@ -337,6 +359,53 @@ mod tests {
 
     /// Обратная сторона: у кого все проекты разложены по клиентам, лишней папки
     /// «Без клиента» в корне быть не должно.
+    /// Один вход — личный и командный профили с одной почтой. Чистое имя у
+    /// личного, даже если id командного сортируется раньше; командный подписан
+    /// командой, а не обрывком id. Без совпадения командный остаётся как был.
+    #[test]
+    fn совпадение_почты_разводится_командой() {
+        let team = RemoteUser { company_title: Some("ffWorks".into()), ..user("a-team", "me@x.ru") };
+        let other_team = RemoteUser { company_title: Some("SW".into()), ..user("b-team", "solo@x.ru") };
+        let m = MirrorDirs::build(
+            &[team, user("z-personal", "me@x.ru"), other_team],
+            &[
+                project("p1", "Личный", Some("z-personal")),
+                project("p2", "Командный", Some("a-team")),
+                project("p3", "Чужой", Some("b-team")),
+            ],
+        );
+        let dir_of = |id: &str| m.clients().iter().find(|c| c.id == id).unwrap().dir.clone();
+        assert_eq!(dir_of("z-personal"), "me@x.ru");
+        assert_eq!(dir_of("a-team"), "me@x.ru (ffWorks)");
+        assert_eq!(dir_of("b-team"), "solo@x.ru");
+    }
+
+    /// Новое имя поля (`teamTitle`) важнее старого; пустое новое не затирает старое.
+    #[test]
+    fn команда_из_team_title_важнее_company_title() {
+        let both = RemoteUser {
+            company_title: Some("Old".into()),
+            team_title: Some("ffWorks".into()),
+            ..user("a-team", "me@x.ru")
+        };
+        let blank_new = RemoteUser {
+            company_title: Some("SW".into()),
+            team_title: Some("  ".into()),
+            ..user("b-team", "me@x.ru")
+        };
+        let m = MirrorDirs::build(
+            &[both, blank_new, user("z-personal", "me@x.ru")],
+            &[
+                project("p1", "Личный", Some("z-personal")),
+                project("p2", "Командный", Some("a-team")),
+                project("p3", "Второй", Some("b-team")),
+            ],
+        );
+        let dir_of = |id: &str| m.clients().iter().find(|c| c.id == id).unwrap().dir.clone();
+        assert_eq!(dir_of("a-team"), "me@x.ru (ffWorks)");
+        assert_eq!(dir_of("b-team"), "me@x.ru (SW)");
+    }
+
     #[test]
     fn без_сирот_псевдо_владелец_не_появляется() {
         let m = MirrorDirs::build(
@@ -387,6 +456,8 @@ mod tests {
             email: "ivan@example.com".into(),
             full_name: "Иван Иванов".into(),
             display_name: "ivan".into(),
+            company_title: None,
+            team_title: None,
         };
         assert_eq!(full.label(), "ivan@example.com");
 
@@ -405,6 +476,8 @@ mod tests {
             email: String::new(),
             full_name: String::new(),
             display_name: String::new(),
+            company_title: None,
+            team_title: None,
         };
         assert_eq!(nothing.label(), "", "пусто — подписывать нечем, папка возьмёт id");
     }

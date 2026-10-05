@@ -112,6 +112,8 @@
                 email: "Клиент".into(),
                 full_name: String::new(),
                 display_name: String::new(),
+                company_title: None,
+                team_title: None,
             }],
             projects: vec![crate::storage::RemoteProject {
                 id: "p1".into(),
