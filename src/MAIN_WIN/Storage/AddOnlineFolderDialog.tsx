@@ -23,7 +23,7 @@ import { useEffect, useState } from 'react';
 
 import { mainFolders_stor } from '@/Store/MainWin/mainFolders_store';
 import { setActiveFolders_store } from '@/Store/MainWin/activeFolder_store';
-import { storage_store } from '@/Store/MainWin/storage_store';
+import { ownerDisplayName, storage_store } from '@/Store/MainWin/storage_store';
 import { browseMirror } from '@/Utils/storageSeam';
 import { reloadFolders } from '@/PROCESSING/reloadFolders';
 
@@ -79,7 +79,13 @@ export function AddOnlineFolderDialog({ open, onClose }: Props) {
 	const added = new Set(mainFolderArr.map((f) => norm(f.path)));
 	const available = rows.filter((r) => !added.has(norm(r.path)));
 	const q = query.trim().toLowerCase();
-	const filtered = available.filter((r) => !q || r.name.toLowerCase().includes(q));
+	// Ищем и по команде (или «Личное») — она видна в строке рядом с именем.
+	const filtered = available.filter((r) => {
+		if (!q) return true;
+		const team = ownerTeams[r.name.toLowerCase()];
+		const hay = team === undefined ? r.name : `${ownerDisplayName(r.name, team)} ${team ?? 'Личное'}`;
+		return hay.toLowerCase().includes(q);
+	});
 	/**
 	 * Сколько проектов у владельца. Первый уровень зеркала — владелец, и `id`
 	 * строки — его id, поэтому сравниваем с `userId`, а не с `clientId`:
@@ -160,7 +166,7 @@ export function AddOnlineFolderDialog({ open, onClose }: Props) {
 									<ListItemButton key={r.id} onClick={() => void add(r.path)} sx={{ gap: 1, py: '4px' }}>
 										<Cloud size={14} strokeWidth={1} opacity={0.55} />
 										<Typography variant='body2' noWrap sx={{ flex: 1, minWidth: 0, fontSize: 13 }}>
-											{r.name}
+											{ownerDisplayName(r.name, ownerTeams[r.name.toLowerCase()])}
 										</Typography>
 										{ownerTeams[r.name.toLowerCase()] !== undefined && (
 											<Typography variant='caption' sx={{ color: 'text.disabled', fontSize: 10, whiteSpace: 'nowrap' }}>

@@ -7,7 +7,7 @@ import { useColumnFocus_store } from '@/Store/MainWin/columnFocus_store';
 import { reloadFolders } from '@/PROCESSING/reloadFolders';
 import { loadFromLocalStorage } from '@/Utils/loadSaveToLS';
 import { greenColor } from '@/Store/Color/grayColor';
-import { storage_store } from '@/Store/MainWin/storage_store';
+import { ownerDisplayName, storage_store } from '@/Store/MainWin/storage_store';
 import { syncNow, dropOwnerLocal } from '@/Utils/storageSeam';
 import { basename } from '@/Utils/path';
 
@@ -183,7 +183,7 @@ export const FolderItem = memo(function FolderItem({ obj, isActive = false, onCl
 					...(isActive && { '& .MuiListItemText-primary': { color: '#64afffff', fontWeight: 600 } }),
 				}}
 			>
-				{name}
+				{ownerDisplayName(name, team)}
 				{team !== undefined && (
 					<Typography
 						component='span'

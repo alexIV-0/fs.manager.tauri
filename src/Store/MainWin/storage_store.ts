@@ -140,6 +140,16 @@ async function ownerTeamsOf(
 	return out;
 }
 
+/**
+ * Имя папки владельца без подписи командой. Rust дописывает ` (команда)` к имени
+ * командного профиля, когда та же почта уже занята личным (две папки с одним именем
+ * на диске невозможны), — но команда и так показана рядом серым, дважды писать незачем.
+ */
+export function ownerDisplayName(name: string, team: string | null | undefined): string {
+	const suffix = team ? ` (${team})` : '';
+	return suffix && name.endsWith(suffix) ? name.slice(0, -suffix.length) : name;
+}
+
 /** Текст для человека. `String(e)` дал бы «Error: нет связи…» — префикс лишний. */
 function msg(e: unknown): string {
 	return e instanceof Error ? e.message : String(e);
