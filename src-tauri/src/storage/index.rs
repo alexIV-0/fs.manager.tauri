@@ -1343,6 +1343,63 @@ impl Index {
     /// Baseline (`local_size`/`local_mtime`/`synced_etag`) обнуляем: иначе после
     /// повторного скачивания сравнение версий возьмёт старое значение и решит, что
     /// файл «локально изменён».
+    /// Локальные копии файлов, которые в облаке удалены (tombstone + `local_path`).
+    ///
+    /// Спрашиваем ПОСЛЕ применения всего догона, а не внутри `apply_delta`:
+    /// переименование приходит парой delete+put с одним `file_id`, и строка,
+    /// погашенная первым событием, оживает вторым. Удали мы копию сразу на delete —
+    /// каждое переименование на сайте стоило бы перекачки.
+    pub fn remote_deleted_copies(&self, project_id: &str) -> Result<Vec<String>, String> {
+        let mut st = self
+            .conn
+            .prepare(
+                "SELECT re.file_id FROM remote_entries re
+                   JOIN local_state ls ON ls.file_id = re.file_id
+                  WHERE re.project_id = ?1 AND re.deleted = 1 AND re.is_folder = 0
+                    AND ls.local_path IS NOT NULL",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = st
+            .query_map(params![project_id], |r| r.get::<_, String>(0))
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
+    }
+
+    /// Tombstone по логическому пути, у которого ещё числится локальная копия.
+    ///
+    /// Нужен `needs_upload`: живой строки по пути нет, но это не «новый файл», а
+    /// копия того, что удалили в облаке, — заливать её обратно нельзя.
+    pub fn deleted_copy_by_path(
+        &self,
+        project_id: &str,
+        folder_path: &str,
+        name: &str,
+    ) -> Result<Option<String>, String> {
+        self.conn
+            .query_row(
+                "SELECT re.file_id FROM remote_entries re
+                   JOIN local_state ls ON ls.file_id = re.file_id
+                  WHERE re.project_id = ?1 AND re.folder_path = ?2 AND re.name = ?3
+                    AND re.deleted = 1 AND re.is_folder = 0 AND ls.local_path IS NOT NULL
+                  ORDER BY re.last_seq DESC LIMIT 1",
+                params![project_id, folder_path, name],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())
+    }
+
+    /// Забыть локальную копию, оставив строку каталога (tombstone).
+    ///
+    /// Не `forget_files`: tombstone нужен, если тот же `file_id` оживёт следующим
+    /// событием, и для истории — что этот путь удалён в облаке, а не «никогда не был».
+    pub fn forget_local(&self, file_id: &str) -> Result<(), String> {
+        self.conn
+            .execute("DELETE FROM local_state WHERE file_id = ?1", params![file_id])
+            .map(|_| ())
+            .map_err(|e| format!("forget local_state {file_id}: {e}"))
+    }
+
     /// Забыть записи целиком — файл удалён из каталога, а не вытеснен с диска.
     ///
     /// Отличать от `mark_evicted` обязательно: вытеснение оставляет строку каталога

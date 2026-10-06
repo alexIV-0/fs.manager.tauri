@@ -54,6 +54,7 @@ base64 = "0.22.1"
 specta = { version = "=2.0.0-rc.22", features = ["serde_json"] }
 specta-typescript = "0.0.9"
 tauri-specta = { version = "=2.0.0-rc.21", features = ["derive", "typescript"] }
+trash = "5.2.9"
 
 # Только для тестов: `#[tokio::test]` требует фичу `macros`, а в релизную сборку
 # её тащить незачем.

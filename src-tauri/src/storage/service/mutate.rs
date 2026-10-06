@@ -257,6 +257,15 @@ impl StorageService {
 
         let loc = parse_mirror_path(&root, &self.dirs(), path)
             .ok_or_else(|| format!("Не разобран зеркальный путь: {}", path.display()))?;
+        // `options` проекта — служебная: там граф нод, сайдкары, статистика. Человеку
+        // удалять можно (спрашивает интерфейс, `deleteItem`), раннеру — нет: у
+        // пайплайна подтверждать некому, а ошибка в пути снесла бы граф проекта.
+        if matches!(mode, DeleteMode::Force)
+            && loc.folder_path.is_empty()
+            && loc.name == crate::storage::types::SIDECAR_FOLDER
+        {
+            return Err("Папка options служебная — удалять её нельзя".into());
+        }
         let entry = self
             .with_sync({
                 let loc = loc.clone();
