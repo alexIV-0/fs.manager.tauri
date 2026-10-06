@@ -20,7 +20,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use super::types::*;
 
 /// Версия схемы. Растёт при каждом изменении; миграции идут по `user_version`.
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
 
 pub struct Index {
     conn: Connection,
@@ -102,6 +102,11 @@ impl Index {
             self.conn
                 .execute_batch(SCHEMA_V5)
                 .map_err(|e| format!("миграция 4→5: {e}"))?;
+        }
+        if from <= 5 {
+            self.conn
+                .execute_batch(SCHEMA_V6)
+                .map_err(|e| format!("миграция 5→6: {e}"))?;
         }
         self.conn
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))
@@ -273,6 +278,12 @@ ALTER TABLE transfers ADD COLUMN s3_key TEXT;
 ALTER TABLE transfers ADD COLUMN source_mtime INTEGER;
 "#;
 
+/// v6: команда профиля владельца. Личный и командные профили одного входа делят
+/// почту, и без подписи командой их папки не отличить (`layout.rs`).
+const SCHEMA_V6: &str = r#"
+ALTER TABLE remote_users ADD COLUMN company_title TEXT;
+"#;
+
 // ─── Клиенты и проекты ───────────────────────────────────────────────────────
 
 impl Index {
@@ -308,11 +319,11 @@ impl Index {
         }
         for u in &resp.users {
             tx.execute(
-                "INSERT INTO remote_users (id, display_name, email, full_name)
-                 VALUES (?1, ?2, ?3, ?4)
+                "INSERT INTO remote_users (id, display_name, email, full_name, company_title)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
                  ON CONFLICT(id) DO UPDATE SET
-                    display_name = ?2, email = ?3, full_name = ?4",
-                params![u.id, u.display_name, u.email, u.full_name],
+                    display_name = ?2, email = ?3, full_name = ?4, company_title = ?5",
+                params![u.id, u.display_name, u.email, u.full_name, u.team()],
             )
             .map_err(|e| format!("insert user {}: {e}", u.id))?;
         }
@@ -391,7 +402,7 @@ impl Index {
         let mut st = self
             .conn
             .prepare(
-                "SELECT id, display_name, email, full_name FROM remote_users
+                "SELECT id, display_name, email, full_name, company_title FROM remote_users
                   ORDER BY email, display_name",
             )
             .map_err(|e| e.to_string())?;
@@ -402,6 +413,8 @@ impl Index {
                     display_name: r.get(1)?,
                     email: r.get(2)?,
                     full_name: r.get(3)?,
+                    company_title: r.get(4)?,
+                    team_title: None,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -1330,6 +1343,63 @@ impl Index {
     /// Baseline (`local_size`/`local_mtime`/`synced_etag`) обнуляем: иначе после
     /// повторного скачивания сравнение версий возьмёт старое значение и решит, что
     /// файл «локально изменён».
+    /// Локальные копии файлов, которые в облаке удалены (tombstone + `local_path`).
+    ///
+    /// Спрашиваем ПОСЛЕ применения всего догона, а не внутри `apply_delta`:
+    /// переименование приходит парой delete+put с одним `file_id`, и строка,
+    /// погашенная первым событием, оживает вторым. Удали мы копию сразу на delete —
+    /// каждое переименование на сайте стоило бы перекачки.
+    pub fn remote_deleted_copies(&self, project_id: &str) -> Result<Vec<String>, String> {
+        let mut st = self
+            .conn
+            .prepare(
+                "SELECT re.file_id FROM remote_entries re
+                   JOIN local_state ls ON ls.file_id = re.file_id
+                  WHERE re.project_id = ?1 AND re.deleted = 1 AND re.is_folder = 0
+                    AND ls.local_path IS NOT NULL",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = st
+            .query_map(params![project_id], |r| r.get::<_, String>(0))
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
+    }
+
+    /// Tombstone по логическому пути, у которого ещё числится локальная копия.
+    ///
+    /// Нужен `needs_upload`: живой строки по пути нет, но это не «новый файл», а
+    /// копия того, что удалили в облаке, — заливать её обратно нельзя.
+    pub fn deleted_copy_by_path(
+        &self,
+        project_id: &str,
+        folder_path: &str,
+        name: &str,
+    ) -> Result<Option<String>, String> {
+        self.conn
+            .query_row(
+                "SELECT re.file_id FROM remote_entries re
+                   JOIN local_state ls ON ls.file_id = re.file_id
+                  WHERE re.project_id = ?1 AND re.folder_path = ?2 AND re.name = ?3
+                    AND re.deleted = 1 AND re.is_folder = 0 AND ls.local_path IS NOT NULL
+                  ORDER BY re.last_seq DESC LIMIT 1",
+                params![project_id, folder_path, name],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())
+    }
+
+    /// Забыть локальную копию, оставив строку каталога (tombstone).
+    ///
+    /// Не `forget_files`: tombstone нужен, если тот же `file_id` оживёт следующим
+    /// событием, и для истории — что этот путь удалён в облаке, а не «никогда не был».
+    pub fn forget_local(&self, file_id: &str) -> Result<(), String> {
+        self.conn
+            .execute("DELETE FROM local_state WHERE file_id = ?1", params![file_id])
+            .map(|_| ())
+            .map_err(|e| format!("forget local_state {file_id}: {e}"))
+    }
+
     /// Забыть записи целиком — файл удалён из каталога, а не вытеснен с диска.
     ///
     /// Отличать от `mark_evicted` обязательно: вытеснение оставляет строку каталога

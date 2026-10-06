@@ -102,7 +102,24 @@ impl StorageService {
             })
             .await?;
         let Some(entry) = known else {
-            return Ok(true);
+            // Живой записи нет, но, может быть, есть погашенная — с нашей копией.
+            // Тогда это не новый файл, а то, что удалили в облаке (на сайте, другой
+            // машиной, переносом в другой проект). Вотчер видит файл раньше, чем
+            // проход `apply_remote_deletes` уберёт его, — без этой проверки копия
+            // уезжала обратно новым объектом, и на сайте множились `name (2)`.
+            let tomb = self
+                .with_sync({
+                    let loc = loc.clone();
+                    move |s| {
+                        s.index
+                            .deleted_copy_by_path(&loc.project_id, &loc.folder_path, &loc.name)
+                    }
+                })
+                .await?;
+            return match tomb {
+                Some(id) => Ok(self.copy_changed_since_sync(&id).await?),
+                None => Ok(true),
+            };
         };
 
         let file_id = entry.id.clone();
@@ -120,6 +137,93 @@ impl StorageService {
             self.detect_local_change(&file_id).await?,
             Some(FileState::LocalModified)
         ))
+    }
+
+    /// Разошлась ли копия с baseline. Без побочных эффектов — в отличие от
+    /// `detect_local_change`, которая ставит метки и для tombstone не годится.
+    async fn copy_changed_since_sync(&self, file_id: &str) -> Result<bool, String> {
+        let id = file_id.to_string();
+        let Some((_, local_path, base_size, base_mtime)) = self
+            .with_sync(move |s| s.index.local_baseline(&id))
+            .await?
+        else {
+            return Ok(true);
+        };
+        let path = PathBuf::from(&local_path);
+        let Ok(meta) = std::fs::metadata(&path) else {
+            return Ok(false);
+        };
+        let mtime = file_mtime(&path).unwrap_or(0);
+        Ok(Some(meta.len() as i64) != base_size || Some(mtime) != base_mtime)
+    }
+
+    /// Убрать с диска копии файлов, удалённых в облаке. Вызывать ПОСЛЕ догона.
+    ///
+    /// Сайт главный: удалённое там — кем угодно — уходит и из зеркала каждой
+    /// машины. Иначе копия выглядит новым файлом и заливается обратно.
+    ///
+    /// Удаляем **в корзину ОС**, не насовсем: удаление пришло не от человека за
+    /// этим компьютером, и вернуть ошибочное должно быть можно.
+    ///
+    /// Копию, изменённую после синхронизации, не трогаем — это чья-то работа. Связь
+    /// с tombstone рвём, и дальше это обычный новый файл: заливка отправит его как
+    /// новый. Конфликт тут не годится: погашенной записи нет в колонке, и метку
+    /// `Conflict` человек бы не увидел и не разрешил.
+    ///
+    /// Возвращает пути, убранные с диска.
+    pub async fn apply_remote_deletes(&self, project_id: &str) -> Result<Vec<String>, String> {
+        let pid = project_id.to_string();
+        let ids = self
+            .with_sync(move |s| s.index.remote_deleted_copies(&pid))
+            .await?;
+        let mut removed = Vec::new();
+
+        for id in ids {
+            let Some((state, local_path, _, _)) = self
+                .with_sync({
+                    let id = id.clone();
+                    move |s| s.index.local_baseline(&id)
+                })
+                .await?
+            else {
+                continue;
+            };
+            // Идущую передачу не прерываем — разберёмся на следующем проходе.
+            if matches!(state.as_str(), "Downloading" | "Uploading") {
+                continue;
+            }
+            let path = PathBuf::from(&local_path);
+
+            if path.exists() && self.copy_changed_since_sync(&id).await? {
+                eprintln!(
+                    "[storage] {} удалён в облаке, но изменён локально — оставляем как новый",
+                    path.display()
+                );
+            } else if path.exists() {
+                let p = path.clone();
+                let res = tauri::async_runtime::spawn_blocking(move || to_trash(&p))
+                    .await
+                    .map_err(|e| e.to_string())?;
+                if let Err(e) = res {
+                    // Копия осталась, tombstone тоже — `needs_upload` её не зальёт,
+                    // а следующий проход попробует снова.
+                    eprintln!("[storage] в корзину {}: {e}", path.display());
+                    continue;
+                }
+                removed.push(local_path.clone());
+            }
+
+            let id2 = id.clone();
+            self.with_sync(move |s| s.index.forget_local(&id2)).await?;
+        }
+
+        if !removed.is_empty() {
+            println!(
+                "[storage] удалено в облаке → в корзину: {} шт. (проект {project_id})",
+                removed.len()
+            );
+        }
+        Ok(removed)
     }
 
     /// Пути локально изменённых копий — то, что демон ставит в очередь заливки.
@@ -153,3 +257,15 @@ impl StorageService {
     }
 }
 
+
+/// Корзина ОС. В тестах — обычное удаление: прогон тестов не должен засорять
+/// настоящую корзину машины.
+#[cfg(not(test))]
+fn to_trash(p: &std::path::Path) -> Result<(), String> {
+    trash::delete(p).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+fn to_trash(p: &std::path::Path) -> Result<(), String> {
+    std::fs::remove_file(p).map_err(|e| e.to_string())
+}

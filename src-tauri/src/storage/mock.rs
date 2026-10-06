@@ -688,6 +688,8 @@ pub fn demo_state() -> MockState {
                 email: "anya@studio.example".into(),
                 full_name: "Аня Смирнова".into(),
                 display_name: String::new(),
+                company_title: None,
+                team_title: None,
             }],
             projects,
         },

@@ -23,7 +23,7 @@ import { useEffect, useState } from 'react';
 
 import { mainFolders_stor } from '@/Store/MainWin/mainFolders_store';
 import { setActiveFolders_store } from '@/Store/MainWin/activeFolder_store';
-import { storage_store } from '@/Store/MainWin/storage_store';
+import { ownerDisplayName, storage_store } from '@/Store/MainWin/storage_store';
 import { browseMirror } from '@/Utils/storageSeam';
 import { reloadFolders } from '@/PROCESSING/reloadFolders';
 
@@ -40,7 +40,7 @@ interface RootFolder {
 }
 
 export function AddOnlineFolderDialog({ open, onClose }: Props) {
-	const { status, clients, projects } = storage_store();
+	const { status, clients, projects, ownerTeams } = storage_store();
 	const { mainFolderArr } = mainFolders_stor();
 	const [rows, setRows] = useState<RootFolder[]>([]);
 	const [error, setError] = useState<string | null>(null);
@@ -79,9 +79,19 @@ export function AddOnlineFolderDialog({ open, onClose }: Props) {
 	const added = new Set(mainFolderArr.map((f) => norm(f.path)));
 	const available = rows.filter((r) => !added.has(norm(r.path)));
 	const q = query.trim().toLowerCase();
-	const filtered = available.filter((r) => !q || r.name.toLowerCase().includes(q));
-	/** Сколько проектов внутри — только для настоящих клиентов, у псевдо-папки счётчик не считаем. */
-	const countOf = (id: string) => projects.filter((p) => p.clientId === id).length;
+	// Ищем и по команде (или «Личное») — она видна в строке рядом с именем.
+	const filtered = available.filter((r) => {
+		if (!q) return true;
+		const team = ownerTeams[r.name.toLowerCase()];
+		const hay = team === undefined ? r.name : `${ownerDisplayName(r.name, team)} ${team ?? 'Личное'}`;
+		return hay.toLowerCase().includes(q);
+	});
+	/**
+	 * Сколько проектов у владельца. Первый уровень зеркала — владелец, и `id`
+	 * строки — его id, поэтому сравниваем с `userId`, а не с `clientId`:
+	 * клиентов в живых данных нет, и счётчик был всегда нулём.
+	 */
+	const countOf = (id: string) => projects.filter((p) => p.userId === id).length;
 
 	const add = async (path: string) => {
 		if (!path) return;
@@ -156,8 +166,13 @@ export function AddOnlineFolderDialog({ open, onClose }: Props) {
 									<ListItemButton key={r.id} onClick={() => void add(r.path)} sx={{ gap: 1, py: '4px' }}>
 										<Cloud size={14} strokeWidth={1} opacity={0.55} />
 										<Typography variant='body2' noWrap sx={{ flex: 1, minWidth: 0, fontSize: 13 }}>
-											{r.name}
+											{ownerDisplayName(r.name, ownerTeams[r.name.toLowerCase()])}
 										</Typography>
+										{ownerTeams[r.name.toLowerCase()] !== undefined && (
+											<Typography variant='caption' sx={{ color: 'text.disabled', fontSize: 10, whiteSpace: 'nowrap' }}>
+												{ownerTeams[r.name.toLowerCase()] ?? 'Личное'}
+											</Typography>
+										)}
 										{countOf(r.id) > 0 && (
 											<Typography variant='caption' sx={{ color: 'text.disabled', fontSize: 10 }}>
 												{countOf(r.id)}

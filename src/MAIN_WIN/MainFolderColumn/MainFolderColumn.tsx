@@ -14,7 +14,7 @@ import { useKeyboardShortcut } from '@/hooks/useKeyboardShortcut';
 import { columnBorder } from '../columnFocusStyle';
 import { isScanningStore } from '@/Store/MainWin/isScaning_store';
 
-import { storage_store } from '@/Store/MainWin/storage_store';
+import { ownerDisplayName, storage_store } from '@/Store/MainWin/storage_store';
 import { AddOnlineFolderDialog } from '../Storage/AddOnlineFolderDialog';
 import { FolderItem } from './FolderItem';
 import { SortableItem } from './SortableItem';
@@ -48,7 +48,15 @@ export function MainFolderColumn() {
 	// Фильтр по колонке. Именно по колонке, а не по всему хранилищу: кросс-проектный
 	// поиск уже есть в отдельной модалке, и дублировать его тут значит сделать
 	// непонятными оба.
-	const matches = (name: string) => !filter.trim() || name.toLowerCase().includes(filter.trim().toLowerCase());
+	// У облачной папки владельца ищем и по команде (или «Личное») — она видна в строке.
+	const ownerTeams = storage_store((s) => s.ownerTeams);
+	const matches = (name: string) => {
+		const q = filter.trim().toLowerCase();
+		if (!q) return true;
+		const team = ownerTeams[name.toLowerCase()];
+		const hay = team === undefined ? name : `${ownerDisplayName(name, team)} ${team ?? 'Личное'}`;
+		return hay.toLowerCase().includes(q);
+	};
 
 	const sortedFolders =
 		sortMode === 'asc'

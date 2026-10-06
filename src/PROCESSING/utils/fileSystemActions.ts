@@ -35,7 +35,30 @@ export function getInstanceType(path: string): 'gd' | 'local' {
 }
 
 // ── Удаление с обрезкой дочерних колонок ───────────────────────────────────
+
+/**
+ * `options` проекта — служебная: граф нод, настройки, статистика. Удалить её можно
+ * (например, чтобы собрать проект заново), но только осознанно — спрашиваем.
+ * Раннеру Rust её не отдаёт вовсе: там подтверждать некому.
+ *
+ * Возвращает пути, которые можно удалять: отказ убирает из списка все `options`.
+ */
+function confirmOptionsDelete(paths: string[]): string[] {
+	const options = paths.filter((p) => basename(p) === 'options');
+	if (options.length === 0) return paths;
+	const ok = window.confirm(
+		`Папка options — служебная: в ней граф нод и настройки проекта.\n\n` +
+			`Удалить её? Проект останется без настроенного процесса.`,
+	);
+	return ok ? paths : paths.filter((p) => basename(p) !== 'options');
+}
+
 export async function deleteItem(path: string): Promise<void> {
+	if (confirmOptionsDelete([path]).length === 0) return;
+	await deleteOne(path);
+}
+
+async function deleteOne(path: string): Promise<void> {
 	try {
 		// В зеркале удаление ДВУХСТУПЕНЧАТОЕ: первое нажатие убирает локальную копию
 		// (файл остаётся в облаке), второе — удаляет в облаке. Пока у бэкенда нет
@@ -86,9 +109,11 @@ export async function deleteItem(path: string): Promise<void> {
  * первая ступень проходит по всем, а вторая спрашивается списком.
  */
 export async function deleteItems(paths: string[]): Promise<void> {
+	paths = confirmOptionsDelete(paths);
 	if (paths.length === 0) return;
 	if (paths.length === 1) {
-		await deleteItem(paths[0]);
+		// Про `options` уже спросили — второй раз через `deleteItem` не спрашиваем.
+		await deleteOne(paths[0]);
 		return;
 	}
 

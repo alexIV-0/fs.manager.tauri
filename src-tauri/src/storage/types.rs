@@ -111,9 +111,29 @@ pub struct RemoteUser {
     /// Общий вариант, если бэкенд отдаёт одно готовое имя вместо полей.
     #[serde(default)]
     pub display_name: String,
+    /// Команда профиля; `None` — личный. У одного входа личный и командные
+    /// профили делят почту, и по одному email их не отличить — подпись разводит
+    /// совпадения (`layout.rs`). Старый бэкенд поля не шлёт — тогда `None`.
+    #[serde(default)]
+    pub company_title: Option<String>,
+    /// То же, под новым именем. Слово «команда» точнее «компании», но сайт не может
+    /// переименовать поле разом: старая программа ждёт `companyTitle`. Поэтому сайт
+    /// шлёт оба, мы читаем новое первым, старое уберут позже
+    /// (`innovation-hub/docs/STORAGE_CLIENT_REQUESTS.md` §17).
+    #[serde(default)]
+    pub team_title: Option<String>,
 }
 
 impl RemoteUser {
+    /// Команда профиля: `teamTitle`, иначе `companyTitle`. Пустое = личный профиль.
+    pub fn team(&self) -> Option<&str> {
+        [&self.team_title, &self.company_title]
+            .into_iter()
+            .flatten()
+            .map(|t| t.as_str())
+            .find(|t| !t.trim().is_empty())
+    }
+
     /// Чем подписывать папку. Пусто — значит про владельца известен только id.
     pub fn label(&self) -> &str {
         for candidate in [&self.email, &self.full_name, &self.display_name] {

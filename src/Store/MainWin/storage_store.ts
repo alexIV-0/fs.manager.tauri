@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { commands } from '@/Utils/specta';
-import { resetStorageSeam } from '@/Utils/storageSeam';
+import { browseMirror, resetStorageSeam } from '@/Utils/storageSeam';
 import { useColumnView_Store } from '@/Store/MainWin/useColumnView_store';
 import type {
 	ConnectionConfig,
@@ -52,6 +52,13 @@ interface StorageStore {
 
 	clients: RemoteClient[];
 	projects: RemoteProject[];
+	/**
+	 * Чья папка владельца: имя папки в корне зеркала (в нижнем регистре) →
+	 * команда профиля, `null` — личный. У одного входа личный и командные
+	 * профили делят почту, и по имени папки их не различить — эта пометка
+	 * показывается рядом с именем. Нет ключа — владелец неизвестен, пометки нет.
+	 */
+	ownerTeams: Record<string, string | null>;
 
 	/** Кэш листингов: ключ `projectId\0folderPath`. */
 	dirs: Record<string, StorageDirEntry[]>;
@@ -111,6 +118,38 @@ async function reopenColumns(): Promise<void> {
 	}
 }
 
+/**
+ * Пометка «откуда папка владельца»: листинг корня зеркала даёт id владельца у
+ * каждой папки (раскладка имён живёт в Rust, здесь её не повторяем), а команда
+ * — из списка пользователей каталога.
+ */
+async function ownerTeamsOf(
+	mirrorRoot: string | null | undefined,
+	users: { id: string; companyTitle?: string | null; teamTitle?: string | null }[],
+): Promise<Record<string, string | null>> {
+	if (!mirrorRoot || users.length === 0) return {};
+	const list = await browseMirror(mirrorRoot);
+	if (!list) return {};
+	// `teamTitle` — новое имя поля, `companyTitle` — старое (см. `RemoteUser::team` в Rust).
+	const byId = new Map(users.map((u) => [u.id, u.teamTitle?.trim() || u.companyTitle?.trim() || null]));
+	const out: Record<string, string | null> = {};
+	for (const item of list) {
+		const id = item.storage?.fileId;
+		if (item.isDir && id && byId.has(id)) out[item.name.toLowerCase()] = byId.get(id) ?? null;
+	}
+	return out;
+}
+
+/**
+ * Имя папки владельца без подписи командой. Rust дописывает ` (команда)` к имени
+ * командного профиля, когда та же почта уже занята личным (две папки с одним именем
+ * на диске невозможны), — но команда и так показана рядом серым, дважды писать незачем.
+ */
+export function ownerDisplayName(name: string, team: string | null | undefined): string {
+	const suffix = team ? ` (${team})` : '';
+	return suffix && name.endsWith(suffix) ? name.slice(0, -suffix.length) : name;
+}
+
 /** Текст для человека. `String(e)` дал бы «Error: нет связи…» — префикс лишний. */
 function msg(e: unknown): string {
 	return e instanceof Error ? e.message : String(e);
@@ -122,6 +161,7 @@ export const storage_store = create<StorageStore>()((set, get) => ({
 	config: null,
 	clients: [],
 	projects: [],
+	ownerTeams: {},
 	dirs: {},
 	loading: {},
 	busy: false,
@@ -216,6 +256,7 @@ export const storage_store = create<StorageStore>()((set, get) => ({
 		try {
 			const resp = take(await commands.storageRefreshProjects());
 			set({ clients: resp.clients, projects: resp.projects, error: null });
+			set({ ownerTeams: await ownerTeamsOf(get().status.mirrorRoot, resp.users ?? []) });
 		} catch (e) {
 			// Сеть могла отвалиться — показываем то, что уже есть в локальном индексе.
 			set({ error: msg(e) });

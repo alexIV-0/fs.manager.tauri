@@ -224,7 +224,7 @@ mod tests {
     /// Один владелец «Мегафон» с проектом «Реклама Q3» (id `proj1`).
     fn dirs() -> MirrorDirs {
         MirrorDirs::build(
-            &[RemoteUser { id: "u1".into(), email: "Мегафон".into(), full_name: String::new(), display_name: String::new() }],
+            &[RemoteUser { id: "u1".into(), email: "Мегафон".into(), full_name: String::new(), display_name: String::new(), company_title: None, team_title: None }],
             &[RemoteProject {
                 id: "proj1".into(),
                 name: "Реклама Q3".into(),

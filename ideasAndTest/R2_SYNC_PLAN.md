@@ -8,6 +8,8 @@
 > [`R2_SHARING_PLAN.md`](./R2_SHARING_PLAN.md) — права и расшаривание (теперь **задача бэкенда**),
 > [`DISTRIBUTED_QUEUE_PLAN.md`](./DISTRIBUTED_QUEUE_PLAN.md) — очередь задач и коннектор,
 > [`PLUGIN_HOST_API_PLAN.md`](./PLUGIN_HOST_API_PLAN.md) — плагины как расширение (отложено).
+> [`REMOTE_DELETE_SYNC_PLAN.md`](./REMOTE_DELETE_SYNC_PLAN.md) — **не сделано:** удаление/перенос на сайте не доходят до
+> локальной копии, и синхронизатор заливает файл обратно (2026-10-06).
 >
 > [`STORAGE_BACKEND_REQUESTS.md`](./STORAGE_BACKEND_REQUESTS.md) — **что нужно от коллеги**: просьбы,
 > подтверждения, наши гарантии. Этот файл ему и отдаём.

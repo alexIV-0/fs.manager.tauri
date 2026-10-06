@@ -1,4 +1,4 @@
-import { Checkbox, IconButton, ListItem, ListItemText, Tooltip } from '@mui/material';
+import { Checkbox, IconButton, ListItem, ListItemText, Tooltip, Typography } from '@mui/material';
 import { Cloud, ListRestart, X } from 'lucide-react';
 import { memo, useEffect, useRef, useState } from 'react';
 import { mainFolders_stor } from '@/Store/MainWin/mainFolders_store';
@@ -7,7 +7,7 @@ import { useColumnFocus_store } from '@/Store/MainWin/columnFocus_store';
 import { reloadFolders } from '@/PROCESSING/reloadFolders';
 import { loadFromLocalStorage } from '@/Utils/loadSaveToLS';
 import { greenColor } from '@/Store/Color/grayColor';
-import { storage_store } from '@/Store/MainWin/storage_store';
+import { ownerDisplayName, storage_store } from '@/Store/MainWin/storage_store';
 import { syncNow, dropOwnerLocal } from '@/Utils/storageSeam';
 import { basename } from '@/Utils/path';
 
@@ -22,6 +22,8 @@ type FolderItemProps = {
 
 export const FolderItem = memo(function FolderItem({ obj, isActive = false, onClick, onRemove, onRestart, scrollIntoView = false }: FolderItemProps) {
 	const [name, setName] = useState('');
+	// Команда облачной папки владельца или «Личное»; `undefined` — не облачная или владелец неизвестен.
+	const team = storage_store((s) => (obj.online ? s.ownerTeams[name.toLowerCase()] : undefined));
 	const listItemRef = useRef<HTMLLIElement>(null);
 
 	const scrollToMainFolder = setActiveFolders_store((s) => s.scrollToMainFolder);
@@ -181,7 +183,15 @@ export const FolderItem = memo(function FolderItem({ obj, isActive = false, onCl
 					...(isActive && { '& .MuiListItemText-primary': { color: '#64afffff', fontWeight: 600 } }),
 				}}
 			>
-				{name}
+				{ownerDisplayName(name, team)}
+				{team !== undefined && (
+					<Typography
+						component='span'
+						sx={{ ml: 0.75, fontSize: 10, color: 'text.disabled', whiteSpace: 'nowrap' }}
+					>
+						{team ?? 'Личное'}
+					</Typography>
+				)}
 			</ListItemText>
 			{/* Единственное отличие облачной папки от локальной — значок. Поведение
 			    (чекбокс, on/off all, обход при обработке) полностью общее: меняется

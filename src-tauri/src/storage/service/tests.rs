@@ -112,6 +112,8 @@
                 email: "Клиент".into(),
                 full_name: String::new(),
                 display_name: String::new(),
+                company_title: None,
+                team_title: None,
             }],
             projects: vec![crate::storage::RemoteProject {
                 id: "p1".into(),
@@ -3311,6 +3313,106 @@
         let got: Vec<&str> = names.iter().map(|e| e.name.as_str()).collect();
         assert!(got.contains(&"Logo"), "сама подпапка: {got:?}");
         assert!(got.contains(&"Logo/логотип.png"), "путь от запрошенной папки: {got:?}");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    // ─── Удаление в облаке → локальная копия (REMOTE_DELETE_SYNC_PLAN.md) ─────
+
+    /// Имитация `/delta` с удалением: строка гаснет, копия на диске остаётся.
+    async fn погасить_в_облаке(svc: &StorageService, file_id: &str) {
+        let id = file_id.to_string();
+        svc.with_sync(move |s| {
+            s.index
+                .conn_for_test()
+                .execute(
+                    "UPDATE remote_entries SET deleted = 1 WHERE file_id = ?1",
+                    rusqlite::params![id],
+                )
+                .map_err(|e| e.to_string())?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+
+    /// Удалённое на сайте не заливается обратно, даже если вотчер увидел файл
+    /// раньше, чем проход удалений его убрал.
+    #[tokio::test]
+    async fn удалённое_в_облаке_не_заливается_обратно() {
+        let tmp = tmpdir("tomb-noupload");
+        let svc = service(None, &tmp).await;
+        let p = seed_hydrated(&svc, &tmp, "f1", b"hello world").await;
+        погасить_в_облаке(&svc, "f1").await;
+
+        assert!(!svc.needs_upload(&p).await.unwrap(), "копия удалённого — не новый файл");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn удалённое_в_облаке_уходит_с_диска() {
+        let tmp = tmpdir("tomb-remove");
+        let svc = service(None, &tmp).await;
+        let p = seed_hydrated(&svc, &tmp, "f1", b"hello world").await;
+        погасить_в_облаке(&svc, "f1").await;
+
+        let removed = svc.apply_remote_deletes("p1").await.unwrap();
+        assert_eq!(removed, vec![p.to_string_lossy().to_string()]);
+        assert!(!p.exists());
+        assert!(svc.with_sync(|s| s.index.local_baseline("f1")).await.unwrap().is_none());
+        // Повторный проход ничего не делает.
+        assert!(svc.apply_remote_deletes("p1").await.unwrap().is_empty());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Копию правили после синхронизации — это работа, её не удаляем. Связь с
+    /// tombstone рвётся, и файл заливается как новый.
+    #[tokio::test]
+    async fn изменённая_копия_удалённого_остаётся_и_заливается_новым() {
+        let tmp = tmpdir("tomb-modified");
+        let svc = service(None, &tmp).await;
+        let p = seed_hydrated(&svc, &tmp, "f1", b"hello world").await;
+        погасить_в_облаке(&svc, "f1").await;
+        std::fs::write(&p, "перерендер".as_bytes()).unwrap();
+
+        assert!(svc.apply_remote_deletes("p1").await.unwrap().is_empty());
+        assert!(p.exists(), "чужую работу не трогаем");
+        assert!(svc.needs_upload(&p).await.unwrap());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Живая строка (удаление+put переименования применились) — копию не трогаем.
+    #[tokio::test]
+    async fn живая_запись_не_удаляется_проходом() {
+        let tmp = tmpdir("tomb-alive");
+        let svc = service(None, &tmp).await;
+        let p = seed_hydrated(&svc, &tmp, "f1", b"hello world").await;
+
+        assert!(svc.apply_remote_deletes("p1").await.unwrap().is_empty());
+        assert!(p.exists());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// `options` проекта раннер удалить не может; человек — может (подтверждение
+    /// спрашивает интерфейс).
+    #[tokio::test]
+    async fn папку_options_удаляет_только_человек() {
+        let tmp = tmpdir("options-guard");
+        let svc = service(None, &tmp).await;
+        let p = mpath(&tmp, "", "options");
+        std::fs::create_dir_all(&p).unwrap();
+        std::fs::write(p.join("options.json"), b"{}").unwrap();
+
+        let e = svc.delete_fully(&p).await.unwrap_err();
+        assert!(e.contains("options"), "сработала не та защита: {e}");
+        assert!(p.join("options.json").exists());
+
+        svc.delete_in_cloud(&p, false).await.unwrap();
+        assert!(!p.join("options.json").exists(), "первая ступень убирает локальную копию");
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
