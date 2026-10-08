@@ -6,6 +6,7 @@ import path from 'path';
 import type { PluginContext } from '../../src/PluginAPI/host';
 import { createPathForFileByPattern } from '../../src/Utils/createPathForFileByPattern';
 import { formatNameByPattern } from '../../src/Utils/formatNameByPattern';
+import { attemptsExhaustedError, ensureServiceAlive } from '../../src/Utils/onlineService';
 
 
 const MAX_ATTEMPTS = 3;
@@ -145,6 +146,9 @@ export async function AIcomfyUIFunc(_item: any, _description: any, ctx: PluginCo
 	const serverToken = 'Bearer test-token';
 	const baseUrl = new URL(serverUrl).origin;
 
+	// Сервер выключен — сразу ошибка этой ноды, а не три впустую потраченные загрузки.
+	await ensureServiceAlive(ctx.http, 'ComfyUI', baseUrl, serverToken ? [['Authorization', serverToken]] : []);
+
 	const result = await sendToComfyAsync({
 		baseUrl,
 		serverToken,
@@ -223,7 +227,8 @@ async function sendToComfyAsync(opts: {
 			}, ctx);
 		} catch (err: any) {
 			sendToMW('log', { text: `❌ Attempt ${attempt} failed: ${err.message}` });
-			if (attempt >= MAX_ATTEMPTS) return null;
+			// Не return null: иначе нода «done» с пустым результатом и ошибку ловит следующий шаг.
+			if (attempt >= MAX_ATTEMPTS) throw attemptsExhaustedError('ComfyUI', MAX_ATTEMPTS, err);
 			sendToMW('log', { text: '🔁 Retrying in 5s…' });
 			await new Promise((r) => setTimeout(r, 5000));
 		}

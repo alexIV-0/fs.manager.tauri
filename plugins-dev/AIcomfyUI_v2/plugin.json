@@ -1,7 +1,7 @@
 {
 	"id": "AIcomfyUI_v2",
 	"name": "AIcomfyUI v2",
-	"version": "0.1",
+	"version": "0.2",
 	"apiVersion": 1,
 	"type": [
 		"nodeui",

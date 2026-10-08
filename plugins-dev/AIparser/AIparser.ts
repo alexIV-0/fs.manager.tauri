@@ -4,6 +4,7 @@
 import path from 'path';
 import type { PluginContext } from '../../src/PluginAPI/host';
 import { createPathForFileByPattern } from '../../src/Utils/createPathForFileByPattern';
+import { attemptsExhaustedError, ensureServiceAlive } from '../../src/Utils/onlineService';
 
 
 const BASE_URL = 'https://ai-video-parse-xiprk.ondigitalocean.app';
@@ -18,6 +19,9 @@ export async function AIparserFunc(_item: any, _description: any, ctx: PluginCon
 
 	const inputFiles: string[] = _item.import?.inputFile ?? [];
 	if (inputFiles.length === 0) throw new Error('inputFile is empty — подключи видео/аудио файл');
+
+	// Сервис выключен — сразу ошибка этой ноды, до загрузки файлов.
+	await ensureServiceAlive(ctx.http, 'AIparser', BASE_URL);
 
 	// ── Промпт: linked > existing file > inline textedit ─────────────────────
 	let prompt = '';
@@ -130,10 +134,8 @@ async function parseVideoWithRetry(opts: {
 			return resultPath;
 		} catch (err: any) {
 			sendToMW('log', { text: `❌ Attempt ${attempt} failed: ${err.message}` });
-			if (attempt >= MAX_ATTEMPTS) {
-				sendToMW('log', { text: `⏭ Skipped after ${MAX_ATTEMPTS} attempts` });
-				return null;
-			}
+			// Не return null: иначе настоящая причина (сервис упал) теряется в «не удалось обработать».
+			if (attempt >= MAX_ATTEMPTS) throw attemptsExhaustedError('AIparser', MAX_ATTEMPTS, err);
 			sendToMW('log', { text: '🔁 Retrying...' });
 			await new Promise((r) => setTimeout(r, 3000));
 		}
@@ -161,7 +163,7 @@ async function parseVideoToStringWithRetry(opts: { videoFile: string; prompt: st
 			return resultStr;
 		} catch (err: any) {
 			sendToMW('log', { text: `❌ Attempt ${attempt} failed: ${err.message}` });
-			if (attempt >= MAX_ATTEMPTS) return null;
+			if (attempt >= MAX_ATTEMPTS) throw attemptsExhaustedError('AIparser', MAX_ATTEMPTS, err);
 			sendToMW('log', { text: '🔁 Retrying...' });
 			await new Promise((r) => setTimeout(r, 3000));
 		}
