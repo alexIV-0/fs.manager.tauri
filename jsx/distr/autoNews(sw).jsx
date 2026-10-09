@@ -1195,7 +1195,7 @@ function autoNews() {
     titleComp.duration = titlesEnd;
     titleSrcLay.remove();
     assertFinite(lastVidCut.outPoint, "lastVidCut.outPoint");
-    mainComp.duration = lastVidCut.outPoint;
+    mainComp.duration = Math.round(lastVidCut.outPoint * mainComp.frameRate) / mainComp.frameRate;
     mainComp.workAreaStart = 0;
     mainComp.workAreaDuration = mainComp.duration;
     clearRenderQueue();

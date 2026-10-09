@@ -155,7 +155,11 @@ export function autoNews() {
 	// по outPoint последнего куска, а НЕ по длительности исходника: fps у них могут
 	// отличаться, и тогда длительность в секундах не совпадёт
 	assertFinite(lastVidCut.outPoint, 'lastVidCut.outPoint');
-	mainComp.duration = lastVidCut.outPoint;
+	// outPoint = startTime + длительность исходника — она не кратна кадру композиции
+	// (другой fps, аудио длиннее видео). AE округляет длительность композиции ВВЕРХ
+	// до целого кадра, и хвостовая доля превращается в лишний пустой кадр.
+	// Поэтому приводим к целому числу кадров
+	mainComp.duration = Math.round(lastVidCut.outPoint * mainComp.frameRate) / mainComp.frameRate;
 
 	// рабочая область — на всю новую длительность, от нуля.
 	// Выставляем ДО items.add: шаблонный .aep мог принести свою, более короткую область,
