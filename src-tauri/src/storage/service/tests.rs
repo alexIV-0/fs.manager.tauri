@@ -3468,11 +3468,12 @@
         change_site(&svc, |r| {
             r.users.push(team_user());
             r.projects[0].user_id = Some("team".into());
+            r.projects[0].mirror_name = Some("Проект (ivanov)".into());
         })
         .await;
         assert_eq!(svc.relocate_projects().await.unwrap(), 1);
 
-        let new = tmp.join("SpotWare").join("Проект");
+        let new = tmp.join("SpotWare").join("Проект (ivanov)");
         assert!(new.join("IN").join("a.mov").exists());
         assert!(new.join("IN").join("незалитый.mov").exists());
         assert!(new.join("IN").join("b.mov.part").exists());
@@ -3578,6 +3579,30 @@
         let (_, local_path, _, _) = svc.with_sync(|s| s.index.local_baseline("f1")).await.unwrap().unwrap();
         assert_eq!(local_path, new.join("IN").join("a.mov").to_string_lossy());
         assert!(new.join("IN").join("a.mov").exists());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Сквозь весь путь демона: на сайте появилась папка с тем же именем и меньшим
+    /// id — существующий каталог остаётся на месте.
+    #[tokio::test]
+    async fn одноимённая_новая_папка_не_двигает_существующий_каталог() {
+        let tmp = tmpdir("relocate-steal");
+        let svc = service(None, &tmp).await;
+        svc.relocate_projects().await.unwrap();
+        let old = tmp.join("Клиент").join("Проект");
+        std::fs::create_dir_all(&old).unwrap();
+
+        change_site(&svc, |r| {
+            let mut twin = r.projects[0].clone();
+            twin.id = "p0".into();
+            r.projects.push(twin);
+        })
+        .await;
+        assert_eq!(svc.relocate_projects().await.unwrap(), 0);
+        assert!(old.is_dir());
+        assert_eq!(svc.dirs().dirs_of("p1").unwrap().1, "Проект");
+        assert_eq!(svc.dirs().dirs_of("p0").unwrap().1, "Проект (p0)");
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

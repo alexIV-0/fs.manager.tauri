@@ -574,7 +574,10 @@ impl StorageService {
         // папка называется идентификатором.
         let users = sync.index.users().unwrap_or_default();
         let projects = sync.index.projects(None).unwrap_or_default();
-        *slot.lock().unwrap() = super::layout::MirrorDirs::build(&users, &projects);
+        // Где каталоги лежат сейчас: при совпадении имён каталог остаётся за тем,
+        // кто его уже занимает (`relocate.rs`).
+        let held = sync.index.project_dirs().unwrap_or_default();
+        *slot.lock().unwrap() = super::layout::MirrorDirs::build_with_held(&users, &projects, &held);
     }
 
     /// Узнать владельцев проектов, о которых бэкенд умолчал.
