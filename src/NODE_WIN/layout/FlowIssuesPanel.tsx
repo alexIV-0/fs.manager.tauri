@@ -7,7 +7,9 @@
 // Проверка путей (`utils/flowPathCheck.ts`) — асинхронная и идёт отдельно: только когда
 // поменялся набор путей, и ещё раз при возврате фокуса в окно — файл могли положить
 // снаружи. Так же устроена проверка внешнего (`utils/flowServiceCheck.ts`): учётки,
-// живость серверов, ffmpeg, whisper-модели.
+// живость серверов, ffmpeg, whisper-модели. И каталог облачного проекта, который не
+// смог переехать (`utils/flowDirConflictCheck.ts`): перепроверяется и по событию
+// `storage-projects-changed`.
 //
 // Пересчёт отложен на 300 мс: `useNodes` срабатывает на каждый тик перетаскивания, а
 // правила обходят весь граф.
@@ -20,6 +22,8 @@ import { usePathStore } from '@/Store/Node/usePathStore';
 import { validateFlow, type FlowIssue } from '../utils/flowValidation';
 import { checkPathRefs, collectPathRefs, pathRefsSignature } from '../utils/flowPathCheck';
 import { checkServices, collectServiceRefs, serviceRefsSignature } from '../utils/flowServiceCheck';
+import { checkDirConflict } from '../utils/flowDirConflictCheck';
+import { tauriAPI } from '@/Utils/tauri-api';
 
 const ERROR_COLOR = '#f26b6b';
 const WARNING_COLOR = '#f0b44c';
@@ -75,7 +79,20 @@ function FlowIssuesPanel() {
 		};
 	}, [serviceSignature, focusTick]);
 
-	const all = [...issues, ...pathIssues, ...serviceIssues];
+	const [dirIssues, setDirIssues] = useState<FlowIssue[]>([]);
+	const [projectsTick, setProjectsTick] = useState(0);
+	useEffect(() => tauriAPI.onStorageProjectsChanged(() => setProjectsTick((n) => n + 1)), []);
+	useEffect(() => {
+		let cancelled = false;
+		checkDirConflict(projectPath)
+			.then((found) => !cancelled && setDirIssues(found))
+			.catch(() => {});
+		return () => {
+			cancelled = true;
+		};
+	}, [projectPath, focusTick, projectsTick]);
+
+	const all = [...issues, ...pathIssues, ...serviceIssues, ...dirIssues];
 	if (all.length === 0) return null;
 
 	const errors = all.filter((i) => i.level === 'error');

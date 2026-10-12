@@ -58,7 +58,9 @@ export type FlowIssueCode =
 	| 'service-account'
 	| 'service-down'
 	| 'whisper-missing'
-	| 'ffmpeg-missing';
+	| 'ffmpeg-missing'
+	// `flowDirConflictCheck.ts`: каталог облачного проекта не смог переехать.
+	| 'project-dir-conflict';
 
 const MAIN_SEARCH_TYPE = 'mainSearch';
 const DESCRIPTION_TYPE = 'description';
