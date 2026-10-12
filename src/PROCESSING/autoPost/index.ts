@@ -16,6 +16,7 @@ import { commands, unwrap } from '@/Utils/specta';
 import { listFolder } from '@/Utils/storageSeam';
 import { joinPath } from '@/Utils/joinPath';
 import { basename } from '@/Utils/path';
+import { projectNamesFor } from '../utils/projectNames';
 import { typeOfFile_store, programPathPattern_store, folderPath_store, pathPattern_store } from '@/Store/MainWin/pathPattern_store';
 import { localFolders_stor } from '@/Store/MainWin/localFolders_store';
 import { makeRunStampInfo } from '@/Utils/timeStamp';
@@ -48,10 +49,6 @@ function logWin(level: 'info' | 'warn' | 'error', text: string): void {
 	}
 }
 
-function segFromPath(p: string, fromEnd: number): string {
-	const parts = p.split(/[\\/]+/).filter(Boolean);
-	return parts.length >= fromEnd ? parts[parts.length - fromEnd] : '';
-}
 
 function dirOf(p: string): string {
 	const i = Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\'));
@@ -79,14 +76,15 @@ export async function addPostRouteFromProject(projectPath: string): Promise<void
 		const finders = Array.isArray(cfg?.finders) ? cfg.finders : [];
 		if (finders.length === 0) return;
 
-		const projectName = segFromPath(projectPath, 1);
-		const mainFolder = segFromPath(projectPath, 2);
+		// Имя проекта — чистое, с сайта; каталог может нести метку создателя.
+		const { projectName, projectDir, mainFolderName: mainFolder } = await projectNamesFor(projectPath);
 		const mainFolderPath = dirOf(projectPath);
 
 		for (const f of finders) {
 			postRoutes.push({
 				projectPath,
 				projectName,
+				projectDir,
 				mainFolder,
 				mainFolderPath,
 				finderId: String(f.finderId),
@@ -264,7 +262,7 @@ async function buildPostDescription(route: PostRoute, file: string): Promise<Rec
 		programmPath,
 		folderPath,
 		pathAliases,
-		mainWorkFolder: joinPath(localFolder, route.mainFolder, route.projectName),
+		mainWorkFolder: joinPath(localFolder, route.mainFolder, route.projectDir),
 		isFolder,
 		curItem: curItemName,
 		id,

@@ -1800,6 +1800,18 @@ async storageDirConflicts() : Promise<Result<DirConflict[], string>> {
 }
 },
 /**
+ * Где каталоги проектов реально лежат: `projectId → <владелец>/<проект>`. За ними
+ * едут рабочие папки обработки (`src/PROCESSING/utils/workFolderMoves.ts`).
+ */
+async storageProjectDirs() : Promise<Result<ProjectDirRow[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("storage_project_dirs") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Догнать проект: полный `/tree` при первом обращении, дальше цикл `/delta`.
  */
 async storageCatchUp(projectId: string) : Promise<Result<StorageSyncReport, string>> {
@@ -3464,6 +3476,11 @@ maxDim: number | null;
  */
 namespace: string }
 export type PreviewResizeOpts = { width: number; height: number; aspectRatio?: number | null; extraHeight?: number | null }
+/**
+ * Где каталог проекта лежит на диске (по сохранённой паре, не по карте): за ним
+ * едет рабочая папка обработки на фронте (`workFolderMoves.ts`).
+ */
+export type ProjectDirRow = { projectId: string; ownerDir: string; projectDir: string }
 /**
  * Сведения о проекте для прикладного кода: обрабатывать его или нет.
  * 

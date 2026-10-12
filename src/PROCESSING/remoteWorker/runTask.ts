@@ -16,6 +16,7 @@
 
 import { commands, unwrap } from '@/Utils/specta';
 import { basename, dirname } from '@/Utils/path';
+import { projectNamesFor } from '../utils/projectNames';
 import { joinPath } from '@/Utils/joinPath';
 import { makeRunStampInfo } from '@/Utils/timeStamp';
 import { ensureLocal, ensureLocalStrict, flushUploads, listFolderNames, pathInfo } from '@/Utils/storageSeam';
@@ -356,13 +357,14 @@ export async function runTask(
 	}
 
 	const projectPath = projectRootFromFile(filePath, source.folderPath ?? '');
-	const projectName = basename(projectPath);
+	const projectDirName = basename(projectPath);
 	const mainFolderPath = dirname(projectPath);
-	const mainFolderName = basename(mainFolderPath);
+	// Имя проекта — чистое, с сайта; каталог может нести метку создателя.
+	const { projectName, projectDir, mainFolderName } = await projectNamesFor(projectPath);
 
 	// 2.1. Пользователь и его проекты — в колонки. Не ждём конца обработки: смотреть,
 	//      что машина делает прямо сейчас, надо во время работы, а не после.
-	await showTaskInColumns(mainFolderPath, projectName, log);
+	await showTaskInColumns(mainFolderPath, projectDirName, log);
 
 	// 3. Описание: то, что прислал сайт, плюс машинно-локальное и координаты элемента.
 	const description = { ...(payload.description ?? {}) };
@@ -420,7 +422,7 @@ export async function runTask(
 	description.clearName = clearName;
 	description.pathForDelete = filePath;
 	description.size = isFolder ? 0 : (cloud?.size ?? source.sizeBytes ?? 0);
-	description.mainWorkFolder = joinPath(locals.localFolder, mainFolderName, projectName);
+	description.mainWorkFolder = joinPath(locals.localFolder, mainFolderName, projectDir);
 
 	// Сквозной идентификатор: запись в архиве статистики должна ссылаться на ЗАДАЧУ, а не
 	// на локальный путь, — иначе связать её с очередью можно только гаданием по совпадению

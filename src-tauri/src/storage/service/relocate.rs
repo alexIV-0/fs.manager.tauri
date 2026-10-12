@@ -44,6 +44,16 @@ pub struct DirConflict {
     pub new_path: String,
 }
 
+/// Где каталог проекта лежит на диске (по сохранённой паре, не по карте): за ним
+/// едет рабочая папка обработки на фронте (`workFolderMoves.ts`).
+#[derive(Debug, Clone, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectDirRow {
+    pub project_id: String,
+    pub owner_dir: String,
+    pub project_dir: String,
+}
+
 /// Чем закончилась попытка переноса одного проекта.
 #[derive(Debug, PartialEq)]
 enum Outcome {
@@ -133,6 +143,18 @@ impl StorageService {
             self.emit_projects_changed();
         }
         Ok(moved)
+    }
+
+    /// Каталоги проектов там, где они реально лежат.
+    pub async fn project_dir_rows(&self) -> Result<Vec<ProjectDirRow>, String> {
+        let mut rows: Vec<ProjectDirRow> = self
+            .with_sync(|s| s.index.project_dirs())
+            .await?
+            .into_iter()
+            .map(|(project_id, (owner_dir, project_dir))| ProjectDirRow { project_id, owner_dir, project_dir })
+            .collect();
+        rows.sort_by(|a, b| a.project_id.cmp(&b.project_id));
+        Ok(rows)
     }
 
     /// Каталоги, которые не смогли переехать из-за занятого места.

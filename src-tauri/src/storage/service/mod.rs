@@ -34,7 +34,7 @@ mod mutate;
 mod projects;
 mod put;
 mod relocate;
-pub use relocate::DirConflict;
+pub use relocate::{DirConflict, ProjectDirRow};
 
 /// Итог освобождения диска от копий одного владельца.
 #[derive(Debug, Clone, Default, Serialize, specta::Type)]

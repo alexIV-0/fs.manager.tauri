@@ -21,6 +21,7 @@ import { storage_store } from '@/Store/MainWin/storage_store';
 import { mainFolders_stor } from '@/Store/MainWin/mainFolders_store';
 import { reloadFolders } from '@/PROCESSING/reloadFolders';
 import { resolveOnlineFolders } from '@/Utils/onlineFolderIds';
+import { moveWorkFolders } from '@/PROCESSING/utils/workFolderMoves';
 
 export function useStorageChanged(): void {
 	useEffect(() => {
@@ -44,6 +45,7 @@ export function useStorageChanged(): void {
 		// Старые записи онлайн-папок получают id владельца при первом запуске новой
 		// версии, пока путь ещё указывает туда, где папка лежит.
 		void resolveOnlineFolders(storage_store.getState().status.mirrorRoot).catch(() => {});
+		void moveWorkFolders();
 
 		// Список проектов: имя, архив, пауза, состав. Приходит отдельным событием —
 		// архив и пауза живут в `projects` и в журнал изменений не попадают, значит
@@ -55,6 +57,8 @@ export function useStorageChanged(): void {
 				await resolveOnlineFolders(storage_store.getState().status.mirrorRoot).catch((e) =>
 					console.error('[storage-projects-changed] не найдены владельцы папок', e),
 				);
+				// Каталог проекта переехал — рабочая папка обработки едет следом.
+				await moveWorkFolders();
 				// Пересобираем список проектов у КАЖДОЙ облачной главной папки: оттуда же
 				// подхватываются архивность и снятые галочки.
 				const { mainFolderArr, updateParameters } = mainFolders_stor.getState();

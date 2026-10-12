@@ -251,6 +251,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             storage_clients,
             storage_projects,
             storage_dir_conflicts,
+            storage_project_dirs,
             storage_catch_up,
             storage_catch_up_path,
             storage_list_dir,

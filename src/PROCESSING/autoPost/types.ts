@@ -4,7 +4,8 @@
 
 export interface PostRoute {
 	projectPath: string; // абсолютный путь к папке проекта (GD)
-	projectName: string;
+	projectName: string; // имя проекта для людей и масок (у облачного — чистое, с сайта)
+	projectDir: string; // имя каталога проекта (может нести метку создателя)
 	mainFolder: string; // имя главной папки
 	mainFolderPath: string; // абсолютный путь главной папки (для description)
 	finderId: string; // id ноды-источника (корень пайплайна, queue[0])
