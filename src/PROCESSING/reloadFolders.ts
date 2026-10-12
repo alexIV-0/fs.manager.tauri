@@ -3,6 +3,7 @@ import { loadFromLocalStorage, saveToLocalStorage } from '@/Utils/loadSaveToLS';
 import { hydrateMainFolder, persistEnabled } from '@/Utils/folderState';
 import { browseMirror } from '@/Utils/storageSeam';
 import { archivedProjects_store } from '@/Store/MainWin/archivedProjects_store';
+import { rekeyMovedProjects } from '@/Utils/onlineFolderIds';
 
 export async function reloadFolders(_obj: any) {
 	// Папка клиента в облачном зеркале: список проектов знает каталог, а не диск —
@@ -26,7 +27,12 @@ export async function reloadFolders(_obj: any) {
 			);
 
 	}
-	const oldProjects = _obj.projectFolders || [];
+	// Облачные проекты узнаём по id: переехавший каталог — тот же проект под новым
+	// именем, и его выключенность и активность переезжают, а не чистятся ниже.
+	const oldProjects: string[] =
+		fromMirror && _obj.id
+			? rekeyMovedProjects(_obj.id, fromMirror, _obj.projectFolders || [])
+			: _obj.projectFolders || [];
 	// 4. Оставляем только те, что есть в новом массиве
 	const kept = oldProjects.filter((name: string) => foldersArr.includes(name));
 

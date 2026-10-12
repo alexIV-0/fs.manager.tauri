@@ -17,6 +17,9 @@ export type FolderInMainStore = {
 	    списке главных папок — их место в секции «Онлайн», иначе клиент виден
 	    дважды. Во всём остальном это обычная главная папка. */
 	online?: boolean;
+	/** Id владельца облачной папки. Путь вычисляется из него (`onlineFolderIds.ts`):
+	    каталог владельца в зеркале может переехать, а id — нет. */
+	ownerId?: string;
 };
 
 type UpdateParametersPayload = Partial<FolderInMainStore> & { id: string };
