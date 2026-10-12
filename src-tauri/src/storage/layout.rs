@@ -106,6 +106,10 @@ pub struct MirrorDirs {
 impl MirrorDirs {
     /// `users` — имена владельцев, если бэкенд их отдал. Владельцы, которых там нет,
     /// всё равно получают папку: именем становится их идентификатор, как в бакете.
+    ///
+    /// Без карты занятых каталогов — для тестов раскладки; рабочий путь всегда
+    /// передаёт её (`build_with_held`).
+    #[cfg(test)]
     pub fn build(users: &[RemoteUser], projects: &[RemoteProject]) -> Self {
         Self::build_with_held(users, projects, &HashMap::new())
     }

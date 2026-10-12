@@ -3659,3 +3659,33 @@
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
+
+    // ─── Окно переименования (пункт 5) ───────────────────────────────────────
+
+    /// Окно переименования подставляет имя из каталога: у папки `Проект (ivanov)`
+    /// это `Проект`. Подставь оно имя директории — метка уехала бы в имя на сайте.
+    #[tokio::test]
+    async fn сведения_о_проекте_отдают_чистое_имя_а_не_каталог() {
+        let tmp = tmpdir("project-info-clean");
+        let svc = service(None, &tmp).await;
+        svc.relocate_projects().await.unwrap();
+        change_site(&svc, |r| {
+            r.projects[0].mirror_name = Some("Проект (ivanov)".into());
+            r.projects[0].creator_tag = Some("ivanov".into());
+        })
+        .await;
+        svc.relocate_projects().await.unwrap();
+
+        let info = svc
+            .project_info(&tmp.join("Клиент").join("Проект (ivanov)"))
+            .await
+            .unwrap()
+            .expect("каталог с меткой — тот же проект");
+        assert_eq!(info.name, "Проект");
+        assert_eq!(info.project_dir, "Проект (ivanov)");
+        assert_eq!(info.owner_dir, "Клиент");
+        assert_eq!(info.owner_id.as_deref(), Some("u1"));
+        assert_eq!(info.creator_tag.as_deref(), Some("ivanov"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }

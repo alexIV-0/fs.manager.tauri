@@ -675,6 +675,11 @@ impl StorageService {
     /// работу. Поэтому пункт меню обычный, а не серый: имя меняется в каталоге, папка
     /// зеркала переезжает следом, локальные копии — за ней.
     ///
+    /// `new_name` — ЧИСТОЕ имя проекта на сайте, без метки создателя: каталог
+    /// (`test (ivanov)`) назначает сайт через `mirrorName`. Папку на диске двигает
+    /// тот же перенос, что и при чужом переименовании (`relocate.rs`), — одна дорога
+    /// вместо двух.
+    ///
     /// Эндпоинта под machine token пока нет — тогда вернётся ошибка бэкенда, и
     /// интерфейс покажет её как есть. Ничего при этом не сломается: диск трогаем
     /// только после успешного ответа.
@@ -716,24 +721,25 @@ impl StorageService {
             }
         }
         self.refresh_dirs().await;
-
-        let new_path = self
-            .dirs()
-            .dirs_of(&project_id)
-            .map(|(c, p)| root.join(c).join(p))
-            .unwrap_or_else(|| project_path.with_file_name(new_name));
+        self.relocate_projects().await?;
 
         let old_str = project_path.to_string_lossy().to_string();
-        let new_str = new_path.to_string_lossy().to_string();
-        if project_path.exists() && old_str != new_str {
-            std::fs::rename(project_path, &new_path)
-                .map_err(|e| format!("переименование папки проекта: {e}"))?;
-        }
-        let (a, b) = (old_str.clone(), new_str.clone());
-        self.with_sync(move |s| s.index.rebase_local_paths(&a, &b).map(|_| ()))
-            .await?;
+        // Переехать каталог мог и не успеть (идёт передача, место занято) — тогда
+        // он там, где лежал, и переедет на следующем тике демона.
+        let new_str = if let Some(c) = self.dir_conflicts().into_iter().find(|c| c.project_id == project_id) {
+            return Err(format!(
+                "Проект переименован на сайте, но папка не переехала: {} уже существует. \
+                 Освободите место — папка переедет сама.",
+                c.new_path
+            ));
+        } else {
+            let pid = project_id.clone();
+            let stored = self.with_sync(move |s| Ok(s.index.project_dirs()?.remove(&pid))).await?;
+            stored
+                .map(|(c, p)| root.join(c).join(p).to_string_lossy().to_string())
+                .unwrap_or_else(|| old_str.clone())
+        };
 
-        self.emit_changed(&[old_str.clone(), new_str.clone()]);
         self.emit_projects_changed();
         Ok(Some(RenameReport {
             file_id: project_id,

@@ -3472,7 +3472,22 @@ export type PreviewResizeOpts = { width: number; height: number; aspectRatio?: n
  * Архивность живёт в своём поле, а не в `group_name`: группа отвечает только за
  * раскладку интерфейса сайта.
  */
-export type ProjectInfo = { projectId: string; name: string; archived: boolean; archivedAt: string | null; paused: boolean }
+export type ProjectInfo = { projectId: string; name: string; archived: boolean; archivedAt: string | null; paused: boolean; 
+/**
+ * Владелец проекта (у папки команды — команда). `None` — не известен.
+ */
+ownerId: string | null; 
+/**
+ * Каталоги в зеркале: `<owner_dir>/<project_dir>`. Имя каталога может нести
+ * метку создателя (`test (ivanov)`), поэтому для людей и описаний обработки —
+ * `name`, а не эти поля.
+ */
+ownerDir: string; projectDir: string; 
+/**
+ * Метка создателя для подписи серым. Только от сайта, суффикс каталога не
+ * разбираем.
+ */
+creatorTag: string | null }
 /**
  * Ответ `GET /projects`. Под ADMIN-токеном — все клиенты и проекты,
  * под scoped-токеном — только его проект.

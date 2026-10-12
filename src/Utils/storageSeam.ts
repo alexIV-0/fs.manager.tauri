@@ -27,7 +27,7 @@
 // ответ мгновенно и в Rust не ходят вообще.
 
 import { commands, unwrap } from '@/Utils/specta';
-import type { EnsureOutcome } from '@/bindings';
+import type { EnsureOutcome, ProjectInfo } from '@/bindings';
 
 /** `undefined` — ещё не спрашивали. `''` — облака нет. */
 let mirrorRoot: string | undefined;
@@ -717,12 +717,35 @@ export async function moveInCloud(path: string, destDir: string): Promise<boolea
  * сайт» ломает работу. Эндпоинта под machine token у бэкенда пока нет — тогда прилетит
  * его ошибка, а на диске ничего не изменится (порядок «сначала каталог»).
  */
-export async function renameProjectInCloud(path: string, newName: string): Promise<boolean> {
+/**
+ * Переименовать облачный проект. `newName` — ЧИСТОЕ имя на сайте, без метки создателя.
+ * Возвращает путь каталога после переименования (имя каталога назначает сайт и оно
+ * может отличаться от `newName`), `null` — путь не в зеркале.
+ */
+export async function renameProjectInCloud(path: string, newName: string): Promise<string | null> {
 	await ensureProbed();
-	if (!maybeMirror(path)) return false;
+	if (!maybeMirror(path)) return null;
 	const r = await commands.storageRenameProject(path, newName);
 	if (r.status !== 'ok') throw new Error(String(r.error));
-	return r.data !== null;
+	return r.data?.newPath ?? null;
+}
+
+/**
+ * Сведения об облачном проекте по пути его каталога: чистое имя на сайте, каталоги
+ * владельца и проекта, метка создателя. `null` — путь не проект зеркала.
+ *
+ * Имя каталога может нести метку (`test (ivanov)`), поэтому людям и в описания
+ * обработки идёт `name`, а не имя папки.
+ */
+export async function cloudProjectInfo(projectPath: string): Promise<ProjectInfo | null> {
+	await ensureProbed();
+	if (!maybeMirror(projectPath)) return null;
+	try {
+		const r = await commands.storageProjectInfo(projectPath);
+		return r.status === 'ok' ? r.data : null;
+	} catch {
+		return null;
+	}
 }
 
 /**

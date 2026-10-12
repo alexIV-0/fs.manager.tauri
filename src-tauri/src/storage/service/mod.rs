@@ -116,6 +116,16 @@ pub struct ProjectInfo {
     pub archived: bool,
     pub archived_at: Option<String>,
     pub paused: bool,
+    /// Владелец проекта (у папки команды — команда). `None` — не известен.
+    pub owner_id: Option<String>,
+    /// Каталоги в зеркале: `<owner_dir>/<project_dir>`. Имя каталога может нести
+    /// метку создателя (`test (ivanov)`), поэтому для людей и описаний обработки —
+    /// `name`, а не эти поля.
+    pub owner_dir: String,
+    pub project_dir: String,
+    /// Метка создателя для подписи серым. Только от сайта, суффикс каталога не
+    /// разбираем.
+    pub creator_tag: Option<String>,
 }
 
 /// Имя файла в запросе подписи, которым спрашивают владельца проекта.

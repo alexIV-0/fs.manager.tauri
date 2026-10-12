@@ -411,12 +411,21 @@ impl StorageService {
                     .find(|p| p.id == pid))
             })
             .await?;
+        let (owner_dir, project_dir) = self
+            .dirs()
+            .dirs_of(&project_id)
+            .cloned()
+            .unwrap_or_default();
         Ok(found.map(|p| ProjectInfo {
             project_id: p.id,
             name: p.name,
             archived: p.is_archived,
             archived_at: p.archived_at,
             paused: p.is_paused,
+            owner_id: p.user_id,
+            owner_dir,
+            project_dir,
+            creator_tag: p.creator_tag,
         }))
     }
 
