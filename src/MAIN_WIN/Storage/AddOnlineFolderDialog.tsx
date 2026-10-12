@@ -168,7 +168,8 @@ export function AddOnlineFolderDialog({ open, onClose }: Props) {
 										<Typography variant='body2' noWrap sx={{ flex: 1, minWidth: 0, fontSize: 13 }}>
 											{ownerDisplayName(r.name, ownerTeams[r.name.toLowerCase()])}
 										</Typography>
-										{ownerTeams[r.name.toLowerCase()] !== undefined && (
+										{/* Хранитель папок команды и так называется командой — дважды не пишем. */}
+										{ownerTeams[r.name.toLowerCase()] !== undefined && ownerTeams[r.name.toLowerCase()] !== r.name && (
 											<Typography variant='caption' sx={{ color: 'text.disabled', fontSize: 10, whiteSpace: 'nowrap' }}>
 												{ownerTeams[r.name.toLowerCase()] ?? 'Личное'}
 											</Typography>
