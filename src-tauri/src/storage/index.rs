@@ -20,7 +20,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use super::types::*;
 
 /// Версия схемы. Растёт при каждом изменении; миграции идут по `user_version`.
-const SCHEMA_VERSION: i64 = 6;
+const SCHEMA_VERSION: i64 = 7;
 
 pub struct Index {
     conn: Connection,
@@ -107,6 +107,11 @@ impl Index {
             self.conn
                 .execute_batch(SCHEMA_V6)
                 .map_err(|e| format!("миграция 5→6: {e}"))?;
+        }
+        if from <= 6 {
+            self.conn
+                .execute_batch(SCHEMA_V7)
+                .map_err(|e| format!("миграция 6→7: {e}"))?;
         }
         self.conn
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))
@@ -284,6 +289,25 @@ const SCHEMA_V6: &str = r#"
 ALTER TABLE remote_users ADD COLUMN company_title TEXT;
 "#;
 
+/// v7: папки команды (`TEAM_FOLDERS_DESKTOP.md`).
+///
+/// Три поля каталога от сайта и `project_dirs` — где каталог проекта лежит на диске
+/// СЕЙЧАС. Карта каталогов (`MirrorDirs`) пересобирается заново после каждого опроса
+/// и знает только, где каталог ДОЛЖЕН лежать; без сохранённой пары смену пути не с
+/// чем сравнить, и каталог не переехал бы целиком. Пара обновляется только после
+/// того, как каталог действительно переехал на диске.
+const SCHEMA_V7: &str = r#"
+ALTER TABLE remote_projects ADD COLUMN mirror_name TEXT;
+ALTER TABLE remote_projects ADD COLUMN created_by TEXT;
+ALTER TABLE remote_projects ADD COLUMN creator_tag TEXT;
+
+CREATE TABLE project_dirs (
+    project_id  TEXT PRIMARY KEY,
+    owner_dir   TEXT NOT NULL,
+    project_dir TEXT NOT NULL
+);
+"#;
+
 // ─── Клиенты и проекты ───────────────────────────────────────────────────────
 
 impl Index {
@@ -331,8 +355,8 @@ impl Index {
             tx.execute(
                 "INSERT INTO remote_projects
                     (id, name, client_id, group_name, is_active, is_paused, updated_at,
-                     user_id, is_archived, archived_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                     user_id, is_archived, archived_at, mirror_name, created_by, creator_tag)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
                 params![
                     p.id,
                     p.name,
@@ -345,7 +369,10 @@ impl Index {
                     // значение — только когда бэкенд молчит.
                     p.user_id.clone().or_else(|| known_owners.get(&p.id).cloned()),
                     p.is_archived as i64,
-                    p.archived_at.clone()
+                    p.archived_at.clone(),
+                    p.mirror_name.clone(),
+                    p.created_by.clone(),
+                    p.creator_tag.clone()
                 ],
             )
             .map_err(|e| format!("insert project {}: {e}", p.id))?;
@@ -372,7 +399,7 @@ impl Index {
     /// `client_id = None` → все проекты; `Some(id)` → проекты этого клиента.
     pub fn projects(&self, client_id: Option<&str>) -> Result<Vec<RemoteProject>, String> {
         let sql = "SELECT id, name, client_id, group_name, is_active, is_paused, updated_at,
-                            user_id, is_archived, archived_at
+                            user_id, is_archived, archived_at, mirror_name, created_by, creator_tag
                      FROM remote_projects
                     WHERE (?1 IS NULL OR client_id = ?1)
                     ORDER BY name";
@@ -390,6 +417,9 @@ impl Index {
                     user_id: r.get(7)?,
                     is_archived: r.get::<_, i64>(8)? != 0,
                     archived_at: r.get(9)?,
+                    mirror_name: r.get(10)?,
+                    created_by: r.get(11)?,
+                    creator_tag: r.get(12)?,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -457,6 +487,55 @@ impl Index {
             )
             .map(|_| ())
             .map_err(|e| format!("set_project_owner {project_id}: {e}"))
+    }
+
+    /// Где каталоги проектов лежат на диске сейчас: `project_id → (владелец, проект)`.
+    pub fn project_dirs(
+        &self,
+    ) -> Result<std::collections::HashMap<String, (String, String)>, String> {
+        let mut st = self
+            .conn
+            .prepare("SELECT project_id, owner_dir, project_dir FROM project_dirs")
+            .map_err(|e| e.to_string())?;
+        let rows = st
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, (r.get(1)?, r.get(2)?))))
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
+    }
+
+    /// Запомнить, где каталог проекта лежит на диске. Звать только после того, как
+    /// он туда действительно переехал (или уже лежал).
+    pub fn set_project_dir(
+        &self,
+        project_id: &str,
+        owner_dir: &str,
+        project_dir: &str,
+    ) -> Result<(), String> {
+        self.conn
+            .execute(
+                "INSERT INTO project_dirs (project_id, owner_dir, project_dir) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(project_id) DO UPDATE SET owner_dir = ?2, project_dir = ?3",
+                params![project_id, owner_dir, project_dir],
+            )
+            .map(|_| ())
+            .map_err(|e| format!("set_project_dir {project_id}: {e}"))
+    }
+
+    /// Идёт ли по проекту передача прямо сейчас: каталог такого проекта не двигаем.
+    ///
+    /// Передача, которая не обновлялась дольше `stale_after` секунд, не считается:
+    /// после падения программы строка остаётся `active` навсегда, и проект не
+    /// переехал бы никогда. Живая передача обновляет `updated_at` на каждом шаге.
+    pub fn project_has_live_transfers(&self, project_id: &str, stale_after: i64) -> Result<bool, String> {
+        self.conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM transfers
+                  WHERE project_id = ?1 AND state IN ('queued','active') AND updated_at >= ?2)",
+                params![project_id, now_sec() - stale_after],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|v| v != 0)
+            .map_err(|e| e.to_string())
     }
 
     /// Любой непустой `s3_key` проекта — из него выводится владелец.
@@ -2533,6 +2612,9 @@ mod tests {
                 is_paused: false,
                 is_archived: false,
                 archived_at: None,
+                mirror_name: None,
+                created_by: None,
+                creator_tag: None,
                 updated_at: "2026-08-11T00:00:00.000Z".into(),
             },
             RemoteProject {
@@ -2547,6 +2629,9 @@ mod tests {
                 is_paused: false,
                 is_archived: true,
                 archived_at: Some("2026-08-01T10:00:00.000Z".into()),
+                mirror_name: None,
+                created_by: None,
+                creator_tag: None,
                 updated_at: "2026-08-11T00:00:00.000Z".into(),
             },
         ];
@@ -2558,6 +2643,68 @@ mod tests {
         assert!(!alive.is_archived);
         assert!(archived.is_archived);
         assert_eq!(archived.archived_at.as_deref(), Some("2026-08-01T10:00:00.000Z"));
+    }
+
+    /// Поля папок команды: новый сайт их шлёт, старый — нет. Оба ответа обязаны
+    /// разбираться, а присланное — доезжать до индекса и обратно: из `mirror_name`
+    /// строится каталог, и потеря значила бы переезд каталога на каждом опросе.
+    #[test]
+    fn поля_папок_команды_доезжают_до_индекса() {
+        let new_site = r#"{"clients":[],"users":[],"projects":[
+            {"id":"p1","name":"test","clientId":null,"userId":"team","groupName":"g",
+             "isActive":true,"isPaused":false,"updatedAt":"x",
+             "mirrorName":"test (ivanov)","createdBy":"u-ivanov","creatorTag":"ivanov"},
+            {"id":"p2","name":"Отчёт (финал)","clientId":null,"groupName":"g",
+             "isActive":true,"isPaused":false,"updatedAt":"x",
+             "mirrorName":"Отчёт (финал)","createdBy":"u-petrov","creatorTag":null}]}"#;
+        let old_site = r#"{"clients":[],"projects":[
+            {"id":"p3","name":"старый","clientId":null,"groupName":"g",
+             "isActive":true,"isPaused":false,"updatedAt":"x"}]}"#;
+        let new_resp: ProjectsResponse = serde_json::from_str(new_site).unwrap();
+        let old_resp: ProjectsResponse = serde_json::from_str(old_site).unwrap();
+        assert_eq!(old_resp.projects[0].mirror_name, None);
+
+        let mut idx = Index::open_in_memory().unwrap();
+        idx.replace_projects(&new_resp).unwrap();
+        let got = idx.projects(None).unwrap();
+        let p1 = got.iter().find(|p| p.id == "p1").unwrap();
+        assert_eq!(p1.mirror_name.as_deref(), Some("test (ivanov)"));
+        assert_eq!(p1.created_by.as_deref(), Some("u-ivanov"));
+        assert_eq!(p1.creator_tag.as_deref(), Some("ivanov"));
+        let p2 = got.iter().find(|p| p.id == "p2").unwrap();
+        assert_eq!(p2.creator_tag, None, "скобки в имени — не метка");
+
+        idx.replace_projects(&old_resp).unwrap();
+        let p3 = &idx.projects(None).unwrap()[0];
+        assert_eq!((p3.mirror_name.clone(), p3.created_by.clone(), p3.creator_tag.clone()), (None, None, None));
+    }
+
+    /// Сохранённая пара каталогов живёт отдельно от списка проектов: опрос
+    /// `/projects` её не стирает, иначе смену пути не с чем было бы сравнить.
+    #[test]
+    fn пара_каталогов_переживает_обновление_списка() {
+        let mut idx = Index::open_in_memory().unwrap();
+        idx.set_project_dir("p1", "SpotWare", "test").unwrap();
+        idx.set_project_dir("p1", "SpotWare", "test (ivanov)").unwrap();
+        idx.replace_projects(&ProjectsResponse::default()).unwrap();
+        assert_eq!(
+            idx.project_dirs().unwrap().get("p1"),
+            Some(&("SpotWare".to_string(), "test (ivanov)".to_string()))
+        );
+    }
+
+    /// Передача, брошенная падением программы, не держит проект вечно.
+    #[test]
+    fn зависшая_передача_не_держит_проект() {
+        let idx = Index::open_in_memory().unwrap();
+        assert!(!idx.project_has_live_transfers("p1", 600).unwrap());
+        idx.enqueue_transfer(Some("f1"), "p1", "down", "/m/a", Some(1)).unwrap();
+        assert!(idx.project_has_live_transfers("p1", 600).unwrap());
+        assert!(!idx.project_has_live_transfers("p2", 600).unwrap());
+        idx.conn
+            .execute("UPDATE transfers SET updated_at = updated_at - 3600", [])
+            .unwrap();
+        assert!(!idx.project_has_live_transfers("p1", 600).unwrap());
     }
 
     #[test]
@@ -2580,6 +2727,9 @@ mod tests {
                     is_paused: false,
                     is_archived: false,
                     archived_at: None,
+                    mirror_name: None,
+                    created_by: None,
+                    creator_tag: None,
                     updated_at: "2026-08-07T00:00:00.000Z".into(),
                 },
                 RemoteProject {
@@ -2592,6 +2742,9 @@ mod tests {
                     is_paused: false,
                     is_archived: false,
                     archived_at: None,
+                    mirror_name: None,
+                    created_by: None,
+                    creator_tag: None,
                     updated_at: "2026-08-07T00:00:00.000Z".into(),
                 },
             ],

@@ -714,6 +714,9 @@ fn proj(id: &str, name: &str, client: Option<&str>) -> RemoteProject {
         // обработки иначе не проверить глазами.
         is_archived: id == "p3",
         archived_at: if id == "p3" { Some("2026-08-01T10:00:00.000Z".into()) } else { None },
+        mirror_name: None,
+        created_by: None,
+        creator_tag: None,
         updated_at: "2026-08-07T09:00:00.000Z".into(),
     }
 }

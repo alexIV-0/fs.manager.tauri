@@ -361,6 +361,9 @@ mod tests {
                 is_paused: false,
                 is_archived: false,
                 archived_at: None,
+                mirror_name: None,
+                created_by: None,
+                creator_tag: None,
                 updated_at: "2026-08-07T00:00:00.000Z".into(),
             }],
         }
