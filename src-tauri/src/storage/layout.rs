@@ -214,6 +214,11 @@ impl MirrorDirs {
         me
     }
 
+    /// Все проекты карты: `(project_id, (папка владельца, папка проекта))`.
+    pub fn all(&self) -> impl Iterator<Item = (&String, &(String, String))> {
+        self.by_id.iter()
+    }
+
     pub fn dirs_of(&self, project_id: &str) -> Option<&(String, String)> {
         self.by_id.get(project_id)
     }

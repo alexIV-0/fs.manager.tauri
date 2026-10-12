@@ -455,6 +455,16 @@ pub async fn storage_projects(
     state.with_sync(|s| s.index.projects(client_id.as_deref())).await
 }
 
+/// Каталоги проектов, которые не смогли переехать: на новом месте уже что-то лежит.
+/// Показывает панель ошибок; снимается само, когда место освободили.
+#[tauri::command]
+#[specta::specta]
+pub async fn storage_dir_conflicts(
+    state: State<'_, StorageService>,
+) -> Result<Vec<crate::storage::DirConflict>, String> {
+    Ok(state.dir_conflicts())
+}
+
 /// Догнать проект: полный `/tree` при первом обращении, дальше цикл `/delta`.
 #[tauri::command]
 #[specta::specta]

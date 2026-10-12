@@ -1788,6 +1788,18 @@ async storageProjects(clientId: string | null) : Promise<Result<RemoteProject[],
 }
 },
 /**
+ * Каталоги проектов, которые не смогли переехать: на новом месте уже что-то лежит.
+ * Показывает панель ошибок; снимается само, когда место освободили.
+ */
+async storageDirConflicts() : Promise<Result<DirConflict[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("storage_dir_conflicts") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Догнать проект: полный `/tree` при первом обращении, дальше цикл `/delta`.
  */
 async storageCatchUp(projectId: string) : Promise<Result<StorageSyncReport, string>> {
@@ -3043,6 +3055,18 @@ export type DeleteStage =
  */
 "needsConfirm"
 export type DialogFilter = { name: string; extensions: string[] }
+/**
+ * Каталог проекта не может переехать: на новом месте уже что-то лежит.
+ */
+export type DirConflict = { projectId: string; 
+/**
+ * Где каталог лежит сейчас (там и остаётся).
+ */
+oldPath: string; 
+/**
+ * Куда должен был переехать.
+ */
+newPath: string }
 export type DocFile = { name: string; fileName: string }
 export type DocSection = { name: string; files: DocFile[] }
 /**

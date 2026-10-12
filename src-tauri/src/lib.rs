@@ -250,6 +250,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             storage_queue_release,
             storage_clients,
             storage_projects,
+            storage_dir_conflicts,
             storage_catch_up,
             storage_catch_up_path,
             storage_list_dir,

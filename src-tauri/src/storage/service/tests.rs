@@ -3419,3 +3419,165 @@
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
+
+    // ─── Перенос каталога проекта целиком (TEAM_FOLDERS_DESKTOP.md, пункт 3) ───
+
+    /// Поменять ответ `/projects` и прогнать тот же путь, что демон: список →
+    /// карта → перенос.
+    async fn change_site(svc: &StorageService, f: impl FnOnce(&mut crate::storage::ProjectsResponse)) {
+        svc.with_sync(move |s| {
+            match &s.provider {
+                Provider::Mock(m) => m.with(|st| f(&mut st.projects)),
+                _ => unreachable!(),
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+        svc.sync_mut().await.as_mut().unwrap().refresh_projects().await.unwrap();
+        svc.refresh_dirs().await;
+    }
+
+    fn team_user() -> crate::storage::RemoteUser {
+        crate::storage::RemoteUser {
+            id: "team".into(),
+            email: "SpotWare".into(),
+            full_name: String::new(),
+            display_name: String::new(),
+            company_title: None,
+            team_title: None,
+        }
+    }
+
+    /// Обратный к `audit_owner_change_relocation`: при смене владельца переезжает
+    /// ВСЁ — залитое, незалитое, пустые папки и `.part`, а не только файлы из
+    /// `local_state`.
+    #[tokio::test]
+    async fn смена_владельца_переносит_каталог_целиком() {
+        let tmp = tmpdir("relocate-owner");
+        let svc = service(None, &tmp).await;
+        // Первый запуск: пары запоминаются, ничего не едет.
+        assert_eq!(svc.relocate_projects().await.unwrap(), 0);
+
+        let synced = seed_hydrated(&svc, &tmp, "f1", b"hello world").await;
+        let proj = tmp.join("Клиент").join("Проект");
+        std::fs::write(proj.join("IN").join("незалитый.mov"), b"new").unwrap();
+        std::fs::create_dir_all(proj.join("пустая")).unwrap();
+        std::fs::write(proj.join("IN").join("b.mov.part"), b"half").unwrap();
+
+        change_site(&svc, |r| {
+            r.users.push(team_user());
+            r.projects[0].user_id = Some("team".into());
+        })
+        .await;
+        assert_eq!(svc.relocate_projects().await.unwrap(), 1);
+
+        let new = tmp.join("SpotWare").join("Проект");
+        assert!(new.join("IN").join("a.mov").exists());
+        assert!(new.join("IN").join("незалитый.mov").exists());
+        assert!(new.join("IN").join("b.mov.part").exists());
+        assert!(new.join("пустая").is_dir());
+        assert!(!proj.exists(), "в старом каталоге ничего не осталось");
+        assert!(!tmp.join("Клиент").exists(), "опустевший каталог владельца убран");
+
+        // Запись копии переехала вместе с каталогом.
+        let (_, local_path, _, _) = svc.with_sync(|s| s.index.local_baseline("f1")).await.unwrap().unwrap();
+        assert_eq!(local_path, new.join("IN").join("a.mov").to_string_lossy());
+        assert!(!synced.exists());
+        // Незалитый файл по новому пути заливке виден.
+        assert!(svc.needs_upload(&new.join("IN").join("незалитый.mov")).await.unwrap());
+        // Повторный тик ничего не двигает.
+        assert_eq!(svc.relocate_projects().await.unwrap(), 0);
+        assert_eq!(svc.reconcile_local_paths().await.unwrap(), 0);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Новое место занято — не сливаем: старый каталог цел, пара не меняется,
+    /// предупреждение висит. Помеху убрали — перенос прошёл, предупреждение снялось.
+    #[tokio::test]
+    async fn занятое_место_не_сливается_и_предупреждение_снимается_само() {
+        let tmp = tmpdir("relocate-busy-dest");
+        let svc = service(None, &tmp).await;
+        svc.relocate_projects().await.unwrap();
+        let old = tmp.join("Клиент").join("Проект");
+        std::fs::create_dir_all(old.join("IN")).unwrap();
+        std::fs::write(old.join("IN").join("мой.mov"), b"mine").unwrap();
+        let new = tmp.join("Клиент").join("Ролики");
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::write(new.join("чужой.txt"), b"x").unwrap();
+
+        change_site(&svc, |r| r.projects[0].name = "Ролики".into()).await;
+        assert_eq!(svc.relocate_projects().await.unwrap(), 0);
+        assert!(old.join("IN").join("мой.mov").exists(), "старый каталог цел");
+        assert!(!new.join("IN").exists(), "в занятое место ничего не подлили");
+        let conflicts = svc.dir_conflicts();
+        assert_eq!(conflicts.len(), 1);
+        assert_eq!(conflicts[0].old_path, old.to_string_lossy());
+        let stored = svc.with_sync(|s| s.index.project_dirs()).await.unwrap();
+        assert_eq!(stored["p1"].1, "Проект", "пара не обновлена");
+
+        // Следующий тик — то же самое, без размножения предупреждений.
+        svc.relocate_projects().await.unwrap();
+        assert_eq!(svc.dir_conflicts().len(), 1);
+
+        std::fs::remove_dir_all(&new).unwrap();
+        assert_eq!(svc.relocate_projects().await.unwrap(), 1);
+        assert!(new.join("IN").join("мой.mov").exists());
+        assert!(svc.dir_conflicts().is_empty());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Переименование на сайте переносит каталог, а идущая передача откладывает
+    /// перенос до следующего тика.
+    #[tokio::test]
+    async fn переименование_на_сайте_переносит_каталог_после_передачи() {
+        let tmp = tmpdir("relocate-rename");
+        let svc = service(None, &tmp).await;
+        svc.relocate_projects().await.unwrap();
+        let old = tmp.join("Клиент").join("Проект");
+        std::fs::create_dir_all(old.join("OUT")).unwrap();
+        std::fs::write(old.join("OUT").join("x.mov"), b"x").unwrap();
+
+        let tid = svc
+            .with_sync(|s| s.index.enqueue_transfer(Some("f1"), "p1", "down", "/m/a.mov", Some(1)))
+            .await
+            .unwrap();
+        change_site(&svc, |r| r.projects[0].name = "Новое имя".into()).await;
+        assert_eq!(svc.relocate_projects().await.unwrap(), 0, "идёт передача — не трогаем");
+        assert!(old.join("OUT").join("x.mov").exists());
+
+        svc.with_sync(move |s| s.index.finish_transfer(tid, None)).await.unwrap();
+        assert_eq!(svc.relocate_projects().await.unwrap(), 1);
+        assert!(tmp.join("Клиент").join("Новое имя").join("OUT").join("x.mov").exists());
+        assert!(!old.exists());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Падение между `rename` и записью пары: на диске каталог уже на новом месте,
+    /// в индексе — старая пара. Следующий тик доводит дело: пара совпадает с диском,
+    /// записи копий выправлены.
+    #[tokio::test]
+    async fn перезапуск_посреди_переноса_заканчивается_корректно() {
+        let tmp = tmpdir("relocate-crash");
+        let svc = service(None, &tmp).await;
+        svc.relocate_projects().await.unwrap();
+        seed_hydrated(&svc, &tmp, "f1", b"hello world").await;
+
+        change_site(&svc, |r| r.projects[0].name = "Новое".into()).await;
+        // «Упали» сразу после rename: диск переехал, индекс — нет.
+        let old = tmp.join("Клиент").join("Проект");
+        let new = tmp.join("Клиент").join("Новое");
+        std::fs::rename(&old, &new).unwrap();
+
+        assert_eq!(svc.relocate_projects().await.unwrap(), 1);
+        let stored = svc.with_sync(|s| s.index.project_dirs()).await.unwrap();
+        assert_eq!(stored["p1"], ("Клиент".to_string(), "Новое".to_string()));
+        let (_, local_path, _, _) = svc.with_sync(|s| s.index.local_baseline("f1")).await.unwrap().unwrap();
+        assert_eq!(local_path, new.join("IN").join("a.mov").to_string_lossy());
+        assert!(new.join("IN").join("a.mov").exists());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }

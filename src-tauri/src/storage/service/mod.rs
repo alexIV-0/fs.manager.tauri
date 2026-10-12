@@ -33,6 +33,8 @@ mod hydrate;
 mod mutate;
 mod projects;
 mod put;
+mod relocate;
+pub use relocate::DirConflict;
 
 /// Итог освобождения диска от копий одного владельца.
 #[derive(Debug, Clone, Default, Serialize, specta::Type)]
@@ -295,6 +297,9 @@ pub struct StorageService {
     /// изменение: ревизия приезжает попутным полем каждого `/delta`, то есть раз
     /// в три секунды, и без сравнения интерфейс перечитывал бы словари постоянно.
     known_settings_revision: std::sync::atomic::AtomicI64,
+    /// Каталоги проектов, которые не смогли переехать: новое место занято
+    /// (`relocate.rs`). Пересобирается каждым тиком переноса.
+    dir_conflicts: StdMutex<HashMap<String, relocate::DirConflict>>,
     http: reqwest::Client,
 }
 
@@ -321,6 +326,7 @@ impl StorageService {
             warm: StdMutex::new(HashMap::new()),
             app: StdMutex::new(None),
             known_settings_revision: std::sync::atomic::AtomicI64::new(-1),
+            dir_conflicts: StdMutex::new(HashMap::new()),
             http: reqwest::Client::new(),
         }
     }
@@ -557,6 +563,7 @@ impl StorageService {
         // То же и у массового скачивания: пути без подключения качать некуда, а к
         // следующему подключению корень зеркала может быть уже другим.
         self.downloads.lock().unwrap().clear();
+        self.dir_conflicts.lock().unwrap().clear();
         paths::set_global_mirror_root(None);
     }
 
