@@ -332,7 +332,7 @@ impl StorageService {
         let mut moved = 0;
 
         for id in ids {
-            let Some((_, local_path, _, _)) = self
+            let Some((state, local_path, _, _)) = self
                 .with_sync({
                     let id = id.clone();
                     move |s| s.index.local_baseline(&id)
@@ -341,6 +341,12 @@ impl StorageService {
             else {
                 continue;
             };
+            // Идущую передачу не двигаем: она пишет или читает по старому пути, и
+            // перенос посреди неё оставил бы `.part` сиротой или залил бы не тот
+            // файл. Разберёмся на следующем проходе.
+            if matches!(state.as_str(), "Downloading" | "Uploading") {
+                continue;
+            }
             let expected = match self.mirror_path_for(&id).await {
                 Ok(p) => p,
                 // Записи в каталоге больше нет — этим занимается удаление, не мы.
@@ -358,6 +364,16 @@ impl StorageService {
                 let (a, b) = (local_path.clone(), expected.clone());
                 self.with_sync(move |s| s.index.rebase_local_paths(&a, &b).map(|_| ()))
                     .await?;
+                continue;
+            }
+            // На новом месте уже лежит файл — не перезаписываем: на Unix `rename`
+            // сделал бы это молча, и одна из двух версий пропала бы. Ждём, пока
+            // человек разведёт их сам; запись не трогаем, сверка смотрит по-старому.
+            if to.exists() && !same_file_ignoring_case(&from, &to) {
+                eprintln!(
+                    "[storage] не переехал {local_path} → {expected}: на новом месте уже есть файл, \
+                     перезаписывать не будем"
+                );
                 continue;
             }
             if let Some(parent) = to.parent() {
@@ -537,4 +553,10 @@ impl StorageService {
             None => base,
         })
     }
+}
+
+/// Пути, различающиеся только регистром: на macOS и Windows это один файл, и
+/// «цель уже есть» там означало бы, что это мы сами.
+fn same_file_ignoring_case(a: &Path, b: &Path) -> bool {
+    a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
 }

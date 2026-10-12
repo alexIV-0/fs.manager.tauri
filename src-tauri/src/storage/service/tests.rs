@@ -3606,3 +3606,56 @@
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
+
+    // ─── Безопасный перенос по файлам (пункт 4) ──────────────────────────────
+
+    /// Файл посреди скачивания не переносится: передача пишет по старому пути.
+    #[tokio::test]
+    async fn файл_в_передаче_не_переносится() {
+        let tmp = tmpdir("reconcile-busy");
+        let svc = service(None, &tmp).await;
+        let p = seed_hydrated(&svc, &tmp, "f1", b"hello world").await;
+        svc.with_sync(|s| s.index.set_state("f1", "Downloading", None)).await.unwrap();
+        svc.with_sync(|s| {
+            s.index
+                .conn_for_test()
+                .execute("UPDATE remote_entries SET name = 'b.mov' WHERE file_id = 'f1'", [])
+                .map_err(|e| e.to_string())?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(svc.reconcile_local_paths().await.unwrap(), 0);
+        assert!(p.exists(), "файл остался на месте");
+        assert!(!p.with_file_name("b.mov").exists());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// На новом месте уже лежит файл — ничего не перезаписывается.
+    #[tokio::test]
+    async fn существующая_цель_не_перезаписывается() {
+        let tmp = tmpdir("reconcile-occupied");
+        let svc = service(None, &tmp).await;
+        let p = seed_hydrated(&svc, &tmp, "f1", b"hello world").await;
+        let target = p.with_file_name("b.mov");
+        std::fs::write(&target, b"other").unwrap();
+        svc.with_sync(|s| {
+            s.index
+                .conn_for_test()
+                .execute("UPDATE remote_entries SET name = 'b.mov' WHERE file_id = 'f1'", [])
+                .map_err(|e| e.to_string())?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(svc.reconcile_local_paths().await.unwrap(), 0);
+        assert_eq!(std::fs::read(&target).unwrap(), b"other");
+        assert_eq!(std::fs::read(&p).unwrap(), b"hello world");
+        let (_, local_path, _, _) = svc.with_sync(|s| s.index.local_baseline("f1")).await.unwrap().unwrap();
+        assert_eq!(local_path, p.to_string_lossy(), "запись смотрит туда, где файл лежит");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
