@@ -4,6 +4,7 @@
 import path from 'path';
 import type { PluginContext } from '../../src/PluginAPI/host';
 import { createPathForFileByPattern } from '../../src/Utils/createPathForFileByPattern';
+import { attemptsExhaustedError, ensureServiceAlive } from '../../src/Utils/onlineService';
 
 
 const BASE_URL = 'https://api.video-transformer.tsp.ai';
@@ -75,6 +76,9 @@ export async function AIstyledVidFunc(_item: any, _description: any, ctx: Plugin
 	} else {
 		curPath.unshift('$localFolder', '$mainFolderName', '$projectName', '$findTime');
 	}
+
+	// Сервис выключен — сразу ошибка этой ноды, до загрузки файлов.
+	await ensureServiceAlive(ctx.http, 'AIstyledVid', BASE_URL);
 
 	for (const videoFile of inputFiles) {
 		sendToMW('statusbar', { text: `${_description.infoText}: [AIstyledVid]\n ${path.basename(videoFile)}` });
@@ -155,7 +159,8 @@ async function styleVideo(opts: {
 				sendToMW('log', { text: `🔁 Retrying upload...` });
 				continue;
 			}
-			return null;
+			// Не return null: иначе настоящая причина (сервис упал) теряется в «не удалось обработать».
+			throw attemptsExhaustedError('AIstyledVid', MAX_ATTEMPTS, err);
 		}
 
 		try {
@@ -184,8 +189,7 @@ async function styleVideo(opts: {
 				sendToMW('log', { text: `🔁 Re-uploading for retry ${attempt + 1}/${MAX_ATTEMPTS}...` });
 				continue;
 			}
-			sendToMW('log', { text: `⏭ Skipped after ${MAX_ATTEMPTS} attempts` });
-			return null;
+			throw attemptsExhaustedError('AIstyledVid', MAX_ATTEMPTS, err);
 		}
 	}
 

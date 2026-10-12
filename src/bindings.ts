@@ -1788,6 +1788,30 @@ async storageProjects(clientId: string | null) : Promise<Result<RemoteProject[],
 }
 },
 /**
+ * Каталоги проектов, которые не смогли переехать: на новом месте уже что-то лежит.
+ * Показывает панель ошибок; снимается само, когда место освободили.
+ */
+async storageDirConflicts() : Promise<Result<DirConflict[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("storage_dir_conflicts") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Где каталоги проектов реально лежат: `projectId → <владелец>/<проект>`. За ними
+ * едут рабочие папки обработки (`src/PROCESSING/utils/workFolderMoves.ts`).
+ */
+async storageProjectDirs() : Promise<Result<ProjectDirRow[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("storage_project_dirs") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Догнать проект: полный `/tree` при первом обращении, дальше цикл `/delta`.
  */
 async storageCatchUp(projectId: string) : Promise<Result<StorageSyncReport, string>> {
@@ -3043,6 +3067,18 @@ export type DeleteStage =
  */
 "needsConfirm"
 export type DialogFilter = { name: string; extensions: string[] }
+/**
+ * Каталог проекта не может переехать: на новом месте уже что-то лежит.
+ */
+export type DirConflict = { projectId: string; 
+/**
+ * Где каталог лежит сейчас (там и остаётся).
+ */
+oldPath: string; 
+/**
+ * Куда должен был переехать.
+ */
+newPath: string }
 export type DocFile = { name: string; fileName: string }
 export type DocSection = { name: string; files: DocFile[] }
 /**
@@ -3441,6 +3477,11 @@ maxDim: number | null;
 namespace: string }
 export type PreviewResizeOpts = { width: number; height: number; aspectRatio?: number | null; extraHeight?: number | null }
 /**
+ * Где каталог проекта лежит на диске (по сохранённой паре, не по карте): за ним
+ * едет рабочая папка обработки на фронте (`workFolderMoves.ts`).
+ */
+export type ProjectDirRow = { projectId: string; ownerDir: string; projectDir: string }
+/**
  * Сведения о проекте для прикладного кода: обрабатывать его или нет.
  * 
  * Три флага рядом, и путать их нельзя (`STORAGE_API.md`, «Processing flags»):
@@ -3448,7 +3489,22 @@ export type PreviewResizeOpts = { width: number; height: number; aspectRatio?: n
  * Архивность живёт в своём поле, а не в `group_name`: группа отвечает только за
  * раскладку интерфейса сайта.
  */
-export type ProjectInfo = { projectId: string; name: string; archived: boolean; archivedAt: string | null; paused: boolean }
+export type ProjectInfo = { projectId: string; name: string; archived: boolean; archivedAt: string | null; paused: boolean; 
+/**
+ * Владелец проекта (у папки команды — команда). `None` — не известен.
+ */
+ownerId: string | null; 
+/**
+ * Каталоги в зеркале: `<owner_dir>/<project_dir>`. Имя каталога может нести
+ * метку создателя (`test (ivanov)`), поэтому для людей и описаний обработки —
+ * `name`, а не эти поля.
+ */
+ownerDir: string; projectDir: string; 
+/**
+ * Метка создателя для подписи серым. Только от сайта, суффикс каталога не
+ * разбираем.
+ */
+creatorTag: string | null }
 /**
  * Ответ `GET /projects`. Под ADMIN-токеном — все клиенты и проекты,
  * под scoped-токеном — только его проект.
@@ -3545,6 +3601,26 @@ isArchived?: boolean;
  * Когда заархивировали. ISO-8601; `None` — не архивный.
  */
 archivedAt?: string | null; 
+/**
+ * Имя каталога проекта в зеркале, как его назначил сайт (`TEAM_FOLDERS_DESKTOP.md`).
+ * 
+ * Уже безопасно для файловой системы и уникально у владельца: `test (ivanov)`
+ * рядом с `test (smirnov)`. Старый сайт поле не шлёт — тогда каталог строится из
+ * `name`, как раньше. Имя на сайте (`name`) остаётся чистым, и в интерфейс и в
+ * описания обработки идёт именно оно, а не каталог.
+ */
+mirrorName?: string | null; 
+/**
+ * Id профиля, создавшего папку. У командной папки владелец — команда, а
+ * создатель — человек; это разные люди.
+ */
+createdBy?: string | null; 
+/**
+ * Метка создателя для подписи серым рядом с именем (`ivanov`). `None` — не
+ * подписываем. Отдельным полем, а не разбором суффикса `mirror_name`: папка
+ * «Отчёт (финал)» иначе показала бы «финал» как метку.
+ */
+creatorTag?: string | null; 
 /**
  * ISO-8601.
  */

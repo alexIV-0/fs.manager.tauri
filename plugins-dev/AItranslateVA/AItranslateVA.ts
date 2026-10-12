@@ -4,6 +4,7 @@
 import path from 'path';
 import type { PluginContext } from '../../src/PluginAPI/host';
 import { createPathForFileByPattern } from '../../src/Utils/createPathForFileByPattern';
+import { attemptsExhaustedError, ensureServiceAlive } from '../../src/Utils/onlineService';
 
 
 const BASE_URL = 'https://ai-video-parse-xiprk.ondigitalocean.app';
@@ -32,6 +33,9 @@ export async function AItranslateVAFunc(_item: any, _description: any, ctx: Plug
 	const sourceLangRaw: string = typeof _item.sourceLang === 'string' ? _item.sourceLang : 'auto';
 	const numSpeakers: number = Number.isFinite(_item.numSpeakers) ? Number(_item.numSpeakers) : 0;
 	const dropBg: boolean = _item.dropBackgroundAudio === true;
+
+	// Сервис выключен — сразу ошибка этой ноды, до загрузки файлов.
+	await ensureServiceAlive(ctx.http, 'AItranslateVA', BASE_URL);
 
 	const langMap = await getLanguagesMap(ctx);
 	const targetLangs = targetLangNames.map((name) => {
@@ -147,7 +151,8 @@ async function dubWithRetry(opts: {
 			return true;
 		} catch (err: any) {
 			sendToMW('log', { text: `❌ Attempt ${attempt} failed: ${err.message}` });
-			if (attempt >= MAX_ATTEMPTS) return false;
+			// Не return null: иначе настоящая причина (сервис упал) теряется в «не удалось обработать».
+			if (attempt >= MAX_ATTEMPTS) throw attemptsExhaustedError('AItranslateVA', MAX_ATTEMPTS, err);
 			sendToMW('log', { text: '🔁 Retrying...' });
 			await new Promise((r) => setTimeout(r, 3000));
 		}

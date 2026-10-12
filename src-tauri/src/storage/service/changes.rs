@@ -226,6 +226,64 @@ impl StorageService {
         Ok(removed)
     }
 
+    /// Убрать с диска папки, удалённые в облаке. Вызывать ПОСЛЕ `apply_remote_deletes`.
+    ///
+    /// Папку убираем, только если в ней не осталось ни одного настоящего файла
+    /// (служебный мусор ОС — `.DS_Store` и т.п. — не в счёт). Файл, оставшийся
+    /// внутри, — это изменённая локально копия или незалитая работа: такую папку
+    /// не трогаем, заливка вернёт её на сайт вместе с содержимым.
+    ///
+    /// Как и файлы — в корзину ОС. Возвращает убранные пути.
+    pub async fn apply_remote_folder_deletes(
+        &self,
+        folder_ids: &[String],
+    ) -> Result<Vec<String>, String> {
+        let root = self.mirror_root();
+        if root.as_os_str().is_empty() {
+            return Ok(Vec::new());
+        }
+        let dirs = self.dirs();
+        let mut paths = Vec::new();
+        for id in folder_ids {
+            let id2 = id.clone();
+            let Some((pid, folder, name)) = self
+                .with_sync(move |s| s.index.deleted_folder_coords(&id2))
+                .await?
+            else {
+                continue;
+            };
+            if let Some(p) = crate::storage::paths::mirror_path(&root, &dirs, &pid, &folder, &name) {
+                paths.push(p);
+            }
+        }
+        // Вложенные раньше внешних: внешняя, ушедшая в корзину, унесла бы и их, и
+        // повторная попытка над исчезнувшим путём только засорила бы лог.
+        paths.sort_by_key(|p| std::cmp::Reverse(p.components().count()));
+
+        let mut removed = Vec::new();
+        for path in paths {
+            if !path.is_dir() {
+                continue;
+            }
+            if has_real_files(&path) {
+                eprintln!(
+                    "[storage] папка {} удалена в облаке, но внутри остались файлы — оставляем",
+                    path.display()
+                );
+                continue;
+            }
+            let p = path.clone();
+            let res = tauri::async_runtime::spawn_blocking(move || to_trash_dir(&p))
+                .await
+                .map_err(|e| e.to_string())?;
+            match res {
+                Ok(()) => removed.push(path.to_string_lossy().to_string()),
+                Err(e) => eprintln!("[storage] в корзину {}: {e}", path.display()),
+            }
+        }
+        Ok(removed)
+    }
+
     /// Пути локально изменённых копий — то, что демон ставит в очередь заливки.
     ///
     /// Отдельно от `detect_local_changes` намеренно: та ставит метки и считает, а
@@ -268,4 +326,42 @@ fn to_trash(p: &std::path::Path) -> Result<(), String> {
 #[cfg(test)]
 fn to_trash(p: &std::path::Path) -> Result<(), String> {
     std::fs::remove_file(p).map_err(|e| e.to_string())
+}
+
+/// Служебный мусор ОС, который не делает папку «непустой».
+fn is_os_junk(name: &std::ffi::OsStr) -> bool {
+    matches!(
+        name.to_str(),
+        Some(".DS_Store" | "Thumbs.db" | "desktop.ini" | ".localized")
+    ) || name.to_str().is_some_and(|n| n.starts_with("._"))
+}
+
+/// Есть ли в дереве хоть один файл, кроме мусора ОС. Нечитаемое — считаем «есть»:
+/// лучше оставить пустую папку, чем отправить в корзину непроверенное.
+fn has_real_files(dir: &std::path::Path) -> bool {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return true;
+    };
+    for e in rd {
+        let Ok(e) = e else { return true };
+        let Ok(ft) = e.file_type() else { return true };
+        if ft.is_dir() {
+            if has_real_files(&e.path()) {
+                return true;
+            }
+        } else if !is_os_junk(&e.file_name()) {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(not(test))]
+fn to_trash_dir(p: &std::path::Path) -> Result<(), String> {
+    trash::delete(p).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+fn to_trash_dir(p: &std::path::Path) -> Result<(), String> {
+    std::fs::remove_dir_all(p).map_err(|e| e.to_string())
 }

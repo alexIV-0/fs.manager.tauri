@@ -10,6 +10,7 @@ import { useCopyPaste } from '../hooks/useCopyPaste';
 import QuickAddModal from './QuickAddModal';
 import '../nodes/skinSite.css';
 import NodeWarningDialog from './NodeWarningDialog';
+import FlowIssuesPanel from './FlowIssuesPanel';
 // import { getAllNodes } from '@/NODE_WIN/definitions';
 
 export default function NodeView() {
@@ -57,6 +58,7 @@ export default function NodeView() {
 				maxZoom={3}
 			>
 				<FlowBackground />
+				<FlowIssuesPanel />
 			</ReactFlow>
 			<QuickAddModal open={open} position={modalPos} onClose={close} onAddNode={addNodeToCanvas} />
 			{/* Одна на весь редактор: отказы вставки говорят через неё, а не в консоль. */}

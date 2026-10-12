@@ -35,6 +35,20 @@ export function setProjectActivity(mainFolderId: string, project: string, ts: nu
 	saveToLocalStorage(activityKey(mainFolderId), map);
 }
 
+// Каталог проекта переехал (`onlineFolderIds.ts`) — дата едет за ним, а не теряется
+// как у удалённого.
+export function renameActivity(mainFolderId: string, renames: Map<string, string>) {
+	const map = getActivityMap(mainFolderId);
+	let changed = false;
+	for (const [from, to] of renames) {
+		if (!(from in map)) continue;
+		map[to] = Math.max(map[to] ?? 0, map[from]);
+		delete map[from];
+		changed = true;
+	}
+	if (changed) saveToLocalStorage(activityKey(mainFolderId), map);
+}
+
 // Чистим записи об удалённых/переименованных проектах (зеркалит чистку off-списка).
 export function pruneActivity(mainFolderId: string, validNames: string[]) {
 	const map = getActivityMap(mainFolderId);

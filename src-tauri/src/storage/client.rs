@@ -36,6 +36,16 @@ pub struct MachineRef<'a> {
     pub hostname: &'a str,
 }
 
+/// Что этот клиент умеет — сайт включает новое поведение только тем, кто его
+/// поддерживает. Заголовок на всех запросах к `/api/storage/v1/*`, через запятую.
+///
+/// `team-folders`: каталог проекта строится из `mirrorName`, смена пути переносит
+/// каталог целиком, имя на сайте и имя каталога различаются
+/// (`TEAM_FOLDERS_DESKTOP.md`). Сайт читает его на `GET /projects` и только тогда
+/// раскладывает папки команды по `<команда>/<имя> (<метка>)`.
+pub const CLIENT_FEATURES_HEADER: &str = "X-Client-Features";
+pub const CLIENT_FEATURES: &str = "team-folders";
+
 #[derive(Debug, Clone)]
 pub struct StorageApi {
     cfg: StorageConfig,
@@ -62,6 +72,29 @@ impl StorageApi {
         )
     }
 
+    /// Единственное место, где собирается запрос к API: токен и заголовок
+    /// возможностей едут на каждом.
+    fn build_request(
+        &self,
+        method: Method,
+        path: &str,
+        query: &[(&str, String)],
+        body: Option<serde_json::Value>,
+    ) -> reqwest::RequestBuilder {
+        let mut req = self
+            .http
+            .request(method, self.url(path))
+            .bearer_auth(&self.cfg.token)
+            .header(CLIENT_FEATURES_HEADER, CLIENT_FEATURES);
+        if !query.is_empty() {
+            req = req.query(query);
+        }
+        if let Some(b) = body {
+            req = req.json(&b);
+        }
+        req
+    }
+
     /// Сырой запрос: статус и тело без разбора.
     ///
     /// Отдельно от `send`, потому что у одного эндпоинта неуспешный статус — часть
@@ -80,19 +113,8 @@ impl StorageApi {
             ));
         }
 
-        let mut req = self
-            .http
-            .request(method, self.url(path))
-            .bearer_auth(&self.cfg.token);
-
-        if !query.is_empty() {
-            req = req.query(query);
-        }
-        if let Some(b) = body {
-            req = req.json(&b);
-        }
-
-        let res = req
+        let res = self
+            .build_request(method, path, query, body)
             .send()
             .await
             .map_err(|e| StorageError::Network(e.to_string()))?;
@@ -822,6 +844,21 @@ mod tests {
             api().url("/tree"),
             "https://example.test/api/storage/v1/tree"
         );
+    }
+
+    /// Сайт включает папки команды только тем, кто прислал заголовок, — значит он
+    /// обязан ехать на каждом запросе, в том числе на `GET /projects`.
+    #[test]
+    fn заголовок_возможностей_на_каждом_запросе() {
+        for (m, path) in [(Method::GET, "projects"), (Method::POST, "presign"), (Method::GET, "delta")] {
+            let req = api().build_request(m, path, &[], None).build().unwrap();
+            assert_eq!(
+                req.headers().get("x-client-features").and_then(|v| v.to_str().ok()),
+                Some("team-folders"),
+                "{path}"
+            );
+            assert!(req.headers().contains_key("authorization"));
+        }
     }
 
     #[test]

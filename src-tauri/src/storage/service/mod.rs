@@ -33,6 +33,8 @@ mod hydrate;
 mod mutate;
 mod projects;
 mod put;
+mod relocate;
+pub use relocate::{DirConflict, ProjectDirRow};
 
 /// Итог освобождения диска от копий одного владельца.
 #[derive(Debug, Clone, Default, Serialize, specta::Type)]
@@ -114,6 +116,16 @@ pub struct ProjectInfo {
     pub archived: bool,
     pub archived_at: Option<String>,
     pub paused: bool,
+    /// Владелец проекта (у папки команды — команда). `None` — не известен.
+    pub owner_id: Option<String>,
+    /// Каталоги в зеркале: `<owner_dir>/<project_dir>`. Имя каталога может нести
+    /// метку создателя (`test (ivanov)`), поэтому для людей и описаний обработки —
+    /// `name`, а не эти поля.
+    pub owner_dir: String,
+    pub project_dir: String,
+    /// Метка создателя для подписи серым. Только от сайта, суффикс каталога не
+    /// разбираем.
+    pub creator_tag: Option<String>,
 }
 
 /// Имя файла в запросе подписи, которым спрашивают владельца проекта.
@@ -295,6 +307,9 @@ pub struct StorageService {
     /// изменение: ревизия приезжает попутным полем каждого `/delta`, то есть раз
     /// в три секунды, и без сравнения интерфейс перечитывал бы словари постоянно.
     known_settings_revision: std::sync::atomic::AtomicI64,
+    /// Каталоги проектов, которые не смогли переехать: новое место занято
+    /// (`relocate.rs`). Пересобирается каждым тиком переноса.
+    dir_conflicts: StdMutex<HashMap<String, relocate::DirConflict>>,
     http: reqwest::Client,
 }
 
@@ -321,6 +336,7 @@ impl StorageService {
             warm: StdMutex::new(HashMap::new()),
             app: StdMutex::new(None),
             known_settings_revision: std::sync::atomic::AtomicI64::new(-1),
+            dir_conflicts: StdMutex::new(HashMap::new()),
             http: reqwest::Client::new(),
         }
     }
@@ -557,6 +573,7 @@ impl StorageService {
         // То же и у массового скачивания: пути без подключения качать некуда, а к
         // следующему подключению корень зеркала может быть уже другим.
         self.downloads.lock().unwrap().clear();
+        self.dir_conflicts.lock().unwrap().clear();
         paths::set_global_mirror_root(None);
     }
 
@@ -567,7 +584,10 @@ impl StorageService {
         // папка называется идентификатором.
         let users = sync.index.users().unwrap_or_default();
         let projects = sync.index.projects(None).unwrap_or_default();
-        *slot.lock().unwrap() = super::layout::MirrorDirs::build(&users, &projects);
+        // Где каталоги лежат сейчас: при совпадении имён каталог остаётся за тем,
+        // кто его уже занимает (`relocate.rs`).
+        let held = sync.index.project_dirs().unwrap_or_default();
+        *slot.lock().unwrap() = super::layout::MirrorDirs::build_with_held(&users, &projects, &held);
     }
 
     /// Узнать владельцев проектов, о которых бэкенд умолчал.

@@ -1,10 +1,11 @@
+import type { ProjectInfo } from '@/bindings';
 import { setActiveFolders_store } from '@/Store/MainWin/activeFolder_store';
 import { useColumnFocus_store } from '@/Store/MainWin/columnFocus_store';
 import { mainFolders_stor } from '@/Store/MainWin/mainFolders_store';
 import { prefetchDir, invalidateDirCache } from '@/Store/helpers/readDirContent';
 import { useColumnView_Store } from '@/Store/MainWin/useColumnView_store';
-import { ListItem, Checkbox, ListItemText, IconButton, TextField, Tooltip } from '@mui/material';
-import { Archive, Settings } from 'lucide-react';
+import { ListItem, Checkbox, ListItemText, IconButton, TextField, Tooltip, Box } from '@mui/material';
+import { Archive, Settings, Workflow } from 'lucide-react';
 import { memo, useEffect, useRef, useState } from 'react';
 import useFoldersFromLS from '../hooks/useFoldersFromLS';
 import { useEditableField } from '@/hooks/useEditableField';
@@ -14,7 +15,7 @@ import { getAppSettings } from '@/Store/Settings/appSettings_client';
 import { commands, unwrap } from '@/Utils/specta';
 import { clipboardFs_store } from '@/Store/MainWin/clipboardFs_store';
 import { archivedProjects_store } from '@/Store/MainWin/archivedProjects_store';
-import { isInMirror, renameProjectInCloud, setProjectPaused, purgeProject, projectCloudStats } from '@/Utils/storageSeam';
+import { isInMirror, cloudProjectInfo, pathExists, renameProjectInCloud, setProjectPaused, purgeProject, projectCloudStats } from '@/Utils/storageSeam';
 import { storageFolderMenuItems, storageProjectMenuItems } from '@/MAIN_WIN/Storage/useStorageMenuItems';
 import { useContextMenu } from '../hooks/useContextMenu';
 import { useMenuItems } from '../hooks/useMenuItems';
@@ -78,12 +79,43 @@ export const ProjectFolderItem = memo(function ProjectFolderItem({
 
 	const projectPath = mainFolderPath ? joinPath(mainFolderPath, name) : '';
 
+	// Сведения из каталога сайта: имя каталога (`test (ivanov)`) может нести метку
+	// создателя, а имя проекта на сайте — чистое (`test`). Переименование и подписи
+	// берут его отсюда, иначе метка уехала бы в имя на сайте.
+	const [cloudInfo, setCloudInfo] = useState<ProjectInfo | null>(null);
+	useEffect(() => {
+		if (!isOnline || !projectPath) {
+			setCloudInfo(null);
+			return;
+		}
+		let alive = true;
+		void cloudProjectInfo(projectPath).then((info) => alive && setCloudInfo(info));
+		return () => {
+			alive = false;
+		};
+	}, [isOnline, projectPath, refreshKey]);
+
+	// Папка автоматики — та, где собран процесс (`options/options.json`). Среди папок
+	// команды их надо отличать от просто папок с файлами. `pathExists` учитывает и
+	// нескачанный облачный файл.
+	const [isAutomation, setIsAutomation] = useState(false);
+	useEffect(() => {
+		if (!projectPath) return;
+		let alive = true;
+		void pathExists(joinPath(projectPath, 'options', 'options.json'))
+			.then((v) => alive && setIsAutomation(v))
+			.catch(() => {});
+		return () => {
+			alive = false;
+		};
+	}, [projectPath, refreshKey]);
+
 	const isArchived = archivedProjects_store((s) =>
 		Boolean(mainFolderPath && s.paths[`${mainFolderPath}/${name}`.replace(/[\\/]+$/, '').toLowerCase()]),
 	);
 
 	const { isEditing, startEditing, inputProps } = useEditableField({
-		initialValue: name,
+		initialValue: cloudInfo?.name ?? name,
 		onSave: async (newName) => {
 			const { mainFolderArr, updateParameters } = mainFolders_stor.getState();
 			const { activeMainFolder } = setActiveFolders_store.getState();
@@ -96,9 +128,12 @@ export const ProjectFolderItem = memo(function ProjectFolderItem({
 			// папка зеркала переезжает следом. Локальная папка — как раньше.
 			// Список в сторе обновляем ПОСЛЕ успеха: иначе при отказе сервера в колонке
 			// останется имя, которого нет ни на диске, ни в каталоге.
+			// У облачного проекта имя каталога назначает сайт — берём то, что вернулось.
+			let newDir = newName;
 			try {
 				if (isOnlineRef.current) {
-					await renameProjectInCloud(oldPath, newName);
+					const moved = await renameProjectInCloud(oldPath, newName);
+					if (moved) newDir = moved.split(/[\\/]/).pop() || newName;
 				} else {
 					unwrap(await commands.renameFolder(oldPath, newPath));
 				}
@@ -107,7 +142,7 @@ export const ProjectFolderItem = memo(function ProjectFolderItem({
 				window.alert(`Не удалось переименовать проект:\n${String(err)}`);
 				return;
 			}
-			const updated = activeMain.projectFolders.map((f: string) => (f === name ? newName : f));
+			const updated = activeMain.projectFolders.map((f: string) => (f === name ? newDir : f));
 			updateParameters({ id: activeMain.id, projectFolders: updated });
 		},
 	});
@@ -403,6 +438,11 @@ export const ProjectFolderItem = memo(function ProjectFolderItem({
 						<Archive size={18} strokeWidth={2} style={{ marginRight: 10, flexShrink: 0, opacity: 0.55 }} />
 					</Tooltip>
 				)}
+				{isAutomation && !isEditing && (
+					<Tooltip title='Папка автоматики: в ней собран процесс обработки' arrow>
+						<Workflow size={14} strokeWidth={1.5} style={{ marginRight: 6, flexShrink: 0, opacity: 0.55 }} />
+					</Tooltip>
+				)}
 				{isEditing ? (
 					<TextField
 						{...inputProps}
@@ -427,7 +467,14 @@ export const ProjectFolderItem = memo(function ProjectFolderItem({
 							...(isActive && { '& .MuiListItemText-primary': { color: '#64afffff', fontWeight: 600 } }),
 						}}
 					>
-						{name}
+						{/* Облачный проект — имя с сайта (каталог может нести метку
+						    создателя), метка — серым рядом, как команда у владельца. */}
+						{cloudInfo?.name ?? name}
+						{cloudInfo?.creatorTag && (
+							<Box component='span' sx={{ ml: 0.75, color: 'text.disabled', fontSize: 11, fontWeight: 400 }}>
+								{cloudInfo.creatorTag}
+							</Box>
+						)}
 					</ListItemText>
 				)}
 				<IconButton

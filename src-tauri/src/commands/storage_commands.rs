@@ -455,6 +455,26 @@ pub async fn storage_projects(
     state.with_sync(|s| s.index.projects(client_id.as_deref())).await
 }
 
+/// Каталоги проектов, которые не смогли переехать: на новом месте уже что-то лежит.
+/// Показывает панель ошибок; снимается само, когда место освободили.
+#[tauri::command]
+#[specta::specta]
+pub async fn storage_dir_conflicts(
+    state: State<'_, StorageService>,
+) -> Result<Vec<crate::storage::DirConflict>, String> {
+    Ok(state.dir_conflicts())
+}
+
+/// Где каталоги проектов реально лежат: `projectId → <владелец>/<проект>`. За ними
+/// едут рабочие папки обработки (`src/PROCESSING/utils/workFolderMoves.ts`).
+#[tauri::command]
+#[specta::specta]
+pub async fn storage_project_dirs(
+    state: State<'_, StorageService>,
+) -> Result<Vec<crate::storage::ProjectDirRow>, String> {
+    state.project_dir_rows().await
+}
+
 /// Догнать проект: полный `/tree` при первом обращении, дальше цикл `/delta`.
 #[tauri::command]
 #[specta::specta]

@@ -51,10 +51,7 @@ export function autoNews() {
 	assertFinite(video.duration, 'video.duration');
 
 	var firstCut = assertFinite(getDurationInSeconds([1, 3], mainComp.frameRate), 'firstCut');
-	var lastCut = assertFinite(
-		getDurationInSeconds([video.duration - 3, video.duration - 1], mainComp.frameRate),
-		'lastCut'
-	);
+	var lastCut = assertFinite(getDurationInSeconds([video.duration - 3, video.duration - 1], mainComp.frameRate), 'lastCut');
 
 	// начинаем расставлять видео
 	var videoLay = mainComp.layers.add(video);
@@ -155,7 +152,11 @@ export function autoNews() {
 	// по outPoint последнего куска, а НЕ по длительности исходника: fps у них могут
 	// отличаться, и тогда длительность в секундах не совпадёт
 	assertFinite(lastVidCut.outPoint, 'lastVidCut.outPoint');
-	mainComp.duration = lastVidCut.outPoint;
+	// outPoint = startTime + длительность исходника — она не кратна кадру композиции
+	// (другой fps, аудио длиннее видео). AE округляет длительность композиции ВВЕРХ
+	// до целого кадра, и хвостовая доля превращается в лишний пустой кадр.
+	// Поэтому приводим к целому числу кадров
+	mainComp.duration = Math.round(lastVidCut.outPoint * mainComp.frameRate) / mainComp.frameRate;
 
 	// рабочая область — на всю новую длительность, от нуля.
 	// Выставляем ДО items.add: шаблонный .aep мог принести свою, более короткую область,
@@ -171,8 +172,8 @@ export function autoNews() {
 	// снимает ли он рабочую область в момент добавления или читает её на рендере,
 	// а в шаблоне Render Settings пункт Time Span мог стоять не на «Work Area Only».
 	// Явная установка делает диапазон верным при любом из вариантов
-	fileToRender.timeSpanStart = 0;
-	fileToRender.timeSpanDuration = mainComp.duration;
+	// fileToRender.timeSpanStart = 0;
+	// fileToRender.timeSpanDuration = mainComp.duration;
 
 	// результат кладём в ту же папку и под тем же именем, что и targetPath
 	var outFolder = pathDirname(inObj.targetPath);

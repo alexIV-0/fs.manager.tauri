@@ -324,6 +324,14 @@ async fn projects_round(svc: &StorageService) -> Result<(), String> {
         s.refresh_projects().await.map_err(|e| e.to_string())?;
     }
     svc.refresh_dirs().await;
+    // Путь проекта мог смениться (переименовали, сменился владелец) — каталог
+    // переезжает целиком ДО пофайловой сверки: иначе она растащила бы его по одному
+    // файлу, а незалитое осталось бы в старом каталоге.
+    match svc.relocate_projects().await {
+        Ok(n) if n > 0 => println!("[storage] каталогов проектов переехало: {n}"),
+        Ok(_) => {}
+        Err(e) => eprintln!("[storage] перенос каталогов проектов: {e}"),
+    }
     let after = svc.projects_fingerprint().await?;
     if before != after {
         println!("[storage] список проектов изменился");
@@ -348,6 +356,10 @@ async fn delta_round(svc: &StorageService) -> Result<(), String> {
         if let Err(e) = svc.catch_up_project(&pid).await {
             eprintln!("[storage] дельта {pid}: {e}");
         }
+    }
+    // Отложенные переносы каталогов (шла передача, место было занято) — до сверки.
+    if let Err(e) = svc.relocate_projects().await {
+        eprintln!("[storage] перенос каталогов проектов: {e}");
     }
     // Логический путь мог измениться — двигаем локальные копии следом. Без этого
     // сверка не найдёт файл на старом месте и объявит его «только в облаке».

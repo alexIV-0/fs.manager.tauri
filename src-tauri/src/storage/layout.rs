@@ -106,7 +106,24 @@ pub struct MirrorDirs {
 impl MirrorDirs {
     /// `users` — имена владельцев, если бэкенд их отдал. Владельцы, которых там нет,
     /// всё равно получают папку: именем становится их идентификатор, как в бакете.
+    ///
+    /// Без карты занятых каталогов — для тестов раскладки; рабочий путь всегда
+    /// передаёт её (`build_with_held`).
+    #[cfg(test)]
     pub fn build(users: &[RemoteUser], projects: &[RemoteProject]) -> Self {
+        Self::build_with_held(users, projects, &HashMap::new())
+    }
+
+    /// То же, но с картой «где каталоги лежат сейчас» (`project_dirs` в индексе).
+    ///
+    /// При совпадении имён у одного владельца чистое имя остаётся за тем, кто уже
+    /// занимает этот каталог, а не за проектом с меньшим id: иначе новая папка с тем
+    /// же именем забирала бы каталог у старой, и старая переезжала бы под суффикс.
+    pub fn build_with_held(
+        users: &[RemoteUser],
+        projects: &[RemoteProject],
+        held: &HashMap<String, (String, String)>,
+    ) -> Self {
         let mut me = Self::default();
 
         // Владельцы, которые реально встречаются у проектов. Строить папки по всему
@@ -178,20 +195,41 @@ impl MirrorDirs {
         let mut taken_projects: HashMap<String, HashSet<String>> = HashMap::new();
 
         let mut has_orphans = false;
-        for p in sorted {
-            let client_dir = p
-                .user_id
-                .as_ref()
-                .and_then(|id| client_dir_by_id.get(id).cloned())
-                .unwrap_or_else(|| {
-                    // Владелец неизвестен: бэкенд его не прислал, а из ключей добыть
-                    // не удалось (проект пуст либо раскладка другая).
-                    has_orphans = true;
-                    NO_CLIENT_DIR.to_string()
+        let mut placed: Vec<(&RemoteProject, String, String, bool)> = sorted
+            .into_iter()
+            .map(|p| {
+                let client_dir = p
+                    .user_id
+                    .as_ref()
+                    .and_then(|id| client_dir_by_id.get(id).cloned())
+                    .unwrap_or_else(|| {
+                        // Владелец неизвестен: бэкенд его не прислал, а из ключей
+                        // добыть не удалось (проект пуст либо раскладка другая).
+                        has_orphans = true;
+                        NO_CLIENT_DIR.to_string()
+                    });
+                // Имя каталога назначает сайт (`mirrorName`); старый сайт его не шлёт
+                // — тогда из имени проекта, как раньше. `sanitize` и `unique` остаются
+                // последней защитой: сайт обещает уникальность, но смешать два
+                // каталога из-за его ошибки программа не должна.
+                let source = p
+                    .mirror_name
+                    .as_deref()
+                    .filter(|m| !m.trim().is_empty())
+                    .unwrap_or(&p.name);
+                let base = sanitize(source, &p.id);
+                let holds = held.get(&p.id).is_some_and(|(o, d)| {
+                    lower(o) == lower(&client_dir) && lower(d) == lower(&base)
                 });
+                (p, client_dir, base, holds)
+            })
+            .collect();
+        // Занявшие каталог — первыми, дальше по id (сортировка устойчива).
+        placed.sort_by_key(|(_, _, _, holds)| !*holds);
 
+        for (p, client_dir, base, _) in placed {
             let slot = taken_projects.entry(client_dir.clone()).or_default();
-            let project_dir = unique(sanitize(&p.name, &p.id), &p.id, slot);
+            let project_dir = unique(base, &p.id, slot);
 
             me.by_dirs.insert(
                 (lower(&client_dir), lower(&project_dir)),
@@ -212,6 +250,11 @@ impl MirrorDirs {
         }
 
         me
+    }
+
+    /// Все проекты карты: `(project_id, (папка владельца, папка проекта))`.
+    pub fn all(&self) -> impl Iterator<Item = (&String, &(String, String))> {
+        self.by_id.iter()
     }
 
     pub fn dirs_of(&self, project_id: &str) -> Option<&(String, String)> {
@@ -325,6 +368,9 @@ mod tests {
             is_paused: false,
             is_archived: false,
             archived_at: None,
+            mirror_name: None,
+            created_by: None,
+            creator_tag: None,
             updated_at: "2026-08-08T00:00:00.000Z".into(),
         }
     }
@@ -551,6 +597,67 @@ mod tests {
         let m2 = MirrorDirs::build(&[user("u1", "Клиент")], &reversed);
         assert_eq!(m2.dirs_of("p1").unwrap().1, a);
         assert_eq!(m2.dirs_of("p2").unwrap().1, b);
+    }
+
+    /// Два проекта `test` команды: каталоги из `mirrorName`, по одному на каждого.
+    #[test]
+    fn каталог_из_mirror_name() {
+        let mut a = project("p1", "test", Some("team"));
+        a.mirror_name = Some("test (ivanov)".into());
+        let mut b = project("p2", "test", Some("team"));
+        b.mirror_name = Some("test (smirnov)".into());
+        let m = MirrorDirs::build(&[user("team", "SpotWare")], &[a, b]);
+        assert_eq!(m.dirs_of("p1").unwrap(), &("SpotWare".to_string(), "test (ivanov)".to_string()));
+        assert_eq!(m.dirs_of("p2").unwrap().1, "test (smirnov)");
+        assert_eq!(m.project_of("SpotWare", "test (smirnov)"), Some("p2"));
+    }
+
+    /// Пустой или опасный `mirrorName` не ломает путь: пустой — берём имя, а
+    /// разделители чистит `sanitize`, как у имени.
+    #[test]
+    fn пустой_или_грязный_mirror_name() {
+        let mut a = project("p1", "Имя", Some("u1"));
+        a.mirror_name = Some("  ".into());
+        let mut b = project("p2", "Другое", Some("u1"));
+        b.mirror_name = Some("a/b".into());
+        let m = MirrorDirs::build(&[user("u1", "Клиент")], &[a, b]);
+        assert_eq!(m.dirs_of("p1").unwrap().1, "Имя");
+        assert_eq!(m.dirs_of("p2").unwrap().1, "a_b");
+    }
+
+    /// Сайт ошибся и прислал два одинаковых `mirrorName` — каталоги всё равно не
+    /// смешиваются.
+    #[test]
+    fn одинаковый_mirror_name_не_смешивает_каталоги() {
+        let mut a = project("p1", "x", Some("u1"));
+        a.mirror_name = Some("test (ivanov)".into());
+        let mut b = project("p2", "y", Some("u1"));
+        b.mirror_name = Some("test (ivanov)".into());
+        let m = MirrorDirs::build(&[user("u1", "Клиент")], &[a, b]);
+        assert_ne!(m.dirs_of("p1").unwrap().1, m.dirs_of("p2").unwrap().1);
+    }
+
+    /// Обратный к `audit_new_project_steals_clean_name`: новая папка с меньшим id
+    /// и тем же именем НЕ забирает каталог у той, что его уже занимает.
+    #[test]
+    fn новый_проект_не_забирает_занятый_каталог() {
+        let old = project("p5", "Ролики", Some("u1"));
+        let users = [user("u1", "Клиент")];
+        let held: HashMap<String, (String, String)> =
+            [("p5".to_string(), ("Клиент".to_string(), "Ролики".to_string()))].into();
+        let newer = project("p1", "Ролики", Some("u1"));
+        let m = MirrorDirs::build_with_held(&users, &[old, newer], &held);
+        assert_eq!(m.dirs_of("p5").unwrap().1, "Ролики", "занявший каталог его сохраняет");
+        assert_eq!(m.dirs_of("p1").unwrap().1, "Ролики (p1)");
+    }
+
+    /// Без `mirrorName` и без сохранённых каталогов — всё как раньше.
+    #[test]
+    fn без_mirror_name_поведение_прежнее() {
+        let projects = [project("p2", "Ролики", Some("u1")), project("p1", "Ролики", Some("u1"))];
+        let m = MirrorDirs::build(&[user("u1", "Клиент")], &projects);
+        assert_eq!(m.dirs_of("p1").unwrap().1, "Ролики");
+        assert_eq!(m.dirs_of("p2").unwrap().1, "Ролики (p2)");
     }
 
     #[test]

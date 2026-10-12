@@ -44,6 +44,9 @@ pub struct SyncReport {
     /// Переносы папок из дельт (см. `ApplyStats::folder_moves`) — папку на диске
     /// двигает `StorageService`, этот слой зеркала не знает.
     pub folder_moves: Vec<((String, String), (String, String))>,
+    /// Погашенные папки (см. `ApplyStats::folder_deletes`) — убирает с диска
+    /// `StorageService`.
+    pub folder_deletes: Vec<String>,
 }
 
 pub struct Sync {
@@ -146,6 +149,7 @@ impl Sync {
                 // показать обязаны — полный обход о том, что изменилось, молчит.
                 boot.touched.extend(std::mem::take(&mut report.touched));
                 boot.folder_moves.extend(std::mem::take(&mut report.folder_moves));
+                boot.folder_deletes.extend(std::mem::take(&mut report.folder_deletes));
                 return Ok(boot);
             }
 
@@ -178,6 +182,7 @@ impl Sync {
             report.sidecars_dirty |= st.sidecars_dirty;
             report.touched.extend(st.touched);
             report.folder_moves.extend(st.folder_moves);
+            report.folder_deletes.extend(st.folder_deletes);
             cursor = page.cursor;
 
             if st.needs_resync {
@@ -191,6 +196,7 @@ impl Sync {
                 // Переносы папок тоже: полный обход выправит каталог, но папку на
                 // диске он не сдвинет.
                 boot.folder_moves.extend(std::mem::take(&mut report.folder_moves));
+                boot.folder_deletes.extend(std::mem::take(&mut report.folder_deletes));
                 // Сайдкары к дереву отношения не имеют, полный обход о них ничего не
                 // скажет — сигнал обязан выжить и после пересбора.
                 boot.sidecars_dirty |= report.sidecars_dirty;
@@ -355,6 +361,9 @@ mod tests {
                 is_paused: false,
                 is_archived: false,
                 archived_at: None,
+                mirror_name: None,
+                created_by: None,
+                creator_tag: None,
                 updated_at: "2026-08-07T00:00:00.000Z".into(),
             }],
         }

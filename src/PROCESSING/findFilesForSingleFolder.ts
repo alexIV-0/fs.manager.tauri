@@ -10,6 +10,7 @@ import { getSignal } from './utils/processingAbort';
 import { sendFindItemToRegistrationProcessDatabase } from './utils/sendFindItemToRegistrationProcessDatabase';
 import { joinPath } from '@/Utils/joinPath';
 import { basename } from '@/Utils/path';
+import { projectNamesFor } from './utils/projectNames';
 import { commands, unwrap } from '@/Utils/specta';
 import { injectMachineLocals } from './utils/machineLocals';
 import type { RunStampInfo } from '@/Utils/timeStamp';
@@ -135,11 +136,14 @@ export async function findFilesForSingleFolder(
 	description.stampedAt = runStamp.stampedAt;
 	description.tzOffsetMin = runStamp.tzOffsetMin;
 	description.tz = runStamp.tz;
-	description.projectName = projectName;
+	// У облачного проекта имя каталога может нести метку создателя — в описание идёт
+	// чистое имя, а рабочая папка повторяет зеркало (`utils/projectNames.ts`).
+	const names = await projectNamesFor(projectPathOnGD);
+	description.projectName = names.projectName;
 	description.projectPathGD = projectPathOnGD;
-	description.mainFolderName = mainFolderName;
+	description.mainFolderName = names.mainFolderName;
 	description.mainFolderPath = mainFolderPath;
-	description.infoText = `${mainFolderName}/${projectName}`;
+	description.infoText = `${names.mainFolderName}/${names.projectName}`;
 
 	// Пути к программам, папки данных, алиасы масок, словарь типов, локальный корень —
 	// всё, что у каждой машины своё. Общая функция с режимом воркера: задача от сайта
@@ -191,7 +195,7 @@ export async function findFilesForSingleFolder(
 
 		const clearNameAndId = clearFileNameAndID(curItemName, isDir);
 
-		description.mainWorkFolder = joinPath(localFolder, mainFolderName, projectName);
+		description.mainWorkFolder = joinPath(localFolder, names.mainFolderName, names.projectDir);
 
 		description.isFolder = isDir;
 		description.curItem = curItemName;

@@ -4,6 +4,7 @@
 import path from 'path';
 import type { PluginContext } from '../../src/PluginAPI/host';
 import { createPathForFileByPattern } from '../../src/Utils/createPathForFileByPattern';
+import { attemptsExhaustedError, ensureServiceAlive } from '../../src/Utils/onlineService';
 
 
 const BASE_URL = 'https://ai-video-parse-xiprk.ondigitalocean.app/api';
@@ -23,6 +24,9 @@ export async function AIrevoicerFunc(_item: any, _description: any, ctx: PluginC
 
 	const voiceName: string = _item.voiseId || '';
 	if (!voiceName.trim()) throw new Error('voiseId is empty — укажи имя голоса');
+
+	// Сервис выключен — сразу ошибка этой ноды, до загрузки файлов.
+	await ensureServiceAlive(ctx.http, 'AIrevoicer', BASE_URL);
 
 	sendToMW('log', { text: `🎙 Получаем voice_id для "${voiceName}"...` });
 	const voiceId = await getVoiceIdByName(voiceName, ctx);
@@ -159,7 +163,8 @@ async function revoiceWithRetry(opts: {
 			return resultPath;
 		} catch (err: any) {
 			sendToMW('log', { text: `❌ Attempt ${attempt} failed: ${err.message}` });
-			if (attempt >= MAX_ATTEMPTS) return null;
+			// Не return null: иначе настоящая причина (сервис упал) теряется в «не удалось обработать».
+			if (attempt >= MAX_ATTEMPTS) throw attemptsExhaustedError('AIrevoicer', MAX_ATTEMPTS, err);
 			sendToMW('log', { text: '🔁 Retrying...' });
 			await new Promise((r) => setTimeout(r, 3000));
 		}
