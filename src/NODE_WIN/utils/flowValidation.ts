@@ -14,14 +14,17 @@
 // Источник ветки — не только `mainSearch`. В автопостинге из папки цепочка начинается
 // с `finder`, а `mainSearch` выключают, чтобы не создавалась папка IN
 // (`ensureProjectFolders`). Поэтому корень = любая ВКЛЮЧЁННАЯ нода без входов, у
-// которой есть выход. Нода без входов и без выходов (`description`) — отдельностоящая,
+// которой есть выход. Связанной считается и нода, которая через цепочку ПИТАЕТ
+// основную ветку (подаёт на вход доп. материал), — даже если сама от корня не
+// достижима. Висячей остаётся только нода, у которой нет пути ни от корня, ни к
+// основной ветке. Нода без входов и без выходов (`description`) — отдельностоящая,
 // в ветки не входит и правилом связности не проверяется.
 
 import type { Edge, Node } from '@xyflow/react';
 import type { CustomNodeData, Property } from '../definitions/types';
 import { getNodeDefinitions, isNodeDefinitionsInitialized } from '../definitions';
 import { isEdgeActive } from './edgeActive';
-import { isValueValid } from './validation';
+import { validateNodeSettings } from './flowNodeRules';
 
 export type FlowIssueLevel = 'error' | 'warning';
 
@@ -43,11 +46,19 @@ export type FlowIssueCode =
 	| 'detached-node'
 	| 'cut-by-disabled'
 	| 'no-final'
-	| 'required-input-empty'
+	| 'required-empty'
+	| 'site-empty'
+	| 'unknown-mask'
+	| 'code-syntax'
+	| 'final-same-path'
 	| 'plugin-missing'
 	| 'plugin-version-missing'
-	// Асинхронное правило, считается в `flowPathCheck.ts`.
-	| 'path-missing';
+	// Асинхронные правила: `flowPathCheck.ts` и `flowServiceCheck.ts`.
+	| 'path-missing'
+	| 'service-account'
+	| 'service-down'
+	| 'whisper-missing'
+	| 'ffmpeg-missing';
 
 const MAIN_SEARCH_TYPE = 'mainSearch';
 const DESCRIPTION_TYPE = 'description';
@@ -184,11 +195,19 @@ export function validateFlow(nodes: FlowNode[], edges: Edge[]): FlowIssue[] {
 	const isRoot = (n: FlowNode) => n.type === MAIN_SEARCH_TYPE || (!hasInputs(n) && hasOutputs(n));
 
 	// Живая ветка: от включённых корней по активным рёбрам в включённые ноды.
-	const live = reach(
+	const activeEdge = (e: Edge) =>
+		isEdgeActive(e) && byId.has(e.source) && byId.has(e.target) && isEnabled(byId.get(e.source)!) && isEnabled(byId.get(e.target)!);
+	const downstream = reach(
 		inBranches.filter((n) => isRoot(n) && isEnabled(n)).map((n) => n.id),
 		edges,
-		(e) => isEdgeActive(e) && byId.has(e.target) && isEnabled(byId.get(e.target)!),
+		activeEdge,
 	);
+
+	// Плюс «питающие» ветки: цепочка, которая не начинается от входной ноды, но подаёт
+	// дополнительный материал в основную ветку (папка с aep → getFile → вход AEprocess).
+	// Это обход ВВЕРХ от основной ветки: разворачиваем рёбра и идём тем же `reach`.
+	const reversed = edges.filter(activeEdge).map((e) => ({ ...e, source: e.target, target: e.source }));
+	const live = reach([...downstream], reversed, () => true);
 
 	const lost = new Set(inBranches.filter((n) => isEnabled(n) && !isRoot(n) && !live.has(n.id)).map((n) => n.id));
 
@@ -232,25 +251,8 @@ export function validateFlow(nodes: FlowNode[], edges: Edge[]): FlowIssue[] {
 		});
 	}
 
-	// ── Обязательные входы ──────────────────────────────────────────
-	// Вход может быть заполнен руками (у autocomplete-входа есть своё значение), поэтому
-	// пусто = нет ребра И значение невалидно.
-	for (const n of inBranches) {
-		if (!isEnabled(n)) continue;
-		for (const p of props(n)) {
-			if (!p.isInput || !p.required) continue;
-			const wired = edges.some((e) => e.target === n.id && e.targetHandle === p.id && isEdgeActive(e));
-			if (wired || isValueValid(p)) continue;
-			const name = (p.controlProps as { label?: string } | undefined)?.label || p.id;
-			issues.push({
-				key: `required-input-empty:${n.id}:${p.id}`,
-				code: 'required-input-empty',
-				level: 'warning',
-				nodeId: n.id,
-				message: `${labelOf(n)}: обязательный вход «${name}» не подключён и не заполнен.`,
-			});
-		}
-	}
+	// ── Настройки нод (`flowNodeRules.ts`) ──────────────────────────
+	issues.push(...validateNodeSettings(inBranches.filter(isEnabled), edges, (n) => isEffectivelyFinal(n, edges)));
 
 	return issues;
 }

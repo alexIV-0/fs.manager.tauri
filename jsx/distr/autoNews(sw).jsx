@@ -1201,8 +1201,6 @@ function autoNews() {
     clearRenderQueue();
     var RQ = app.project.renderQueue;
     var fileToRender = RQ.items.add(mainComp);
-    fileToRender.timeSpanStart = 0;
-    fileToRender.timeSpanDuration = mainComp.duration;
     var outFolder = pathDirname(inObj.targetPath);
     var outName = pathBasename(inObj.targetPath, pathExtname(inObj.targetPath));
     fileToRender.outputModule(1).file = File(pathJoin(outFolder, outName + ".[fileExtension]"));

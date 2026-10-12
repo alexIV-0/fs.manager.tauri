@@ -211,6 +211,14 @@ impl StorageService {
                 Vec::new()
             }
         };
+        let mut removed = removed;
+        // Папки — ПОСЛЕ файлов: пока копии внутри не ушли в корзину, папка не пуста.
+        if !report.folder_deletes.is_empty() {
+            match self.apply_remote_folder_deletes(&report.folder_deletes).await {
+                Ok(r) => removed.extend(r),
+                Err(e) => eprintln!("[storage] удаление папок из облака, проект {project_id}: {e}"),
+            }
+        }
         if !removed.is_empty() {
             self.emit_changed(&removed);
         }

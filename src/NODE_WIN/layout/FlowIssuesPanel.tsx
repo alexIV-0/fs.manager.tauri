@@ -6,7 +6,8 @@
 //
 // Проверка путей (`utils/flowPathCheck.ts`) — асинхронная и идёт отдельно: только когда
 // поменялся набор путей, и ещё раз при возврате фокуса в окно — файл могли положить
-// снаружи.
+// снаружи. Так же устроена проверка внешнего (`utils/flowServiceCheck.ts`): учётки,
+// живость серверов, ffmpeg, whisper-модели.
 //
 // Пересчёт отложен на 300 мс: `useNodes` срабатывает на каждый тик перетаскивания, а
 // правила обходят весь граф.
@@ -18,6 +19,7 @@ import { greyColor } from '@/Store/Color/grayColor';
 import { usePathStore } from '@/Store/Node/usePathStore';
 import { validateFlow, type FlowIssue } from '../utils/flowValidation';
 import { checkPathRefs, collectPathRefs, pathRefsSignature } from '../utils/flowPathCheck';
+import { checkServices, collectServiceRefs, serviceRefsSignature } from '../utils/flowServiceCheck';
 
 const ERROR_COLOR = '#f26b6b';
 const WARNING_COLOR = '#f0b44c';
@@ -58,7 +60,22 @@ function FlowIssuesPanel() {
 		// refs читаем свежими, но перезапуск — только по подписи набора путей.
 	}, [signature, focusTick]);
 
-	const all = [...issues, ...pathIssues];
+	const [serviceIssues, setServiceIssues] = useState<FlowIssue[]>([]);
+	const serviceRefs = useMemo(() => collectServiceRefs(nodes as any), [nodes]);
+	const serviceSignature = serviceRefsSignature(serviceRefs);
+
+	useEffect(() => {
+		let cancelled = false;
+		const t = setTimeout(() => {
+			checkServices(serviceRefs).then((found) => !cancelled && setServiceIssues(found));
+		}, 600);
+		return () => {
+			cancelled = true;
+			clearTimeout(t);
+		};
+	}, [serviceSignature, focusTick]);
+
+	const all = [...issues, ...pathIssues, ...serviceIssues];
 	if (all.length === 0) return null;
 
 	const errors = all.filter((i) => i.level === 'error');

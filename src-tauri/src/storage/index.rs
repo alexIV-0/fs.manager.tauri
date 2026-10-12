@@ -509,6 +509,14 @@ pub struct ApplyStats {
     /// а пустые подпапки и незалитое осталось бы в старой папке, и заливка
     /// воскресила бы её на сайте.
     pub folder_moves: Vec<((String, String), (String, String))>,
+    /// `file_id` ПАПОК, погашенных дельтой.
+    ///
+    /// Файлы внутри уходят с диска своими tombstone (`apply_remote_deletes`), а
+    /// сама папка строки в `local_state` не имеет — без этого списка на других
+    /// машинах оставался пустой скелет удалённой на сайте структуры. Список, а не
+    /// «все погашенные папки проекта»: tombstone живёт вечно, и пустую папку с тем
+    /// же именем, созданную человеком позже, трогать нельзя.
+    pub folder_deletes: Vec<String>,
 }
 
 impl Index {
@@ -619,12 +627,21 @@ impl Index {
                     // запись ещё существует, но событие про удаление в журнале
                     // ни имени, ни папки не несёт — узнать, какую папку перечитать,
                     // было бы уже неоткуда.
-                    if let Ok((folder, name)) = tx.query_row(
-                        "SELECT folder_path, name FROM remote_entries WHERE file_id = ?1",
+                    if let Ok((folder, name, is_folder)) = tx.query_row(
+                        "SELECT folder_path, name, is_folder FROM remote_entries WHERE file_id = ?1",
                         params![file_id],
-                        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                        |r| {
+                            Ok((
+                                r.get::<_, String>(0)?,
+                                r.get::<_, String>(1)?,
+                                r.get::<_, i64>(2)? != 0,
+                            ))
+                        },
                     ) {
                         st.touched.push((folder, name));
+                        if is_folder {
+                            st.folder_deletes.push(file_id.to_string());
+                        }
                     }
                     let n = tx
                         .execute(
@@ -1384,6 +1401,31 @@ impl Index {
                   ORDER BY re.last_seq DESC LIMIT 1",
                 params![project_id, folder_path, name],
                 |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())
+    }
+
+    /// Логический путь погашенной папки — если она всё ещё погашена и на её месте
+    /// нет живой папки.
+    ///
+    /// Переименование приходит парой delete+put с одним `file_id`: к концу догона
+    /// строка могла ожить, и тогда папку на диске уже передвинул `folder_moves`.
+    /// Живая папка с тем же путём (удалили и тут же создали заново) — тоже не наша.
+    pub fn deleted_folder_coords(
+        &self,
+        file_id: &str,
+    ) -> Result<Option<(String, String, String)>, String> {
+        self.conn
+            .query_row(
+                "SELECT re.project_id, re.folder_path, re.name FROM remote_entries re
+                  WHERE re.file_id = ?1 AND re.is_folder = 1 AND re.deleted = 1
+                    AND NOT EXISTS (
+                        SELECT 1 FROM remote_entries lv
+                         WHERE lv.project_id = re.project_id AND lv.folder_path = re.folder_path
+                           AND lv.name = re.name AND lv.is_folder = 1 AND lv.deleted = 0)",
+                params![file_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()
             .map_err(|e| e.to_string())

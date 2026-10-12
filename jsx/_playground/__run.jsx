@@ -1311,14 +1311,12 @@ function autoNews() {
     titleComp.duration = titlesEnd;
     titleSrcLay.remove();
     assertFinite(lastVidCut.outPoint, "lastVidCut.outPoint");
-    mainComp.duration = lastVidCut.outPoint;
+    mainComp.duration = Math.round(lastVidCut.outPoint * mainComp.frameRate) / mainComp.frameRate;
     mainComp.workAreaStart = 0;
     mainComp.workAreaDuration = mainComp.duration;
     clearRenderQueue();
     var RQ = app.project.renderQueue;
     var fileToRender = RQ.items.add(mainComp);
-    fileToRender.timeSpanStart = 0;
-    fileToRender.timeSpanDuration = mainComp.duration;
     var outFolder = pathDirname(inObj.targetPath);
     var outName = pathBasename(inObj.targetPath, pathExtname(inObj.targetPath));
     fileToRender.outputModule(1).file = File(pathJoin(outFolder, outName + ".[fileExtension]"));
