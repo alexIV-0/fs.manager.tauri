@@ -8,6 +8,7 @@
 		"build": "tsc && vite build && tauri build",
 		"build:local": "tsc && vite build && tauri build --config \"{\\\"bundle\\\":{\\\"createUpdaterArtifacts\\\":false}}\"",
 		"tauri": "tauri",
+		"pretauri:dev": "node scripts/target-guard.mjs",
 		"tauri:dev": "tauri dev",
 		"preview": "vite preview",
 		"plug:build": "node plugins-dev/_packScripts/build-plugin.js",
