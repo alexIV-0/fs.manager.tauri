@@ -301,7 +301,7 @@ export async function runTask(
 	// что перезапустили — они живут в памяти процесса и после старта их ещё не спрашивали.
 	// Поэтому сперва идём на сайт за нужными сервисами (внутри `checkRequiredAccounts`),
 	// и только если ключа нет и там — отдаём задачу как проваленную.
-	const accountProblems = await checkRequiredAccounts(await collectRequiredAccountsFromPayload(payload));
+	const accountProblems = await checkRequiredAccounts(await collectRequiredAccountsFromPayload(payload), task.taskId);
 	if (accountProblems.length > 0) {
 		const reason = accountProblems.map(describeProblem).join('; ');
 		return { status: 'error', outFiles: [], totalCost: 0, error: reason };

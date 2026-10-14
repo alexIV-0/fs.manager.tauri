@@ -75,3 +75,10 @@ windows = { version = "0.61", features = [
     "Win32_UI_WindowsAndMessaging",
     "Win32_UI_Shell",
 ] }
+
+# Ограничение роста target/: дебаг-инфа только номера строк, у зависимостей — без неё
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = 0

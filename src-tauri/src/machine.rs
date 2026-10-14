@@ -193,6 +193,30 @@ pub fn machine_identity() -> MachineIdentity {
     }
 }
 
+/// Сбросить идентичность: удалить `machine.json`, новый UUID заведётся при следующем
+/// запуске. В памяти до перезапуска остаётся старый — `IDENTITY` ставится один раз.
+///
+/// ТОЛЬКО по кнопке человека, никогда автоматически. Сайт отвечает 409
+/// `machine-uuid-conflict`, когда наш UUID принадлежит чужой машине; сами
+/// перевыпустив его, мы обходили бы эту защиту. Случай для кнопки — копия чужой
+/// установки (склонированный диск, перенесённая папка данных).
+#[tauri::command]
+#[specta::specta]
+pub fn machine_reset_identity(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    reset_at(&dir)
+}
+
+fn reset_at(app_data_dir: &Path) -> Result<(), String> {
+    let path = identity_path(app_data_dir);
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("не удалось удалить {}: {e}", path.display())),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -224,6 +248,21 @@ mod tests {
         assert_eq!(first.uuid, second.uuid);
         assert_eq!(first.slug, second.slug);
         assert!(!first.uuid.is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn сброс_даёт_новый_uuid_при_следующем_запуске() {
+        let dir = tmpdir("reset");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let before = load_or_create(&dir);
+        reset_at(&dir).unwrap();
+        // Повторный сброс без файла — не ошибка: кнопку могли нажать дважды.
+        reset_at(&dir).unwrap();
+        let after = load_or_create(&dir);
+        assert_ne!(before.uuid, after.uuid);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

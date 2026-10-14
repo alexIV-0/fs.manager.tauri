@@ -8,6 +8,23 @@ export const commands = {
 async machineIdentity() : Promise<MachineIdentity> {
     return await TAURI_INVOKE("machine_identity");
 },
+/**
+ * Сбросить идентичность: удалить `machine.json`, новый UUID заведётся при следующем
+ * запуске. В памяти до перезапуска остаётся старый — `IDENTITY` ставится один раз.
+ * 
+ * ТОЛЬКО по кнопке человека, никогда автоматически. Сайт отвечает 409
+ * `machine-uuid-conflict`, когда наш UUID принадлежит чужой машине; сами
+ * перевыпустив его, мы обходили бы эту защиту. Случай для кнопки — копия чужой
+ * установки (склонированный диск, перенесённая папка данных).
+ */
+async machineResetIdentity() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("machine_reset_identity") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async runScriptInAe(args: RunScriptInAEArgs) : Promise<Result<AEResult, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("run_script_in_ae", { args }) };
@@ -1299,11 +1316,12 @@ async vaultSyncFromSite(services: string[], taskId: string | null) : Promise<Res
  * 
  * ⚠️ Ответ надо разбирать: `unpriced` и `noRate` означают, что строка НЕ записана
  * и расход надо прислать позже. Буфера переотправки здесь нет — он принадлежит
- * раннеру, который знает, когда повторить.
+ * раннеру, который знает, когда повторить. Ошибка 403/404 — расход НЕ принят
+ * (задача вне рамки токена или аренда не у этой машины), повтор ответит тем же.
  */
-async vaultReportUsage(taskId: string, projectId: string | null, entries: VendorUsageEntry[]) : Promise<Result<VendorUsageResult, string>> {
+async vaultReportUsage(taskId: string, entries: VendorUsageEntry[]) : Promise<Result<VendorUsageResult, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("vault_report_usage", { taskId, projectId, entries }) };
+    return { status: "ok", data: await TAURI_INVOKE("vault_report_usage", { taskId, entries }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };

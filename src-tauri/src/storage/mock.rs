@@ -184,7 +184,6 @@ impl MockApi {
     pub async fn vault_usage(
         &self,
         _task_id: &str,
-        _project_id: Option<&str>,
         _entries: &[VendorUsageEntry],
     ) -> StorageResult<VendorUsageResult> {
         Ok(VendorUsageResult::default())

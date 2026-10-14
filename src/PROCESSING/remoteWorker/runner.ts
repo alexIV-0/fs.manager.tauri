@@ -144,6 +144,19 @@ async function sleepAbortable(sec: number, signal: AbortSignal): Promise<void> {
 
 // ─── Цикл ────────────────────────────────────────────────────────────────────
 
+/**
+ * 409 `machine-uuid-conflict`: сайт считает наш `machineUuid` чужим (другой
+ * пользователь и другой токен, или компьютер парка `rc_`). Код доезжает до текста
+ * ошибки префиксом — см. `map_status` в `storage/client.rs`.
+ */
+const MACHINE_UUID_CONFLICT_TEXT =
+	'machine-uuid-conflict: идентификатор этой машины уже занят другой машиной или пользователем — воркер остановлен. '
+	+ 'Если это копия чужой установки, сбросьте идентификатор машины кнопкой в строке воркера и перезапустите программу.';
+
+export function isMachineUuidConflict(e: any): boolean {
+	return String(e?.message ?? e).includes('machine-uuid-conflict');
+}
+
 /** Очередь текущего прогона — нужна аварийной остановке, чтобы вернуть задачу. */
 let activeQueue: any = null;
 
@@ -157,6 +170,14 @@ async function pollLoop(queue: any, signal: AbortSignal): Promise<void> {
 		try {
 			task = await queue.claim();
 		} catch (e: any) {
+			// Кроме одного случая: uuid машины занят чужой машиной. Повтор ответит тем же,
+			// а новый uuid заводить сами не вправе — это обход защиты сайта. Гасим режим
+			// и говорим человеку, что делать.
+			if (isMachineUuidConflict(e)) {
+				store().setStatus({ lastError: MACHINE_UUID_CONFLICT_TEXT, lastAt: Math.floor(Date.now() / 1000) });
+				logWin('error', `[worker] ${MACHINE_UUID_CONFLICT_TEXT}`);
+				return;
+			}
 			// Ошибка запроса — не повод гасить режим: сеть моргнула, сайт перезапустили.
 			// Показываем и продолжаем спрашивать, иначе воркер тихо умирал бы от любого сбоя.
 			store().setStatus({ lastError: String(e?.message ?? e), lastAt: Math.floor(Date.now() / 1000) });

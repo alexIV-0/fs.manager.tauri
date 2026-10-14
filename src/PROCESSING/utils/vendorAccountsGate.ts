@@ -139,22 +139,33 @@ export async function collectRequiredAccountsFromPayload(payload: any): Promise<
 	return out;
 }
 
-/** Тело проверки — общее для локального гейта и задачи воркера. */
-export async function checkRequiredAccounts(required: RequiredAccount[]): Promise<AccountProblem[]> {
+/**
+ * Тело проверки — общее для локального гейта и задачи воркера.
+ *
+ * `taskId` — у задачи воркера. Без него сайт выдаёт только то, что разрешено самому
+ * токену (у `rc_` — платформенные учётки, у личного `mch_` — свои и командные), а
+ * учётки ВЛАДЕЛЬЦА задачи не придут вовсе, и задача упадёт на этом гейте. Звать, пока
+ * аренда у нас: после `done`/`release` сайт ответит 404.
+ */
+export async function checkRequiredAccounts(required: RequiredAccount[], taskId: string | null = null): Promise<AccountProblem[]> {
 	if (required.length === 0) return [];
 
 	const now = Date.now();
-	const slugs = [...new Set(required.map((r) => r.slug))].filter((s) => now - (lastSync.get(s) ?? 0) > SYNC_WINDOW_MS);
+	const all = [...new Set(required.map((r) => r.slug))];
+	// Окно кэша — только для запросов без задачи: у задачи свой владелец, и ключи,
+	// полученные минуту назад под чужую задачу (или вовсе без неё), не про неё.
+	const slugs = taskId ? all : all.filter((s) => now - (lastSync.get(s) ?? 0) > SYNC_WINDOW_MS);
 
 	if (slugs.length > 0) {
 		try {
 			// Метку в запросе не называем: сайт присылает ВСЕ доступные машине учётки
 			// сервиса, а какую взять — решает поле проекта. Без этого не собрать флоу:
 			// прогнать локально тестовым ключом и отправить в работу основным.
-			unwrap(await commands.vaultSyncFromSite(slugs, null));
-			for (const s of slugs) lastSync.set(s, now);
+			unwrap(await commands.vaultSyncFromSite(slugs, taskId));
+			if (!taskId) for (const s of slugs) lastSync.set(s, now);
 		} catch (e) {
-			// Сайт не обязателен: локальные учётки работают и без него.
+			// Сайт не обязателен: локальные учётки работают и без него. У задачи 404 —
+			// задача вне рамки токена или аренда уже не у этой машины.
 			console.warn('[vendorAccountsGate] сайт не отдал ключи, работаем локальными:', e);
 		}
 	}

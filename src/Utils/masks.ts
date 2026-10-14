@@ -229,7 +229,7 @@ const MASK_HINT_BY_TOKEN: Map<string, MaskHint> = new Map(
 	}),
 );
 
-/** Пояснение маски по токену (`$runName` → короткое + полное), либо undefined, если это не маска. */
+/** Пояснение маски по токену (`$YYYY` → короткое + полное), либо undefined, если это не маска. */
 export function maskHintOf(token: string): MaskHint | undefined {
 	return MASK_HINT_BY_TOKEN.get(token);
 }
