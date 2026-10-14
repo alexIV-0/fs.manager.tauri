@@ -797,20 +797,20 @@ pub async fn vault_sync_from_site(
 ///
 /// ⚠️ Ответ надо разбирать: `unpriced` и `noRate` означают, что строка НЕ записана
 /// и расход надо прислать позже. Буфера переотправки здесь нет — он принадлежит
-/// раннеру, который знает, когда повторить.
+/// раннеру, который знает, когда повторить. Ошибка 403/404 — расход НЕ принят
+/// (задача вне рамки токена или аренда не у этой машины), повтор ответит тем же.
 #[tauri::command]
 #[specta::specta]
 pub async fn vault_report_usage(
     state: tauri::State<'_, crate::storage::StorageService>,
     task_id: String,
-    project_id: Option<String>,
     entries: Vec<crate::storage::types::VendorUsageEntry>,
 ) -> Result<crate::storage::types::VendorUsageResult, String> {
     if entries.is_empty() {
         return Err("нечего отправлять: список строк потребления пуст".into());
     }
     state
-        .vault_usage(&task_id, project_id.as_deref(), &entries)
+        .vault_usage(&task_id, &entries)
         .await
 }
 

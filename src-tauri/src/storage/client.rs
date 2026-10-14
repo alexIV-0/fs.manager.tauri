@@ -419,10 +419,13 @@ impl StorageApi {
     /// Шлётся сразу после ответа вендора, не дожидаясь конца задачи: вендор уже
     /// получил свои деньги, и упади машина следом — расход всё равно должен быть
     /// учтён.
+    ///
+    /// `projectId` не шлём: сайт берёт проект из задачи, а присланный чужой отвечает
+    /// 403. 403/404 значат «расход не принят» (задача вне рамки токена или не наша) —
+    /// повторять такой запрос бессмысленно.
     pub async fn vault_usage(
         &self,
         task_id: &str,
-        project_id: Option<&str>,
         entries: &[VendorUsageEntry],
     ) -> StorageResult<VendorUsageResult> {
         self.send(
@@ -432,7 +435,6 @@ impl StorageApi {
             Some(json!({
                 "action": "usage",
                 "taskId": task_id,
-                "projectId": project_id,
                 "entries": entries,
             })),
         )
@@ -801,10 +803,17 @@ pub struct NotifyArgs<'a> {
 // ─── Вспомогательное ─────────────────────────────────────────────────────────
 
 fn map_status(status: StatusCode, body: &str) -> StorageError {
-    let msg = serde_json::from_str::<ApiErrorBody>(body)
-        .ok()
-        .and_then(|b| b.message)
+    let parsed = serde_json::from_str::<ApiErrorBody>(body).ok();
+    let text = parsed
+        .as_ref()
+        .and_then(|b| b.message.clone())
         .unwrap_or_else(|| truncate(body, 300));
+    // Код — в начало строки: дальше ошибка едет на фронт текстом, и только так
+    // `machine-uuid-conflict` отличим от прочих 409 без отдельного типа ошибки.
+    let msg = match parsed.and_then(|b| b.code) {
+        Some(code) if !code.is_empty() => format!("{code}: {text}"),
+        _ => text,
+    };
 
     match status {
         StatusCode::UNAUTHORIZED => StorageError::Unauthorized(msg),
@@ -878,5 +887,15 @@ mod tests {
         // Тело не JSON — сообщение всё равно должно быть человекочитаемым.
         let e = map_status(StatusCode::INTERNAL_SERVER_ERROR, "<html>oops</html>");
         assert!(matches!(e, StorageError::Other(m) if m.contains("500")));
+    }
+
+    #[test]
+    fn код_ошибки_доезжает_до_текста() {
+        let e = map_status(
+            StatusCode::CONFLICT,
+            r#"{"code":"machine-uuid-conflict","message":"machineUuid is already bound to another machine."}"#,
+        );
+        assert!(matches!(e, StorageError::Conflict(ref m) if m.starts_with("machine-uuid-conflict: ")));
+        assert!(e.to_string().contains("machine-uuid-conflict"));
     }
 }

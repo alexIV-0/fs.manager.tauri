@@ -904,6 +904,12 @@ impl StorageService {
             .await
             .map_err(|e| e.to_string())?;
 
+        // Тип — тот, что вернул сайт в ответе presign, а не наша догадка: ссылку он
+        // подписывает под свой тип, и после включения `signableHeaders: content-type`
+        // хранилище отклонит PUT с другим. Тот же тип уходит в `notify` — его сайт
+        // сверяет с белым списком проекта. Старый сайт поле не присылает — тогда своё.
+        let content_type = presigned.content_type.as_deref().unwrap_or(content_type);
+
         // Тело — потоком с диска. Читать пятигиговый мастер в память нельзя.
         let file = tokio::fs::File::open(path)
             .await

@@ -57,6 +57,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .commands(tauri_specta::collect_commands![
             // Ключ и подпись этой машины (режим воркера + имя файла статистики).
             machine::machine_identity,
+            machine::machine_reset_identity,
             run_script_in_ae,
             launch_ae_with_script,
             // fs watcher (мигрирован Stage 1 — call-sites на commands.*, camel-обёртки удалены)

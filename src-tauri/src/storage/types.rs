@@ -779,11 +779,16 @@ pub struct SidecarPutResult {
 
 // ─── Ошибки ──────────────────────────────────────────────────────────────────
 
-/// Тело ошибки бэкенда: `{ "message": "…" }`.
+/// Тело ошибки бэкенда: `{ "message": "…", "code"?: "…" }`.
+///
+/// `code` — машинный признак там, где одного статуса мало: 409 очереди бывает и
+/// `machine-uuid-conflict` (uuid занят чужой машиной — повторять бессмысленно).
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct ApiErrorBody {
     #[serde(default)]
     pub message: Option<String>,
+    #[serde(default)]
+    pub code: Option<String>,
 }
 
 /// Ошибка обращения к бэкенду.

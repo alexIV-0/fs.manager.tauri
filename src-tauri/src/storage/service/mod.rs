@@ -827,11 +827,10 @@ impl StorageService {
     pub async fn vault_usage(
         &self,
         task_id: &str,
-        project_id: Option<&str>,
         entries: &[VendorUsageEntry],
     ) -> Result<VendorUsageResult, String> {
         let p = self.require_provider()?;
-        p.vault_usage(task_id, project_id, entries)
+        p.vault_usage(task_id, entries)
             .await
             .map_err(|e| e.to_string())
     }

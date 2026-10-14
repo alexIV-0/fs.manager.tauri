@@ -8,11 +8,30 @@
 // Отсчёт локальный (тик в секунду) от `nextPollAt`, как в PostingStatusLine: раннер
 // обновляет состояние по событиям, а секунды крутит интерфейс.
 
-import { Typography } from '@mui/material';
+import { Button, Typography } from '@mui/material';
 import { useEffect, useState } from 'react';
 import { useWorker_store } from '@/Store/Processing/useWorker_store';
 import { statusTextSx } from './Universal/StatusRow';
 import { formatCountdown } from '@/Utils/format';
+import { commands, unwrap } from '@/Utils/specta';
+import { isMachineUuidConflict } from '@/PROCESSING/remoteWorker/runner';
+
+// Новый uuid — ТОЛЬКО по кнопке человека: сайт отказал (409), потому что наш uuid
+// числится за чужой машиной, и перевыпуск без спроса обходил бы его защиту.
+async function resetMachineIdentity(): Promise<void> {
+	const ok = window.confirm(
+		'Сбросить идентификатор машины?\n\n'
+		+ 'Нужно, если эта установка — копия чужой (склонированный диск, перенесённая папка данных). '
+		+ 'Сайт увидит машину как новую; новый идентификатор начнёт действовать после перезапуска программы.',
+	);
+	if (!ok) return;
+	try {
+		unwrap(await commands.machineResetIdentity());
+		window.alert('Идентификатор сброшен. Перезапустите программу.');
+	} catch (e: any) {
+		window.alert(`Не удалось сбросить идентификатор: ${e?.message ?? e}`);
+	}
+}
 
 export default function WorkerStatusLine() {
 	const { isWorking, stopRequested, status } = useWorker_store();
@@ -56,8 +75,15 @@ export default function WorkerStatusLine() {
 	}
 
 	return (
-		<Typography variant='body1' sx={statusTextSx(isWorking)}>
-			{text}
-		</Typography>
+		<>
+			<Typography variant='body1' sx={statusTextSx(isWorking)}>
+				{text}
+			</Typography>
+			{!isWorking && isMachineUuidConflict(status.lastError) && (
+				<Button size='small' onClick={() => void resetMachineIdentity()}>
+					сбросить идентификатор машины
+				</Button>
+			)}
+		</>
 	);
 }

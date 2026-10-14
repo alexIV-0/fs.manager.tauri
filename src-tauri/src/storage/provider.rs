@@ -118,10 +118,9 @@ impl Provider {
     pub async fn vault_usage(
         &self,
         task_id: &str,
-        project_id: Option<&str>,
         entries: &[VendorUsageEntry],
     ) -> StorageResult<VendorUsageResult> {
-        dispatch!(self, vault_usage(task_id, project_id, entries))
+        dispatch!(self, vault_usage(task_id, entries))
     }
 
     pub async fn queue_claim(&self, machine: &MachineRef<'_>) -> StorageResult<Option<QueueTask>> {

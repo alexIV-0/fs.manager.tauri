@@ -1280,12 +1280,14 @@ export const vault = {
 	 *
 	 * ⚠️ Ответ надо разбирать: `unpriced` и `noRate` означают, что строка НЕ
 	 * записана и расход надо прислать позже. `duplicate` — норма: повтор той же
-	 * тройки расход не удваивает, поэтому переотправка безопасна.
+	 * тройки расход не удваивает, поэтому переотправка безопасна. Отказ (403/404) —
+	 * расход НЕ принят: задача вне рамки токена или не у этой машины; не повторять.
+	 *
+	 * Проект не передаётся: сайт берёт его из задачи.
 	 */
 	reportUsage(
 		taskId: string,
 		entries: Array<{ service: string; unit: string; units: number }>,
-		projectId?: string,
 	): Promise<{
 		recorded: number;
 		duplicate: number;
@@ -1293,7 +1295,7 @@ export const vault = {
 		unpriced: string[];
 		noRate: string[];
 	}> {
-		return invokeHost('vault_report_usage', { taskId, projectId: projectId ?? null, entries });
+		return invokeHost('vault_report_usage', { taskId, entries });
 	},
 };
 
