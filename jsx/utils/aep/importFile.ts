@@ -6,7 +6,8 @@ import { tryToImportByName } from './tryToImportByName';
 // Для 'PROJECT' возвращает не сам импорт, а ПАПКУ, в которую AE разложил содержимое
 // импортированного .aep — дальше работают именно с ней.
 //
-// _path  — путь к файлу. Если файла по этому пути нет, делается вторая попытка:
+// _path  — путь к файлу. Может не прийти вовсе (необязательный вход) — тогда false.
+//          Если файла по этому пути нет, делается вторая попытка:
 //          найти в той же папке файл с тем же «очищенным» именем (обход эмодзи
 //          и спецсимволов в имени) — см. tryToImportByName
 // _type  — как импортировать: 'FOOTAGE' (по умолчанию), 'PROJECT', 'COMP' и т.д.
@@ -16,7 +17,10 @@ import { tryToImportByName } from './tryToImportByName';
 //
 // ! ДОБАВЛЯЕТ элементы в проект. Для .aep — целую папку с содержимым.
 // =========================================================================================
-export function importFile(_path: string, _type?: keyof typeof ImportAsType) {
+export function importFile(_path: string | undefined, _type?: keyof typeof ImportAsType) {
+	if (typeof _path != 'string' || _path == '') {
+		return false;
+	}
 	if (typeof _type == 'undefined') {
 		_type = 'FOOTAGE';
 	}
