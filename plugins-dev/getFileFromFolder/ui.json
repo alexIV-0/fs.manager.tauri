@@ -20,11 +20,17 @@
 					"tooltip": "Путь до папки с файлами или футажами. Это может быть путь до папка внутри папки IN, или если не указан - выбрать любую папку на диске. Поддерживается относительная навигация от папки проекта: ../ — на уровень выше, ../../ — на два и т.д. (Tab — зайти в папку, Enter — зафиксировать).",
 					"multiSelect": false,
 					"allowDuplicates": false,
-					"options": ["#folders", "Custom Folder..."],
+					"options": [
+						"#folders",
+						"Custom Folder..."
+					],
 					"value": []
 				},
 				"isInput": true,
-				"acceptedTypes": ["path", "folders"],
+				"acceptedTypes": [
+					"path",
+					"folders"
+				],
 				"required": true,
 				"outputType": "array"
 			},
@@ -33,15 +39,25 @@
 				"controlType": "autocomplete",
 				"controlProps": {
 					"label": "searchType",
-					"tooltip": "Тип файла, который нужно найти в указанной папке. только один",
-					"options": ["#typeOfFile", "folders", "#historyValue(targetPath)"],
+					"tooltip": "Что взять из папки. Только одно значение:<br>тип файла — только файлы этого типа;<br><font color=\"#ffff00\">files</font> — все файлы любого типа;<br><font color=\"#ffff00\">all</font> — всё подряд: и файлы, и подпапки;<br><font color=\"#ffff00\">folders</font> — только подпапки.",
+					"options": [
+						"#typeOfFile",
+						"files",
+						"all",
+						"folders"
+					],
 					"multiSelect": false,
 					"allowDuplicates": false,
 					"value": []
 				},
 				"isInput": false,
 				"outputType": "array",
-				"acceptedTypes": ["#typeOfFile", "folders"],
+				"acceptedTypes": [
+					"#typeOfFile",
+					"files",
+					"all",
+					"folders"
+				],
 				"required": true
 			},
 			{
@@ -82,12 +98,20 @@
 					"tooltip": "Диапазон количества файлов для возврата. Оба значения 0 — вернём все файлы. Случайное целое число в пределах диапазона. Если файлов меньше — берём максимум без повторений.",
 					"format": "integer",
 					"step": 1,
-					"range": [0, 10],
+					"range": [
+						0,
+						10
+					],
 					"allowManualOverride": true,
-					"value": [0, 0]
+					"value": [
+						0,
+						0
+					]
 				},
 				"isInput": true,
-				"acceptedTypes": ["valueRange"],
+				"acceptedTypes": [
+					"valueRange"
+				],
 				"required": false,
 				"outputType": "array"
 			}
