@@ -109,6 +109,11 @@ pub struct RemoteProject {
     /// «Отчёт (финал)» иначе показала бы «финал» как метку.
     #[serde(default)]
     pub creator_tag: Option<String>,
+    /// В каталоге проекта есть `options/options.json` — папка автоматики. От сайта:
+    /// дерева проекта, в который ещё не заходили, у программы нет, и по диску
+    /// нескачанный файл не увидеть. Старый сайт поле не шлёт — `false`.
+    #[serde(default)]
+    pub is_automation: bool,
     /// ISO-8601.
     pub updated_at: String,
 }

@@ -20,7 +20,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use super::types::*;
 
 /// Версия схемы. Растёт при каждом изменении; миграции идут по `user_version`.
-const SCHEMA_VERSION: i64 = 7;
+const SCHEMA_VERSION: i64 = 8;
 
 pub struct Index {
     conn: Connection,
@@ -112,6 +112,11 @@ impl Index {
             self.conn
                 .execute_batch(SCHEMA_V7)
                 .map_err(|e| format!("миграция 6→7: {e}"))?;
+        }
+        if from <= 7 {
+            self.conn
+                .execute_batch(SCHEMA_V8)
+                .map_err(|e| format!("миграция 7→8: {e}"))?;
         }
         self.conn
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))
@@ -308,6 +313,11 @@ CREATE TABLE project_dirs (
 );
 "#;
 
+/// v8: признак папки автоматики от сайта (`RemoteProject::is_automation`).
+const SCHEMA_V8: &str = r#"
+ALTER TABLE remote_projects ADD COLUMN is_automation INTEGER NOT NULL DEFAULT 0;
+"#;
+
 // ─── Клиенты и проекты ───────────────────────────────────────────────────────
 
 impl Index {
@@ -355,8 +365,9 @@ impl Index {
             tx.execute(
                 "INSERT INTO remote_projects
                     (id, name, client_id, group_name, is_active, is_paused, updated_at,
-                     user_id, is_archived, archived_at, mirror_name, created_by, creator_tag)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                     user_id, is_archived, archived_at, mirror_name, created_by, creator_tag,
+                     is_automation)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
                 params![
                     p.id,
                     p.name,
@@ -372,7 +383,8 @@ impl Index {
                     p.archived_at.clone(),
                     p.mirror_name.clone(),
                     p.created_by.clone(),
-                    p.creator_tag.clone()
+                    p.creator_tag.clone(),
+                    p.is_automation as i64
                 ],
             )
             .map_err(|e| format!("insert project {}: {e}", p.id))?;
@@ -399,7 +411,8 @@ impl Index {
     /// `client_id = None` → все проекты; `Some(id)` → проекты этого клиента.
     pub fn projects(&self, client_id: Option<&str>) -> Result<Vec<RemoteProject>, String> {
         let sql = "SELECT id, name, client_id, group_name, is_active, is_paused, updated_at,
-                            user_id, is_archived, archived_at, mirror_name, created_by, creator_tag
+                            user_id, is_archived, archived_at, mirror_name, created_by, creator_tag,
+                            is_automation
                      FROM remote_projects
                     WHERE (?1 IS NULL OR client_id = ?1)
                     ORDER BY name";
@@ -420,6 +433,7 @@ impl Index {
                     mirror_name: r.get(10)?,
                     created_by: r.get(11)?,
                     creator_tag: r.get(12)?,
+                    is_automation: r.get::<_, i64>(13)? != 0,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -2615,6 +2629,7 @@ mod tests {
                 mirror_name: None,
                 created_by: None,
                 creator_tag: None,
+                is_automation: false,
                 updated_at: "2026-08-11T00:00:00.000Z".into(),
             },
             RemoteProject {
@@ -2632,6 +2647,7 @@ mod tests {
                 mirror_name: None,
                 created_by: None,
                 creator_tag: None,
+                is_automation: false,
                 updated_at: "2026-08-11T00:00:00.000Z".into(),
             },
         ];
@@ -2653,7 +2669,8 @@ mod tests {
         let new_site = r#"{"clients":[],"users":[],"projects":[
             {"id":"p1","name":"test","clientId":null,"userId":"team","groupName":"g",
              "isActive":true,"isPaused":false,"updatedAt":"x",
-             "mirrorName":"test (ivanov)","createdBy":"u-ivanov","creatorTag":"ivanov"},
+             "mirrorName":"test (ivanov)","createdBy":"u-ivanov","creatorTag":"ivanov",
+             "isAutomation":true},
             {"id":"p2","name":"Отчёт (финал)","clientId":null,"groupName":"g",
              "isActive":true,"isPaused":false,"updatedAt":"x",
              "mirrorName":"Отчёт (финал)","createdBy":"u-petrov","creatorTag":null}]}"#;
@@ -2663,6 +2680,7 @@ mod tests {
         let new_resp: ProjectsResponse = serde_json::from_str(new_site).unwrap();
         let old_resp: ProjectsResponse = serde_json::from_str(old_site).unwrap();
         assert_eq!(old_resp.projects[0].mirror_name, None);
+        assert!(!old_resp.projects[0].is_automation, "старый сайт поле не шлёт");
 
         let mut idx = Index::open_in_memory().unwrap();
         idx.replace_projects(&new_resp).unwrap();
@@ -2671,6 +2689,7 @@ mod tests {
         assert_eq!(p1.mirror_name.as_deref(), Some("test (ivanov)"));
         assert_eq!(p1.created_by.as_deref(), Some("u-ivanov"));
         assert_eq!(p1.creator_tag.as_deref(), Some("ivanov"));
+        assert!(p1.is_automation);
         let p2 = got.iter().find(|p| p.id == "p2").unwrap();
         assert_eq!(p2.creator_tag, None, "скобки в имени — не метка");
 
@@ -2730,6 +2749,7 @@ mod tests {
                     mirror_name: None,
                     created_by: None,
                     creator_tag: None,
+                    is_automation: false,
                     updated_at: "2026-08-07T00:00:00.000Z".into(),
                 },
                 RemoteProject {
@@ -2745,6 +2765,7 @@ mod tests {
                     mirror_name: None,
                     created_by: None,
                     creator_tag: None,
+                    is_automation: false,
                     updated_at: "2026-08-07T00:00:00.000Z".into(),
                 },
             ],

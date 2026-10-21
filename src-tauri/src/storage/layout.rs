@@ -371,6 +371,7 @@ mod tests {
             mirror_name: None,
             created_by: None,
             creator_tag: None,
+            is_automation: false,
             updated_at: "2026-08-08T00:00:00.000Z".into(),
         }
     }

@@ -426,6 +426,7 @@ impl StorageService {
             owner_dir,
             project_dir,
             creator_tag: p.creator_tag,
+            is_automation: p.is_automation,
         }))
     }
 
