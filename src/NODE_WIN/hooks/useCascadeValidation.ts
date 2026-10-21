@@ -1,4 +1,5 @@
 import { Edge, useReactFlow } from '@xyflow/react';
+import { selectedTypeOf } from '@/NODE_WIN/utils/selectedTypeOf';
 import { useCallback } from 'react';
 import { CustomNode, CustomNodeData, Property } from '../definitions/types';
 import { getPropertyValueAndType } from '../utils/getPropertyData';
@@ -462,6 +463,11 @@ export const useCascadeValidation = () => {
 						}
 					}
 				}
+
+				// Тип выхода задан отдельным свойством (Array works: фильтр по типу файла).
+				// Пусто — остаётся тип, вычисленный выше.
+				const typeOverride = selectedTypeOf(updatedProperties, nodeData.output?.typeFromProperty);
+				if (typeOverride) outputType = typeOverride;
 
 				// ✅ ВАЖНО: Убедимся что type всегда строка, не массив
 				if (Array.isArray(outputType)) {

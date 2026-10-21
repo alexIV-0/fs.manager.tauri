@@ -44,9 +44,21 @@ function findBestMatchIndex(inputArr: string[], words: string[]): number {
 	return bestIdx;
 }
 
+function filterByType(files: string[], type: string, typeOfFile: Record<string, string[]>): string[] {
+	if (!type) return files;
+	const exts = (typeOfFile[type] ?? []).map((e) => e.toLowerCase().replace(/^\./, ''));
+	if (exts.length === 0) {
+		// Тип выбран, но в настройках его нет — молча отдать всё или ничего было бы неправдой.
+		throw new Error(`[elementFromArray] Тип «${type}» не найден в настройках типов файлов`);
+	}
+	return files.filter((f) => exts.includes(path.extname(f).slice(1).toLowerCase()));
+}
+
 export async function elementFromArrayFunc(_item: any, _description: any, ctx: PluginContext): Promise<string[]> {
 	const { fs, sendToMW } = ctx;
-	const inputArr: string[] = _item.import?.inputFile ?? [];
+	// Фильтр по типу файла: пусто — участвуют все. Выбор режима идёт уже среди отфильтрованных.
+	const fileType: string = (Array.isArray(_item.fileType) ? _item.fileType[0] : _item.fileType) ?? '';
+	const inputArr = filterByType(_item.import?.inputFile ?? [], fileType, _description.typeOfFile ?? {});
 	const mode: string = _item.ddm ?? 'First';
 
 	const importedText: any[] = _item.import?.textInFName ?? [];

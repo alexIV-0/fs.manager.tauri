@@ -21,9 +21,36 @@
 					"value": ""
 				},
 				"isInput": true,
-				"acceptedTypes": ["video", "audio", "image", "aep"],
+				"acceptedTypes": [
+					"video",
+					"audio",
+					"image",
+					"aep",
+					"text",
+					"title",
+					"moho",
+					"files",
+					"all"
+				],
 				"outputType": "accepted",
 				"required": true
+			},
+			{
+				"id": "fileType",
+				"controlType": "autocomplete",
+				"controlProps": {
+					"label": "File type",
+					"tooltip": "Берём из массива только файлы этого типа, остальные отбрасываем — выбор (First, Last и т.д.) идёт уже среди них.<br>Пусто — участвуют все типы.<br>Если тип выбран, выход ноды становится этого типа; если нет — такой же, как на входе.",
+					"options": [
+						"#typeOfFile"
+					],
+					"multiSelect": false,
+					"allowDuplicates": false,
+					"value": []
+				},
+				"isInput": false,
+				"outputType": "array",
+				"required": false
 			},
 			{
 				"id": "ddm",
@@ -31,9 +58,26 @@
 				"controlProps": {
 					"label": "Select Option",
 					"tooltip": "Выбираем что будет на выходе<br><font color=\"#ffff00\">First</font> - только первый элемент<br><font color=\"#ffff00\">Last </font>- только последний элемент<br><font color=\"#ffff00\">Except First</font> - все кроме первого элемента<div><font color=\"#ffff00\">Except Last</font> - все кроме последнего элемента<br><font color=\"#ffff00\">Random</font> - рандомный из массива<br><font color=\"#ffff00\">Text in fName</font> - ищем текст в имени файла и возвращаем этот элемент<br><font color=\"#ffff00\">Except&nbsp;text in fName</font> - возвращаем все, кроме элемента в котором есть найденый текст</div>",
-					"options": ["First", "Last", "Except First", "Except Last", "Random", "Text In fName", "Exept text in fName"],
+					"options": [
+						"First",
+						"Last",
+						"Except First",
+						"Except Last",
+						"Random",
+						"Text In fName",
+						"Exept text in fName"
+					],
 					"freeInput": false,
-					"value": "First"
+					"value": "First",
+					"optionHints": {
+						"First": "только первый",
+						"Last": "только последний",
+						"Except First": "все, кроме первого",
+						"Except Last": "все, кроме последнего",
+						"Random": "один случайный",
+						"Text In fName": "лучшее совпадение по имени",
+						"Exept text in fName": "все, кроме совпадения по имени"
+					}
 				},
 				"outputType": "typeByExtension",
 				"required": true
@@ -50,11 +94,20 @@
 				"outputType": "string",
 				"required": false,
 				"isInput": true,
-				"acceptedTypes": ["video", "audio", "image", "text", "title", "aep", "moho"]
+				"acceptedTypes": [
+					"video",
+					"audio",
+					"image",
+					"text",
+					"title",
+					"aep",
+					"moho"
+				]
 			}
 		],
 		"output": {
-			"sourceProperty": "inputFile"
+			"sourceProperty": "inputFile",
+			"typeFromProperty": "fileType"
 		},
 		"isValid": true
 	}

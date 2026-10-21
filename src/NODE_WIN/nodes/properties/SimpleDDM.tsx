@@ -21,6 +21,17 @@ const getDividerText = (opt: string): string =>
 		.replace(/^-+\s*/, '')
 		.trim();
 
+// Мини-описание пункта справа серым — из `controlProps.optionHints` в ui.json
+// (`{ "First": "только первый" }`). Тот же вид, что у подсказок масок в автокомплите.
+function OptionHint({ text }: { text?: string }) {
+	if (!text) return null;
+	return (
+		<Typography component='span' sx={{ flexShrink: 0, fontSize: '0.85rem', color: greyColor(50) }}>
+			{text}
+		</Typography>
+	);
+}
+
 interface SimpleDDMProps {
 	property: DDMProperty;
 	onChange: (value: string) => void;
@@ -230,7 +241,7 @@ function SimpleDDM({ property, onChange, onOptionDelete, isOptionDeletable, opti
 								<Box component='span' sx={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
 									{opt}
 								</Box>
-								{optionAdornment?.(opt)}
+								{optionAdornment ? optionAdornment(opt) : <OptionHint text={controlProps.optionHints?.[opt]} />}
 								{onOptionDelete && isOptionDeletable?.(opt) && (
 									<IconButton
 										className='ddm-del'
