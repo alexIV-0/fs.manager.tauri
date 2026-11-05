@@ -178,6 +178,7 @@ export const MASKS: MaskDef[] = [
 	// две машины в разных поясах печатают разные цифры для одного момента.
 	// Пояс задаётся настройкой `time.zone`, см. `Utils/timeStamp.ts`.
 	{ key: 'YYYY', desc: 'Год (4 цифры)', short: 'год', resolve: ({ description }) => stampPartsOf(stampFrom(description)).YYYY },
+	{ key: 'YY', desc: 'Год, последние 2 цифры', short: 'год, 26', resolve: ({ description }) => stampPartsOf(stampFrom(description)).YY },
 	{ key: 'MM', desc: 'Месяц (2 цифры)', short: 'месяц, 01', resolve: ({ description }) => stampPartsOf(stampFrom(description)).MM },
 	{ key: 'DD', desc: 'День (2 цифры)', short: 'день, 01', resolve: ({ description }) => stampPartsOf(stampFrom(description)).DD },
 	{ key: 'HH', desc: 'Часы (2 цифры)', short: 'часы, 00', resolve: ({ description }) => stampPartsOf(stampFrom(description)).HH },

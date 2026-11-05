@@ -1,7 +1,7 @@
 // ── Метка времени прогона ────────────────────────────────────────────────────
 //
 // Один момент и один пояс на весь виток обработки — источник для всех временных
-// масок (`$YYYY/$MM/$DD/$HH/$mm/$ss`, `$curMonthStr`, `$findTime`).
+// масок (`$YYYY/$YY/$MM/$DD/$HH/$mm/$ss`, `$curMonthStr`, `$findTime`).
 //
 // ── Зачем
 // Раньше каждая временная маска звала `new Date()` В МОМЕНТ СВОЕГО ОБРАЩЕНИЯ и
@@ -61,6 +61,7 @@ export interface RunStamp {
 
 export interface StampParts {
 	YYYY: string;
+	YY: string;
 	MM: string;
 	DD: string;
 	HH: string;
@@ -192,6 +193,7 @@ export function stampPartsOf(stamp: RunStamp): StampParts {
 	const p2 = (n: number) => String(n).padStart(2, '0');
 	return {
 		YYYY: String(shifted.getUTCFullYear()),
+		YY: String(shifted.getUTCFullYear()).slice(-2),
 		MM: p2(shifted.getUTCMonth() + 1),
 		DD: p2(shifted.getUTCDate()),
 		HH: p2(shifted.getUTCHours()),
@@ -201,11 +203,11 @@ export function stampPartsOf(stamp: RunStamp): StampParts {
 	};
 }
 
-/** Подставить `$YYYY/$MM/$DD/$HH/$mm/$ss` из метки. Регистр значим: `$MM` — месяц, `$mm` — минуты. */
+/** Подставить `$YYYY/$YY/$MM/$DD/$HH/$mm/$ss` из метки. Регистр значим: `$MM` — месяц, `$mm` — минуты. */
 export function formatStamp(pattern: string, stamp: RunStamp): string {
 	const parts = stampPartsOf(stamp);
 	return pattern.replace(
-		/\$(YYYY|MM|DD|HH|mm|ss)/g,
+		/\$(YYYY|YY|MM|DD|HH|mm|ss)/g,
 		(match, key: keyof StampParts) => parts[key] ?? match,
 	);
 }

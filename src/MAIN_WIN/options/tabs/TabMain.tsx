@@ -423,7 +423,8 @@ export default function TabMain({ draft, setDraft }: TabMainProps) {
 					tooltip='Поддиректории рабочей папки старше указанного числа дней удаляются bottom-up после каждого скана. 0 — выключено.'
 					type='number'
 					value={settings.cleanup.retentionDays ?? 0}
-					onChange={(v) => patch({ cleanup: { retentionDays: v > 0 ? v : null } })}
+					// Округляем: Rust принимает только целые дни, дробь молча выключала бы чистку.
+					onChange={(v) => patch({ cleanup: { retentionDays: v > 0 ? Math.round(v) : null } })}
 					unit='дней'
 				/>
 				<MySettingRow

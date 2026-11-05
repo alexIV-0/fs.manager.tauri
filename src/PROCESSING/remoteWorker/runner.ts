@@ -37,6 +37,7 @@
 
 import { commands, unwrap } from '@/Utils/specta';
 import { useWorker_store } from '@/Store/Processing/useWorker_store';
+import { localFolders_stor } from '@/Store/MainWin/localFolders_store';
 import { plugin_Store } from '@/Store/MainWin/plugin_store';
 import { loadPlugin } from '@/PluginAPI/loader';
 import { hostServices, invokeHost } from '@/PluginAPI/host';
@@ -142,6 +143,49 @@ async function sleepAbortable(sec: number, signal: AbortSignal): Promise<void> {
 	}
 }
 
+// ─── Автоудаление локального дерева ──────────────────────────────────────────
+
+/** Окно простоя повторяется каждые pollSec секунд — полный обход локального
+ * дерева с такой частотой не нужен: папки и так живут днями. Раз в сутки
+ * достаточно, чтобы не гонять винт; старт воркера чистит сразу (сброс
+ * `lastCleanupAt` в `startWorker`). */
+const CLEANUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
+let lastCleanupAt = 0;
+
+/**
+ * Автоудаление старых папок локального дерева — в окне простоя воркера.
+ *
+ * Раньше чистка жила только в цикле локального прогона и при работающем воркере
+ * пропускалась целиком — машина, работающая только очередью сайта, не чистилась
+ * никогда. Но задачи воркера пишут в то же дерево (`<localFolder>/...`), что и
+ * локальный прогон, поэтому у чистки здесь своё окно: очередь пуста, задача не
+ * выполняется. От гонки со стартом новой задачи защищает сама чистка — пустые
+ * папки удаляются только старее retention, свежезаведённую она не тронет.
+ *
+ * Фоном и не чаще раза в сутки; итог — строкой в окно логов.
+ */
+function maybeCleanupLocalTree(): void {
+	const now = Date.now();
+	if (now - lastCleanupAt < CLEANUP_INTERVAL_MS) return;
+	lastCleanupAt = now;
+
+	const localFolder = localFolders_stor.getState().localFolder;
+	if (!localFolder) return;
+
+	void commands
+		.cleanupAutoDelete(localFolder)
+		.then((res) => {
+			if (res.status !== 'ok') return;
+			const counts = (res.data ?? {}) as Partial<Record<'deletedFindTime' | 'deletedEmpty', number>>;
+			const deletedFindTime = counts.deletedFindTime ?? 0;
+			const deletedEmpty = counts.deletedEmpty ?? 0;
+			if (deletedFindTime || deletedEmpty) {
+				logWin('info', `[worker] чистка локальной папки: удалено папок прогона ${deletedFindTime}, пустых родителей ${deletedEmpty}`);
+			}
+		})
+		.catch(() => {});
+}
+
 // ─── Цикл ────────────────────────────────────────────────────────────────────
 
 /**
@@ -188,6 +232,7 @@ async function pollLoop(queue: any, signal: AbortSignal): Promise<void> {
 			// Пустая очередь — норма, а не ошибка.
 			const wait = pollSec();
 			store().setStatus({ phase: 'idle', nextPollAt: Math.floor(Date.now() / 1000) + wait });
+			maybeCleanupLocalTree();
 			await sleepAbortable(wait, signal);
 			continue;
 		}
@@ -244,6 +289,7 @@ export async function startWorker(): Promise<void> {
 
 	store.resetStatus();
 	store.setStopRequested(false);
+	lastCleanupAt = 0; // каждый старт вотчера чистит локальное дерево сразу, в первом окне простоя
 	store.setIsWorking(true);
 	await initPools();
 	logWin('info', '[worker] режим воркера включён');

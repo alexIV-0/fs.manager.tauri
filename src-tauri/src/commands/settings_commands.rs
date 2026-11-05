@@ -241,28 +241,29 @@ pub fn app_settings_patch(
 
 // ==================== Cleanup ====================
 
-/// Автоудаление старых результатов в локальной папке-зеркале.
+/// Автоудаление старых результатов в локальной папке.
 ///
-/// Структура локальной папки строго фиксирована:
-///   localFolder/mainFolderName/projectName/findTime/...
+/// Локальное дерево бывает двух видов: дефолтное
+/// `localFolder/mainFolderName/projectName/findTime/...` и укороченное
+/// `localFolder/projectName/findTime/...` (пайплайн со своим `targetPath` без
+/// `$mainFolderName`). Поэтому папки прогона распознаём ПО ИМЕНИ-ШТАМПУ
+/// (`ДД.ММ-ЧЧ.мм`, фронтовый `FIND_TIME_PATTERN`), а не по позиции на уровне 3.
 ///
 /// Правила:
-/// - `findTime` (уровень 3) — удаляется целиком, если самый свежий файл в её
+/// - папка-штамп (findTime) — удаляется целиком, если самый свежий файл в её
 ///   поддереве старше `cleanup.retentionDays`. Возраст считается по
 ///   max(mtime файлов в поддереве), а не по mtime самой папки — иначе удаление
 ///   соседей бампало бы mtime родителя.
-/// - `projectName` (уровень 2) — удаляется, ТОЛЬКО если после чистки findTime
-///   в ней не осталось ни файлов, ни поддиректорий. По возрасту НЕ удаляется.
-/// - `mainFolderName` (уровень 1) — то же, что и `projectName`: только если
-///   полностью пустая после прохода.
+/// - остальные папки — только когда пусты, и при этом либо опустели в этом же
+///   проходе (всё их содержимое было старее срока), либо сами не менялись
+///   дольше `cleanup.retentionDays`.
 ///
-/// Сами пустые `projectName`/`mainFolderName` создадутся снова при следующем
-/// скане, если в источнике появятся новые файлы.
-///
-/// Безопасность вызова: запускать ТОЛЬКО когда очередь обработки пуста и
-/// новый скан ещё не стартовал (см. runProcessing.ts). Этот вызов конкурирует
-/// с findAllFilesForProcess по тем же путям, и удаление их «из под ног»
-/// процессинга и было причиной поломок в Electron-версии.
+/// Пустая папка, которую задача воркера только что завела под себя, моложе
+/// cutoff и не трогается. Раньше пустые родители удалялись без проверки
+/// возраста, чистку при работающем воркере пропускали целиком — и машина,
+/// живущая только очередью сайта, не чистилась никогда. Теперь гонку закрывает
+/// возрастная проверка, и чистку запускает и окно простоя воркера
+/// (`remoteWorker/runner.ts`).
 #[tauri::command]
 #[specta::specta]
 pub fn cleanup_auto_delete(
@@ -275,10 +276,12 @@ pub fn cleanup_auto_delete(
 
     let s_path = settings_path(&app)?;
     let settings = read_json(&s_path, default_app_settings());
+    // Целое — как пишет UI. Дробное (старые настройки: поле раньше пропускало
+    // 7.5 как есть) округляем, а не молча выключаем чистку.
     let retention_days = settings
         .get("cleanup")
         .and_then(|c| c.get("retentionDays"))
-        .and_then(|v| v.as_u64());
+        .and_then(|v| v.as_u64().or_else(|| v.as_f64().map(|f| f.round() as u64)));
     let Some(days) = retention_days else {
         return Ok(json!({ "deletedFindTime": 0, "deletedEmpty": 0 }));
     };
@@ -314,80 +317,109 @@ pub fn cleanup_auto_delete(
     }))
 }
 
-/// Возвращает (удалённых findTime, удалённых пустых project/mainFolder).
+/// Возвращает (удалённых папок-штампов, удалённых пустых родителей).
 fn cleanup_local_tree(root: &std::path::Path, cutoff: std::time::SystemTime) -> (usize, usize) {
     let mut deleted_findtime = 0usize;
     let mut deleted_empty = 0usize;
 
-    let Ok(main_iter) = fs::read_dir(root) else {
-        return (0, 0);
-    };
-
-    for mf_entry in main_iter.flatten() {
-        if !is_real_dir(&mf_entry) {
-            continue;
-        }
-        let main_folder = mf_entry.path();
-
-        if let Ok(proj_iter) = fs::read_dir(&main_folder) {
-            for p_entry in proj_iter.flatten() {
-                if !is_real_dir(&p_entry) {
-                    continue;
-                }
-                let project_folder = p_entry.path();
-
-                if let Ok(ft_iter) = fs::read_dir(&project_folder) {
-                    for ft_entry in ft_iter.flatten() {
-                        if !is_real_dir(&ft_entry) {
-                            continue;
-                        }
-                        let find_time = ft_entry.path();
-                        let latest = max_mtime_in_subtree(&find_time);
-                        if latest < cutoff {
-                            match fs::remove_dir_all(&find_time) {
-                                Ok(_) => {
-                                    println!(
-                                        "[cleanup_auto_delete] removed findTime: {}",
-                                        find_time.display()
-                                    );
-                                    deleted_findtime += 1;
-                                }
-                                Err(e) => {
-                                    eprintln!(
-                                        "[cleanup_auto_delete] failed: {} — {}",
-                                        find_time.display(),
-                                        e
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if is_dir_empty(&project_folder) {
-                    if fs::remove_dir(&project_folder).is_ok() {
-                        println!(
-                            "[cleanup_auto_delete] removed empty project: {}",
-                            project_folder.display()
-                        );
-                        deleted_empty += 1;
-                    }
-                }
-            }
-        }
-
-        if is_dir_empty(&main_folder) {
-            if fs::remove_dir(&main_folder).is_ok() {
-                println!(
-                    "[cleanup_auto_delete] removed empty mainFolder: {}",
-                    main_folder.display()
-                );
-                deleted_empty += 1;
+    // Сам корень не трогаем — только его содержимое.
+    if let Ok(iter) = fs::read_dir(root) {
+        for entry in iter.flatten() {
+            if is_real_dir(&entry) {
+                cleanup_walk(&entry.path(), cutoff, &mut deleted_findtime, &mut deleted_empty);
             }
         }
     }
 
     (deleted_findtime, deleted_empty)
+}
+
+/// Проход по поддереву. Возвращает true, если папки после прохода больше нет:
+/// по этому флагу родитель понимает, что опустел в этом же проходе, и может
+/// уйти сразу — всё его содержимое было старее срока.
+fn cleanup_walk(
+    dir: &std::path::Path,
+    cutoff: std::time::SystemTime,
+    deleted_findtime: &mut usize,
+    deleted_empty: &mut usize,
+) -> bool {
+    // Папка прогона — атомарная единица чистки: решает возраст всего поддерева,
+    // внутрь не идём. Свежий файл где-то в глубине обязан спасти папку целиком,
+    // а вложенных штампов не бывает.
+    if dir.file_name().map(is_find_time_name).unwrap_or(false) {
+        if max_mtime_in_subtree(dir) < cutoff {
+            match fs::remove_dir_all(dir) {
+                Ok(_) => {
+                    println!("[cleanup_auto_delete] removed findTime: {}", dir.display());
+                    *deleted_findtime += 1;
+                    return true;
+                }
+                Err(e) => {
+                    eprintln!("[cleanup_auto_delete] failed: {} — {}", dir.display(), e);
+                }
+            }
+        }
+        return false;
+    }
+
+    let Ok(iter) = fs::read_dir(dir) else { return false };
+    let mut emptied_now = false;
+    for entry in iter.flatten() {
+        if is_real_dir(&entry) && cleanup_walk(&entry.path(), cutoff, deleted_findtime, deleted_empty) {
+            emptied_now = true;
+        }
+    }
+
+    if !is_dir_empty(dir) {
+        return false;
+    }
+
+    // Пустая папка. Опустевшая в этом же проходе уходит сразу — содержимое было
+    // старее срока целиком. Остававшаяся пустой до прохода — только когда сама
+    // не менялась retention-дней: свежая пустая папка (задача только завела её)
+    // моложе cutoff и не трогается. remove_dir, а не remove_dir_all: если между
+    // проверкой пустоты и удалением в папку успели что-то положить, удаление
+    // просто не состоится.
+    if emptied_now || dir_mtime(dir) < cutoff {
+        if fs::remove_dir(dir).is_ok() {
+            println!("[cleanup_auto_delete] removed empty parent: {}", dir.display());
+            *deleted_empty += 1;
+            return true;
+        }
+    }
+    false
+}
+
+/// Имя-штамп прогона: `ДД.ММ-ЧЧ.мм` (фронтовый `FIND_TIME_PATTERN = '$DD.$MM-$HH.$mm'`).
+/// Кроме формата проверяем диапазоны, чтобы не принять за штамп случайное имя
+/// вроде «99.99-99.99».
+fn is_find_time_name(name: &std::ffi::OsStr) -> bool {
+    let Some(s) = name.to_str() else { return false };
+    let b = s.as_bytes();
+    if b.len() != 11 || b[2] != b'.' || b[5] != b'-' || b[8] != b'.' {
+        return false;
+    }
+    let two = |i: usize| -> Option<u32> {
+        match (b.get(i), b.get(i + 1)) {
+            (Some(a), Some(m)) if a.is_ascii_digit() && m.is_ascii_digit() => {
+                Some(u32::from(a - b'0') * 10 + u32::from(m - b'0'))
+            }
+            _ => None,
+        }
+    };
+    match (two(0), two(3), two(6), two(9)) {
+        (Some(dd), Some(mm), Some(hh), Some(mi)) => {
+            (1..=31).contains(&dd) && (1..=12).contains(&mm) && hh <= 23 && mi <= 59
+        }
+        _ => false,
+    }
+}
+
+/// mtime папки. При ошибке — «сейчас»: то, что не прочиталось, не считается старым.
+fn dir_mtime(path: &std::path::Path) -> std::time::SystemTime {
+    fs::metadata(path)
+        .and_then(|m| m.modified())
+        .unwrap_or_else(|_| std::time::SystemTime::now())
 }
 
 fn is_real_dir(entry: &fs::DirEntry) -> bool {
@@ -921,5 +953,129 @@ mod json_io_tests {
             "сохранять надо ПЕРВУЮ порчу — она ближе к причине"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod cleanup_tests {
+    use super::{cleanup_local_tree, is_find_time_name};
+    use std::path::PathBuf;
+    use std::time::SystemTime;
+
+    fn tmpdir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("fsm-cleanup-{}-{}", std::process::id(), tag));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// cutoff «сейчас минус 7 дней»; OLD — момент, гарантированно старее любого cutoff.
+    const RETENTION_DAYS: u64 = 7;
+    fn cutoff() -> SystemTime {
+        SystemTime::now() - std::time::Duration::from_secs(RETENTION_DAYS * 24 * 3600)
+    }
+    fn old(t: impl AsRef<std::path::Path>) {
+        let ft = filetime::FileTime::from_unix_time(1_000_000, 0);
+        filetime::set_file_mtime(t.as_ref(), ft).unwrap();
+    }
+
+    /// Пишет файл внутрь папки-штампа; `age_old = true` — mtime в 1970-м.
+    fn run_file(root: &std::path::Path, stamp: &str, age_old: bool) {
+        let dir = root.join(stamp);
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("result.mp4");
+        std::fs::write(&f, b"x").unwrap();
+        if age_old {
+            old(&f);
+        }
+    }
+
+    #[test]
+    fn штамп_распознаётся_по_имени() {
+        assert!(is_find_time_name(std::ffi::OsStr::new("11.02-14.25")));
+        assert!(is_find_time_name(std::ffi::OsStr::new("05.11-09.00")));
+        assert!(!is_find_time_name(std::ffi::OsStr::new("roblox")));
+        assert!(!is_find_time_name(std::ffi::OsStr::new("11.02-14.2")));
+        assert!(!is_find_time_name(std::ffi::OsStr::new("1.02-14.25")));
+        // Формат похож, диапазоны — нет: такое имя штампом не считается.
+        assert!(!is_find_time_name(std::ffi::OsStr::new("99.99-99.99")));
+        assert!(is_find_time_name(std::ffi::OsStr::new("31.12-23.59")), "граничные значения — валидный штамп");
+    }
+
+    #[test]
+    fn укороченная_структура_старый_штамп_уносит_проект() {
+        // Дерево как у пайплайнов со своим targetPath: localFolder/проект/штамп/файлы.
+        let root = tmpdir("short-tree");
+        let roblox = root.join("roblox");
+        run_file(&roblox, "11.02-14.25", true);
+        run_file(&roblox, "05.11-09.00", false);
+
+        let (ft, empty) = cleanup_local_tree(&root, cutoff());
+        assert_eq!(ft, 1, "старый штамп удаляется, свежий живёт");
+        assert_eq!(empty, 0, "проект не пуст — остался");
+        assert!(!roblox.join("11.02-14.25").exists());
+        assert!(roblox.join("05.11-09.00").exists());
+        assert!(roblox.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn дефолтная_структура_опустевший_проект_уходит_сразу() {
+        // localFolder/главная/проект/штамп — все уровни после чистки пусты.
+        let root = tmpdir("full-tree");
+        let stamp = root.join("main").join("roblox").join("11.02-14.25");
+        std::fs::create_dir_all(&stamp).unwrap();
+        std::fs::write(stamp.join("a.mp4"), b"x").unwrap();
+        old(stamp.join("a.mp4"));
+
+        let (ft, empty) = cleanup_local_tree(&root, cutoff());
+        assert_eq!(ft, 1);
+        assert_eq!(empty, 2, "проект и главная опустели в этом же проходе — ушли сразу");
+        assert!(!root.join("main").exists(), "корень не трогаем, main внутри него удалён");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn пустые_родители_по_возрасту_а_не_сразу() {
+        let root = tmpdir("empty-parents");
+        std::fs::create_dir_all(root.join("давняя_пустая")).unwrap();
+        old(&root.join("давняя_пустая"));
+        std::fs::create_dir_all(root.join("свежая_пустая")).unwrap(); // только что заведена задачей
+
+        let (ft, empty) = cleanup_local_tree(&root, cutoff());
+        assert_eq!(ft, 0);
+        assert_eq!(empty, 1, "уходит только давняя пустая");
+        assert!(!root.join("давняя_пустая").exists());
+        assert!(root.join("свежая_пустая").exists(), "свежая пустая папка задачи не тронута");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn файлы_вне_штампов_не_трогаются() {
+        let root = tmpdir("loose-files");
+        std::fs::create_dir_all(root.join("roblox")).unwrap();
+        let f = root.join("roblox").join("важный.txt");
+        std::fs::write(&f, b"x").unwrap();
+        old(&f);
+
+        let (ft, empty) = cleanup_local_tree(&root, cutoff());
+        assert_eq!((ft, empty), (0, 0), "файлы чистка не удаляет никогда");
+        assert!(f.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn свежий_файл_в_штампе_спасает_папку_целиком() {
+        let root = tmpdir("mixed-stamp");
+        let stamp = root.join("11.02-14.25");
+        std::fs::create_dir_all(stamp.join("внутри")).unwrap();
+        std::fs::write(stamp.join("внутри").join("старый.mov"), b"x").unwrap();
+        old(stamp.join("внутри").join("старый.mov"));
+        std::fs::write(stamp.join("новый.mov"), b"x").unwrap(); // mtime = сейчас
+
+        let (ft, _) = cleanup_local_tree(&root, cutoff());
+        assert_eq!(ft, 0, "возраст штампа = самый свежий файл в поддереве");
+        assert!(stamp.exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
