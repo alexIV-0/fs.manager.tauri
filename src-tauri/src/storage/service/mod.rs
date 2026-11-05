@@ -126,6 +126,8 @@ pub struct ProjectInfo {
     /// Метка создателя для подписи серым. Только от сайта, суффикс каталога не
     /// разбираем.
     pub creator_tag: Option<String>,
+    /// Папка автоматики (`options/options.json` в каталоге) — по данным сайта.
+    pub is_automation: bool,
 }
 
 /// Имя файла в запросе подписи, которым спрашивают владельца проекта.
@@ -532,6 +534,16 @@ impl StorageService {
             q.clear_overflow();
         }
         over
+    }
+
+    /// Заход закончил с файлом — убрать его из «взятых» в списке очереди.
+    pub fn finish_upload_candidate(&self, path: &Path) {
+        self.pending.lock().unwrap().finish(path);
+    }
+
+    /// Очередь заливки целиком, по порядку — для вкладки «Передачи».
+    pub fn upload_queue(&self) -> Vec<super::pending::UploadQueueItem> {
+        self.pending.lock().unwrap().snapshot()
     }
 
     pub fn pending_len(&self) -> usize {

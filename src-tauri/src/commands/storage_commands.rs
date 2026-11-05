@@ -948,6 +948,15 @@ pub async fn storage_download_queue(
     Ok(state.download_queue_status())
 }
 
+/// Очередь заливки целиком: взятые в заход, готовые и ждущие затишья.
+#[tauri::command]
+#[specta::specta]
+pub async fn storage_upload_queue(
+    state: State<'_, StorageService>,
+) -> Result<Vec<crate::storage::UploadQueueItem>, String> {
+    Ok(state.upload_queue())
+}
+
 /// Снять из очереди всё, что ещё не начали. Идущие передачи не трогаются — их
 /// обрывают поимённо в списке передач, где видно, что именно прерываешь.
 #[tauri::command]

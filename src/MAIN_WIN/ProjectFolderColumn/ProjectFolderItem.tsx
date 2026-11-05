@@ -32,6 +32,7 @@ import {
 import { ProjectStatsModal } from './ProjectStatsModal';
 import { ProjectDescriptionModal } from '@/components/ProjectDescriptionModal';
 import { humanSize } from '@/Utils/format';
+import { tauriAPI } from '@/Utils/tauri-api';
 
 export const ProjectFolderItem = memo(function ProjectFolderItem({
 	name,
@@ -97,16 +98,29 @@ export const ProjectFolderItem = memo(function ProjectFolderItem({
 
 	// Папка автоматики — та, где собран процесс (`options/options.json`). Среди папок
 	// команды их надо отличать от просто папок с файлами. `pathExists` учитывает и
-	// нескачанный облачный файл.
+	// нескачанный облачный файл — но только если дерево проекта уже подтянуто, а
+	// подтягивается оно при заходе внутрь. Поэтому у облачного проекта признак
+	// приходит ещё и от сайта (`cloudInfo.isAutomation`), без захода в проект.
 	const [isAutomation, setIsAutomation] = useState(false);
 	useEffect(() => {
 		if (!projectPath) return;
 		let alive = true;
-		void pathExists(joinPath(projectPath, 'options', 'options.json'))
-			.then((v) => alive && setIsAutomation(v))
-			.catch(() => {});
+		const optionsPath = joinPath(projectPath, 'options', 'options.json');
+		const check = () =>
+			void pathExists(optionsPath)
+				.then((v) => alive && setIsAutomation(v))
+				.catch(() => {});
+		check();
+		// Каталог облачного проекта приезжает дельтой уже после отрисовки: файл,
+		// которого нет локально, на первой проверке ещё не известен и индексу.
+		// Дельта эмитит `storage-changed` по затронутым путям — перепроверяем по нему.
+		const optionsDir = joinPath(projectPath, 'options').toLowerCase();
+		const off = tauriAPI.onStorageChanged((paths) => {
+			if (paths.some((p) => p.toLowerCase().startsWith(optionsDir))) check();
+		});
 		return () => {
 			alive = false;
+			off();
 		};
 	}, [projectPath, refreshKey]);
 
@@ -438,7 +452,7 @@ export const ProjectFolderItem = memo(function ProjectFolderItem({
 						<Archive size={18} strokeWidth={2} style={{ marginRight: 10, flexShrink: 0, opacity: 0.55 }} />
 					</Tooltip>
 				)}
-				{isAutomation && !isEditing && (
+				{(isAutomation || cloudInfo?.isAutomation) && !isEditing && (
 					<Tooltip title='Папка автоматики: в ней собран процесс обработки' arrow>
 						<Workflow size={14} strokeWidth={1.5} style={{ marginRight: 6, flexShrink: 0, opacity: 0.55 }} />
 					</Tooltip>

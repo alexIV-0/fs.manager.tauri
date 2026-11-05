@@ -15,6 +15,11 @@ export interface OutputConfig {
 		arguments?: string[];
 	};
 	sourceProperty: string;
+	/**
+	 * Свойство-автокомплит с типом файла, которое переопределяет тип выхода: если в нём
+	 * что-то выбрано — выход этого типа, если пусто — тип как обычно (по sourceProperty).
+	 */
+	typeFromProperty?: string;
 }
 
 export interface Handler {
@@ -351,6 +356,8 @@ export interface DDMPropertyControlProps {
 	options: string[];
 	freeInput?: boolean;
 	placeholder?: string;
+	/** Мини-описание пункта справа серым: `{ "First": "только первый" }`. */
+	optionHints?: Record<string, string>;
 }
 
 export interface TitleSettingsPropertyControlProps {
@@ -519,7 +526,7 @@ export interface FolderRequirementRow {
 	type?: string;
 	/** Только эти два: «ровно столько» и «не меньше». Остальные сравнения тут бессмысленны. */
 	op: '=' | '>=';
-	/** Сколько штук. Всегда >= 1. */
+	/** Сколько штук, >= 0. Ноль — слот необязателен, `op` тогда всегда `>=`. */
 	count: number;
 	/** Показывать это поле в форме на сайте. */
 	exposed?: boolean;

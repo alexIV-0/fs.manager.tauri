@@ -23,7 +23,7 @@ import {
 import { ArrowDown, ArrowUp, CloudUpload, HardDriveDownload, OctagonPause, Pin, RotateCcw, Trash2, TriangleAlert, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import type { DownloadQueueStatus, LocalFileRow, NotUploadedRow, TransferRow } from '@/bindings';
+import type { DownloadQueueStatus, LocalFileRow, NotUploadedRow, TransferRow, UploadQueueItem } from '@/bindings';
 import { storage_store } from '@/Store/MainWin/storage_store';
 import { commands } from '@/Utils/specta';
 import { applyListView, ListControls, type SortKey } from './ListControls';
@@ -64,6 +64,10 @@ export function SyncStatusButton() {
 	// счётчика «скачать папку» выглядело бы как «один файл качается, остальное
 	// куда-то делось» — и остановить серию было бы нечем.
 	const [queue, setQueue] = useState<DownloadQueueStatus | null>(null);
+	// Очередь заливки — тоже из памяти Rust: строка передачи появляется, только
+	// когда байты поехали, а до этого файл лишь «ждёт», и без списка программа
+	// выглядела стоящей при оранжевых стрелках в папке.
+	const [uploads, setUploads] = useState<UploadQueueItem[]>([]);
 	const [open, setOpen] = useState(false);
 	const timer = useRef<number | null>(null);
 
@@ -77,22 +81,27 @@ export function SyncStatusButton() {
 		if (!connected) {
 			setRows([]);
 			setQueue(null);
+			setUploads([]);
 			return;
 		}
 		let alive = true;
 		const poll = async () => {
-			const [r, q] = await Promise.all([
+			const [r, q, u] = await Promise.all([
 				commands.storageTransfers(100),
 				commands.storageDownloadQueue(),
+				commands.storageUploadQueue(),
 			]);
 			if (!alive) return;
 			const list = r.status === 'ok' ? r.data : [];
 			const queueNow = q.status === 'ok' ? q.data : null;
 			setRows(list);
 			setQueue(queueNow);
+			const uploadsNow = u.status === 'ok' ? u.data : [];
+			setUploads(uploadsNow);
 			const busy =
 				list.some((t) => t.state === 'active' || t.state === 'queued') ||
-				(queueNow?.pending ?? 0) > 0;
+				(queueNow?.pending ?? 0) > 0 ||
+				uploadsNow.length > 0;
 			timer.current = window.setTimeout(poll, busy ? TICK_ACTIVE : TICK_IDLE);
 		};
 		void poll();
@@ -111,7 +120,8 @@ export function SyncStatusButton() {
 	const s = summarize(rows);
 	const pct = s.progress === null ? null : Math.round(s.progress * 100);
 	const pending = queue?.pending ?? 0;
-	const busy = s.down + s.up + pending > 0;
+	const waitingUp = waitingUploads(uploads, rows).length;
+	const busy = s.down + s.up + pending + waitingUp > 0;
 
 	return (
 		<>
@@ -119,7 +129,8 @@ export function SyncStatusButton() {
 				title={
 					busy
 						? `Скачивается: ${s.down}, заливается: ${s.up}` +
-							(pending > 0 ? `, в очереди папками: ${pending}` : '')
+							(pending > 0 ? `, в очереди папками: ${pending}` : '') +
+							(waitingUp > 0 ? `, ждут заливки: ${waitingUp}` : '')
 						: s.failed > 0
 							? `Ошибок передачи: ${s.failed}`
 							: 'Синхронизация: очередь пуста'
@@ -151,7 +162,7 @@ export function SyncStatusButton() {
 					    красить стрелку только по активной передаче значило бы показывать
 					    покой сразу после нажатия «скачать папку». */}
 					<ArrowDown size={15} strokeWidth={1.5} style={{ color: s.down + pending > 0 ? '#58a6ff' : undefined }} />
-					<ArrowUp size={15} strokeWidth={1.5} style={{ color: s.up > 0 ? '#3fb950' : undefined }} />
+					<ArrowUp size={15} strokeWidth={1.5} style={{ color: s.up + waitingUp > 0 ? '#3fb950' : undefined }} />
 					{s.failed > 0 && <TriangleAlert size={15} strokeWidth={1.5} style={{ color: '#f85149' }} />}
 					<Box component='span' sx={{ minWidth: 30, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
 						{pct !== null ? `${pct}%` : busy ? '…' : '—'}
@@ -159,7 +170,7 @@ export function SyncStatusButton() {
 				</Box>
 			</Tooltip>
 
-			<SyncModal open={open} onClose={() => setOpen(false)} rows={rows} queue={queue} />
+			<SyncModal open={open} onClose={() => setOpen(false)} rows={rows} queue={queue} uploads={uploads} />
 		</>
 	);
 }
@@ -171,11 +182,13 @@ function SyncModal({
 	onClose,
 	rows,
 	queue,
+	uploads,
 }: {
 	open: boolean;
 	onClose: () => void;
 	rows: TransferRow[];
 	queue: DownloadQueueStatus | null;
+	uploads: UploadQueueItem[];
 }) {
 	const [tab, setTab] = useState(0);
 	// Итог действия над задачей. Нужен потому, что «Повторить» может закончиться
@@ -206,7 +219,7 @@ function SyncModal({
 			)}
 
 			<DialogContent dividers sx={{ p: 0, minHeight: 300, maxHeight: '80%' }}>
-				{tab === 0 && <TransfersTab rows={rows} queue={queue} onNotice={setNotice} />}
+				{tab === 0 && <TransfersTab rows={rows} queue={queue} uploads={uploads} onNotice={setNotice} />}
 				{tab === 1 && <LocalCopiesTab open={open} />}
 				{tab === 2 && <NotUploadedTab open={open} onNotice={setNotice} />}
 			</DialogContent>
@@ -217,12 +230,15 @@ function SyncModal({
 function TransfersTab({
 	rows,
 	queue,
+	uploads,
 	onNotice,
 }: {
 	rows: TransferRow[];
 	queue: DownloadQueueStatus | null;
+	uploads: UploadQueueItem[];
 	onNotice: (text: string) => void;
 }) {
+	const очередь = <UploadQueueList items={waitingUploads(uploads, rows)} />;
 	// Серия «скачать папку»: сколько сделано из сколького и кнопка остановить всё.
 	// Отменять по одной строке серию из сорока файлов невозможно физически.
 	const серия =
@@ -257,9 +273,12 @@ function TransfersTab({
 		return (
 			<>
 				{серия}
-				<Typography variant='caption' sx={{ display: 'block', p: 2, color: 'text.disabled' }}>
-					{серия ? 'Байты ещё не поехали — очередь только что поставлена' : 'Сейчас ничего не передаётся'}
-				</Typography>
+				{очередь}
+				{uploads.length === 0 && (
+					<Typography variant='caption' sx={{ display: 'block', p: 2, color: 'text.disabled' }}>
+						{серия ? 'Байты ещё не поехали — очередь только что поставлена' : 'Сейчас ничего не передаётся'}
+					</Typography>
+				)}
 			</>
 		);
 	}
@@ -340,6 +359,68 @@ function TransfersTab({
 						</ListItem>
 					);
 				})}
+			</List>
+			{очередь}
+		</>
+	);
+}
+
+/**
+ * Кто из очереди ещё не едет. Файл, у которого уже есть строка передачи, ушёл в
+ * список выше — показывать его второй раз значило бы удваивать очередь.
+ */
+function waitingUploads(items: UploadQueueItem[], rows: TransferRow[]): UploadQueueItem[] {
+	const going = new Set(rows.filter((t) => t.direction === 'up' && t.state === 'active').map((t) => t.name));
+	return items.filter((i) => !(i.state === 'taken' && going.has(i.name)));
+}
+
+const СОСТОЯНИЕ_ОЧЕРЕДИ: Record<UploadQueueItem['state'], string> = {
+	taken: 'следующий',
+	ready: 'в очереди',
+	settling: 'проверяем, дописан ли',
+};
+
+/** Сколько строк очереди рисуем: на тысячах файлов список сам по себе тормозит. */
+const QUEUE_SHOWN = 200;
+
+/**
+ * «Ждут заливки» — всё, что программа знает и собирается залить, по порядку.
+ * Заливка идёт по одному файлу, поэтому без этого списка за одной строкой
+ * передачи не видно, сколько ещё впереди и движется ли очередь вообще.
+ */
+function UploadQueueList({ items }: { items: UploadQueueItem[] }) {
+	if (items.length === 0) return null;
+	const bytes = items.reduce((sum, i) => sum + (i.size ?? 0), 0);
+	return (
+		<>
+			<Stack direction='row' spacing={1} sx={{ px: 2, py: '6px', alignItems: 'center', bgcolor: 'action.hover' }}>
+				<ArrowUp size={13} strokeWidth={1.5} opacity={0.7} />
+				<Typography variant='caption' sx={{ flex: 1, fontSize: 11 }}>
+					Ждут заливки: {items.length}
+					{bytes > 0 && ` (${humanSize(bytes)})`} — заливаются по одному, по порядку
+				</Typography>
+			</Stack>
+			<List disablePadding>
+				{items.slice(0, QUEUE_SHOWN).map((i) => (
+					<ListItem key={i.path} divider sx={{ py: '2px' }}>
+						<Tooltip title={i.path} arrow placement='top-start'>
+							<Typography variant='body2' noWrap sx={{ flex: 1, minWidth: 0, fontSize: 14, color: 'text.secondary' }}>
+								{i.name}
+							</Typography>
+						</Tooltip>
+						<Typography variant='caption' sx={{ color: 'text.disabled', fontSize: 11, ml: 1 }}>
+							{humanSize(i.size)}
+						</Typography>
+						<Typography variant='caption' sx={{ width: 150, textAlign: 'right', fontSize: 11, color: i.state === 'settling' ? 'text.disabled' : 'info.main' }}>
+							{СОСТОЯНИЕ_ОЧЕРЕДИ[i.state]}
+						</Typography>
+					</ListItem>
+				))}
+				{items.length > QUEUE_SHOWN && (
+					<Typography variant='caption' sx={{ display: 'block', px: 2, py: '4px', color: 'text.disabled' }}>
+						…и ещё {items.length - QUEUE_SHOWN}
+					</Typography>
+				)}
 			</List>
 		</>
 	);

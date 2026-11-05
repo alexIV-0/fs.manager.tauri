@@ -5,6 +5,7 @@ import { resolveTypeByExtension } from '@/NODE_WIN/utils/resolveTypeByExtension'
 import { Position, useEdges, useNodesData, useReactFlow } from '@xyflow/react';
 import { memo, useEffect, useState } from 'react';
 import CustomHandle from './CustomHandle';
+import { selectedTypeOf } from '@/NODE_WIN/utils/selectedTypeOf';
 
 function OutputHandle() {
 	const nodeId = useNodeContext();
@@ -52,6 +53,14 @@ function OutputHandle() {
 
 		// ── Стандартная логика ───────────────────────────────────────────
 		if (!outputProperty) return resetHandle();
+
+		// Тип выхода задан отдельным свойством (см. OutputConfig.typeFromProperty).
+		const typeOverride = selectedTypeOf(data.properties, data.output?.typeFromProperty);
+		if (typeOverride) {
+			setLabel(typeOverride);
+			setColor(typeOverride);
+			return;
+		}
 
 		// link + accepted — тип берём из source ноды через edge
 		if (outputProperty.controlType === 'link' && outputProperty.outputType === 'accepted') {

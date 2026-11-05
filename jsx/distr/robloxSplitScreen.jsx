@@ -60,6 +60,9 @@ function tryToImportByName(_path) {
 }
 // jsx/utils/aep/importFile.ts
 function importFile(_path, _type) {
+    if (typeof _path != "string" || _path == "") {
+        return false;
+    }
     if (typeof _type == "undefined") {
         _type = "FOOTAGE";
     }

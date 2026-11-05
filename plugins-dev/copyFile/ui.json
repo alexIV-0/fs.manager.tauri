@@ -9,7 +9,6 @@
 	"data": {
 		"label": "Copy File",
 		"colorType": "helpers",
-		"isFinal": false,
 		"comment": "Копируем элемент в нужную папку",
 		"properties": [
 			{
@@ -21,7 +20,16 @@
 					"value": ""
 				},
 				"isInput": true,
-				"acceptedTypes": ["video", "audio", "image", "text", "aep", "moho", "folders"],
+				"acceptedTypes": [
+					"video",
+					"audio",
+					"image",
+					"text",
+					"aep",
+					"moho",
+					"files",
+					"folders"
+				],
 				"required": true,
 				"outputType": "accepted"
 			},
@@ -31,13 +39,20 @@
 				"controlProps": {
 					"label": "Target Path",
 					"tooltip": "Указывается папка для сохранения финального файла. Если не указан - Будет сохранен текущую локальную папку для обработки. имя будет стандартное (\"$clearName ($random(3))\"), если не указано. Можно указать абсолютный путь (Custom Folder...) или относительный от папки проекта: ../ — на уровень выше, ../../ — на два и т.д.",
-					"options": ["#pathPattern", "#folders", "Custom Folder...", "#historyValue(targetPath)"],
+					"options": [
+						"#pathPattern",
+						"#folders",
+						"Custom Folder...",
+						"#historyValue(targetPath)"
+					],
 					"multiSelect": true,
 					"allowDuplicates": true,
 					"value": []
 				},
 				"isInput": true,
-				"acceptedTypes": ["path"],
+				"acceptedTypes": [
+					"path"
+				],
 				"required": false,
 				"outputType": "path"
 			},

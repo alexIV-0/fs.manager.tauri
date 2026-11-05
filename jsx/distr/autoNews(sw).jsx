@@ -432,6 +432,9 @@ function tryToImportByName(_path) {
 }
 // jsx/utils/aep/importFile.ts
 function importFile(_path, _type) {
+    if (typeof _path != "string" || _path == "") {
+        return false;
+    }
     if (typeof _type == "undefined") {
         _type = "FOOTAGE";
     }
@@ -1132,6 +1135,7 @@ function autoNews() {
     if (!(video instanceof FootageItem)) {
         return false;
     }
+    var firstPic = importFile(inObj.aeInput.firstPic[0], "FOOTAGE");
     var newsPic = manyImportFile(inObj.aeInput.pic);
     var laysInMain = findLayerInCompByComment(mainComp, ["flash", "music", "finCut", "title", "newsText"]);
     assertFinite(mainComp.frameRate, 'mainComp.frameRate (\u043A\u043E\u043C\u043F\u043E\u0437\u0438\u0446\u0438\u044F \u0441 \u043A\u043E\u043C\u043C\u0435\u043D\u0442\u0430\u0440\u0438\u0435\u043C "main")');
@@ -1156,6 +1160,18 @@ function autoNews() {
     lastVidCut.moveAfter(laysInMain.newsText[0]);
     laysInMain.newsText[0].outPoint = lastCut;
     laysInMain.finCut[0].startTime = lastCut - (laysInMain.finCut[0].marker.keyTime(1) - laysInMain.finCut[0].startTime);
+    if (firstPic) {
+        var firstPicLay = mainComp.layers.add(firstPic);
+        firstPicLay.moveBefore(videoLay);
+        firstPicLay.outPoint = videoLay.outPoint;
+        scaleCurLayer(firstPicLay, "fill");
+        var randScale = getRandomInt(7, 18);
+        var scaleDir = "[s[0],s[1]], [s[0]+" + randScale + ",s[1]+" + randScale + "]";
+        if (getRandomInt(100) > 50) {
+            scaleDir = "[s[0]+" + randScale + ",s[1]+" + randScale + "],[s[0],s[1]]";
+        }
+        firstPicLay.transform.scale.expression = "s=transform.scale;\reaseOut(time, inPoint, outPoint, " + scaleDir + ")";
+    }
     var newsTextLay = findLayerInCompByComment(newsTextComp, ["text"]).text[0];
     setStyledTextInLayer(newsTextLay, inObj.aeInput.newsText[0]);
     var PIC_JITTER = 2;
@@ -1179,7 +1195,6 @@ function autoNews() {
     }
     var MIN_CUE_MS = 200;
     titleComp.frameRate = mainComp.frameRate;
-    debugger;
     var titleLays = findLayerInCompByComment(titleComp, ["text"]);
     if (titleLays.text.length === 0) {
         throw new Error('\u0432 \u043A\u043E\u043C\u043F\u043E\u0437\u0438\u0446\u0438\u0438 \u0442\u0438\u0442\u0440\u043E\u0432 \u043D\u0435\u0442 \u0441\u043B\u043E\u044F \u0441 \u043A\u043E\u043C\u043C\u0435\u043D\u0442\u0430\u0440\u0438\u0435\u043C "text"');

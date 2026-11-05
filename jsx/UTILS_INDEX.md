@@ -3,7 +3,7 @@
 ⚠️ **Файл собирается автоматически — не редактируй.** Источник: код в `jsx/utils`.
 Пересобрать: `npm run jsx:map`; на `npm run jsx:watch` обновляется сам.
 
-Обновлено 2026-10-12. Описание — первая осмысленная строка шапки-комментария функции
+Обновлено 2026-10-21. Описание — первая осмысленная строка шапки-комментария функции
 (или шапки файла). «нет описания» = шапки нет, это повод её дописать.
 
 Как пользоваться: ищи по колонке «Что делает», прежде чем писать новую функцию.
@@ -102,7 +102,7 @@
 | `getRandomColor` | `randomGen/getRandomColor.ts` | случайный цвет в формате After Effects | [r, g, b, a] — каналы в диапазоне 0–1 (а не 0–255), альфа всегда 1. | `utils/randomGen/getRandomColorAdvans.ts` |
 | `getRandomColorAdvans` | `randomGen/getRandomColorAdvans.ts` | случайный цвет, заметно отличающийся от предыдущего | [r, g, b] в 0–1 | — |
 | `getRandomFloat` | `randomGen/getRandomFloat.ts` | случайное ДРОБНОЕ число в диапазоне | число в диапазоне. Верхняя граница НЕ включается. При равных границах | `utils/randomGen/getRandomColor.ts` |
-| `getRandomInt` | `randomGen/getRandomInt.ts` | случайное ЦЕЛОЕ число в диапазоне, оба конца включительно | целое число. Дробные границы округляются ДО расчёта: иначе при дробном _min | `dev/robloxSplitScreen.ts`<br>`utils/aep/panLayerInComp.ts`<br>`utils/randomGen/getDurationInSeconds.ts`<br>`utils/time/buildCutPoints.ts` |
+| `getRandomInt` | `randomGen/getRandomInt.ts` | случайное ЦЕЛОЕ число в диапазоне, оба конца включительно | целое число. Дробные границы округляются ДО расчёта: иначе при дробном _min | `dev/autoNews(sw).ts`<br>`dev/robloxSplitScreen.ts`<br>`utils/aep/panLayerInComp.ts`<br>`utils/randomGen/getDurationInSeconds.ts`<br>`utils/time/buildCutPoints.ts` |
 | `normalizeRange` | `randomGen/normalizeRange.ts` | привести границы диапазона к виду { min, max } | { min, max }, где min <= max. Мусор (NaN) не проверяется и пройдёт насквозь | `utils/randomGen/getRandomFloat.ts`<br>`utils/randomGen/getRandomInt.ts` |
 
 ## strings

@@ -128,6 +128,7 @@
                 mirror_name: None,
                 created_by: None,
                 creator_tag: None,
+                is_automation: false,
                 updated_at: "2026-08-08T00:00:00.000Z".into(),
             }],
         }
@@ -3662,8 +3663,11 @@
 
     // ─── Окно переименования (пункт 5) ───────────────────────────────────────
 
-    /// Окно переименования подставляет имя из каталога: у папки `Проект (ivanov)`
-    /// это `Проект`. Подставь оно имя директории — метка уехала бы в имя на сайте.
+    /// Окно переименования подставляет имя из каталога, а не имя директории —
+    /// иначе метка уехала бы в имя на сайте. С 2026-11-05 метка создателя не
+    /// едет и в каталог: сайт подписывает `mirrorName` как `Проект (ivanov)`,
+    /// а каталог, рабочая папка и ссылки — `Проект`, кто завёл — видно из
+    /// `creatorTag`.
     #[tokio::test]
     async fn сведения_о_проекте_отдают_чистое_имя_а_не_каталог() {
         let tmp = tmpdir("project-info-clean");
@@ -3677,12 +3681,12 @@
         svc.relocate_projects().await.unwrap();
 
         let info = svc
-            .project_info(&tmp.join("Клиент").join("Проект (ivanov)"))
+            .project_info(&tmp.join("Клиент").join("Проект"))
             .await
             .unwrap()
-            .expect("каталог с меткой — тот же проект");
+            .expect("метка создателя не едет в каталог — проект лежит в папке без метки");
         assert_eq!(info.name, "Проект");
-        assert_eq!(info.project_dir, "Проект (ivanov)");
+        assert_eq!(info.project_dir, "Проект");
         assert_eq!(info.owner_dir, "Клиент");
         assert_eq!(info.owner_id.as_deref(), Some("u1"));
         assert_eq!(info.creator_tag.as_deref(), Some("ivanov"));

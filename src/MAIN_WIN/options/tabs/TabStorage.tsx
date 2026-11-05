@@ -249,11 +249,11 @@ export default function TabStorage() {
 
 			<TextField
 				size='small'
-				label='Machine token'
+				label='Токен команды или админский'
 				type='password'
 				value={cfg.token}
 				onChange={(e) => patch({ token: e.target.value })}
-				helperText='Создаётся в личном кабинете. Токен должен быть НЕ привязан к проекту — иначе он не пустит даже администратора'
+				helperText='Токен команды — в консоли команды (Машины), админский — в админке сайта (Удалённый доступ)'
 			/>
 
 			<Stack direction='row' spacing={1}>

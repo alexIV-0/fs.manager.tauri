@@ -49,6 +49,31 @@ struct Entry {
     quiet: u32,
     /// Явное «готов» от раннера: затишья не ждём.
     ready: bool,
+    /// Номер поступления. Заливаем в порядке появления, а не в порядке HashMap:
+    /// иначе очередь в интерфейсе перемешивалась бы каждый такт.
+    seq: u64,
+}
+
+/// Где кандидат сейчас — для списка «Очередь заливки».
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum UploadQueueState {
+    /// Взят в текущий заход, ждёт, пока зальются предыдущие.
+    Taken,
+    /// Готов, ждёт своего захода.
+    Ready,
+    /// Ещё меняется или осмотрен не всеми тактами затишья.
+    Settling,
+}
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct UploadQueueItem {
+    pub path: String,
+    pub name: String,
+    /// `None` — файл ещё ни разу не осматривали.
+    pub size: Option<i64>,
+    pub state: UploadQueueState,
 }
 
 #[derive(Debug, Default)]
@@ -69,6 +94,10 @@ pub struct Pending {
     /// осознанно — иначе он превратился бы в невидимый чёрный список.
     declined: HashMap<PathBuf, Option<Seen>>,
     overflowed: bool,
+    next_seq: u64,
+    /// Выданные `collect_ready`, но ещё не залитые: заход льёт их по одному, и
+    /// без этого списка они на время захода пропадали бы из виду совсем.
+    taken: Vec<(PathBuf, Option<Seen>)>,
 }
 
 impl Pending {
@@ -92,7 +121,13 @@ impl Pending {
             self.overflowed = true;
             return;
         }
-        self.items.insert(path, Entry::default());
+        let seq = self.bump_seq();
+        self.items.insert(path, Entry { seq, ..Default::default() });
+    }
+
+    fn bump_seq(&mut self) -> u64 {
+        self.next_seq += 1;
+        self.next_seq
     }
 
     /// Явное «файл готов, заливай»: осмотры на затишье пропускаются.
@@ -113,10 +148,12 @@ impl Pending {
             self.overflowed = true;
             return;
         }
+        let seq = self.bump_seq();
         self.items.insert(
             path,
             Entry {
                 ready: true,
+                seq,
                 ..Default::default()
             },
         );
@@ -149,6 +186,7 @@ impl Pending {
     /// Человек остановил заливку этого файла: из очереди убрать и сам не возвращать.
     pub fn decline(&mut self, path: PathBuf, seen: Option<Seen>) {
         self.items.remove(&path);
+        self.taken.retain(|(p, _)| *p != path);
         self.declined.insert(path, seen);
     }
 
@@ -177,7 +215,43 @@ impl Pending {
     pub fn clear(&mut self) {
         self.items.clear();
         self.declined.clear();
+        self.taken.clear();
         self.overflowed = false;
+    }
+
+    /// Заход закончил с файлом (залит, пропущен или упал) — убрать из «взятых».
+    pub fn finish(&mut self, path: &Path) {
+        self.taken.retain(|(p, _)| p != path);
+    }
+
+    /// Вся очередь по порядку: сначала взятые в заход, потом остальные по
+    /// времени поступления. Только чтение — состояние не трогает.
+    pub fn snapshot(&self) -> Vec<UploadQueueItem> {
+        let item = |path: &Path, seen: Option<Seen>, state| UploadQueueItem {
+            path: path.to_string_lossy().into_owned(),
+            name: path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            size: seen.map(|s| s.size as i64),
+            state,
+        };
+        let mut out: Vec<_> = self
+            .taken
+            .iter()
+            .map(|(p, seen)| item(p, *seen, UploadQueueState::Taken))
+            .collect();
+        let mut rest: Vec<_> = self.items.iter().collect();
+        rest.sort_by_key(|(_, e)| e.seq);
+        out.extend(rest.into_iter().map(|(p, e)| {
+            let state = if e.ready {
+                UploadQueueState::Ready
+            } else {
+                UploadQueueState::Settling
+            };
+            item(p, e.seen, state)
+        }));
+        out
     }
 
     /// Осмотреть кандидатов и вернуть тех, кого можно заливать.
@@ -194,14 +268,13 @@ impl Pending {
         quiet_pulses: u32,
         limit: usize,
     ) -> Vec<PathBuf> {
-        let mut out = Vec::new();
+        // Осматриваем ВСЕХ кандидатов, а не только первые `limit`: затишье копится
+        // заранее, и к своему заходу файл уже готов, а не начинает ждать с нуля.
+        let mut ready: Vec<(u64, PathBuf)> = Vec::new();
         let mut drop_list = Vec::new();
         let mut allow_list = Vec::new();
 
         for (path, e) in self.items.iter_mut() {
-            if out.len() >= limit {
-                break;
-            }
             let Some(now) = stat(path) else {
                 // Файл исчез (переместили, удалили, был папкой) — не наш случай.
                 drop_list.push(path.clone());
@@ -217,20 +290,17 @@ impl Pending {
                 // прошлый отказ к нему не относится.
                 allow_list.push(path.clone());
             }
-            if e.ready {
-                out.push(path.clone());
-                drop_list.push(path.clone());
-                continue;
-            }
             if e.seen == Some(now) {
-                e.quiet += 1;
-                if e.quiet >= quiet_pulses {
-                    out.push(path.clone());
-                    drop_list.push(path.clone());
-                }
+                e.quiet = e.quiet.saturating_add(1);
             } else {
                 e.seen = Some(now);
                 e.quiet = 0;
+            }
+            if e.ready || e.quiet >= quiet_pulses {
+                // Готовность по затишью запоминаем: дальше файл ждёт только
+                // своего захода, и в списке это видно как «готов».
+                e.ready = true;
+                ready.push((e.seq, path.clone()));
             }
         }
 
@@ -239,6 +309,13 @@ impl Pending {
         }
         for p in drop_list {
             self.items.remove(&p);
+        }
+
+        ready.sort_by_key(|(seq, _)| *seq);
+        let out: Vec<PathBuf> = ready.into_iter().take(limit).map(|(_, p)| p).collect();
+        for p in &out {
+            let seen = self.items.remove(p).and_then(|e| e.seen);
+            self.taken.push((p.clone(), seen));
         }
         out
     }
@@ -420,4 +497,28 @@ mod tests {
         assert_eq!(p.mark_all_ready(), 2);
         assert_eq!(p.collect_ready(|_| seen(1, 1), 5, 10).len(), 2);
     }
+
+    #[test]
+    fn затишье_копится_у_всех_а_выдача_по_порядку() {
+        let mut q = Pending::new();
+        let seen = Seen { size: 1, mtime: 1 };
+        let paths: Vec<PathBuf> = (0..6).map(|i| PathBuf::from(format!("/m/f{i}.mp4"))).collect();
+        for p in &paths {
+            q.touch(p.clone());
+        }
+        // Два осмотра с лимитом 1: первый запоминает, второй даёт затишье и
+        // выдаёт самого раннего. Остальные при этом тоже уже готовы.
+        assert!(q.collect_ready(|_| Some(seen), 1, 1).is_empty());
+        assert_eq!(q.collect_ready(|_| Some(seen), 1, 1), vec![paths[0].clone()]);
+        let snap = q.snapshot();
+        assert_eq!(snap.len(), 6);
+        assert_eq!(snap[0].state, UploadQueueState::Taken);
+        assert!(snap[1..].iter().all(|i| i.state == UploadQueueState::Ready));
+        assert_eq!(snap[1].name, "f1.mp4");
+        q.finish(&paths[0]);
+        assert_eq!(q.snapshot().len(), 5);
+        // Следующий заход — без ожидания, по порядку поступления.
+        assert_eq!(q.collect_ready(|_| Some(seen), 1, 2), vec![paths[1].clone(), paths[2].clone()]);
+    }
+
 }

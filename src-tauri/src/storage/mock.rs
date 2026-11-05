@@ -716,6 +716,7 @@ fn proj(id: &str, name: &str, client: Option<&str>) -> RemoteProject {
         mirror_name: None,
         created_by: None,
         creator_tag: None,
+        is_automation: false,
         updated_at: "2026-08-07T09:00:00.000Z".into(),
     }
 }

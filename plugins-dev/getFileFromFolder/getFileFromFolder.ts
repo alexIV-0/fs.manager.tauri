@@ -46,12 +46,24 @@ export async function getFileFromFolder(_item: any, _description: any, ctx: Plug
 		}
 	}
 
+	// folders — подпапки; files — файлы любого типа; all — и то и другое; иначе тип файла из настроек.
 	const searchType: string = _item.searchType[0];
-	const exts: string[] = _description.typeOfFile?.[searchType] ?? [];
 	const recursive = Boolean(_item.recursiveSearch);
 
-	let allItems: string[] =
-		searchType === 'folders' ? await fs.folders(pathByPattern, recursive) : await fs.filesByExt(pathByPattern, exts, recursive);
+	let allItems: string[];
+	if (searchType === 'folders') {
+		allItems = await fs.folders(pathByPattern, recursive);
+	} else if (searchType === 'files') {
+		allItems = await fs.filesByExt(pathByPattern, [], recursive);
+	} else if (searchType === 'all') {
+		allItems = [...(await fs.filesByExt(pathByPattern, [], recursive)), ...(await fs.folders(pathByPattern, recursive))];
+	} else {
+		const exts: string[] = _description.typeOfFile?.[searchType] ?? [];
+		// Пустой список расширений у filesByExt значит «без фильтра» — неизвестный тип
+		// молча отдал бы все файлы подряд.
+		if (exts.length === 0) throw new Error(`[getFileFromFolder] Тип «${searchType}» не найден в настройках типов файлов`);
+		allItems = await fs.filesByExt(pathByPattern, exts, recursive);
+	}
 
 	// Полные пути (Rust возвращает только имена).
 	allItems = allItems.map((file) => (path.isAbsolute(file) ? file : path.join(pathByPattern, file)));

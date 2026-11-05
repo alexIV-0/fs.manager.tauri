@@ -2238,6 +2238,17 @@ async storageDownloadQueue() : Promise<Result<DownloadQueueStatus, string>> {
 }
 },
 /**
+ * Очередь заливки целиком: взятые в заход, готовые и ждущие затишья.
+ */
+async storageUploadQueue() : Promise<Result<UploadQueueItem[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("storage_upload_queue") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Снять из очереди всё, что ещё не начали. Идущие передачи не трогаются — их
  * обрывают поимённо в списке передач, где видно, что именно прерываешь.
  */
@@ -3522,7 +3533,11 @@ ownerDir: string; projectDir: string;
  * Метка создателя для подписи серым. Только от сайта, суффикс каталога не
  * разбираем.
  */
-creatorTag: string | null }
+creatorTag: string | null; 
+/**
+ * Папка автоматики (`options/options.json` в каталоге) — по данным сайта.
+ */
+isAutomation: boolean }
 /**
  * Ответ `GET /projects`. Под ADMIN-токеном — все клиенты и проекты,
  * под scoped-токеном — только его проект.
@@ -3639,6 +3654,12 @@ createdBy?: string | null;
  * «Отчёт (финал)» иначе показала бы «финал» как метку.
  */
 creatorTag?: string | null; 
+/**
+ * В каталоге проекта есть `options/options.json` — папка автоматики. От сайта:
+ * дерева проекта, в который ещё не заходили, у программы нет, и по диску
+ * нескачанный файл не увидеть. Старый сайт поле не шлёт — `false`.
+ */
+isAutomation?: boolean; 
 /**
  * ISO-8601.
  */
@@ -3931,6 +3952,27 @@ direction: string; name: string; bytesTotal: number | null; bytesDone: number;
 state: string; error: string | null; updatedAt: number }
 export type UploadField = { field: string; value: string }
 export type UploadFile = { field: string; path: string; mime?: string | null; filename?: string | null }
+export type UploadQueueItem = { path: string; name: string; 
+/**
+ * `None` — файл ещё ни разу не осматривали.
+ */
+size: number | null; state: UploadQueueState }
+/**
+ * Где кандидат сейчас — для списка «Очередь заливки».
+ */
+export type UploadQueueState = 
+/**
+ * Взят в текущий заход, ждёт, пока зальются предыдущие.
+ */
+"taken" | 
+/**
+ * Готов, ждёт своего захода.
+ */
+"ready" | 
+/**
+ * Ещё меняется или осмотрен не всеми тактами затишья.
+ */
+"settling"
 export type UploadResult = { 
 /**
  * Пусто у сайдкара: строки в каталоге у служебных JSON-ов нет вовсе.

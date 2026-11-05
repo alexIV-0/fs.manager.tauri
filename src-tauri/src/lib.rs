@@ -285,6 +285,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             storage_download_subtree,
             storage_upload_subtree,
             storage_download_queue,
+            storage_upload_queue,
             storage_cancel_download_queue,
             storage_sync_detail,
             storage_path_info,

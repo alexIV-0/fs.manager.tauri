@@ -19,6 +19,7 @@ import { pathJoin } from '../utils/fs/path/pathJoin';
 import { getDurationInSeconds } from '../utils/randomGen/getDurationInSeconds';
 import { buildCutPoints } from '../utils/time/buildCutPoints';
 import { normalizeCueTimings } from '../utils/time/normalizeCueTimings';
+import { getRandomInt } from '../utils/randomGen/getRandomInt';
 
 export function autoNews() {
 	var inObj: any = {}; // ← плагин заменит на реальные аргументы
@@ -40,6 +41,8 @@ export function autoNews() {
 	if (!(video instanceof FootageItem)) {
 		return false;
 	}
+	var firstPic = importFile(inObj.aeInput.firstPic[0], 'FOOTAGE');
+
 	var newsPic = manyImportFile(inObj.aeInput.pic);
 
 	var laysInMain = findLayerInCompByComment(mainComp, ['flash', 'music', 'finCut', 'title', 'newsText']);
@@ -77,6 +80,21 @@ export function autoNews() {
 	laysInMain.newsText[0].outPoint = lastCut;
 
 	laysInMain.finCut[0].startTime = lastCut - (laysInMain.finCut[0].marker.keyTime(1) - laysInMain.finCut[0].startTime);
+
+	if (firstPic) {
+		var firstPicLay = mainComp.layers.add(firstPic);
+		firstPicLay.moveBefore(videoLay);
+		firstPicLay.outPoint = videoLay.outPoint;
+		scaleCurLayer(firstPicLay, 'fill');
+		var randScale = getRandomInt(7, 18);
+		var scaleDir = '[s[0],s[1]], [s[0]+' + randScale + ',s[1]+' + randScale + ']';
+		if (getRandomInt(100) > 50) {
+			scaleDir = '[s[0]+' + randScale + ',s[1]+' + randScale + '],[s[0],s[1]]';
+		}
+
+		firstPicLay.transform.scale.expression = 's=transform.scale;\reaseOut(time, inPoint, outPoint, ' + scaleDir + ')';
+		// panLayerInComp(firstPicLay, mainComp);
+	}
 
 	var newsTextLay = findLayerInCompByComment(newsTextComp, ['text']).text[0];
 
@@ -120,7 +138,7 @@ export function autoNews() {
 	var MIN_CUE_MS = 200;
 
 	titleComp.frameRate = mainComp.frameRate;
-	debugger;
+
 	var titleLays = findLayerInCompByComment(titleComp, ['text']);
 	if (titleLays.text.length === 0) {
 		throw new Error('в композиции титров нет слоя с комментарием "text"');

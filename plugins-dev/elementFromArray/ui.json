@@ -10,7 +10,7 @@
 		"label": "Array works",
 		"colorType": "helpers",
 		"isFinal": false,
-		"comment": "Что бы как то разделить несколько одинаковых типов файлов что бы можно было каждый из них использовать по отдельности нужна эта нода. Она вытаскивает из массива одинаковых файлов один элемент или наоборот все кроме одного элемента.<br>Так же в поле \"Text in fName\" можно указать как слова, которые нужно найти, так и ссылку на файл. В этом случае будет происходить поиск этих слов в имени файла. в случае со ссылкой на файл, будет использовано имя файла.<br>Например на входе папка с 2 видео. нужно каждое из этих видео обработать по отдельности, а потом соединь каждое со своей копией обработанно видео.<br>Т.к. нода ничего не сохраняет, то и поля Target Path так же нет<br>",
+		"comment": "Что бы как то разделить несколько одинаковых типов файлов что бы можно было каждый из них использовать по отдельности нужна эта нода. Она отсеивает файлы по типу и по тексту в имени, а потом отдаёт все оставшиеся, первый, последний, все кроме первого/последнего или случайный.<br>В поле \"Text in file name\" можно указать несколько текстов чипами или подключить файл — тогда ищется его имя.<br>Например на входе папка с 2 видео. нужно каждое из этих видео обработать по отдельности, а потом соединь каждое со своей копией обработанно видео.<br>Т.к. нода ничего не сохраняет, то и поля Target Path так же нет<br>",
 		"properties": [
 			{
 				"id": "inputFile",
@@ -21,40 +21,104 @@
 					"value": ""
 				},
 				"isInput": true,
-				"acceptedTypes": ["video", "audio", "image", "aep"],
+				"acceptedTypes": [
+					"video",
+					"audio",
+					"image",
+					"aep",
+					"text",
+					"title",
+					"moho",
+					"files",
+					"all"
+				],
 				"outputType": "accepted",
 				"required": true
+			},
+			{
+				"id": "fileType",
+				"controlType": "autocomplete",
+				"controlProps": {
+					"label": "File type",
+					"tooltip": "Берём из массива только файлы этого типа, остальные отбрасываем — выбор (First, Last и т.д.) идёт уже среди них.<br>Пусто — участвуют все типы.<br>Если тип выбран, выход ноды становится этого типа; если нет — такой же, как на входе.",
+					"options": [
+						"#typeOfFile"
+					],
+					"multiSelect": false,
+					"allowDuplicates": false,
+					"value": []
+				},
+				"isInput": false,
+				"outputType": "array",
+				"required": false
+			},
+			{
+				"id": "textInFName",
+				"controlType": "autocomplete",
+				"controlProps": {
+					"label": "Text in file name",
+					"tooltip": "Фильтр по имени файла. Введите текст и нажмите Enter — он станет чипом; чипов может быть несколько.<br>Файл проходит, если в его имени есть текст хотя бы одного чипа. Регистр не важен.<br>Можно подключить выход другой ноды — тогда ищется имя её файла без расширения.<br>Пусто — фильтр не работает.",
+					"options": [],
+					"multiSelect": true,
+					"optionsOnly": false,
+					"allowDuplicates": false,
+					"value": []
+				},
+				"outputType": "array",
+				"required": false,
+				"isInput": true,
+				"acceptedTypes": [
+					"video",
+					"audio",
+					"image",
+					"text",
+					"title",
+					"aep",
+					"moho"
+				]
+			},
+			{
+				"id": "excludeText",
+				"controlType": "checkbox",
+				"controlProps": {
+					"label": "Except text in file name",
+					"tooltip": "Выключено — оставить все файлы, в имени которых есть текст.<br>Включено — наоборот, оставить все файлы, в имени которых текста нет.",
+					"value": false
+				},
+				"outputType": "boolean"
 			},
 			{
 				"id": "ddm",
 				"controlType": "ddm",
 				"controlProps": {
 					"label": "Select Option",
-					"tooltip": "Выбираем что будет на выходе<br><font color=\"#ffff00\">First</font> - только первый элемент<br><font color=\"#ffff00\">Last </font>- только последний элемент<br><font color=\"#ffff00\">Except First</font> - все кроме первого элемента<div><font color=\"#ffff00\">Except Last</font> - все кроме последнего элемента<br><font color=\"#ffff00\">Random</font> - рандомный из массива<br><font color=\"#ffff00\">Text in fName</font> - ищем текст в имени файла и возвращаем этот элемент<br><font color=\"#ffff00\">Except&nbsp;text in fName</font> - возвращаем все, кроме элемента в котором есть найденый текст</div>",
-					"options": ["First", "Last", "Except First", "Except Last", "Random", "Text In fName", "Exept text in fName"],
+					"tooltip": "Что отдать на выход из файлов, оставшихся после фильтров по типу и тексту<br><font color=\"#ffff00\">All</font> - все<br><font color=\"#ffff00\">First</font> - только первый<br><font color=\"#ffff00\">Last</font> - только последний<br><font color=\"#ffff00\">Except First</font> - все кроме первого<br><font color=\"#ffff00\">Except Last</font> - все кроме последнего<br><font color=\"#ffff00\">Random</font> - один случайный",
+					"options": [
+						"All",
+						"First",
+						"Last",
+						"Except First",
+						"Except Last",
+						"Random"
+					],
 					"freeInput": false,
-					"value": "First"
+					"value": "All",
+					"optionHints": {
+						"All": "все",
+						"First": "только первый",
+						"Last": "только последний",
+						"Except First": "все, кроме первого",
+						"Except Last": "все, кроме последнего",
+						"Random": "один случайный"
+					}
 				},
 				"outputType": "typeByExtension",
 				"required": true
-			},
-			{
-				"id": "textInFName",
-				"controlType": "textedit",
-				"controlProps": {
-					"label": "Text in file name",
-					"tooltip": "Поиск определённых слов в тексте имён файлов.<br>Слова можно указывать через запятую. чем больше слов указано, тем точнее будет поиск. поиск будет идти без учёта регистра.<br>На выходе будет файл с максимальным совпадением.<br><br>Так же можно указать работу предыдущей ноды. Но в этом случае для поиска будет использоваться имя файла без расширения.",
-					"value": "",
-					"language": "plaintext"
-				},
-				"outputType": "string",
-				"required": false,
-				"isInput": true,
-				"acceptedTypes": ["video", "audio", "image", "text", "title", "aep", "moho"]
 			}
 		],
 		"output": {
-			"sourceProperty": "inputFile"
+			"sourceProperty": "inputFile",
+			"typeFromProperty": "fileType"
 		},
 		"isValid": true
 	}

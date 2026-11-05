@@ -292,23 +292,28 @@ fn start_downloads(app: tauri::AppHandle) {
 
 async fn upload_round(svc: &StorageService) -> Result<(), String> {
     for path in svc.take_upload_candidates(QUIET_PULSES, UPLOADS_PER_PULSE) {
-        // Кандидат ≠ повод заливать. Вотчер видит и наши собственные записи, и
-        // без этой проверки только что скачанный файл поехал бы обратно в облако.
-        match svc.needs_upload(&path).await {
-            Ok(true) => {}
-            Ok(false) => continue,
-            Err(e) => {
-                eprintln!("[storage] не проверен {}: {e}", path.display());
-                continue;
-            }
-        }
-        // Ошибка одного файла не должна останавливать остальные: битые права или
-        // занятый файл — обычное дело, а очередь идёт дальше.
-        if let Err(e) = svc.upload_local(&path).await {
-            eprintln!("[storage] не залит {}: {e}", path.display());
-        }
+        upload_candidate(svc, &path).await;
+        svc.finish_upload_candidate(&path);
     }
     Ok(())
+}
+
+async fn upload_candidate(svc: &StorageService, path: &std::path::Path) {
+    // Кандидат ≠ повод заливать. Вотчер видит и наши собственные записи, и
+    // без этой проверки только что скачанный файл поехал бы обратно в облако.
+    match svc.needs_upload(path).await {
+        Ok(true) => {}
+        Ok(false) => return,
+        Err(e) => {
+            eprintln!("[storage] не проверен {}: {e}", path.display());
+            return;
+        }
+    }
+    // Ошибка одного файла не должна останавливать остальные: битые права или
+    // занятый файл — обычное дело, а очередь идёт дальше.
+    if let Err(e) = svc.upload_local(path).await {
+        eprintln!("[storage] не залит {}: {e}", path.display());
+    }
 }
 
 /// Перечитать список проектов: имена, архив, пауза, состав.
