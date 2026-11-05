@@ -217,6 +217,13 @@ impl MirrorDirs {
                     .as_deref()
                     .filter(|m| !m.trim().is_empty())
                     .unwrap_or(&p.name);
+                // Метку создателя в каталог не берём: сайт подписывает чужие папки
+                // команд как `test (ivanov)`, а обработка и все ссылки должны идти
+                // через одну папку `test` независимо от того, кто её завёл (кто
+                // залил файл, пишется в `description.contact`, на пути это не
+                // влияет). Отрезаем суффикс только при точном совпадении с меткой
+                // ЭТОГО проекта: скобки в самом имени («Отчёт (финал)») остаются.
+                let source = strip_creator_tag(source, p.creator_tag.as_deref());
                 let base = sanitize(source, &p.id);
                 let holds = held.get(&p.id).is_some_and(|(o, d)| {
                     lower(o) == lower(&client_dir) && lower(d) == lower(&base)
@@ -321,6 +328,22 @@ fn sanitize(name: &str, fallback_id: &str) -> String {
         format!("проект_{}", short(fallback_id))
     } else {
         trimmed
+    }
+}
+
+/// Срезать с `mirrorName` метку создателя: `test (ivanov)` → `test`.
+///
+/// Сайт подписывает так папки команды, заведённые не хранителем. Каталог зеркала,
+/// рабочая папка обработки и ссылки на результаты — одна папка на имя, кто завёл —
+/// не важно: это видно из `creatorTag` в сведениях проекта и из `description.contact`
+/// задачи. Совпадение суффикса с меткой должно быть точным, иначе скобки — часть
+/// имени («Отчёт (финал)»); без метки имя не трогаем вовсе.
+fn strip_creator_tag<'a>(name: &'a str, tag: Option<&str>) -> &'a str {
+    let Some(tag) = tag else { return name };
+    let suffix = format!(" ({tag})");
+    match name.strip_suffix(&suffix) {
+        Some(stripped) if !stripped.trim().is_empty() => stripped,
+        _ => name,
     }
 }
 
@@ -624,6 +647,37 @@ mod tests {
         let m = MirrorDirs::build(&[user("u1", "Клиент")], &[a, b]);
         assert_eq!(m.dirs_of("p1").unwrap().1, "Имя");
         assert_eq!(m.dirs_of("p2").unwrap().1, "a_b");
+    }
+
+    /// Метка создателя не едет в каталог: `test (ivanov)` с меткой `ivanov` —
+    /// режем. Два одноимённых проекта команды ложатся в ОДИН каталог имени, второй
+    /// разводит `unique` — как у папок без mirrorName вовсе.
+    #[test]
+    fn метка_создателя_не_едет_в_каталог() {
+        let mut a = project("p1", "test", Some("team"));
+        a.mirror_name = Some("test (ivanov)".into());
+        a.creator_tag = Some("ivanov".into());
+        let mut b = project("p2", "test", Some("team"));
+        b.mirror_name = Some("test (smirnov)".into());
+        b.creator_tag = Some("smirnov".into());
+        let m = MirrorDirs::build(&[user("team", "SpotWare")], &[a, b]);
+        assert_eq!(m.dirs_of("p1").unwrap().1, "test");
+        assert_eq!(m.dirs_of("p2").unwrap().1, "test (p2)", "одно имя — один каталог, конфликт разводится сам");
+    }
+
+    /// Скобки, не совпавшие с меткой ЭТОГО проекта, — часть имени. И без метки
+    /// суффикс не распознаётся: старый сайт `creatorTag` не шлёт, и `test (ivanov)`
+    /// без метки остаётся как есть.
+    #[test]
+    fn скобки_без_совпадения_с_меткой_остаются() {
+        let mut a = project("p1", "Отчёт (финал)", Some("u1"));
+        a.mirror_name = Some("Отчёт (финал)".into());
+        a.creator_tag = Some("ivanov".into());
+        let mut b = project("p2", "test (ivanov)", Some("u1"));
+        b.mirror_name = Some("test (ivanov)".into());
+        let m = MirrorDirs::build(&[user("u1", "Клиент")], &[a, b]);
+        assert_eq!(m.dirs_of("p1").unwrap().1, "Отчёт (финал)");
+        assert_eq!(m.dirs_of("p2").unwrap().1, "test (ivanov)", "метки нет — имя не трогаем");
     }
 
     /// Сайт ошибся и прислал два одинаковых `mirrorName` — каталоги всё равно не

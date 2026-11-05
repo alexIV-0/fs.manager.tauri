@@ -536,6 +536,16 @@ impl StorageService {
         over
     }
 
+    /// Заход закончил с файлом — убрать его из «взятых» в списке очереди.
+    pub fn finish_upload_candidate(&self, path: &Path) {
+        self.pending.lock().unwrap().finish(path);
+    }
+
+    /// Очередь заливки целиком, по порядку — для вкладки «Передачи».
+    pub fn upload_queue(&self) -> Vec<super::pending::UploadQueueItem> {
+        self.pending.lock().unwrap().snapshot()
+    }
+
     pub fn pending_len(&self) -> usize {
         self.pending.lock().unwrap().len()
     }

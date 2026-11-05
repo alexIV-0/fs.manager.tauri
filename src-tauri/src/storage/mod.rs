@@ -27,6 +27,7 @@ pub mod upload;
 pub mod watcher;
 
 pub use bulk::{DownloadQueueStatus, SubtreePlan, SubtreeQueued};
+pub use pending::UploadQueueItem;
 pub use client::{StorageApi, StorageConfig};
 pub use evict::{EvictionPolicy, EvictionReport};
 pub use index::Index;
