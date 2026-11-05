@@ -498,6 +498,7 @@ await ffmpeg.run({ command: ['-y', '-i', fileFrom, ...buildEncodeArgs(enc), outF
 | `$curMonthStr`             | Текущий месяц строкой (January, February, ...)                                     |
 | `$localFolder`             | Рабочая локальная папка (из настроек)                                              |
 | `$YYYY`                    | Год (4 цифры)                                                                      |
+| `$YY`                      | Год, последние 2 цифры                                                             |
 | `$MM`                      | Месяц (2 цифры)                                                                    |
 | `$DD`                      | День (2 цифры)                                                                     |
 | `$HH`                      | Часы (2 цифры)                                                                     |
