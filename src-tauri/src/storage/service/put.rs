@@ -1,6 +1,7 @@
 // Заливка байтов в R2: обычные файлы, части и сайдкары.
 
 use super::*;
+use tauri::Manager;
 
 /// Чем кончилась попытка залить частями.
 ///
@@ -27,6 +28,16 @@ impl MultipartFail {
     fn real(msg: String) -> Self {
         MultipartFail::Real { msg, stalled: false }
     }
+}
+
+pub(super) fn is_mov_name(name: &str) -> bool {
+    name.rsplit_once('.')
+        .map(|(_, ext)| ext.eq_ignore_ascii_case("mov"))
+        .unwrap_or(false)
+}
+
+fn mov_poster_key(source_s3_key: &str) -> String {
+    format!("{source_s3_key}.preview.png")
 }
 
 impl StorageService {
@@ -104,8 +115,93 @@ impl StorageService {
             // Заливку почти всегда начинает демон, а не человек: без события
             // строка осталась бы со значком «надо залить» после успешной заливки.
             self.emit_changed(&[key.clone()]);
+            if is_mov_name(&loc.name) {
+                if let Ok(uploaded) = &res {
+                    if let Err(error) = self
+                        .ensure_mov_poster(&loc, path, &uploaded.s3_key)
+                        .await
+                    {
+                        // Poster — техническое украшение, а не часть транзакции файла:
+                        // исходник уже в облаке и его успех откатывать нельзя.
+                        eprintln!("[storage] MOV poster skipped after upload: {error}");
+                    }
+                }
+            }
         }
         res
+    }
+
+    /// Создать и залить технический PNG рядом с MOV, без notify и строки в каталоге.
+    /// Вызывается после upload и после скачивания конкретной версии исходника:
+    /// existence-only проверка здесь неуместна — старый poster мог относиться к
+    /// прежнему содержимому под тем же ключом.
+    pub(super) async fn ensure_mov_poster(
+        &self,
+        loc: &crate::storage::paths::MirrorLocation,
+        path: &Path,
+        source_s3_key: &str,
+    ) -> Result<(), String> {
+        if source_s3_key.is_empty() {
+            return Err("пустой ключ исходника".into());
+        }
+        let app = self
+            .app
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| "нет app handle для пути ffmpeg".to_string())?;
+        let provider = self
+            .provider()
+            .ok_or_else(|| "Хранилище не подключено".to_string())?;
+        let poster_key = mov_poster_key(source_s3_key);
+
+        let settings = app.state::<std::sync::Mutex<
+            crate::commands::settings_commands::AppSettingsState,
+        >>();
+        let ffmpeg = crate::commands::ffmpeg_commands::resolve_program_path("ffmpeg", &settings);
+        let local = path.to_string_lossy().to_string();
+        let data_url = tokio::task::spawn_blocking(move || {
+            crate::commands::ffmpeg_commands::ffmpeg_get_video_thumbnail_with_path(
+                local, None, &ffmpeg,
+            )
+        })
+        .await
+        .map_err(|e| format!("задача кадра: {e}"))??;
+        let encoded = data_url
+            .strip_prefix("data:image/png;base64,")
+            .ok_or_else(|| "ffmpeg вернул не PNG data URL".to_string())?;
+        let bytes = {
+            use base64::Engine;
+            base64::engine::general_purpose::STANDARD
+                .decode(encoded)
+                .map_err(|e| format!("base64 кадра: {e}"))?
+        };
+
+        let presigned = provider
+            .presign_put(
+                &loc.project_id,
+                &loc.folder_path,
+                &loc.name,
+                "image/png",
+                Some(300),
+                Some(&poster_key),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        let content_type = presigned.content_type.as_deref().unwrap_or("image/png");
+        let response = self
+            .http
+            .put(&presigned.url)
+            .header("Content-Type", content_type)
+            .header("Content-Length", bytes.len().to_string())
+            .body(bytes)
+            .send()
+            .await
+            .map_err(|e| format!("PUT poster: {e}"))?;
+        if !response.status().is_success() {
+            return Err(format!("PUT poster вернул {}", response.status()));
+        }
+        Ok(())
     }
 
     /// Ключ, под которым файл уже лежит в каталоге. `None` — файла там нет.
@@ -1005,5 +1101,42 @@ async fn provider_notify(
             event_id: None,
         })
         .await
+}
+
+#[cfg(test)]
+mod poster_tests {
+    use super::*;
+
+    #[test]
+    fn mov_определяется_только_по_расширению() {
+        assert!(is_mov_name("clip.mov"));
+        assert!(is_mov_name("CLIP.MOV"));
+        assert!(!is_mov_name("clip.mov.png"));
+        assert!(!is_mov_name("mov"));
+        assert!(!is_mov_name("folder.mov/clip"));
+    }
+
+    #[test]
+    fn poster_остаётся_рядом_с_исходным_ключом() {
+        assert_eq!(
+            mov_poster_key("projects/u/p/IN/clip.mov"),
+            "projects/u/p/IN/clip.mov.preview.png"
+        );
+    }
+
+    #[tokio::test]
+    async fn без_app_handle_генерация_не_идёт_в_сеть() {
+        let service = StorageService::new();
+        let loc = crate::storage::paths::MirrorLocation {
+            project_id: "p".into(),
+            folder_path: String::new(),
+            name: "clip.mov".into(),
+        };
+        let error = service
+            .ensure_mov_poster(&loc, Path::new("/tmp/clip.mov"), "projects/u/p/clip.mov")
+            .await
+            .unwrap_err();
+        assert!(error.contains("app handle"));
+    }
 }
 
