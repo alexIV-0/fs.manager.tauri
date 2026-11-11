@@ -1153,7 +1153,7 @@ function autoNews() {
     secondVidCut.inPoint = firstCut;
     secondVidCut.outPoint = lastCut;
     secondVidCut.moveAfter(laysInMain.newsText[0]);
-    secondVidCut.transform.position.setValue([mainComp.width / 2, mainComp.height * 0.75]);
+    secondVidCut.transform.position.setValue([mainComp.width / 2, mainComp.height * 0.75 + inObj.aeInput.offset]);
     var lastVidCut = mainComp.layers.add(video);
     scaleCurLayer(lastVidCut, "fill");
     lastVidCut.inPoint = lastCut;
