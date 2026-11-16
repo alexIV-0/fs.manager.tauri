@@ -3,7 +3,7 @@ import { useEffect, useRef } from 'react';
 import { useTauriEventListener } from '@/hooks/useTauriEventListener';
 
 export function ProcessingEventListener() {
-	const { setActiveNode, setNodeStatus, setStatusText, setIsRunning, resetAll } = useProcessingStatus_store();
+	const { setActiveNode, setNodeStatus, setStatusText, setIsRunning, resetAll, setNodeOutput } = useProcessingStatus_store();
 	const resetTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
 	useTauriEventListener(
@@ -23,6 +23,7 @@ export function ProcessingEventListener() {
 				// нода завершилась успешно
 				case 'node:done':
 					setNodeStatus(payload.nodeId, 'done');
+					if (payload.output != null) setNodeOutput(payload.nodeId, payload.output);
 					// снимаем "активную" подсветку с этой ноды
 					setActiveNode(null);
 					break;

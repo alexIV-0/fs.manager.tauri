@@ -5,6 +5,7 @@ import type { Connection, Edge } from '@xyflow/react';
 import { addEdge, useReactFlow } from '@xyflow/react';
 import { useCallback } from 'react';
 import { useCascadeValidation } from './useCascadeValidation';
+import { PREVIEW_TYPE } from '@/NODE_WIN/utils/previewNode';
 
 // Хелпер: новые edges создаются всегда активными.
 function withActive(connection: Connection): Connection & { data: { active: true } } {
@@ -20,6 +21,10 @@ function isLoopNode(node: CustomNode): boolean {
 
 function isSpyNode(node: CustomNode): boolean {
 	return node.type === 'spy';
+}
+
+function isPreviewNode(node: CustomNode): boolean {
+	return node.type === PREVIEW_TYPE;
 }
 
 export const useConnection = () => {
@@ -50,6 +55,13 @@ export const useConnection = () => {
 				}
 				return;
 			}
+
+			// Preview принимает любой выход и ни на что не влияет — каскад не нужен.
+			if (isPreviewNode(targetNode)) {
+				reactFlow.setEdges((edges) => addEdge(withActive(connection), edges));
+				return;
+			}
+			if (isPreviewNode(sourceNode)) return;
 
 			// Spy-нода не имеет properties — пропускаем стандартную проверку и
 			// добавляем edge напрямую. Тип пробрасывается через cascade validation.
@@ -89,6 +101,10 @@ export const useConnection = () => {
 				isEdgeActive(e)
 			);
 			if (existingActive) return false;
+
+			// Preview: любой выход → её 'in'; выхода у неё нет. Цикла она замкнуть не может.
+			if (isPreviewNode(sourceNode)) return false;
+			if (isPreviewNode(targetNode)) return connection.targetHandle === 'in';
 
 			// Если один из участников — Loop нода с loop хэндлером — разрешаем.
 			//

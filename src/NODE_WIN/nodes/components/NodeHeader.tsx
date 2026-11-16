@@ -12,6 +12,7 @@ import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { NodeName } from './NodeName';
 import NodeFinalFlag, { useFinalState } from './NodeFinalFlag';
 import NodeEncodeSettings from './NodeEncodeSettings';
+import NodeTestRun from './NodeTestRun';
 import { afterFlowCommit } from '@/NODE_WIN/utils/afterFlowCommit';
 
 // Нода переключаема, если не unique (или явно disablable) — та же логика,
@@ -170,6 +171,9 @@ function NodeHeader() {
 				</Typography>
 			)}
 			<NodeName />
+			<span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center' }}>
+				<NodeTestRun textColor={textColor} />
+			</span>
 			<NodeFinalFlag textColor={textColor} />
 			<NodeEncodeSettings textColor={textColor} />
 			{node.data.isUnique ? null : (

@@ -1,6 +1,7 @@
 // Гидрация: довести локальную копию до актуальной (скачивание).
 
 use super::*;
+use super::put::is_mov_name;
 
 // ─── Гидрация ────────────────────────────────────────────────────────────────
 
@@ -365,6 +366,14 @@ impl StorageService {
         let res = self
             .download(&file_id, &project_id, &s3_key, expected_etag.as_deref(), size, path)
             .await;
+        if matches!(&res, Ok(result) if result.outcome == EnsureOutcome::Downloaded)
+            && is_mov_name(&loc.name)
+        {
+            if let Err(error) = self.ensure_mov_poster(&loc, path, &s3_key).await {
+                // Скачивание исходника уже завершено и не зависит от технического кадра.
+                eprintln!("[storage] MOV poster skipped after hydrate: {error}");
+            }
+        }
         self.drop_file_lock(&file_id);
         res
     }

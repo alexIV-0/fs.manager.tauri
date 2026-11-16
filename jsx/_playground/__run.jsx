@@ -1125,14 +1125,14 @@ function copyCue(_cue, _from, _to) {
 // jsx/dev/autoNews(sw).ts
 function autoNews() {
     var inObj = {
-  "clearName": "news-1",
-  "curItem": "news-1",
-  "findTime": "21.10-15.51",
+  "clearName": "news 09.24-10.43",
+  "curItem": "news 09.24-10.43",
+  "findTime": "11.11-15.55",
   "localFolder": "/Users/aleksey.ivanov/Desktop/work-local",
   "mainFolderName": "newMainFolder",
   "mainFolderPath": "/Users/aleksey.ivanov/Desktop/newMainFolder",
   "mainWorkFolder": "/Users/aleksey.ivanov/Desktop/work-local/newMainFolder/autoNews",
-  "pathForDelete": "/Users/aleksey.ivanov/Desktop/newMainFolder/autoNews/IN/news-1",
+  "pathForDelete": "/Users/aleksey.ivanov/Desktop/newMainFolder/autoNews/IN/news 09.24-10.43",
   "projectPathGD": "/Users/aleksey.ivanov/Desktop/newMainFolder/autoNews",
   "typeOfFile": {
     "video": [
@@ -1231,21 +1231,24 @@ function autoNews() {
   "year": "2026",
   "aeInput": {
     "video": [
-      "/Users/aleksey.ivanov/Desktop/work-local/newMainFolder/autoNews/21.10-15.51/original/01 Ведущий - 004 — копия.mp4"
+      "/Users/aleksey.ivanov/Desktop/work-local/newMainFolder/autoNews/11.11-15.55/original/01 Ведущий - 001_Bilfinger.mp4"
     ],
     "pic": [
-      "/Users/aleksey.ivanov/Desktop/work-local/newMainFolder/autoNews/21.10-15.51/original/01 Картинки новостей - Screenshot 2026-10-06 181804 (1).png"
+      "/Users/aleksey.ivanov/Desktop/work-local/newMainFolder/autoNews/11.11-15.55/original/01 Картинки новостей - 2026-09-24_10-48-22.jpg",
+      "/Users/aleksey.ivanov/Desktop/work-local/newMainFolder/autoNews/11.11-15.55/original/02 Картинки новостей - 2026-09-24_10-48-55.jpg",
+      "/Users/aleksey.ivanov/Desktop/work-local/newMainFolder/autoNews/11.11-15.55/original/03 Картинки новостей - 2026-09-24_10-49-14.jpg"
     ],
     "newsText": [],
     "title": [
-      "/Users/aleksey.ivanov/Desktop/work-local/newMainFolder/autoNews/21.10-15.51/news-1 (normalized).json"
+      "/Users/aleksey.ivanov/Desktop/work-local/newMainFolder/autoNews/11.11-15.55/news 09.24-10.43 (normalized).json"
     ],
     "project": [
       "/Users/aleksey.ivanov/Desktop/newMainFolder/autoNews/options/aeProject/project 1 template (v26).aep"
     ],
-    "firstPic": []
+    "firstPic": [],
+    "offset": 100
   },
-  "targetPath": "/Users/aleksey.ivanov/Desktop/work-local/newMainFolder/autoNews/21.10-15.51/aeFin/15.51 - news-1 (Wf7)"
+  "targetPath": "/Users/aleksey.ivanov/Desktop/work-local/newMainFolder/autoNews/11.11-15.55/aeFin/15.55 - news 09.24-10.43 (yBB).43"
 };
     closeProject();
     var _S = osSep();
@@ -1278,7 +1281,7 @@ function autoNews() {
     secondVidCut.inPoint = firstCut;
     secondVidCut.outPoint = lastCut;
     secondVidCut.moveAfter(laysInMain.newsText[0]);
-    secondVidCut.transform.position.setValue([mainComp.width / 2, mainComp.height * 0.75]);
+    secondVidCut.transform.position.setValue([mainComp.width / 2, mainComp.height * 0.75 + inObj.aeInput.offset]);
     var lastVidCut = mainComp.layers.add(video);
     scaleCurLayer(lastVidCut, "fill");
     lastVidCut.inPoint = lastCut;

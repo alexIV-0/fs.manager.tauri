@@ -7,6 +7,7 @@ import ModalShell from '../ModalShell';
 import VideoAdjustPanel from './VideoAdjustPanel';
 import VideoAdjustPreview from './VideoAdjustPreview';
 import { usePathStore } from '@/Store/Node/usePathStore';
+import { useUpstreamPreview } from '@/NODE_WIN/hooks/useUpstreamFile';
 import { toAbsolutePath, toStoredPath } from '@/Utils/projectPath';
 import { toFileUrl } from '@/Utils/mediaUtils';
 
@@ -43,11 +44,15 @@ export default function VideoAdjustModal({ value, onSave, onClose }: VideoAdjust
 
 	const fgVideoDimRef = useRef<{ w: number; h: number } | null>(null);
 
+	// Результаты нод на входах FG/BG — в превью, пока файл не выбран руками (в настройки не пишем).
+	const fgUp = useUpstreamPreview(['inputFG'], setEffectiveFgPath);
+	const bgUp = useUpstreamPreview(['inputBG'], setEffectiveBgPath);
+
 	useEffect(() => {
 		const fgAbs = settings.fgFilePath ? toAbsolutePath(settings.fgFilePath, projectPath) : '';
 		const bgAbs = settings.bgFilePath ? toAbsolutePath(settings.bgFilePath, projectPath) : '';
-		if (fgAbs) commands.checkFilePath(fgAbs, null).then((r) => { if (unwrap(r)) setEffectiveFgPath(fgAbs); }).catch(() => {});
-		if (bgAbs) commands.checkFilePath(bgAbs, null).then((r) => { if (unwrap(r)) setEffectiveBgPath(bgAbs); }).catch(() => {});
+		if (fgAbs) commands.checkFilePath(fgAbs, null).then((r) => { if (unwrap(r) && !fgUp.upstreamWins()) setEffectiveFgPath(fgAbs); }).catch(() => {});
+		if (bgAbs) commands.checkFilePath(bgAbs, null).then((r) => { if (unwrap(r) && !bgUp.upstreamWins()) setEffectiveBgPath(bgAbs); }).catch(() => {});
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, []);
 
@@ -57,6 +62,7 @@ export default function VideoAdjustModal({ value, onSave, onClose }: VideoAdjust
 	}, [settings, onSave, onClose]);
 
 	const handleFgFile = useCallback((p: string) => {
+		fgUp.markManual();
 		setEffectiveFgPath(p);
 		setSettings((prev) => ({ ...prev, fgFilePath: toStoredPath(p, projectPath) }));
 		// В Tauri WebView не грузит file://-URL — нужен asset-протокол через convertFileSrc.
@@ -86,6 +92,7 @@ export default function VideoAdjustModal({ value, onSave, onClose }: VideoAdjust
 	}, []);
 
 	const handleBgFile = useCallback((p: string) => {
+		bgUp.markManual();
 		setEffectiveBgPath(p);
 		setSettings((prev) => ({ ...prev, bgFilePath: toStoredPath(p, projectPath) }));
 	}, [projectPath]);

@@ -49,7 +49,9 @@ function normalizeRow(row: any): any {
 		// Старые графы хранят `type` — отдаём уже списком.
 		types: rowTypes(row),
 		op: row?.op === '=' ? '=' : '>=',
-		count: Number.isFinite(row?.count) && row.count >= 1 ? Math.floor(row.count) : 1,
+		// Ноль при `>=` — необязательное поле; поднять его до 1 значило бы сделать
+		// поле обязательным на сайте («Не хватает: …»).
+		count: Number.isFinite(row?.count) && row.count >= (row?.op === '=' ? 1 : 0) ? Math.floor(row.count) : 1,
 	};
 	if (Array.isArray(row?.children) && row.children.length > 0) {
 		out.children = row.children.map(normalizeRow);

@@ -1,5 +1,6 @@
 import { getNeededPropsFromNode } from './getNeededPropsFromNode';
 import { syncCostsFromManifest } from '@/NODE_WIN/utils/syncCostsFromManifest';
+import { stripPreviewNodes } from '@/NODE_WIN/utils/previewNode';
 
 type AnyNode = { id: string; data?: any; parentId?: string; position?: { x: number; y: number } };
 type AnyEdge = {
@@ -274,10 +275,13 @@ export function createProcessQueue(
 ): any[] {
 	// Перезаписываем cost/costUnit актуальными значениями из plugin.json,
 	// чтобы изменения цены в Settings → Plugins применялись без перезагрузки флоу.
-	const nodes = syncCostsFromManifest((graph.nodes ?? []) as any);
+	// Preview-ноды в обработке не участвуют: вырезаем их и рёбра в них до всего остального,
+	// иначе ребро в Preview сделало бы источник «не финальным» (hasOutgoing).
+	const stripped = stripPreviewNodes((graph.nodes ?? []) as any[], (graph.edges ?? []) as any[]);
+	const nodes = syncCostsFromManifest(stripped.nodes as any);
 	// Отфильтровываем inactive edges (от выключенных нод) — для очереди исполнения
 	// существуют только активные коннекторы. data.active отсутствует = active (legacy).
-	const edges = (graph.edges ?? []).filter((e: any) => e?.data?.active !== false);
+	const edges = stripped.edges.filter((e: any) => e?.data?.active !== false);
 	const allNodesMap = new Map(nodes.map((n) => [n.id, n]));
 
 	// Top-level ноды — без parentId

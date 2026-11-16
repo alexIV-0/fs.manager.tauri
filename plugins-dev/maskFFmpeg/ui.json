@@ -1,0 +1,94 @@
+{
+	"type": "maskFFmpeg",
+	"position": { "x": 0, "y": 0 },
+	"width": 400,
+	"height": 520,
+	"data": {
+		"label": "Mask",
+		"colorType": "ffmpeg",
+		"isFinal": false,
+		"comment": "Обрезаем видео по ЧБ-маске в MOV с альфаканалом",
+		"properties": [
+			{
+				"id": "inputVideo",
+				"controlType": "link",
+				"controlProps": {
+					"label": "Video",
+					"tooltip": "Оригинальное видео. Заполняет кадр маски и обрезается по центру. Поворот с телефона учитывается.",
+					"value": ""
+				},
+				"isInput": true,
+				"acceptedTypes": ["video", "image"],
+				"required": true,
+				"outputType": "video"
+			},
+			{
+				"id": "inputMask",
+				"controlType": "link",
+				"controlProps": {
+					"label": "Mask (ЧБ)",
+					"tooltip": "ЧБ-картинка или видео: белое — видно, чёрное — прозрачно. Задаёт размер кадра результата. Видео-маска повторяется по кругу.\n\nЕсли не подключено — берётся пресет ниже.",
+					"value": ""
+				},
+				"isInput": true,
+				"acceptedTypes": ["video", "image"],
+				"required": false,
+				"outputType": "accepted"
+			},
+			{
+				"id": "inputOverlay",
+				"controlType": "link",
+				"controlProps": {
+					"label": "Overlay (необязательно)",
+					"tooltip": "Готовый файл с альфаканалом, накладывается поверх всего. Вписывается в кадр маски по тем же правилам (заполнить + обрезать по центру), повторяется по кругу.",
+					"value": ""
+				},
+				"isInput": true,
+				"acceptedTypes": ["video", "image"],
+				"required": false,
+				"outputType": "accepted"
+			},
+			{
+				"id": "maskPreset",
+				"controlType": "autocomplete",
+				"controlProps": {
+					"label": "Mask Preset",
+					"tooltip": "Встроенная маска, если вход Mask не подключён",
+					"options": ["Circle 1080x1080"],
+					"multiSelect": false,
+					"value": "Circle 1080x1080"
+				},
+				"outputType": "string",
+				"required": false
+			},
+			{
+				"id": "originalSound",
+				"controlType": "checkbox",
+				"controlProps": {
+					"label": "Original Audio",
+					"tooltip": "Оставить звук оригинального видео",
+					"value": true
+				},
+				"outputType": "boolean"
+			},
+			{
+				"id": "targetPath",
+				"controlType": "autocomplete",
+				"controlProps": {
+					"label": "Target Path",
+					"tooltip": "Путь до финального файла. Если не указан — в рабочую папку с рандомным именем",
+					"options": ["#pathPattern", "Custom Folder...", "#historyValue(targetPath)"],
+					"multiSelect": true,
+					"allowDuplicates": true,
+					"value": []
+				},
+				"isInput": true,
+				"outputType": "path",
+				"acceptedTypes": ["path"],
+				"required": false
+			}
+		],
+		"output": { "sourceProperty": "inputVideo" },
+		"isValid": true
+	}
+}

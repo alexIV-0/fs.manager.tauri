@@ -3,6 +3,7 @@ import GenericEdge from '@/NODE_WIN/edges/CustomEdge';
 import { isNodeDefinitionsInitialized, getNodeDefinitions } from '../definitions';
 import GenericNode from '../nodes/GenericNode';
 import SpyNode from '../nodes/SpyNode';
+import PreviewNode from '../nodes/PreviewNode';
 
 export const edgeTypes = {
 	default: GenericEdge,
@@ -11,6 +12,7 @@ export const edgeTypes = {
 // Кастомные рендереры по type. Для всего остального — GenericNode.
 const CUSTOM_NODE_RENDERERS: Record<string, any> = {
 	spy: SpyNode,
+	preview: PreviewNode,
 };
 
 // Функция, которая ВСЕГДА берет актуальные ноды

@@ -1,20 +1,15 @@
-import { isScanningStore } from '@/Store/MainWin/isScaning_store';
 import { localFolders_stor } from '@/Store/MainWin/localFolders_store';
-import { mainFolders_stor } from '@/Store/MainWin/mainFolders_store';
 import { useWorkProject_Store } from '@/Store/Processing/useWorkProject_Store';
 import { findItemAndCreateProps } from './findItemAndCreateProps';
-import { clearFileNameAndID } from './utils/clearFileNameAndID';
 import { createProcessQueue } from './utils/createProcessQueue';
-import { getDescription } from './utils/getDescription';
 import { getSignal } from './utils/processingAbort';
 import { sendFindItemToRegistrationProcessDatabase } from './utils/sendFindItemToRegistrationProcessDatabase';
-import { joinPath } from '@/Utils/joinPath';
 import { basename } from '@/Utils/path';
-import { projectNamesFor } from './utils/projectNames';
 import { commands, unwrap } from '@/Utils/specta';
-import { injectMachineLocals } from './utils/machineLocals';
 import type { RunStampInfo } from '@/Utils/timeStamp';
-import { ensureLocal, listFolderNames, pathInfo } from '@/Utils/storageSeam';
+import { ensureLocal } from '@/Utils/storageSeam';
+import { joinPath } from '@/Utils/joinPath';
+import { buildProjectDescription, fillItemDescription, listInFolder, selectFolderForScan } from './utils/singleFolderScan';
 import { checkVendorAccounts, describeProblem } from './utils/vendorAccountsGate';
 
 /**
@@ -33,55 +28,13 @@ export async function findFilesForSingleFolder(
 	const signal = getSignal();
 
 	const projectName = basename(projectPathOnGD);
-	const mainFolderName = basename(mainFolderPath);
 
-	// ── выставляем mainFolderIndex и curentFolderIndex ──────────────────
-	// collectFilesFromFolderFunc читает их из isScanningStore напрямую,
-	// поэтому должны быть выставлены до вызова findItemAndCreateProps
-	const { mainFolderArr } = mainFolders_stor.getState();
-	const { setMainFolderIndex, setCurentFolderIndex } = isScanningStore.getState();
+	if (!selectFolderForScan(projectPathOnGD, mainFolderPath)) return;
 
-	const mainFolderIdx = mainFolderArr.findIndex((f) => f.path === mainFolderPath);
-	if (mainFolderIdx === -1) {
-		console.warn('findFilesForSingleFolder: mainFolder not found in store for path:', mainFolderPath);
-		return;
-	}
-
-	const curMainFolder = mainFolderArr[mainFolderIdx];
-	const folderIdx = curMainFolder.projectFolders.findIndex((f) => f === projectName);
-
-	setMainFolderIndex(mainFolderIdx);
-	setCurentFolderIndex(folderIdx !== -1 ? folderIdx : 0);
-	// ───────────────────────────────────────────────────────────────────
-
-	// ====== быстрая проверка IN: есть ли там вообще что-нибудь ======
-	// Сначала смотрим IN top-level (без рекурсии). Если пусто или только "-" папки —
-	// нет смысла читать options.json и идти дальше.
-	const inPath = joinPath(projectPathOnGD, 'IN');
-	let inItems: { files: string[]; folders: string[] } | null = null;
-	try {
-		// Через шов состава: в облачном проекте IN живёт в каталоге, и на диске её
-		// может не быть вовсе. Локальным чтением проект выглядел бы пустым — то есть
-		// облачные исходники молча не обрабатывались бы.
-		inItems = await listFolderNames(inPath);
-	} catch {
-		// IN не существует — нечего обрабатывать
-		return;
-	}
-
-	// Дефис в начале имени — «мягкий бан»: объект остаётся на виду в IN, но на
-	// обработку больше не идёт. Для папок так было всегда, для ФАЙЛОВ правило
-	// распространено 2026-09-23, когда пометка дефисом стала ЕДИНСТВЕННЫМ
-	// обращением с браком (`markSkippedWithDash` в processItem.ts) — и для упавшей
-	// обработки, и для исходника, который не удалось удалить. До этого упавший файл
-	// уезжал в `errors/`; от переноса отказались. Ту же конвенцию читает конвейер
-	// сайта (`isHeldBack` в innovation-hub/lib/pipeline/scan.ts).
-	const бан = (name: string) => !name.trim().startsWith('-');
-	const validFolders = (inItems?.folders ?? []).filter(бан);
-	const validFiles = (inItems?.files ?? []).filter(бан);
-	if (validFiles.length === 0 && validFolders.length === 0) {
-		return; // пусто — выходим до чтения options.json
-	}
+	// Пусто или только «-» — нет смысла читать options.json и идти дальше.
+	const inList = await listInFolder(projectPathOnGD);
+	if (!inList) return;
+	const { files: validFiles, folders: validFolders } = inList;
 
 	// ====== проверяем options.json =======
 	// Проект может лежать в облаке — тогда конфиг надо сначала получить. Это
@@ -130,25 +83,7 @@ export async function findFilesForSingleFolder(
 		return;
 	}
 
-	const description = getDescription(nodesProps);
-	description.year = runStamp.year;
-	description.findTime = runStamp.findTime;
-	description.stampedAt = runStamp.stampedAt;
-	description.tzOffsetMin = runStamp.tzOffsetMin;
-	description.tz = runStamp.tz;
-	// У облачного проекта имя каталога может нести метку создателя — в описание идёт
-	// чистое имя, а рабочая папка повторяет зеркало (`utils/projectNames.ts`).
-	const names = await projectNamesFor(projectPathOnGD);
-	description.projectName = names.projectName;
-	description.projectPathGD = projectPathOnGD;
-	description.mainFolderName = names.mainFolderName;
-	description.mainFolderPath = mainFolderPath;
-	description.infoText = `${names.mainFolderName}/${names.projectName}`;
-
-	// Пути к программам, папки данных, алиасы масок, словарь типов, локальный корень —
-	// всё, что у каждой машины своё. Общая функция с режимом воркера: задача от сайта
-	// этих полей не несёт, и подставлять их обязаны обе точки входа одинаково.
-	injectMachineLocals(description);
+	const { description, names } = await buildProjectDescription(nodesProps, projectPathOnGD, mainFolderPath, runStamp);
 
 	const templateObj: any = {
 		processingQueue: [],
@@ -171,38 +106,7 @@ export async function findFilesForSingleFolder(
 			item = item[0];
 		}
 
-		// МЕТАДАННЫЕ, а не байты: гидратировать здесь нельзя. Этот вызов идёт на
-		// КАЖДЫЙ найденный файл, и скачивание тут означало бы выкачивание всего
-		// архива при первом же обходе проекта.
-		const cloud = await pathInfo(item);
-		const fileInfo: any = cloud
-			? { size: cloud.size ?? 0, is_dir: cloud.isFolder, is_file: !cloud.isFolder }
-			: unwrap(await commands.getFileInfo(item));
-		const curItemName = basename(item);
-
-		// Rust FileInfo сериализуется как snake_case (is_dir/is_file). Раньше тут читали
-		// fileInfo.isDirectory (Electron-имя) — поле было undefined, и папки определялись
-		// как файлы. Это и ломало postProcess для папок (deleteAfter+folder не отрабатывал).
-		const isDir: boolean = Boolean(fileInfo?.is_dir ?? fileInfo?.isDirectory);
-		const isFile: boolean = Boolean(fileInfo?.is_file ?? fileInfo?.isFile);
-
-		// Дефисный бан — и для папок, и для файлов (см. фильтр `validFiles` выше).
-		// Рекурсивный обход приходит сюда со своими именами, мимо того фильтра,
-		// поэтому проверка нужна в обоих местах.
-		if (curItemName.trim().startsWith('-')) {
-			continue;
-		}
-
-		const clearNameAndId = clearFileNameAndID(curItemName, isDir);
-
-		description.mainWorkFolder = joinPath(localFolder, names.mainFolderName, names.projectDir);
-
-		description.isFolder = isDir;
-		description.curItem = curItemName;
-		description.id = clearNameAndId.id;
-		description.clearName = clearNameAndId.clearName;
-		description.pathForDelete = Array.isArray(item) ? item[0] : item;
-		description.size = isFile ? fileInfo.size : 0;
+		if (!(await fillItemDescription(description, item, localFolder, names))) continue;
 
 		templateObj.mainSearch.output = [item];
 

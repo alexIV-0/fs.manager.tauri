@@ -185,7 +185,20 @@ export interface ItemResult {
 	duration: string;
 }
 
-export async function processItem(item: any, signal: AbortSignal, runId: string): Promise<ItemResult> {
+/**
+ * Тестовый запуск ноды из редактора (`runNodeTest`). Ничего наружу не оставляет:
+ * не регистрирует элемент в окне логов и аналитике (item:start / item:end пишут БД),
+ * не трогает исходник, не заливает, не считает статистику. Граф получает только
+ * подсветку шагов и ошибки.
+ */
+export interface TestRunHooks {
+	/** Готовые выходы нод: такие шаги не исполняются, выход сразу кладётся в results. */
+	cached: Record<string, unknown[]>;
+	/** Шаг закончился (`fromCache` — взят из `cached`, плагин не вызывался). */
+	onNodeDone: (graphNodeId: string, output: unknown, fromCache: boolean) => void;
+}
+
+export async function processItem(item: any, signal: AbortSignal, runId: string, test?: TestRunHooks): Promise<ItemResult> {
 	const desc = item.description ?? {};
 	const itemId: string =
 		desc.dbItemId ??
@@ -220,6 +233,20 @@ export async function processItem(item: any, signal: AbortSignal, runId: string)
 
 	// Помощник send → форвардит события в logWindow через invoke + в processing-event
 	const send: SendFn = (type, payload) => {
+		if (test) {
+			try {
+				window.dispatchEvent(new CustomEvent('processing:event', { detail: { type, payload } }));
+			} catch {
+				// см. ниже: шина вспомогательная
+			}
+			if (type === 'node:start') commands.sendNodeStart(payload.graphNodeId ?? payload.nodeId).catch(() => {});
+			else if (type === 'node:done') test.onNodeDone(payload.graphNodeId ?? payload.nodeId, payload.output ?? null, false);
+			else if (type === 'node:error') commands.sendNodeError(payload.graphNodeId ?? payload.nodeId, payload.message ?? '').catch(() => {});
+			else if (type === 'statusbar') void commands.setStatusBar(payload.text ?? '').catch(() => {});
+			else if (type === 'error' || (type === 'log' && payload?.level === 'error'))
+				void commands.setStatusBar(`❌ ${payload.text ?? payload.message ?? ''}`).catch(() => {});
+			return;
+		}
 		// Локальная шина (для startProcessing'овского handleProcessingEvent)
 		try {
 			window.dispatchEvent(new CustomEvent('processing:event', { detail: { type, payload } }));
@@ -330,6 +357,9 @@ export async function processItem(item: any, signal: AbortSignal, runId: string)
 	const mainSearchObj = item[mainSearchKey];
 	if (mainSearchObj?.output) {
 		ctx.results.set(mainSearchKey, mainSearchObj.output);
+		// Найденный файл — тоже результат: его показывает Preview, подключённая к mainSearch.
+		if (test) test.onNodeDone(mainSearchKey, mainSearchObj.output, false);
+		else commands.sendNodeDone(mainSearchKey, mainSearchObj.output).catch(() => {});
 	}
 
 	let allStepsSucceeded = true;
@@ -344,6 +374,13 @@ export async function processItem(item: any, signal: AbortSignal, runId: string)
 		const stepObj = item[queueKey];
 		if (!stepObj) continue;
 
+		const cachedOutput = test?.cached[queueKey];
+		if (cachedOutput) {
+			ctx.results.set(queueKey, cachedOutput);
+			test!.onNodeDone(queueKey, cachedOutput, true);
+			continue;
+		}
+
 		const ok = await executeStep(queueKey, stepObj, ctx, item);
 		if (!ok) {
 			allStepsSucceeded = false;
@@ -354,6 +391,11 @@ export async function processItem(item: any, signal: AbortSignal, runId: string)
 	// Остановка — TS-сигналом прогона или флагом полосы в Rust (снятый процесс шага).
 	// Для решения «удалить / в errors / не трогать» они равны: брака файла нет.
 	const aborted = ctx.signal.aborted || ctx.hostAborted === true;
+
+	// Тест: исходник, заливка, статистика и аналитика не трогаются вовсе.
+	if (test) {
+		return { status: aborted ? 'aborted' : allStepsSucceeded ? 'done' : 'error', outFiles: [], duration: '00:00:00' };
+	}
 
 	// Post-обработка оригинала
 	const pathForDelete: string | undefined = desc.pathForDelete;
