@@ -2,6 +2,7 @@
 import { mainSearch } from './mainSearch';
 import { description } from './description';
 import { spy } from './spy';
+import { preview } from './preview';
 import type { CollectedUINode } from '@/Utils/loadAllUINodes';
 
 // Глобальная переменная для хранения нод
@@ -15,7 +16,7 @@ export function buildNodeDefinitions(pluginNodes: CollectedUINode[] = []) {
 	// console.log('🎨 [buildNodeDefinitions] Starting build...');
 
 	// 1. Встроенные ноды
-	const builtInNodes = [mainSearch, description, spy];
+	const builtInNodes = [mainSearch, description, spy, preview];
 	// console.log('[buildNodeDefinitions] Built-in nodes:', builtInNodes.length);
 
 	// 2. Преобразуем плагинные UI ноды в формат node definitions

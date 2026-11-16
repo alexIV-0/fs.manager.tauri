@@ -8,6 +8,7 @@ import ModalShell from '../ModalShell';
 import KeyingPanel from './KeyingPanel';
 import KeyingPreview, { type PixelInfo } from './KeyingPreview';
 import { usePathStore } from '@/Store/Node/usePathStore';
+import { useUpstreamPreview } from '@/NODE_WIN/hooks/useUpstreamFile';
 import { toAbsolutePath, toStoredPath } from '@/Utils/projectPath';
 
 const SHELL_CONFIG = {
@@ -40,13 +41,16 @@ export default function KeyingModal({ value, onSave, onClose }: KeyingModalProps
 	const projectPath = usePathStore((s) => s.path);
 	const [effectiveFilePath, setEffectiveFilePath] = useState('');
 
+	// Результат ноды на входе — в превью, пока файл не выбран руками (в настройки не пишем).
+	const up = useUpstreamPreview(['keyingFFmpeg'], setEffectiveFilePath);
+
 	useEffect(() => {
 		const saved = settings.filePath;
 		if (!saved) return;
 		const abs = toAbsolutePath(saved, projectPath);
 		(async () => {
 			const exists = await commands.checkFilePath(abs, null).then(unwrap).catch(() => false);
-			if (exists) setEffectiveFilePath(abs);
+			if (exists && !up.upstreamWins()) setEffectiveFilePath(abs);
 		})();
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, []);
@@ -64,6 +68,7 @@ export default function KeyingModal({ value, onSave, onClose }: KeyingModalProps
 	}, [settings, onSave, onClose]);
 
 	const handleSelectFile = useCallback((p: string) => {
+		up.markManual();
 		setEffectiveFilePath(p);
 		setSettings((prev) => ({ ...prev, filePath: toStoredPath(p, projectPath) }));
 	}, [projectPath]);

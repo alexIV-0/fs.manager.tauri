@@ -170,6 +170,11 @@ export const useCascadeValidation = () => {
 				return { isValid: false, updatedProperties: (node.data.properties as Property[]) ?? [], computedOutput: null };
 			}
 
+			// ── PREVIEW — только показ, всегда валидна, выхода нет ──────────────
+			if (node.type === 'preview') {
+				return { isValid: true, updatedProperties: [], computedOutput: null };
+			}
+
 			// ── SPY (reroute) — passthrough: out = upstream output ───────────────
 			// Свой короткий путь: нет properties, нет output config — type/value
 			// просто зеркалятся от upstream-ноды через incoming edge на 'in'.

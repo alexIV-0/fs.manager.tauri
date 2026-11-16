@@ -12,6 +12,8 @@ import { AppUpdaterAccordion } from './AppUpdaterAccordion';
 import { useStore } from 'zustand';
 
 import { PluginSortableListItem } from './PluginSortableListItem';
+import { PluginInstallDialog, type InstallRow } from './PluginInstallDialog';
+import { ensureLocal } from '@/Utils/storageSeam';
 import { PluginTypeAccordion } from './PluginTypeAccordion';
 import { pluginKey, usePluginNodeTypes, UNTYPED_GROUP } from './usePluginNodeTypes';
 
@@ -111,6 +113,8 @@ export const PluginSortableList: React.FC = () => {
 		setSearchQuery(query);
 	};
 
+	const [installRows, setInstallRows] = useState<InstallRow[]>([]);
+
 	// Установка плагина из .fsmplug
 	const handleAddPlugin = async () => {
 		const filePaths = unwrap(await commands.selectFiles({
@@ -120,13 +124,24 @@ export const PluginSortableList: React.FC = () => {
 
 		if (!filePaths || filePaths.length === 0) return;
 
+		// Ход установки — в окне PluginInstallDialog, по строке на файл.
+		setInstallRows(filePaths.map((path) => ({ path, stage: 'queued' as const })));
+		const setRow = (path: string, patch: Partial<InstallRow>) =>
+			setInstallRows((rows) => rows.map((r) => (r.path === path ? { ...r, ...patch } : r)));
+
 		for (const filePath of filePaths) {
 			try {
-				const pluginInfo = await window.plugins.installPlugin(filePath);
+				// Файл из облачной папки сначала скачиваем: синхронизатор мог ещё не положить
+				// его байты на диск. Вне зеркала ensureLocal ничего не делает.
+				setRow(filePath, { stage: 'downloading' });
+				const localPath = await ensureLocal(filePath);
+				setRow(filePath, { stage: 'installing' });
+				const pluginInfo = await window.plugins.installPlugin(localPath);
 				addOrUpdatePlugin(pluginInfo);
-				console.log(`[PluginSortableList] Installed: ${pluginInfo.id}@${pluginInfo.version}`);
-			} catch (err) {
+				setRow(filePath, { stage: 'done', message: `${pluginInfo.id}@${pluginInfo.version}` });
+			} catch (err: any) {
 				console.error(`[PluginSortableList] Failed to install plugin from ${filePath}:`, err);
+				setRow(filePath, { stage: 'error', message: String(err?.message ?? err) });
 			}
 		}
 	};
@@ -146,6 +161,8 @@ export const PluginSortableList: React.FC = () => {
 				overflow: 'hidden',
 			}}
 		>
+			<PluginInstallDialog rows={installRows} onClose={() => setInstallRows([])} />
+
 			{/* App updater accordion — показывается только если установлен плагин updater */}
 			{hasUpdaterPlugin && (
 				<Box sx={{ px: 2, pt: 2, flexShrink: 0 }}>

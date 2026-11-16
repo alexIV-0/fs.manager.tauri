@@ -28,6 +28,7 @@ import TitleCanvas from './TitleCanvas';
 import PreviewTimeline, { type PreviewTimelineHandle } from '../PreviewTimeline';
 import PreviewStateDot from '../PreviewStateDot';
 import { usePreviewCache } from '../usePreviewCache';
+import { useUpstreamFile } from '@/NODE_WIN/hooks/useUpstreamFile';
 import { useTitleAssPreview } from './useTitleAssPreview';
 
 /** Подложки помнятся по формату и живут в localStorage: это локальные пути
@@ -101,7 +102,11 @@ export default function TitlePreviewPane({
 	const timelineRef = useRef<PreviewTimelineHandle>(null);
 
 	const [sources, setSources] = useState<Sources>(readSources);
-	const source = sources[format] ?? '';
+	// Результат ноды на входе inputFile — подложка на любой вкладке, пока подложку не
+	// выбрали или не убрали руками (тогда — как раньше, своя на формат).
+	const upstream = useUpstreamFile(['inputFile']);
+	const [manualSource, setManualSource] = useState(false);
+	const source = (!manualSource && upstream) || (sources[format] ?? '');
 
 	const [bg, setBg] = useState<BgState>(readBg);
 
@@ -123,6 +128,7 @@ export default function TitlePreviewPane({
 	const pickSource = useCallback(async () => {
 		const picked = unwrap(await commands.selectFiles({ multiSelect: false, filters: [VIDEO_FILTER] }));
 		if (!picked?.length) return;
+		setManualSource(true);
 		setSources((prev) => {
 			const next = { ...prev, [format]: picked[0] };
 			saveToLocalStorage(LS_KEY, next);
@@ -131,6 +137,7 @@ export default function TitlePreviewPane({
 	}, [format]);
 
 	const clearSource = useCallback(() => {
+		setManualSource(true);
 		setSources((prev) => {
 			const next = { ...prev };
 			delete next[format];

@@ -47,3 +47,34 @@ export const defaultOverlaySettings = (): OverlaySettings => ({
 	portrait: makeCenteredFG(1080, 1920),
 	square: makeCenteredFG(1080, 1080),
 });
+
+// ── Перенос настроек на другой формат («Copy to all formats») ──────────────
+
+const round2 = (v: number) => parseFloat(v.toFixed(2));
+
+/** Положение по одной оси: у ближнего края держим отступ, в средней трети — смещение от центра. */
+function placeOnAxis(pos: number, size: number, srcFrame: number, dstFrame: number, newSize: number, k: number): number {
+	const center = (pos + size / 2) / srcFrame;
+	if (center < 1 / 3) return pos * k;
+	if (center > 2 / 3) return dstFrame - (srcFrame - pos - size) * k - newSize;
+	return dstFrame / 2 + (pos + size / 2 - srcFrame / 2) * k - newSize / 2;
+}
+
+/**
+ * Настройки слоя `src`, пересчитанные на кадр `dst`. Размер — по короткой стороне кадра
+ * (пропорции слоя не искажаются), положение — от ближнего угла/края или центра, поворот как есть.
+ * Размер кадра у `dst` остаётся свой.
+ */
+export function transferOverlayFormat(src: OverlayFormatSettings, dst: OverlayFormatSettings): OverlayFormatSettings {
+	const k = Math.min(dst.bgWidth, dst.bgHeight) / Math.min(src.bgWidth, src.bgHeight);
+	const scaleW = src.scaleW * k;
+	const scaleH = src.scaleH * k;
+	return {
+		...dst,
+		scaleW: round2(scaleW),
+		scaleH: round2(scaleH),
+		posX: round2(placeOnAxis(src.posX, src.scaleW, src.bgWidth, dst.bgWidth, scaleW, k)),
+		posY: round2(placeOnAxis(src.posY, src.scaleH, src.bgHeight, dst.bgHeight, scaleH, k)),
+		rotation: src.rotation,
+	};
+}

@@ -20,6 +20,7 @@
 // основной ветке. Нода без входов и без выходов (`description`) — отдельностоящая,
 // в ветки не входит и правилом связности не проверяется.
 
+import { stripPreviewNodes } from './previewNode';
 import type { Edge, Node } from '@xyflow/react';
 import type { CustomNodeData, Property } from '../definitions/types';
 import { getNodeDefinitions, isNodeDefinitionsInitialized } from '../definitions';
@@ -120,7 +121,9 @@ function isEffectivelyFinal(n: FlowNode, edges: Edge[]): boolean {
 	return typeof n.data?.isFinal === 'boolean' ? n.data.isFinal : true;
 }
 
-export function validateFlow(nodes: FlowNode[], edges: Edge[]): FlowIssue[] {
+export function validateFlow(allNodes: FlowNode[], allEdges: Edge[]): FlowIssue[] {
+	// Preview — только показ результата: не ветка, не финал, не «оторванная нода».
+	const { nodes, edges } = stripPreviewNodes(allNodes, allEdges);
 	const issues: FlowIssue[] = [];
 	const byId = new Map(nodes.map((n) => [n.id, n]));
 
