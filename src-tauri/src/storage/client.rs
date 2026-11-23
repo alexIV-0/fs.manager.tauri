@@ -359,13 +359,14 @@ impl StorageApi {
         machine: &MachineRef<'_>,
         task_id: &str,
         out_files: Vec<String>,
+        out_files_by_node: Option<Vec<OutFileByNode>>,
         total_cost: f64,
     ) -> StorageResult<()> {
         let _: serde_json::Value = self
             .queue_call(
                 "done",
                 machine,
-                json!({ "taskId": task_id, "outFiles": out_files, "totalCost": total_cost }),
+                queue_done_body(task_id, out_files, out_files_by_node, total_cost),
             )
             .await?;
         Ok(())
@@ -832,9 +833,47 @@ fn truncate(s: &str, max: usize) -> String {
     t.chars().take(max).collect::<String>() + "…"
 }
 
+/// Тело `done` очереди. `outFilesByNode` кладём только когда он есть и не пуст: пустой
+/// массив сайту ничего не сообщает, а без ключа запрос совпадает с прежним байт в байт.
+/// Сайт ждёт не больше 500 пар — лишнее отрезаем (отчёт важнее полноты привязки).
+pub(crate) fn queue_done_body(
+    task_id: &str,
+    out_files: Vec<String>,
+    out_files_by_node: Option<Vec<OutFileByNode>>,
+    total_cost: f64,
+) -> serde_json::Value {
+    let mut body = json!({ "taskId": task_id, "outFiles": out_files, "totalCost": total_cost });
+    if let Some(mut pairs) = out_files_by_node.filter(|p| !p.is_empty()) {
+        pairs.truncate(500);
+        body["outFilesByNode"] = serde_json::to_value(pairs).unwrap_or_default();
+    }
+    body
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn done_без_привязки_совпадает_с_прежним() {
+        let b = queue_done_body("t1", vec!["OUT/a.mp4".into()], None, 1.5);
+        assert_eq!(b, json!({ "taskId": "t1", "outFiles": ["OUT/a.mp4"], "totalCost": 1.5 }));
+        let b = queue_done_body("t1", vec![], Some(vec![]), 0.0);
+        assert!(b.get("outFilesByNode").is_none());
+    }
+
+    #[test]
+    fn done_с_привязкой_к_нодам() {
+        let pairs = vec![OutFileByNode { node_id: "n1".into(), path: "OUT/a.mp4".into() }];
+        let b = queue_done_body("t1", vec!["OUT/a.mp4".into()], Some(pairs), 0.0);
+        assert_eq!(b["outFilesByNode"], json!([{ "nodeId": "n1", "path": "OUT/a.mp4" }]));
+
+        let many = (0..600)
+            .map(|i| OutFileByNode { node_id: "n".into(), path: format!("OUT/{i}.mp4") })
+            .collect();
+        let b = queue_done_body("t1", vec![], Some(many), 0.0);
+        assert_eq!(b["outFilesByNode"].as_array().unwrap().len(), 500);
+    }
 
     fn api() -> StorageApi {
         StorageApi::new(StorageConfig {

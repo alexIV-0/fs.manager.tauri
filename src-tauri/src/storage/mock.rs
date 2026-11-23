@@ -212,6 +212,7 @@ impl MockApi {
         _machine: &super::client::MachineRef<'_>,
         _task_id: &str,
         _out_files: Vec<String>,
+        _out_files_by_node: Option<Vec<super::types::OutFileByNode>>,
         _total_cost: f64,
     ) -> StorageResult<()> {
         Ok(())

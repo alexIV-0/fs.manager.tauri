@@ -413,9 +413,10 @@ pub async fn storage_queue_done(
     state: State<'_, StorageService>,
     task_id: String,
     out_files: Vec<String>,
+    out_files_by_node: Option<Vec<crate::storage::types::OutFileByNode>>,
     total_cost: f64,
 ) -> Result<(), String> {
-    state.queue_done(&task_id, out_files, total_cost).await
+    state.queue_done(&task_id, out_files, out_files_by_node, total_cost).await
 }
 
 #[tauri::command]

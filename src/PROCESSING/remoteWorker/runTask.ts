@@ -50,6 +50,12 @@ const UPLOAD_WAIT_MS = 10 * 60 * 1000;
 export interface TaskOutcome {
 	status: 'done' | 'error';
 	outFiles: string[];
+	/**
+	 * `outFiles` с привязкой к терминальной ноде графа (`outFilesByNode` в `done`).
+	 * Пути — в той же логической форме, каждый есть в `outFiles`; файлы из папки-результата
+	 * получают id ноды, выдавшей папку.
+	 */
+	outFilesByNode: { nodeId: string; path: string }[];
 	totalCost: number;
 	error?: string;
 }
@@ -231,14 +237,24 @@ function reportSteps(
  */
 async function logicalOutFiles(
 	outFiles: string[],
+	outFilesByNode: { nodeId: string; path: string }[],
 	projectPath: string,
 	log: (level: 'info' | 'warn' | 'error', text: string) => void,
-): Promise<string[]> {
+): Promise<{ outFiles: string[]; outFilesByNode: { nodeId: string; path: string }[] }> {
 	const inside: string[] = [];
 	const outside: string[] = [];
+	// Логические пути каждого машинного пути: одна папка раскрывается один раз, и
+	// `outFilesByNode` гарантированно состоит из тех же строк, что и `outFiles`.
+	const expanded = new Map<string, string[]>();
 
 	for (const p of outFiles) {
 		if (typeof p !== 'string' || !p) continue;
+		if (expanded.has(p)) {
+			inside.push(...expanded.get(p)!);
+			continue;
+		}
+		const mine: string[] = [];
+		expanded.set(p, mine);
 		const rel = toLogicalPath(projectPath, p);
 		if (rel === null) {
 			outside.push(p);
@@ -252,20 +268,38 @@ async function logicalOutFiles(
 				const { files } = await listFolderNames(p, true);
 				for (const name of files) {
 					const n = name.replace(/\\/g, '/');
-					inside.push(rel ? `${rel}/${n}` : n);
+					mine.push(rel ? `${rel}/${n}` : n);
 				}
 			} catch (e) {
 				log('warn', `[worker] папка результата не прочитана, в отчёт не попала: ${p} (${e})`);
 			}
-			continue;
+		} else if (rel) {
+			mine.push(rel);
 		}
-		if (rel) inside.push(rel);
+		inside.push(...mine);
 	}
 
 	if (outside.length > 0) {
 		log('warn', `[worker] в отчёт не попали файлы вне папки проекта (их нет в облаке): ${outside.join(', ')}`);
 	}
-	return [...new Set(inside)];
+
+	// Пара на (нода, путь) — одна; один файл от двух финальных нод даст две пары.
+	const seen = new Set<string>();
+	const byNode: { nodeId: string; path: string }[] = [];
+	for (const { nodeId, path } of outFilesByNode) {
+		if (!nodeId || nodeId.length > 200) continue;
+		for (const lp of expanded.get(path) ?? []) {
+			const key = `${nodeId}\u0000${lp}`;
+			if (seen.has(key)) continue;
+			seen.add(key);
+			byNode.push({ nodeId, path: lp });
+		}
+	}
+	if (byNode.length > 500) {
+		log('warn', `[worker] привязка файлов к нодам обрезана до 500 из ${byNode.length}`);
+		byNode.length = 500;
+	}
+	return { outFiles: [...new Set(inside)], outFilesByNode: byNode };
 }
 
 export async function runTask(
@@ -290,7 +324,7 @@ export async function runTask(
 			? 'mainSearch.output пуст'
 			: `источник: ${JSON.stringify(got[0]).slice(0, 300)}`;
 		log('error', `[worker] задача ${task.taskId}: нет ни fileId, ни имени источника, ${what}`);
-		return { status: 'error', outFiles: [], totalCost: 0, error: `в задаче нет ни fileId, ни имени источника (${what})` };
+		return { status: 'error', outFiles: [], outFilesByNode: [], totalCost: 0, error: `в задаче нет ни fileId, ни имени источника (${what})` };
 	}
 
 	// 0. Гейт учёток внешних сервисов — ДО скачивания файла и любой другой работы.
@@ -304,7 +338,7 @@ export async function runTask(
 	const accountProblems = await checkRequiredAccounts(await collectRequiredAccountsFromPayload(payload), task.taskId);
 	if (accountProblems.length > 0) {
 		const reason = accountProblems.map(describeProblem).join('; ');
-		return { status: 'error', outFiles: [], totalCost: 0, error: reason };
+		return { status: 'error', outFiles: [], outFilesByNode: [], totalCost: 0, error: reason };
 	}
 
 	// 1. Каталог проекта в локальном индексе. Без этого `mirror_path_for` не знает, где
@@ -345,7 +379,7 @@ export async function runTask(
 		if (files.length === 0) {
 			// Пустая папка обработку не даст, а отсутствующая — тем более: отвечаем сразу,
 			// а не пустым прогоном, который сайт засчитал бы успехом.
-			return { status: 'error', outFiles: [], totalCost: 0, error: `папка источника пуста или её нет в каталоге: ${source.folderPath ?? ''}/${source.name ?? basename(filePath)}` };
+			return { status: 'error', outFiles: [], outFilesByNode: [], totalCost: 0, error: `папка источника пуста или её нет в каталоге: ${source.folderPath ?? ''}/${source.name ?? basename(filePath)}` };
 		}
 		for (const name of files) {
 			if (signal.aborted) break;
@@ -497,7 +531,7 @@ export async function runTask(
 		if (result.status !== 'done') {
 			return {
 				status: 'error',
-				outFiles: await logicalOutFiles(result.outFiles, projectPath, log),
+				...(await logicalOutFiles(result.outFiles, result.outFilesByNode, projectPath, log)),
 				totalCost: result.totalCost ?? 0,
 				error: 'обработка завершилась с ошибкой',
 			};
@@ -511,7 +545,7 @@ export async function runTask(
 
 		return {
 			status: 'done',
-			outFiles: await logicalOutFiles(result.outFiles, projectPath, log),
+			...(await logicalOutFiles(result.outFiles, result.outFilesByNode, projectPath, log)),
 			totalCost: result.totalCost ?? 0,
 		};
 	} finally {

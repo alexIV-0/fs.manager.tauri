@@ -54,11 +54,21 @@ export type QueueConfig = {
 
 export type QueueServices = Pick<PluginContext, 'fs' | 'invoke'>;
 
+export interface OutFileByNode {
+	nodeId: string;
+	path: string;
+}
+
 export interface Queue {
 	/** Задача или `null`. Пустая очередь — норма, а не ошибка. */
 	claim(): Promise<WorkerTask | null>;
 	progress(taskId: string, stepId: string, status: StepStatus, message?: string): Promise<void>;
-	done(taskId: string, outFiles: string[], totalCost: number): Promise<void>;
+	/**
+	 * `outFilesByNode` — необязательная привязка файлов к терминальным нодам графа.
+	 * Добавлена последним аргументом: старый раннер его не передаёт, старый плагин
+	 * его не читает, и обе комбинации работают как раньше.
+	 */
+	done(taskId: string, outFiles: string[], totalCost: number, outFilesByNode?: OutFileByNode[]): Promise<void>;
 	failed(taskId: string, error: string): Promise<void>;
 	/** Аварийный стоп: вернуть задачу в очередь, не дожидаясь протухания аренды. */
 	release(taskId: string): Promise<void>;
@@ -103,8 +113,13 @@ function siteQueue(_cfg: QueueConfig, { invoke }: QueueServices): Queue {
 		async progress(taskId, stepId, status, message) {
 			await invoke('storage_queue_progress', { taskId, stepId, status, message: message ?? null });
 		},
-		async done(taskId, outFiles, totalCost) {
-			await invoke('storage_queue_done', { taskId, outFiles, totalCost });
+		async done(taskId, outFiles, totalCost, outFilesByNode) {
+			await invoke('storage_queue_done', {
+				taskId,
+				outFiles,
+				outFilesByNode: outFilesByNode && outFilesByNode.length > 0 ? outFilesByNode : null,
+				totalCost,
+			});
 		},
 		async failed(taskId, error) {
 			await invoke('storage_queue_failed', { taskId, error });
@@ -127,6 +142,7 @@ type MockRow = {
 	leaseExpiresAt?: string | null;
 	steps?: { stepId: string; status: StepStatus; message?: string; at: string }[];
 	outFiles?: string[];
+	outFilesByNode?: OutFileByNode[];
 	totalCost?: number;
 	error?: string;
 };
@@ -196,10 +212,11 @@ function mockQueue(cfg: QueueConfig, { fs }: QueueServices): Queue {
 			});
 		},
 
-		async done(taskId, outFiles, totalCost) {
+		async done(taskId, outFiles, totalCost, outFilesByNode) {
 			await update(taskId, (row) => {
 				row.status = 'done';
 				row.outFiles = outFiles;
+				row.outFilesByNode = outFilesByNode;
 				row.totalCost = totalCost;
 				row.leaseExpiresAt = null;
 			});

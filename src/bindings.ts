@@ -1763,9 +1763,9 @@ async storageQueueProgress(taskId: string, stepId: string, status: QueueStepStat
     else return { status: "error", error: e  as any };
 }
 },
-async storageQueueDone(taskId: string, outFiles: string[], totalCost: number) : Promise<Result<null, string>> {
+async storageQueueDone(taskId: string, outFiles: string[], outFilesByNode: OutFileByNode[] | null, totalCost: number) : Promise<Result<null, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("storage_queue_done", { taskId, outFiles, totalCost }) };
+    return { status: "ok", data: await TAURI_INVOKE("storage_queue_done", { taskId, outFiles, outFilesByNode, totalCost }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -3401,6 +3401,15 @@ mtime: number;
  * остановили вручную, сама она не возобновится.
  */
 reason: string }
+/**
+ * Пара «финальная нода графа → файл результата» в `done` очереди (`outFilesByNode`).
+ * 
+ * `path` — в той же логической форме, что и `outFiles` (`OUT/08 August/x.mp4`), и
+ * каждый такой путь есть в `outFiles`. `nodeId` — id терминальной ноды графа
+ * (`options.json`), без суффикса итерации цикла `#N`. Поле необязательное: старый
+ * сайт неизвестный ключ игнорирует, старая программа его не шлёт.
+ */
+export type OutFileByNode = { nodeId: string; path: string }
 /**
  * Ответ на «что это за путь» БЕЗ скачивания.
  * 

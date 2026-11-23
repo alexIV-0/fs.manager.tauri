@@ -179,6 +179,12 @@ export interface ItemResult {
 	status: string;
 	/** Пути финальных файлов. Пусто — шаги упали или терминальных шагов не было. */
 	outFiles: string[];
+	/**
+	 * Те же пути с id терминальной ноды графа, которая их выдала (`nodeId` без `#N`
+	 * итерации цикла). Каждый `path` есть в `outFiles`. Нужен сайту, чтобы привязать
+	 * результат к выходу ноды, а не угадывать по имени.
+	 */
+	outFilesByNode: { nodeId: string; path: string }[];
 	/** Суммарная цена прогона. `undefined` — ни один шаг цену не считает. */
 	totalCost?: number;
 	/** Хронометраж выходных медиафайлов, `HH:MM:SS`. */
@@ -394,7 +400,7 @@ export async function processItem(item: any, signal: AbortSignal, runId: string,
 
 	// Тест: исходник, заливка, статистика и аналитика не трогаются вовсе.
 	if (test) {
-		return { status: aborted ? 'aborted' : allStepsSucceeded ? 'done' : 'error', outFiles: [], duration: '00:00:00' };
+		return { status: aborted ? 'aborted' : allStepsSucceeded ? 'done' : 'error', outFiles: [], outFilesByNode: [], duration: '00:00:00' };
 	}
 
 	// Post-обработка оригинала
@@ -491,7 +497,7 @@ export async function processItem(item: any, signal: AbortSignal, runId: string,
 	const totalCost = hasCostTracking ? ctx.accumulatedCost : undefined;
 
 	// Собираем пути финальных файлов + суммарный хронометраж выходных медиафайлов.
-	const { secs: mediaDurationSecs, files: outFiles } = await collectOutputInfo(ctx, steps);
+	const { secs: mediaDurationSecs, files: outFiles, filesByNode: outFilesByNode } = await collectOutputInfo(ctx, steps);
 	const duration = secsToDurationStr(mediaDurationSecs);
 
 	// Результат лёг в зеркало → заливаем. ЭТО основной триггер заливки в облако:
@@ -515,7 +521,7 @@ export async function processItem(item: any, signal: AbortSignal, runId: string,
 	}
 
 	send('item:end', { itemId, status: finalStatus, totalCost, duration, outFiles, statsTargets });
-	return { status: finalStatus, outFiles, totalCost, duration };
+	return { status: finalStatus, outFiles, outFilesByNode, totalCost, duration };
 }
 
 // ─── Выполнение шага ─────────────────────────────────────────────────────────
@@ -878,7 +884,7 @@ function secsToDurationStr(secs: number): string {
 async function collectOutputInfo(
 	ctx: ExecutionContext,
 	steps: { stepId: string; isTerminal: boolean }[],
-): Promise<{ secs: number; files: string[] }> {
+): Promise<{ secs: number; files: string[]; filesByNode: { nodeId: string; path: string }[] }> {
 	const types = typeOfFile_store.getState().patternStore;
 	const mediaExts = new Set<string>(
 		types
@@ -889,8 +895,12 @@ async function collectOutputInfo(
 
 	let totalSecs = 0;
 	const files: string[] = [];
+	const filesByNode: { nodeId: string; path: string }[] = [];
 	for (const step of steps) {
 		if (!step.isTerminal) continue;
+		// Id ноды графа: ключ шага и есть id ноды из options.json; суффикс итерации
+		// цикла (`#N`) срезаем на всякий случай — сайт знает только исходный id.
+		const nodeId = graphNodeIdOf(step.stepId);
 		const output = ctx.results.get(step.stepId);
 		const outputs = Array.isArray(output) ? output : (output != null ? [output] : []);
 		for (const item of outputs) {
@@ -899,6 +909,7 @@ async function collectOutputInfo(
 				: (item as any)?.path ?? (item as any)?.filePath ?? (item as any)?.outputPath ?? null;
 			if (typeof filePath !== 'string' || !filePath) continue;
 			files.push(filePath); // все терминальные выходы (не только медиа)
+			filesByNode.push({ nodeId, path: filePath });
 			const ext = filePath.split('.').pop()?.toLowerCase() ?? '';
 			if (!mediaExts.has(ext)) continue; // хронометраж — только по медиа
 			try {
@@ -915,5 +926,11 @@ async function collectOutputInfo(
 			}
 		}
 	}
-	return { secs: totalSecs, files };
+	return { secs: totalSecs, files, filesByNode };
+}
+
+/** `node#3` → `node`: id ноды графа без суффикса итерации цикла. */
+export function graphNodeIdOf(stepId: string): string {
+	const i = stepId.indexOf('#');
+	return i >= 0 ? stepId.slice(0, i) : stepId;
 }

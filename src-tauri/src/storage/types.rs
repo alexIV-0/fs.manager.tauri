@@ -895,3 +895,16 @@ pub struct SubtreeStats {
     pub local_bytes: i64,
     pub children: Vec<SubtreeChild>,
 }
+
+/// Пара «финальная нода графа → файл результата» в `done` очереди (`outFilesByNode`).
+///
+/// `path` — в той же логической форме, что и `outFiles` (`OUT/08 August/x.mp4`), и
+/// каждый такой путь есть в `outFiles`. `nodeId` — id терминальной ноды графа
+/// (`options.json`), без суффикса итерации цикла `#N`. Поле необязательное: старый
+/// сайт неизвестный ключ игнорирует, старая программа его не шлёт.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct OutFileByNode {
+    pub node_id: String,
+    pub path: String,
+}

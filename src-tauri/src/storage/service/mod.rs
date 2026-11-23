@@ -883,6 +883,7 @@ impl StorageService {
         &self,
         task_id: &str,
         out_files: Vec<String>,
+        out_files_by_node: Option<Vec<super::types::OutFileByNode>>,
         total_cost: f64,
     ) -> Result<(), String> {
         let p = self.require_provider()?;
@@ -891,6 +892,7 @@ impl StorageService {
             &super::client::MachineRef { uuid, hostname },
             task_id,
             out_files,
+            out_files_by_node,
             total_cost,
         )
         .await
