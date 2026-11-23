@@ -143,9 +143,10 @@ impl Provider {
         machine: &MachineRef<'_>,
         task_id: &str,
         out_files: Vec<String>,
+        out_files_by_node: Option<Vec<super::types::OutFileByNode>>,
         total_cost: f64,
     ) -> StorageResult<()> {
-        dispatch!(self, queue_done(machine, task_id, out_files, total_cost))
+        dispatch!(self, queue_done(machine, task_id, out_files, out_files_by_node, total_cost))
     }
 
     pub async fn queue_failed(

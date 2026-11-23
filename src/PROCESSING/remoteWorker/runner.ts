@@ -255,7 +255,7 @@ async function pollLoop(queue: any, signal: AbortSignal): Promise<void> {
 			if (signal.aborted) break;
 
 			if (outcome.status === 'done') {
-				await queue.done(task.taskId, outcome.outFiles, outcome.totalCost);
+				await queue.done(task.taskId, outcome.outFiles, outcome.totalCost, outcome.outFilesByNode);
 				store().setStatus({ doneCount: store().status.doneCount + 1, lastError: null, lastAt: Math.floor(Date.now() / 1000) });
 				logWin('info', `[worker] задача ${task.taskId} готова: файлов ${outcome.outFiles.length}, цена ${outcome.totalCost}`);
 			} else {
