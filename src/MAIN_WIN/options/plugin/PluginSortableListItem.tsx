@@ -7,7 +7,7 @@ import { Input } from '@kit/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@kit/ui/select';
 import { Trash2, AlertCircle } from 'lucide-react';
 import { plugin_Store, PluginItem } from '@/Store/MainWin/plugin_store';
-import { COST_UNITS } from '@/NODE_WIN/builder/types';
+import { COST_UNITS } from '@/MAIN_WIN/options/PluginBuilderWin/types';
 
 interface SortableListItemProps {
 	plugin: PluginItem;

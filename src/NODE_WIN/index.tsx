@@ -7,7 +7,7 @@ import { TooltipProvider } from '@kit/ui/tooltip';
 import { Button } from '@kit/ui/button';
 import { ReactFlowProvider } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { lazy, memo, Suspense, useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 
 import { SavedState } from './definitions/types';
 import NodeView from './layout/FlowNodeView';
@@ -24,10 +24,6 @@ import TopPanel from './layout/TopPanel';
 import Sidebar from './layout/Sidebar';
 import { ProcessingEventListener } from './nodes/components/ProcessingEventListener';
 import { ProcessingStatusBar } from './nodes/components/ProcessingStatusBar';
-import { useBuilderMode } from './builder/useBuilderMode';
-
-// Билдер плагинов (только dev) — отдельным чанком: в обычной работе окна он не грузится.
-const PluginBuilder = lazy(() => import('./builder'));
 
 // NodeApp.tsx - основной компонент
 function NodeApp() {
@@ -37,8 +33,6 @@ function NodeApp() {
 	const [isLoading, setIsLoading] = useState(true);
 	const [initError, setInitError] = useState<string | null>(null);
 	const [pluginUINodes, setPluginUINodes] = useState<CollectedUINode[]>([]);
-	// Режим окна: холст или билдер плагинов (dev) — src/NODE_WIN/builder/useBuilderMode.ts.
-	const { isBuilder, builderMounted, exitBuilder } = useBuilderMode();
 
 	// F12 toggles this window's DevTools (dev/devtools builds). Mirrors PreviewApp.
 	useKeyboardShortcut({ key: 'F12', skipOnInput: false, callback: () => window.tauriAPI.openDevTools() });
@@ -101,27 +95,14 @@ function NodeApp() {
 	}
 
 	return (
-		<>
-			{/* В режиме билдера холст скрыт, но не размонтирован: несохранённый граф и история
-			    отмены остаются. Билдер, однажды открытый, тоже живёт скрытым. */}
-			<div className={isBuilder ? 'hidden' : 'contents'}>
-				<LoadedNodeApp
-					path={path}
-					addPath={addPath}
-					savedState={savedState}
-					setSavedState={setSavedState}
-					initialized={initialized}
-					pluginUINodes={pluginUINodes}
-				/>
-			</div>
-			{builderMounted && (
-				<TooltipProvider delayDuration={300}>
-					<Suspense fallback={isBuilder ? <FullScreenLoader message='Loading Plugin Builder...' /> : null}>
-						<PluginBuilder visible={isBuilder} onExit={exitBuilder} />
-					</Suspense>
-				</TooltipProvider>
-			)}
-		</>
+		<LoadedNodeApp
+			path={path}
+			addPath={addPath}
+			savedState={savedState}
+			setSavedState={setSavedState}
+			initialized={initialized}
+			pluginUINodes={pluginUINodes}
+		/>
 	);
 }
 

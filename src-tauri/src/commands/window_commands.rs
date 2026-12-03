@@ -295,31 +295,18 @@ impl LogState {
 
 // ==================== NODE WINDOW ====================
 
-/// Открыть окно редактора нод (или вывести вперёд уже открытое).
-///
-/// `data` — путь проекта. `builder: true` — открыть окно в режиме билдера плагинов (только
-/// dev-сборка, в выпуске — ошибка). В режиме билдера проект не трогаем: `data` не
-/// запоминается и `update-data` не шлётся — холст под билдером остаётся с прежним проектом.
-///
-/// Режим окна: новое окно получает его в адресе (`nodeWin.html?mode=builder`), уже открытое —
-/// событием `node-win-mode` (`"builder"` | `"canvas"`). Открытие проекта возвращает окно к холсту.
+/// Открыть окно редактора нод (или вывести вперёд уже открытое) и передать путь проекта.
 #[tauri::command]
 #[specta::specta]
 pub async fn open_node_window(
     app: tauri::AppHandle,
     data: String,
-    builder: Option<bool>,
     state: tauri::State<'_, Mutex<NodeWindowState>>,
 ) -> Result<bool, String> {
-    // Билдер плагинов — только в dev-сборке, как и кнопка в главном окне (`isDev` плагин-менеджера).
-    let builder = builder.unwrap_or(false);
-    if builder && !cfg!(debug_assertions) {
-        return Err("Билдер плагинов есть только в dev-сборке".into());
-    }
-    println!("[NodeWindow] 🚀 open_node_window called with data: {} (builder: {})", data, builder);
+    println!("[NodeWindow] 🚀 open_node_window called with data: {}", data);
 
-    // Сохраняем данные в глобальное состояние (в режиме билдера проекта нет — не трогаем)
-    if !builder {
+    // Сохраняем данные в глобальное состояние
+    {
         let mut node_state = state.lock().map_err(|e| e.to_string())?;
         node_state.last_data = Some(data.clone());
         println!("[NodeWindow] 💾 Saved data to global state");
@@ -330,13 +317,6 @@ pub async fn open_node_window(
         println!("[NodeWindow] 🔄 Window already exists, showing and sending data");
         existing_win.show().map_err(|e| e.to_string())?;
         existing_win.set_focus().map_err(|e| e.to_string())?;
-        // Режим окна: билдер или холст. Открытие проекта выводит окно из билдера к холсту.
-        existing_win
-            .emit_to("nodeWin", "node-win-mode", if builder { "builder" } else { "canvas" })
-            .map_err(|e| e.to_string())?;
-        if builder {
-            return Ok(true);
-        }
         // Отправляем данные
         println!("[NodeWindow] 📤 Emitting update-data to existing window");
         existing_win
@@ -347,13 +327,11 @@ pub async fn open_node_window(
     }
 
     println!("[NodeWindow] ✨ Creating new window");
-    // Режим нового окна — в адресе: событие до монтирования React потерялось бы.
-    let url = if builder { "nodeWin.html?mode=builder" } else { "nodeWin.html" };
     // Создаём новое окно. disable_drag_drop_handler() — иначе HTML5 drag-and-drop ломается.
     let window = WebviewWindowBuilder::new(
         &app,
         "nodeWin",
-        WebviewUrl::App(url.into()),
+        WebviewUrl::App("nodeWin.html".into()),
     )
     .title("fsManager — Node Editor")
     .inner_size(1400.0, 900.0)
@@ -386,11 +364,6 @@ pub async fn open_node_window(
     // autosave на новый экземпляр окна (старый обработчик умер вместе со старым окном).
     crate::commands::window_state::apply_saved_state(&app, "nodeWin");
     crate::commands::window_state::register_autosave(&app, "nodeWin");
-
-    // В режиме билдера данных нет: холст под билдером сам запросит прежний проект (request_data).
-    if builder {
-        return Ok(true);
-    }
 
     // Отправляем данные после загрузки
     let data_clone = data.clone();

@@ -2520,18 +2520,11 @@ async pathJoin(segments: string[]) : Promise<Result<string, string>> {
 }
 },
 /**
- * Открыть окно редактора нод (или вывести вперёд уже открытое).
- *
- * `data` — путь проекта. `builder: true` — открыть окно в режиме билдера плагинов (только
- * dev-сборка, в выпуске — ошибка). В режиме билдера проект не трогаем: `data` не
- * запоминается и `update-data` не шлётся — холст под билдером остаётся с прежним проектом.
- *
- * Режим окна: новое окно получает его в адресе (`nodeWin.html?mode=builder`), уже открытое —
- * событием `node-win-mode` (`"builder"` | `"canvas"`). Открытие проекта возвращает окно к холсту.
+ * Открыть окно редактора нод (или вывести вперёд уже открытое) и передать путь проекта.
  */
-async openNodeWindow(data: string, builder: boolean | null) : Promise<Result<boolean, string>> {
+async openNodeWindow(data: string) : Promise<Result<boolean, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("open_node_window", { data, builder }) };
+    return { status: "ok", data: await TAURI_INVOKE("open_node_window", { data }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };

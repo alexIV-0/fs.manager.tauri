@@ -2,9 +2,10 @@ import { Button } from '@kit/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
 import { cn } from '@kit/ui/cn';
 import { SyncStatusButton } from './Storage/SyncStatusButton';
-import { commands, unwrap } from '@/Utils/specta';
+import { commands } from '@/Utils/specta';
 import { AlertTriangle, Blocks, BookOpen, FileText, Hammer, Settings, Wrench, Search } from 'lucide-react';
 import OptionsPopover from './options/Options.Popover';
+import { PluginBuilderModal } from './options/plugin/PluginBuilderModal';
 import { useState, useEffect } from 'react';
 import { isScanningStore } from '@/Store/MainWin/isScaning_store';
 import { plugin_Store } from '@/Store/MainWin/plugin_store';
@@ -25,6 +26,7 @@ const ICON_BTN = 'mx-2.5 h-auto w-auto rounded-full p-0 text-ws-3 hover:bg-trans
 export function MainTopPanel() {
 	const { isScanning } = isScanningStore();
 	const [open, setOpen] = useState(false);
+	const [builderOpen, setBuilderOpen] = useState(false);
 	const [docOpen, setDocOpen] = useState(false);
 	const [descOpen, setDescOpen] = useState(false);
 	const [isDev, setIsDev] = useState(false);
@@ -58,15 +60,6 @@ export function MainTopPanel() {
 	};
 
 	const openDevTools = () => window.tauriAPI.openDevTools();
-	// Билдер плагинов живёт в окне NODE_WIN (режим «Билдер», только dev): команда открывает окно
-	// в этом режиме или выводит вперёд уже открытое, переключив его в билдер. Проект окна не меняется.
-	const openPluginBuilder = async () => {
-		try {
-			unwrap(await commands.openNodeWindow('', true));
-		} catch (err) {
-			console.error('[MainTopPanel] не удалось открыть билдер плагинов:', err);
-		}
-	};
 	const openLogWindow = () => commands.logWindowOpen();
 
 	const hasMissingPlugins = getFilteredGroups().some((group) => group.plugins.some((p) => !p.exists));
@@ -149,12 +142,12 @@ export function MainTopPanel() {
 								variant='ghost'
 								size='icon'
 								className={cn(ICON_BTN, 'opacity-70 hover:opacity-100 [&_svg]:size-5')}
-								onClick={openPluginBuilder}
+								onClick={() => setBuilderOpen(true)}
 							>
 								<Blocks strokeWidth={1} size={20} />
 							</Button>
 						</TooltipTrigger>
-						<TooltipContent className='text-xs'>Билдер плагинов (dev) — в окне нод</TooltipContent>
+						<TooltipContent className='text-xs'>Билдер плагинов (dev)</TooltipContent>
 					</Tooltip>
 				)}
 				{/*
@@ -178,6 +171,7 @@ export function MainTopPanel() {
 			</div>
 
 			<OptionsPopover open={open} handleClose={() => setOpen(false)} />
+			{isDev && <PluginBuilderModal open={builderOpen} onClose={() => setBuilderOpen(false)} />}
 			<DocModal open={docOpen} onClose={() => setDocOpen(false)} />
 			<ProjectSearchModal open={projectSearchOpen} onClose={() => setProjectSearchOpen(false)} />
 			{projectPath && (

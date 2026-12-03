@@ -159,8 +159,10 @@
   нодой, AItranslateVA с двумя языками и масками языка.
 
 Итог волны 2026-12-03: 38 из 47 пользовательских плагинов на v2. Остались девять: шесть с окнами (`addTitle`,
-`convertFile_v2`, `keyingFFmpeg`, `ffSwitch`, `splitFile`, `checkFolder`) и особые `loop`, `finder`, `autoTGcollect`;
-системные `remoteWorker`, `updater` — отдельно. `overlayAndOffset` переведён в `add-portable-plugins` 9.1.
+`convertFile_v2`, `keyingFFmpeg`, `ffSwitch`, `splitFile`, `checkFolder`) и особые `loop`, `finder`, `autoTGcollect`.
+Системные `remoteWorker`, `updater` по решению владельца 2026-12-03 остаются как есть: их основная логика уже в
+программе, а плагины — адаптеры и переключатели; перенос в ядро и перевод на v2 не нужны. `overlayAndOffset` переведён
+в `add-portable-plugins` 9.1.
 
 ## Найдено по ходу
 

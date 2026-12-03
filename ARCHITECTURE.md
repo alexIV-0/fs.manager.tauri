@@ -58,7 +58,7 @@
 - `MainFolderColumn/` — колонка главных папок (корни, которые добавил пользователь)
 - `ProjectFolderColumn/` — колонка проектов внутри главной папки + `ProjectStatsModal`
 - `FileExplorerColumn/` — колонка файлов, контекстное меню, drag-n-drop, локальная и облачная версии верхней панели (`TopPanelLocal` / `TopPanelGD`)
-- `options/` — все настройки: `tabs/` (Main, Nodes, Paths, Types, Storage, панель загрузки зависимостей), `plugin/`. Билдер плагинов с 2026-12 живёт в NODE_WIN (`src/NODE_WIN/builder/`)
+- `options/` — все настройки: `tabs/` (Main, Nodes, Paths, Types, Storage, панель загрузки зависимостей), `plugin/`. Билдер плагинов — `PluginBuilderWin/`, открывается модалкой из верхней панели в dev-режиме
 - `Storage/` — значки, статус синхронизации, панель передач, диалог добавления облачной папки
 - `ProjectSearch/` — модальное окно поиска по проектам с облаком плагинов
 - `Universal/` — немногие оставшиеся обёртки окна (`MyAutocomplete`, `MyTypography`, `MyStyledSearch`) на `kit/ui`
@@ -74,7 +74,7 @@
 
 **Где код.** `src/NODE_WIN/`: `nodes/` (109 файлов; `properties/` — 43 компонента контролов на верхнем уровне плюс шесть подкаталогов-редакторов `ConvertEdit`/`KeyingEdit`/`OverlayEdit`/`TextEdit`/`TitleEdit`/`VideoAdjustEdit`, всего 92 файла), `hooks/` (21), `utils/` (17), `layout/` (10), `definitions/`, `edges/`.
 
-**Интерфейс** (с 2026-12, `openspec/changes/move-node-win-to-tailwind`): Tailwind и `kit/ui`, как во всей программе (см. выше «Интерфейс программы»); своё у окна нод — правило против мерцания в `src/NODE_WIN/node-win.css`. Окна настроек (`*Edit`) берут программу только через `host` (`nodes/properties/host.tsx`) — задел под окна плагинов на сайте. Режим «Билдер плагинов» (dev) — `src/NODE_WIN/builder/`, открывается из главного окна `openNodeWindow('', true)`.
+**Интерфейс** (с 2026-12, `openspec/changes/move-node-win-to-tailwind`): Tailwind и `kit/ui`, как во всей программе (см. выше «Интерфейс программы»); своё у окна нод — правило против мерцания в `src/NODE_WIN/node-win.css`. Окна настроек (`*Edit`) берут программу только через `host` (`nodes/properties/host.tsx`) — задел под окна плагинов на сайте. Билдер плагинов находится не здесь, а в главном окне; его превью использует компоненты NODE_WIN.
 
 Ключевое устройство: React Flow 12 в **controlled-режиме**, единственная точка изменений — `onNodesChange`/`onEdgesChange` в `hooks/useFlowActions.tsx`. Ноды не пишутся как React-компоненты: `hooks/useFlowTypes.tsx` отдаёт `GenericNode` для всех типов, кроме `spy`, а состав ноды строится из `ui.json` плагина через `nodes/components/GenericProperty.tsx` (`switch (controlType)`).
 
@@ -182,7 +182,7 @@ runProcessing
 
 Это не один пласт, а три; их путают чаще всего.
 
-**8а. Авторинг.** Как плагин написать. **Новый — в формате v2** (один плагин для машины и сайта): `plugins-dev/<id>/` = `plugin.json` + `node.ts` (описание ноды → `node.json`) + `run.ts` (исполнение → `run.js`); договор — `kit/plugin/contract.ts` (копия у сайта), заготовка — `plugins-dev/_template/`, проверка — `npm run plugins:check` со случаем `scripts/plugin-cases/<id>.mjs`. Старый формат v1 — `plugin.json` (манифест) + `ui.json` (целиковое определение ноды) + код; им написано большинство из 45 плагинов, перевод — `openspec/changes/move-plugins-to-v2/`. Спека v1 — `plugins-dev/_template/plugin.md` и `ui.md`, UI-конструктор v1 — режим «Билдер» окна NODE_WIN (`src/NODE_WIN/builder/`). Правила и мины — `plugins-dev/CLAUDE.md`, процедура — скилл `/new-plugin`.
+**8а. Авторинг.** Как плагин написать. **Новый — в формате v2** (один плагин для машины и сайта): `plugins-dev/<id>/` = `plugin.json` + `node.ts` (описание ноды → `node.json`) + `run.ts` (исполнение → `run.js`); договор — `kit/plugin/contract.ts` (копия у сайта), заготовка — `plugins-dev/_template/`, проверка — `npm run plugins:check` со случаем `scripts/plugin-cases/<id>.mjs`. Старый формат v1 — `plugin.json` (манифест) + `ui.json` (целиковое определение ноды) + код; им написано большинство из 45 плагинов, перевод — `openspec/changes/move-plugins-to-v2/`. Спека v1 — `plugins-dev/_template/plugin.md` и `ui.md`, UI-конструктор v1 — модалка «Билдер» главного окна (`src/MAIN_WIN/options/PluginBuilderWin/`). Правила и мины — `plugins-dev/CLAUDE.md`, процедура — скилл `/new-plugin`.
 
 **8б. Host-API — одна живая копия.** Обёртки над IPC (`fs`, `http`, `ffmpeg`, `exec`, `ae`, `paths`, `system`, `fonts`) живут в `src/PluginAPI/host.ts` и передаются плагину третьим аргументом (`ctx`) из `processItem`. Плагин их **не бандлит** — импортирует только тип `PluginContext`, который стирается при сборке. Багфикс в обёртке действует на все 45 плагинов сразу, без пересборки.
 

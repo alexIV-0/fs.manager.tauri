@@ -1,15 +1,12 @@
-// Билдер плагинов — режим окна NODE_WIN (только dev). Включается в src/NODE_WIN/index.tsx,
-// режим приходит из useBuilderMode. Вкладки: plugin.json, поля (ui.json), код. Плагин читается
-// из plugins-dev, сохраняется туда же, «Build & Load» собирает его и загружает в программу.
-//
-// Холст под билдером остаётся смонтированным (скрыт), поэтому клавиши из билдера до него не
-// доходят: корень ловит keydown/keyup и не пускает их выше — иначе Ctrl+Z, Ctrl+C/V, Delete, Tab
-// и Ctrl+S сработали бы на невидимом графе. F12 (DevTools окна) пропускаем.
+// Билдер плагинов — модалка главного окна (только dev). Вкладки: plugin.json, поля (ui.json), код.
+// Плагин читается из plugins-dev, сохраняется туда же, «Build & Load» собирает его и загружает
+// в программу. Компонент остаётся смонтированным между открытиями, поэтому правки не теряются.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowDownToLine, ArrowLeft, FilePlus, Hammer, Save } from 'lucide-react';
+import { ArrowDownToLine, FilePlus, Hammer, Save, X } from 'lucide-react';
 import { emit } from '@tauri-apps/api/event';
 import { Button } from '@kit/ui/button';
 import { cn } from '@kit/ui/cn';
+import { Dialog, DialogContent, DialogTitle } from '@kit/ui/dialog';
 import { Separator } from '@kit/ui/separator';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@kit/ui/tabs';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
@@ -25,10 +22,9 @@ import { DEFAULT_PLUGIN_JSON, makeDefaultUiJson, generateScriptTemplate, normali
 type BuilderTab = 'plugin' | 'ui' | 'script';
 
 interface PluginBuilderProps {
-	/** Виден ли билдер. Скрытый билдер не размонтируется — несохранённые правки живут. */
-	visible: boolean;
-	/** Вернуться к холсту. */
-	onExit: () => void;
+	/** Открыта ли модалка. Сам компонент между открытиями не размонтируется. */
+	open: boolean;
+	onClose: () => void;
 }
 
 // Глубокое сравнение объектов для отслеживания изменений
@@ -36,9 +32,9 @@ function deepEqual(a: any, b: any): boolean {
 	return JSON.stringify(a) === JSON.stringify(b);
 }
 
-/** Не пускаем клавиши к холсту под билдером (см. шапку файла). */
+/** Не пускаем рабочие клавиши билдера в главное окно; Esc закрывает модалку, F12 — DevTools. */
 function isolateKeys(e: React.KeyboardEvent) {
-	if (e.key !== 'F12') e.stopPropagation();
+	if (e.key !== 'F12' && e.key !== 'Escape') e.stopPropagation();
 }
 
 const toolbarButton = 'h-7 shrink-0 gap-1.5 px-2.5 text-xs [&_svg]:size-3';
@@ -53,7 +49,7 @@ function TabLabel({ text, changed }: { text: string; changed: boolean }) {
 	);
 }
 
-export default function PluginBuilder({ visible, onExit }: PluginBuilderProps) {
+export default function PluginBuilder({ open, onClose }: PluginBuilderProps) {
 	const [tab, setTab] = useState<BuilderTab>('plugin');
 	const [resetKey, setResetKey] = useState(0);
 	const [pluginJson, setPluginJson] = useState<PluginJsonData>({ ...DEFAULT_PLUGIN_JSON });
@@ -82,11 +78,11 @@ export default function PluginBuilder({ visible, onExit }: PluginBuilderProps) {
 	const pluginJsonRef = useRef(pluginJson);
 	pluginJsonRef.current = pluginJson;
 
-	// Фокус — в билдер, как только он показан: клавиши тогда идут через его корень (isolateKeys).
+	// Фокус — в билдер при открытии: рабочие клавиши не уходят в главное окно.
 	const rootRef = useRef<HTMLDivElement>(null);
 	useEffect(() => {
-		if (visible) rootRef.current?.focus();
-	}, [visible]);
+		if (open) rootRef.current?.focus();
+	}, [open]);
 
 	const handleLoad = (data: { pluginJson: PluginJsonData; uiJson: UiJsonData; scriptContent: string | null; folderPath: string }) => {
 		setPluginJson(data.pluginJson);
@@ -262,24 +258,31 @@ export default function PluginBuilder({ visible, onExit }: PluginBuilderProps) {
 	const isBusy = saving || building;
 
 	return (
-		<div
-			ref={rootRef}
-			tabIndex={-1}
-			onKeyDown={isolateKeys}
-			onKeyUp={isolateKeys}
-			className={cn('flex h-screen w-screen flex-col overflow-hidden bg-ws-well text-ws-1 outline-none', !visible && 'hidden')}
-		>
+		<Dialog open={open} onOpenChange={(next) => !next && onClose()}>
+			<DialogContent
+				aria-describedby={undefined}
+				showClose={false}
+				className='flex h-[90%] w-[90%] max-w-none flex-col gap-0 overflow-hidden rounded border-2 border-border bg-ws-well p-0 sm:rounded'
+			>
+				<DialogTitle className='sr-only'>Билдер плагинов</DialogTitle>
+				<div
+					ref={rootRef}
+					tabIndex={-1}
+					onKeyDown={isolateKeys}
+					onKeyUp={isolateKeys}
+					className='flex h-full w-full flex-col overflow-hidden bg-ws-well text-ws-1 outline-none'
+				>
 			<Tabs value={tab} onValueChange={(v) => setTab(v as BuilderTab)} className='flex min-h-0 flex-1 flex-col'>
 				{/* ── Панель инструментов ── */}
 				<div className='flex h-11 shrink-0 items-center gap-2 border-b border-border bg-ws-panel px-3'>
 					<Tooltip>
 						<TooltipTrigger asChild>
-							<Button variant='ghost' className={toolbarButton} onClick={onExit}>
-								<ArrowLeft />
-								К холсту
+							<Button variant='ghost' className={toolbarButton} onClick={onClose}>
+								<X />
+								Закрыть
 							</Button>
 						</TooltipTrigger>
-						<TooltipContent className='text-xs'>Вернуться к редактору нод; правки в билдере сохранятся</TooltipContent>
+						<TooltipContent className='text-xs'>Закрыть билдер; несохранённые правки останутся до следующего открытия</TooltipContent>
 					</Tooltip>
 
 					<Separator orientation='vertical' className='mx-1 h-5' />
@@ -361,6 +364,8 @@ export default function PluginBuilder({ visible, onExit }: PluginBuilderProps) {
 			</Tabs>
 
 			<LoadPluginDialog open={loadDialogOpen} onClose={() => setLoadDialogOpen(false)} onLoad={handleLoad} />
-		</div>
+				</div>
+			</DialogContent>
+		</Dialog>
 	);
 }
