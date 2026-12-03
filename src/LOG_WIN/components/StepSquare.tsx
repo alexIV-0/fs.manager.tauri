@@ -1,22 +1,17 @@
-import { Box } from '@mui/material';
+import { cn } from '@kit/ui/cn';
 import type { StepInfo } from '../types';
 import { STEP_COLOR } from '../utils';
 
 export function StepSquare({ status }: { status: StepInfo['status'] }) {
-	const color = STEP_COLOR[status];
 	const isRunning = status === 'running';
 	return (
-		<Box
-			component='span'
-			sx={{
-				display: 'inline-block',
-				width: 10,
-				height: 10,
-				borderRadius: '2px',
-				bgcolor: color,
-				flexShrink: 0,
-				animation: isRunning ? 'pulse 1s ease-in-out infinite' : undefined,
-			}}
+		<span
+			className={cn(
+				'inline-block h-2.5 w-2.5 shrink-0 rounded-2',
+				STEP_COLOR[status].bg,
+				// Мерцание идущего шага — раз в секунду, как было.
+				isRunning && 'animate-[pulse_1s_ease-in-out_infinite]',
+			)}
 		/>
 	);
 }

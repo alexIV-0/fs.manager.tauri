@@ -1,5 +1,6 @@
-import { cyanColor, greyColor } from '@/Store/Color/grayColor';
-import { Box, Button, Modal, Tab, Tabs } from '@mui/material';
+import { Button } from '@kit/ui/button';
+import { Dialog, DialogContent, DialogTitle } from '@kit/ui/dialog';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@kit/ui/tabs';
 import { Cloud, File, FolderCog, KeyRound, Plug, Save, Settings, Waypoints } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { PluginSortableList } from './plugin/PluginSortableList';
@@ -15,71 +16,27 @@ import { getVersion } from '@tauri-apps/api/app';
 import { plugin_Store } from '@/Store/MainWin/plugin_store';
 import { useStore } from 'zustand';
 
-const modalStyle = {
-	position: 'absolute',
-	top: '50%',
-	left: '50%',
-	transform: 'translate(-50%, -50%)',
-	width: '90%',
-	height: '90%',
-	border: '2px solid rgba(113, 113, 113, 0.75)',
-	borderRadius: '4px',
-	boxShadow: 24,
-	bgcolor: greyColor(18),
-	display: 'flex',
-	flexDirection: 'column',
-	overflow: 'hidden',
-};
+// Тонкая полоса прокрутки панели вкладки; бегунок светлеет при наведении.
+const SCROLLBAR =
+	'[&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-track]:rounded [&::-webkit-scrollbar-track]:bg-ws-well [&::-webkit-scrollbar-thumb]:rounded [&::-webkit-scrollbar-thumb]:bg-ws-bubble [&::-webkit-scrollbar-thumb:hover]:bg-ws-4';
 
-const scrollbarStyles = {
-	'&::-webkit-scrollbar': { width: '8px' },
-	'&::-webkit-scrollbar-track': { background: greyColor(10), borderRadius: '4px' },
-	'&::-webkit-scrollbar-thumb': {
-		background: greyColor(30),
-		borderRadius: '4px',
-		'&:hover': { background: greyColor(40) },
-	},
-	scrollbarWidth: 'thin',
-	scrollbarColor: `${greyColor(30)} ${greyColor(10)}`,
-};
+// Вкладка: иконка над подписью, без подложки; выбранная — цветом акцента.
+const TAB_TRIGGER =
+	'min-w-[5.5rem] flex-col gap-1 rounded-none px-4 py-2 text-sm font-medium uppercase text-ws-4 hover:text-ws-2 data-[state=active]:bg-transparent data-[state=active]:text-primary data-[state=active]:shadow-none';
 
 interface TabPanelProps {
 	children?: React.ReactNode;
 	index: number;
-	value: number;
 }
 
 function CustomTabPanel(props: TabPanelProps) {
-	const { children, value, index, ...other } = props;
+	const { children, index } = props;
 
+	// Radix сам прячет неактивную вкладку и не рисует её содержимое — как прежний `value === index`.
 	return (
-		<div
-			role='tabpanel'
-			hidden={value !== index}
-			id={`simple-tabpanel-${index}`}
-			aria-labelledby={`simple-tab-${index}`}
-			style={{ height: '100%', overflow: 'hidden' }}
-			{...other}
-		>
-			{value === index && (
-				<Box
-					sx={{
-						p: '10px 36px',
-						borderBottom: 0.5,
-						borderColor: 'divider',
-						minHeight: '100%',
-						height: '100%',
-						overflow: 'auto',
-						...scrollbarStyles,
-						'&:hover': {
-							'&::-webkit-scrollbar-thumb': { background: greyColor(30) },
-						},
-					}}
-				>
-					{children}
-				</Box>
-			)}
-		</div>
+		<TabsContent value={String(index)} className='mt-0 h-full overflow-hidden focus-visible:ring-0 focus-visible:ring-offset-0'>
+			<div className={`h-full min-h-full overflow-auto border-b border-border px-9 py-2.5 ${SCROLLBAR}`}>{children}</div>
+		</TabsContent>
 	);
 }
 
@@ -119,8 +76,8 @@ export default function OptionsPopover({ open, handleClose }: OptionsPopoverProp
 			.catch(() => {});
 	}, []);
 
-	const handleChange = (_event: React.SyntheticEvent, newValue: number) => {
-		setTabIndex(newValue);
+	const handleChange = (newValue: string) => {
+		setTabIndex(Number(newValue));
 	};
 
 	const commitAndClose = async () => {
@@ -133,98 +90,95 @@ export default function OptionsPopover({ open, handleClose }: OptionsPopoverProp
 	};
 
 	// Сохраняем при любом закрытии модалки (включая Esc).
-	const handleModalClose = (_event: object, _reason: string) => {
+	const handleModalClose = () => {
 		void commitAndClose();
 	};
 
 	return (
-		<Modal open={open} onClose={handleModalClose}>
-			<Box sx={modalStyle}>
-				<Box sx={{ flexShrink: 0, position: 'relative' }}>
-					{version && (
-						<Box
-							sx={{
-								position: 'absolute',
-								left: 12,
-								top: '18px',
-								transform: 'translateY(-50%)',
-								opacity: 0.35,
-								fontSize: '0.72rem',
-								color: 'white',
-								pointerEvents: 'none',
-								userSelect: 'none',
-							}}
+		<Dialog
+			open={open}
+			onOpenChange={(next) => {
+				if (!next) handleModalClose();
+			}}
+		>
+			<DialogContent
+				showClose={false}
+				aria-describedby={undefined}
+				className='flex h-[90vh] w-[90vw] max-w-none flex-col gap-0 overflow-hidden rounded border-2 border-border bg-background p-0 sm:rounded'
+			>
+				<DialogTitle className='sr-only'>Настройки</DialogTitle>
+				<Tabs value={String(tabIndex)} onValueChange={handleChange} className='flex min-h-0 flex-1 flex-col'>
+					<div className='relative shrink-0'>
+						{version && (
+							<div className='pointer-events-none absolute left-3 top-[1.125rem] -translate-y-1/2 select-none text-[0.72rem] text-foreground opacity-[0.35]'>
+								v{version}
+							</div>
+						)}
+						<TabsList className='flex h-auto w-full justify-center rounded-none border-b border-border bg-transparent p-0'>
+							<TabsTrigger value='0' className={TAB_TRIGGER}>
+								<Settings strokeWidth={0.8} size={42} />
+								Main
+							</TabsTrigger>
+							<TabsTrigger value='1' className={TAB_TRIGGER}>
+								<FolderCog strokeWidth={0.8} size={42} />
+								Paths
+							</TabsTrigger>
+							<TabsTrigger value='2' className={TAB_TRIGGER}>
+								<File strokeWidth={0.8} size={42} />
+								Types
+							</TabsTrigger>
+							<TabsTrigger value='3' className={TAB_TRIGGER}>
+								<Waypoints strokeWidth={0.8} size={42} />
+								Nodes
+							</TabsTrigger>
+							<TabsTrigger value='4' className={TAB_TRIGGER}>
+								<Plug strokeWidth={0.8} size={42} />
+								{hasUpdaterPlugin ? 'Plug & Update' : 'Plug'}
+							</TabsTrigger>
+							<TabsTrigger value='5' className={TAB_TRIGGER}>
+								<Cloud strokeWidth={0.8} size={42} />
+								Storage
+							</TabsTrigger>
+							<TabsTrigger value='6' className={TAB_TRIGGER}>
+								<KeyRound strokeWidth={0.8} size={42} />
+								Keys
+							</TabsTrigger>
+						</TabsList>
+						<Button
+							size='sm'
+							onClick={commitAndClose}
+							className='absolute right-3 top-1/2 h-7 -translate-y-1/2 gap-1.5 px-3 text-[0.8rem] [&_svg]:size-3.5'
 						>
-							v{version}
-						</Box>
-					)}
-					<Tabs
-						value={tabIndex}
-						onChange={handleChange}
-						centered
-						slotProps={{ indicator: { style: { display: 'none' } } }}
-						sx={{
-							borderBottom: 0.5,
-							borderColor: 'divider',
-							'& .MuiTab-root': {
-								color: greyColor(50),
-								'&.Mui-selected': { color: cyanColor(80) },
-							},
-						}}
-					>
-						<Tab disableRipple label='Main' id='tab-0' aria-controls='tabpanel-0' icon={<Settings strokeWidth={0.8} size={42} />} />
-						<Tab disableRipple label='Paths' id='tab-1' aria-controls='tabpanel-1' icon={<FolderCog strokeWidth={0.8} size={42} />} />
-						<Tab disableRipple label='Types' id='tab-2' aria-controls='tabpanel-2' icon={<File strokeWidth={0.8} size={42} />} />
-						<Tab disableRipple label='Nodes' id='tab-3' aria-controls='tabpanel-3' icon={<Waypoints strokeWidth={0.8} size={42} />} />
-						<Tab disableRipple label={hasUpdaterPlugin ? 'Plug & Update' : 'Plug'} id='tab-4' aria-controls='tabpanel-4' icon={<Plug strokeWidth={0.8} size={42} />} />
-						<Tab disableRipple label='Storage' id='tab-5' aria-controls='tabpanel-5' icon={<Cloud strokeWidth={0.8} size={42} />} />
-						<Tab disableRipple label='Keys' id='tab-6' aria-controls='tabpanel-6' icon={<KeyRound strokeWidth={0.8} size={42} />} />
-					</Tabs>
-					<Button
-						variant='contained'
-						size='small'
-						startIcon={<Save size={14} />}
-						onClick={commitAndClose}
-						sx={{
-							position: 'absolute',
-							right: 12,
-							top: '50%',
-							transform: 'translateY(-50%)',
-							textTransform: 'none',
-							fontSize: '0.8rem',
-							py: 0.5,
-							bgcolor: cyanColor(60),
-							'&:hover': { bgcolor: cyanColor(75) },
-						}}
-					>
-						Сохранить
-					</Button>
-				</Box>
+							<Save />
+							Сохранить
+						</Button>
+					</div>
 
-				<Box sx={{ flexGrow: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-					<CustomTabPanel value={tabIndex} index={0}>
-						<TabMain draft={draft} setDraft={setDraft} />
-					</CustomTabPanel>
-					<CustomTabPanel value={tabIndex} index={1}>
-						<TabPaths />
-					</CustomTabPanel>
-					<CustomTabPanel value={tabIndex} index={2}>
-						<TabTypes />
-					</CustomTabPanel>
-					<CustomTabPanel value={tabIndex} index={3}>
-						<TabNodes />
-					</CustomTabPanel>
-					<CustomTabPanel value={tabIndex} index={4}>
-						<PluginSortableList />
-					</CustomTabPanel>
-					<CustomTabPanel value={tabIndex} index={5}>
-						<TabStorage />
-					</CustomTabPanel>
-					<CustomTabPanel value={tabIndex} index={6}>
-						<TabKeys />
-					</CustomTabPanel>
-				</Box>
-			</Box>
-		</Modal>
+					<div className='flex min-h-0 flex-grow flex-col overflow-hidden'>
+						<CustomTabPanel index={0}>
+							<TabMain draft={draft} setDraft={setDraft} />
+						</CustomTabPanel>
+						<CustomTabPanel index={1}>
+							<TabPaths />
+						</CustomTabPanel>
+						<CustomTabPanel index={2}>
+							<TabTypes />
+						</CustomTabPanel>
+						<CustomTabPanel index={3}>
+							<TabNodes />
+						</CustomTabPanel>
+						<CustomTabPanel index={4}>
+							<PluginSortableList />
+						</CustomTabPanel>
+						<CustomTabPanel index={5}>
+							<TabStorage />
+						</CustomTabPanel>
+						<CustomTabPanel index={6}>
+							<TabKeys />
+						</CustomTabPanel>
+					</div>
+				</Tabs>
+			</DialogContent>
+		</Dialog>
 	);
 }

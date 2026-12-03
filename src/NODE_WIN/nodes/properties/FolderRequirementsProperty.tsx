@@ -19,16 +19,15 @@
 // иконках, чтобы строка формы читалась так же, как обычное свойство ноды.
 
 import { memo, useCallback, useEffect, useState } from "react";
+import { Button } from "@kit/ui/button";
+import { cn } from "@kit/ui/cn";
+import { Input } from "@kit/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@kit/ui/popover";
 import {
-  Box,
-  Button,
-  IconButton,
-  Popover,
-  Stack,
-  TextField,
   Tooltip,
-  Typography,
-} from "@mui/material";
+  TooltipContent,
+  TooltipTrigger,
+} from "@kit/ui/tooltip";
 import {
   CircleQuestionMark,
   Folder,
@@ -48,12 +47,31 @@ import {
 import { useNodeContext } from "@/NODE_WIN/hooks/useNodeContext";
 import { useUpdateFlow } from "@/NODE_WIN/hooks/useUpdateFlow";
 import { typeOfFile_store } from "@/Store/MainWin/pathPattern_store";
-import { greenColor, greyColor, redColor } from "@/Store/Color/grayColor";
 import { MarkdownMiniEditor } from "@/components/markdown/MarkdownMiniEditor";
 import DDMonly from "./DDMonly";
 import ModalPropertyHeader from "./ModalPropertyHeader";
 import PropertyLabelEditor from "./PropertyLabelEditor";
 import { TooltipBody } from "./CustomTooltip";
+
+// ── Подсказка при наведении ──────────────────────────────────────────────────
+// Короткая подпись над кнопкой (была `Tooltip placement="top"` MUI). Содержимое — в
+// портале, поэтому на него правило «без теней и анимаций в ноде» не распространяется.
+function HintTooltip({
+  title,
+  children,
+}: {
+  title: string;
+  children: React.ReactElement;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent side="top" className="px-2 py-1 text-xs">
+        {title}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
 
 // ── Условие сравнения ────────────────────────────────────────────────────────
 // Состояний ровно два, поэтому это ПЕРЕКЛЮЧАТЕЛЬ, а не выпадающий список: список
@@ -80,38 +98,20 @@ function OpToggle({
       : "Ровно столько";
 
   return (
-    <Tooltip title={title} placement="top" arrow>
-      <span>
+    <HintTooltip title={title}>
+      {/* span — чтобы подсказка показывалась и у выключенной кнопки */}
+      <span className="inline-flex">
         <Button
-          size="small"
-          disableRipple
-          className="nodrag"
+          variant="ghost"
+          size="sm"
+          className="nodrag h-6 w-10 min-w-10 rounded border border-ws-5 px-0 font-mono text-[0.9375rem] leading-none text-ws-1 hover:border-ws-3 hover:bg-ws-hover hover:text-ws-1 disabled:border-ws-5/50 disabled:text-ws-4 disabled:opacity-100"
           disabled={disabled}
           onClick={() => onChange(next)}
-          sx={{
-            minWidth: 40,
-            height: 24,
-            px: 0,
-            fontSize: 15,
-            fontFamily: "monospace",
-            lineHeight: 1,
-            color: greyColor(85),
-            border: `1px solid ${greyColor(35)}`,
-            borderRadius: "4px",
-            "&:hover": {
-              borderColor: greyColor(70),
-              backgroundColor: greyColor(20),
-            },
-            "&.Mui-disabled": {
-              color: greyColor(50),
-              borderColor: greyColor(25),
-            },
-          }}
         >
           {value}
         </Button>
       </span>
-    </Tooltip>
+    </HintTooltip>
   );
 }
 
@@ -163,49 +163,42 @@ function RowTooltip({
   };
 
   return (
-    <>
-      <Tooltip
-        title={value ? "Подсказка" : "Добавить подсказку"}
-        placement="top"
-        arrow
-      >
-        <IconButton
-          disableRipple
-          size="small"
-          className="nodrag"
-          onClick={open}
-          sx={{
-            width: 24,
-            padding: 0,
-            color: value ? greyColor(50) : greyColor(28),
-            "&:hover": { color: greyColor(70) },
-          }}
-        >
-          <CircleQuestionMark size={16} strokeWidth={1} />
-        </IconButton>
-      </Tooltip>
+    <Popover
+      open={Boolean(anchorEl)}
+      onOpenChange={(next) => {
+        if (!next) close();
+      }}
+    >
+      <HintTooltip title={value ? "Подсказка" : "Добавить подсказку"}>
+        <PopoverTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon"
+            className={cn(
+              "nodrag h-6 w-6 p-0 hover:bg-transparent hover:text-ws-3 [&_svg]:size-4",
+              value ? "text-ws-4" : "text-ws-5",
+            )}
+            onClick={open}
+          >
+            <CircleQuestionMark size={16} strokeWidth={1} />
+          </Button>
+        </PopoverTrigger>
+      </HintTooltip>
 
-      <Popover
-        open={Boolean(anchorEl)}
-        anchorEl={anchorEl}
-        onClose={close}
-        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
-        transformOrigin={{ vertical: "top", horizontal: "right" }}
-        slotProps={{
-          paper: {
-            className: "nodrag",
-            sx: { p: 1.5, width: 420, bgcolor: greyColor(12) },
-          },
-        }}
+      {/* Не модальный: внутри редактор с собственными всплывающими окнами (цвет, ссылка) —
+          модальный Radix отключил бы им мышь. Закрытие — Escape и клик снаружи. Фокус в поле
+          ставит сам редактор (autoFocus), поэтому свой автофокус Radix выключен. */}
+      <PopoverContent
+        side="bottom"
+        align="end"
+        className="nodrag w-[420px] p-3"
+        onOpenAutoFocus={(e) => e.preventDefault()}
       >
         {editing ? (
-          <Stack gap={1}>
-            <Typography
-              variant="caption"
-              sx={{ color: greyColor(60), fontFamily: "monospace" }}
-            >
+          <div className="flex flex-col gap-2">
+            <span className="font-mono text-xs text-ws-3">
               // подсказка для того, кто заполняет папку (Markdown)
-            </Typography>
+            </span>
             <MarkdownMiniEditor
               autoFocus
               value={draft}
@@ -215,48 +208,37 @@ function RowTooltip({
               onSubmit={save}
               onCancel={close}
             />
-            <Stack direction="row" alignItems="center" gap={1}>
-              <Button
-                size="small"
-                variant="contained"
-                onClick={save}
-                sx={{ textTransform: "none" }}
-              >
+            <div className="flex items-center gap-2">
+              <Button size="sm" onClick={save}>
                 Сохранить
               </Button>
               <Button
-                size="small"
+                size="sm"
+                variant="ghost"
                 onClick={close}
-                sx={{ textTransform: "none", color: greyColor(60) }}
+                className="text-ws-3"
               >
                 Отмена
               </Button>
-            </Stack>
-          </Stack>
+            </div>
+          </div>
         ) : (
-          <Stack gap={1}>
-            <Box
-              sx={{
-                color: greyColor(70),
-                fontSize: 13,
-                lineHeight: 1.6,
-                maxHeight: 320,
-                overflowY: "auto",
-              }}
-            >
+          <div className="flex flex-col gap-2">
+            <div className="max-h-[320px] overflow-y-auto text-[0.8125rem] leading-relaxed text-ws-2">
               <TooltipBody tooltip={value} />
-            </Box>
+            </div>
             <Button
-              size="small"
+              size="sm"
+              variant="ghost"
               onClick={() => setEditing(true)}
-              sx={{ textTransform: "none", color: greyColor(60) }}
+              className="text-ws-3"
             >
               править
             </Button>
-          </Stack>
+          </div>
         )}
-      </Popover>
-    </>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -293,30 +275,23 @@ function RowCount({
     commit(Number.isFinite(parsed) ? parsed : 0);
   };
 
-  const stepSx = {
-    width: 22,
-    height: 22,
-    padding: 0,
-    borderRadius: "4px",
-    color: greyColor(70),
-    "&:hover": { color: "#fff", backgroundColor: greyColor(25) },
-    "&.Mui-disabled": { color: greyColor(30) },
-  };
+  const stepClass =
+    "nodrag h-[22px] w-[22px] rounded p-0 text-ws-3 hover:bg-ws-hover hover:text-ws-1 disabled:text-ws-5 disabled:opacity-100 [&_svg]:size-3.5";
 
   return (
-    <Stack direction="row" alignItems="center" gap={0.25}>
+    <div className="flex items-center gap-0.5">
       {/* На нуле минус гаснет: нижняя граница — часть смысла поля, а не проверка. */}
-      <IconButton
-        size="small"
-        className="nodrag"
+      <Button
+        variant="ghost"
+        size="icon"
+        className={stepClass}
         disabled={value <= 0}
         onClick={() => commit(value - 1)}
-        sx={stepSx}
       >
         <Minus size={14} />
-      </IconButton>
+      </Button>
 
-      <TextField
+      <Input
         value={text}
         onChange={(e) => {
           // Только цифры; пустая строка разрешена до blur — иначе стереть «1» и
@@ -327,28 +302,18 @@ function RowCount({
           if (Number.isFinite(parsed) && parsed >= 0) onChange(parsed);
         }}
         onBlur={handleBlur}
-        variant="standard"
-        size="small"
-        className="nodrag"
-        // Выравнивание задаётся САМОМУ `<input>`, а не обёртке: `slotProps.input.style`
-        // попадает на корень MUI-инпута, и `textAlign` оттуда до текста не доходит —
-        // число оставалось прижатым влево.
-        sx={{
-          width: 40,
-          "& input": { fontSize: 15, textAlign: "center", padding: 0 },
-        }}
-        slotProps={{ input: { disableUnderline: true } }}
+        className="nodrag h-6 w-10 border-0 bg-transparent p-0 text-center text-[0.9375rem] text-ws-1 md:text-[0.9375rem]"
       />
 
-      <IconButton
-        size="small"
-        className="nodrag"
+      <Button
+        variant="ghost"
+        size="icon"
+        className={stepClass}
         onClick={() => commit(value + 1)}
-        sx={stepSx}
       >
         <Plus size={14} />
-      </IconButton>
-    </Stack>
+      </Button>
+    </div>
   );
 }
 
@@ -373,73 +338,52 @@ function RowEditor({
   const exposed = row.exposed ?? false;
 
   return (
-    <Stack
-      gap={0.5}
-      sx={{
-        border: `1px solid ${greyColor(22)}`,
-        borderRadius: "6px",
-        p: 0.75,
-        backgroundColor: greyColor(12),
-      }}
-    >
+    <div className="flex flex-col gap-1 rounded-md border border-foreground/10 bg-ws-control p-1.5">
       {/* Имя поля формы + трейлинг: «на сайт», подсказка, корзина */}
-      <Stack direction="row" alignItems="center" gap={0.5}>
+      <div className="flex items-center gap-1">
         <PropertyLabelEditor
           label={row.label || "без имени"}
           canRename
           onSave={(label) => onChange({ ...row, label })}
         />
-        <Tooltip
-          title={exposed ? "Показывается на сайте" : "Показать на сайте"}
-          placement="top"
-          arrow
-        >
-          <IconButton
-            disableRipple
-            size="small"
-            className="nodrag"
+        <HintTooltip title={exposed ? "Показывается на сайте" : "Показать на сайте"}>
+          <Button
+            variant="ghost"
+            size="icon"
+            className={cn(
+              "nodrag h-6 w-6 p-0 hover:bg-transparent [&_svg]:size-4",
+              exposed
+                ? "text-success hover:text-success/80"
+                : "text-ws-5 hover:text-ws-3",
+            )}
             onClick={() => onChange({ ...row, exposed: !exposed })}
-            sx={{
-              width: 24,
-              padding: 0,
-              color: exposed ? greenColor(55) : greyColor(40),
-              "&:hover": { color: exposed ? greenColor(65) : greyColor(70) },
-            }}
           >
             {exposed ? (
               <SquareCheck size={16} strokeWidth={1.5} />
             ) : (
               <Square size={16} strokeWidth={1.25} />
             )}
-          </IconButton>
-        </Tooltip>
+          </Button>
+        </HintTooltip>
         <RowTooltip
           value={row.tooltip ?? ""}
           onChange={(tooltip) => onChange({ ...row, tooltip })}
         />
-        <IconButton
-          disableRipple
-          size="small"
-          className="nodrag"
+        <Button
+          variant="ghost"
+          size="icon"
+          className="nodrag h-6 w-6 p-0 text-ws-4 hover:bg-transparent hover:text-destructive [&_svg]:size-4"
           onClick={onDelete}
-          sx={{
-            width: 24,
-            padding: 0,
-            color: greyColor(50),
-            "&:hover": { color: redColor(50, 70) },
-          }}
         >
           <Trash2 size={16} strokeWidth={1} />
-        </IconButton>
-      </Stack>
+        </Button>
+      </div>
 
       {/* Само условие: что / как сравнивать / сколько */}
-      <Stack direction="row" alignItems="center" gap={1}>
-        <Box sx={{ flex: 1, minWidth: 0 }}>
+      <div className="flex items-center gap-2">
+        <div className="min-w-0 flex-1">
           {isFolder ? (
-            <Typography sx={{ fontSize: 15, color: greyColor(70), px: 0.5 }}>
-              папка
-            </Typography>
+            <span className="px-1 text-[0.9375rem] text-ws-3">папка</span>
           ) : (
             <DDMonly
               items={fileTypeItems}
@@ -454,20 +398,23 @@ function RowEditor({
               }}
             />
           )}
-        </Box>
-        <Tooltip
+        </div>
+        <HintTooltip
           title={
             isFolder
               ? "Слот — подпапка. Нажать, чтобы вернуть файл"
               : "Сделать слот подпапкой"
           }
-          placement="top"
-          arrow
         >
-          <IconButton
-            disableRipple
-            size="small"
-            className="nodrag"
+          <Button
+            variant="ghost"
+            size="icon"
+            className={cn(
+              "nodrag h-6 w-[26px] rounded border p-0 hover:border-ws-3 [&_svg]:size-[15px]",
+              isFolder
+                ? "border-ws-3 bg-ws-hover text-ws-1 hover:bg-ws-hover hover:text-ws-1"
+                : "border-ws-5 bg-transparent text-ws-4 hover:bg-transparent hover:text-ws-4",
+            )}
             onClick={() => {
               if (isFolder) {
                 // Ушли с папки на файл — вложенные требования больше не к чему
@@ -486,20 +433,10 @@ function RowEditor({
                 onChange(withTypes(row, [FOLDER_REQUIREMENT_FOLDER_TYPE]));
               }
             }}
-            sx={{
-              width: 26,
-              height: 24,
-              padding: 0,
-              borderRadius: "4px",
-              border: `1px solid ${isFolder ? greyColor(70) : greyColor(35)}`,
-              color: isFolder ? "#fff" : greyColor(55),
-              backgroundColor: isFolder ? greyColor(25) : "transparent",
-              "&:hover": { borderColor: greyColor(70) },
-            }}
           >
             <Folder size={15} strokeWidth={1.25} />
-          </IconButton>
-        </Tooltip>
+          </Button>
+        </HintTooltip>
         <OpToggle
           value={row.count === 0 ? ">=" : row.op}
           disabled={row.count === 0}
@@ -515,24 +452,20 @@ function RowEditor({
             })
           }
         />
-      </Stack>
+      </div>
 
       {/* Подпапка — тот же редактор уровнем ниже */}
       {isFolder && (
-        <Box
-          sx={{ pl: 1.25, ml: 0.5, borderLeft: `1px solid ${greyColor(25)}` }}
-        >
-          <Typography variant="caption" sx={{ color: greyColor(45) }}>
-            внутри каждой такой папки:
-          </Typography>
+        <div className="ml-1 border-l border-foreground/10 pl-2.5">
+          <span className="text-xs text-ws-4">внутри каждой такой папки:</span>
           <RowList
             rows={row.children ?? []}
             fileTypeItems={fileTypeItems}
             onChange={(children) => onChange({ ...row, children })}
           />
-        </Box>
+        </div>
       )}
-    </Stack>
+    </div>
   );
 }
 
@@ -549,7 +482,7 @@ function RowList({
   const defaultType = fileTypeItems[0]?.value ?? FOLDER_REQUIREMENT_FOLDER_TYPE;
 
   return (
-    <Stack gap={0.75} mt={0.5}>
+    <div className="mt-1 flex flex-col gap-1.5">
       {rows.map((row, i) => (
         <RowEditor
           key={row.id}
@@ -562,30 +495,20 @@ function RowList({
         />
       ))}
 
-      <Stack direction="row" alignItems="center" gap={1}>
-        <IconButton
-          size="small"
-          className="nodrag"
+      <div className="flex items-center gap-2">
+        <Button
+          variant="ghost"
+          size="icon"
+          className="nodrag h-[22px] w-[22px] rounded border border-ws-4 p-0 text-ws-3 hover:border-ws-1 hover:bg-transparent hover:text-ws-1 [&_svg]:size-3.5"
           onClick={() => onChange([...rows, makeRow(defaultType)])}
-          sx={{
-            width: 22,
-            height: 22,
-            border: `1px solid ${greyColor(50)}`,
-            borderRadius: "4px",
-            padding: 0,
-            color: greyColor(70),
-            "&:hover": { borderColor: "#fff", color: "#fff" },
-          }}
         >
           <Plus size={14} />
-        </IconButton>
+        </Button>
         {rows.length === 0 && (
-          <Typography variant="caption" sx={{ color: greyColor(40) }}>
-            добавить требование
-          </Typography>
+          <span className="text-xs text-ws-5">добавить требование</span>
         )}
-      </Stack>
-    </Stack>
+      </div>
+    </div>
   );
 }
 
@@ -614,14 +537,14 @@ function FolderRequirementsPropertyComponent({ property }: Props) {
   );
 
   return (
-    <Stack direction="column" px="12px" className="nodrag" gap={0.5}>
+    <div className="nodrag flex flex-col gap-1 px-3">
       <ModalPropertyHeader property={property} />
       <RowList
         rows={rows}
         fileTypeItems={fileTypeItems}
         onChange={handleChange}
       />
-    </Stack>
+    </div>
   );
 }
 

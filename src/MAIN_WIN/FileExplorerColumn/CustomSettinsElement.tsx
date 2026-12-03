@@ -1,15 +1,65 @@
-import { greyColor, defGray } from '@/Store/Color/grayColor';
 import { commands, unwrap } from '@/Utils/specta';
 import { PatternStore } from '@/Store/MainWin/pathPattern_store';
-import { IconButton, ListItem } from '@mui/material';
+import { Button } from '@kit/ui/button';
+import { Input } from '@kit/ui/input';
 import { Trash2, GripVertical } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import MyTypography from '../Universal/MyTypography';
-import { MyPopoverColor } from '../Universal/MyPopoverColor';
+import { MyPopoverColor } from '@/components/MyPopoverColor';
 import { colorTypes_store } from '@/Store/Color/colorTypes_store';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import MyAutocomplete from '../Universal/MyAutocomplete';
+
+/**
+ * Имя элемента: двойной клик — правка (Enter или потеря фокуса — сохранить, Escape — отменить).
+ * Повторяет прежнюю обёртку MyTypography: текст держит своё состояние и после правки показывает
+ * введённое, не дожидаясь стора. `readOnly` — правка не включается даже по двойному клику.
+ */
+function EditableName({ innerText, onChange, readOnly = false }: { innerText: string; onChange?: (newText: string) => void; readOnly?: boolean }) {
+	const [isEditing, setIsEditing] = useState(false);
+	const [value, setValue] = useState(innerText);
+
+	const handleDoubleClick = () => {
+		if (readOnly) return;
+		setIsEditing(true);
+	};
+
+	const handleSave = () => {
+		onChange?.(value);
+		setIsEditing(false);
+	};
+
+	const handleKeyDown = (e: React.KeyboardEvent) => {
+		if (e.key === 'Enter') {
+			handleSave();
+		} else if (e.key === 'Escape') {
+			setIsEditing(false);
+			setValue(innerText);
+		} else {
+			e.stopPropagation(); // 👈 блокируем пробел/стрелки для списка
+		}
+	};
+
+	return (
+		<div className='inline-block min-w-[160px] pr-1.5'>
+			{isEditing ? (
+				<Input
+					value={value}
+					onChange={(e) => setValue(e.target.value)}
+					onBlur={handleSave}
+					onKeyDown={handleKeyDown}
+					autoFocus
+					onFocus={(e) => e.target.select()}
+					className='h-7 overflow-hidden py-0 pl-1.5 text-base md:text-base'
+				/>
+			) : (
+				<p onDoubleClick={handleDoubleClick} className='h-full w-full truncate pl-1.5 text-base'>
+					{value}
+				</p>
+			)}
+		</div>
+	);
+}
 
 export function CustomSettinsElement({
 	name,
@@ -139,41 +189,24 @@ export function CustomSettinsElement({
 
 	/* ---------------- render ---------------- */
 	return (
-		<ListItem
+		<div
 			ref={setNodeRef}
-			style={style}
-			disablePadding
-			sx={{
-				position: 'relative',
-				// borderRadius: '4px',
-				m: '0 0 6px 0',
-				alignItems: 'center',
-				borderBottom: `0.5px solid ${colorTypes.default}`,
-				'&:hover': {
-					backgroundColor: greyColor(20),
-				},
-			}}
+			// Нижняя линия — цвет по умолчанию из словаря цветов типов.
+			style={{ ...style, borderBottom: `0.5px solid ${colorTypes.default}` }}
+			className='relative mb-1.5 flex w-full items-center hover:bg-ws-hover'
 		>
 			{/* drag handle */}
-			<IconButton
-				size='small'
+			<Button
+				variant='ghost'
+				size='icon'
 				{...attributes}
 				{...listeners}
-				sx={{
-					cursor: 'grab',
-					mr: 1,
-					p: 0.5,
-					color: defGray,
-					'&:hover': {
-						color: greyColor(100),
-						backgroundColor: 'transparent',
-					},
-				}}
+				className='mr-2 h-auto w-auto cursor-grab rounded-full p-1 text-ws-4 hover:bg-transparent hover:text-ws-1 [&_svg]:size-5'
 			>
 				<GripVertical strokeWidth={1.2} size={20} />
-			</IconButton>
+			</Button>
 
-			<MyTypography
+			<EditableName
 				innerText={name}
 				readOnly={isDefault}
 				onChange={isDefault ? undefined : (e) => store.updatePatternElementName(id, e)}
@@ -191,11 +224,16 @@ export function CustomSettinsElement({
 			{color && <MyPopoverColor color={color} onChange={handleColorChange} onOpenChange={handleColorPickerOpenChange} />}
 
 			{!isDefault && (
-				<IconButton onClick={handleDelete}>
+				<Button
+					variant='ghost'
+					size='icon'
+					className='shrink-0 rounded-full text-ws-3 hover:bg-ws-1/10 hover:text-ws-1 [&_svg]:size-6'
+					onClick={handleDelete}
+				>
 					<Trash2 strokeWidth={0.5} />
-				</IconButton>
+				</Button>
 			)}
-		</ListItem>
+		</div>
 	);
 }
 

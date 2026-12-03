@@ -13,19 +13,66 @@ fn default_cost_unit() -> String {
     "run".to_string()
 }
 
+/// Версии формата плагина, которые понимает программа. 1 — старый (`main` + `ui.json`),
+/// 2 — переносимый (`run.js` + `node.json`, общий с сайтом: `kit/plugin/contract.ts`,
+/// openspec/changes/add-portable-plugins). До 0.4 версия сверялась на равенство с 1.
+pub const SUPPORTED_API_VERSIONS: &[i32] = &[1, 2];
+
+/// Файлы сборки v2 (`PLUGIN_FILES` договора).
+pub const V2_RUN_FILE: &str = "run.js";
+pub const V2_NODE_FILE: &str = "node.json";
+
+/// Необязательные файлы сборки v2 (`files` в plugin.json).
+#[derive(Debug, Serialize, Deserialize, Clone, Default, specta::Type)]
+pub struct PluginFilesV2 {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upgrade: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graph: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<bool>,
+    #[serde(rename = "windowCss", default, skip_serializing_if = "Option::is_none")]
+    pub window_css: Option<bool>,
+}
+
+/// Манифест плагина. Один тип на оба формата: у v2 (`PluginManifestV2` договора) нет
+/// `main`, `ui`, `type`, `external` — их подставляет `normalize_manifest` при загрузке,
+/// чтобы остальной код менеджера и фронта не различал форматы.
 #[derive(Debug, Serialize, Deserialize, Clone, specta::Type)]
 pub struct PluginManifest {
     pub id: String,
     pub name: String,
+    #[serde(default)]
     pub description: String,
     pub version: String,
     #[serde(rename = "apiVersion")]
     pub api_version: i32,
-    #[serde(rename = "type")]
+    #[serde(rename = "type", default)]
     pub plugin_type: Vec<String>,
+    #[serde(default)]
     pub main: String,
+    #[serde(default)]
     pub ui: Option<serde_json::Value>,
+    #[serde(default)]
     pub external: Vec<String>,
+    // ── Формат v2 ───────────────────────────────────────────────────────────
+    /// Где сборка может выполняться: `machine`, `site`. Машина грузит только с `machine`.
+    #[serde(default)]
+    pub hosts: Vec<String>,
+    /// На каких системах: `mac`, `win`, `linux`. Нет — на любых.
+    #[serde(default)]
+    pub platforms: Option<Vec<String>>,
+    #[serde(default)]
+    pub files: Option<PluginFilesV2>,
+    #[serde(rename = "colorType", default)]
+    pub color_type: Option<String>,
+    #[serde(rename = "minApp", default)]
+    pub min_app: Option<String>,
+    /// Номер сборки и хеш содержимого — ставят сборщик и каталог (add-plugin-catalog).
+    #[serde(default)]
+    pub build: Option<u32>,
+    #[serde(default)]
+    pub hash: Option<String>,
     // Централизованная цена ноды. Хранится в plugin.json, редактируется в Settings → Plugins,
     // подтягивается во все флоу через syncCostsFromManifest. Старые plugin.json без этих полей
     // получают дефолты (serde(default)).
@@ -96,7 +143,8 @@ pub struct PluginManagerState {
     pub plugins: HashMap<String, LoadedPlugin>,
     pub plugins_path: PathBuf,
     pub is_dev: bool,
-    pub api_version: i32,
+    /// Допустимые `apiVersion` плагинов (`SUPPORTED_API_VERSIONS`).
+    pub api_versions: &'static [i32],
 }
 
 impl PluginManagerState {
@@ -118,7 +166,7 @@ impl PluginManagerState {
             plugins: HashMap::new(),
             plugins_path,
             is_dev,
-            api_version: 1,
+            api_versions: SUPPORTED_API_VERSIONS,
         }
     }
 }
@@ -144,7 +192,7 @@ pub fn plugin_manager_init(
         }
 
         let plugins_path = state_guard.plugins_path.clone();
-        let api_version = state_guard.api_version;
+        let api_versions = state_guard.api_versions;
         let is_dev = state_guard.is_dev;
 
         println!("[PluginManager] ========== INIT ==========");
@@ -176,7 +224,7 @@ pub fn plugin_manager_init(
 
         let mut state_guard = state.lock().map_err(|e| e.to_string())?;
         println!("[PluginManager] Calling load_all_plugins...");
-        load_all_plugins(&mut state_guard, &plugins_path, api_version)?;
+        load_all_plugins(&mut state_guard, &plugins_path, api_versions)?;
         println!("[PluginManager] Total loaded plugins: {}", state_guard.plugins.len());
         println!("[PluginManager] ========== END INIT ==========");
     }
@@ -184,7 +232,7 @@ pub fn plugin_manager_init(
     Ok(true)
 }
 
-pub(crate) fn load_all_plugins(state: &mut PluginManagerState, plugins_path: &PathBuf, api_version: i32) -> Result<(), String> {
+pub(crate) fn load_all_plugins(state: &mut PluginManagerState, plugins_path: &PathBuf, api_versions: &[i32]) -> Result<(), String> {
     if !plugins_path.exists() {
         fs::create_dir_all(plugins_path).map_err(|e| e.to_string())?;
         return Ok(());
@@ -209,7 +257,7 @@ pub(crate) fn load_all_plugins(state: &mut PluginManagerState, plugins_path: &Pa
             continue;
         }
 
-        match load_plugin_internal(state, &path, &folder_name, api_version) {
+        match load_plugin_internal(state, &path, &folder_name, api_versions) {
             Ok(_) => println!("[PluginManager] Loaded {}", folder_name),
             Err(e) => eprintln!("[PluginManager] Failed to load {}: {}", folder_name, e),
         }
@@ -218,11 +266,74 @@ pub(crate) fn load_all_plugins(state: &mut PluginManagerState, plugins_path: &Pa
     Ok(())
 }
 
+/// Система, на которой работает программа, в словаре `platforms` договора.
+pub(crate) fn current_platform() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "mac"
+    } else if cfg!(target_os = "windows") {
+        "win"
+    } else {
+        "linux"
+    }
+}
+
+/// Разбор plugin.json любого формата: проверка версии, хозяев и системы, подстановка
+/// полей v2. Общий для загрузки с диска и установки из архива — правила одни.
+pub(crate) fn parse_manifest(manifest_str: &str, api_versions: &[i32]) -> Result<PluginManifest, String> {
+    let mut manifest: PluginManifest = serde_json::from_str(manifest_str).map_err(|e| e.to_string())?;
+    check_manifest(&manifest, api_versions, current_platform())?;
+    normalize_manifest(&mut manifest);
+    Ok(manifest)
+}
+
+/// Можно ли грузить сборку на этой машине. `platform` — параметром, ради тестов.
+fn check_manifest(manifest: &PluginManifest, api_versions: &[i32], platform: &str) -> Result<(), String> {
+    if !api_versions.contains(&manifest.api_version) {
+        return Err(format!(
+            "API version mismatch: plugin={}, app поддерживает {:?}",
+            manifest.api_version, api_versions
+        ));
+    }
+    if manifest.api_version >= 2 && !manifest.hosts.iter().any(|h| h == "machine") {
+        return Err(format!(
+            "сборка {}@{} выполняется только на {:?} — не на машине",
+            manifest.id, manifest.version, manifest.hosts
+        ));
+    }
+    if let Some(platforms) = &manifest.platforms {
+        if !platforms.is_empty() && !platforms.iter().any(|p| p == platform) {
+            return Err(format!(
+                "сборка {}@{} для систем {:?}, а программа работает на «{}»",
+                manifest.id, manifest.version, platforms, platform
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// У сборки v2 нет `main`, `ui`, `type` в старом виде: точка входа — `run.js`, описание
+/// ноды — `node.json`, плагин — нода обработки. Подставляем, чтобы проверки «есть ли
+/// точка входа» и «есть ли UI» и фронтовые фильтры по `type` работали без развилок.
+fn normalize_manifest(manifest: &mut PluginManifest) {
+    if manifest.api_version < 2 {
+        return;
+    }
+    if manifest.main.is_empty() {
+        manifest.main = V2_RUN_FILE.to_string();
+    }
+    if manifest.ui.is_none() {
+        manifest.ui = Some(serde_json::Value::String(V2_NODE_FILE.to_string()));
+    }
+    if manifest.plugin_type.is_empty() {
+        manifest.plugin_type = vec!["nodeui".to_string(), "processing".to_string()];
+    }
+}
+
 fn load_plugin_internal(
     state: &mut PluginManagerState,
     plugin_path: &PathBuf,
     folder_name: &str,
-    api_version: i32,
+    api_versions: &[i32],
 ) -> Result<(), String> {
     let manifest_path = plugin_path.join("plugin.json");
     
@@ -231,15 +342,7 @@ fn load_plugin_internal(
     }
 
     let manifest_str = fs::read_to_string(&manifest_path).map_err(|e| e.to_string())?;
-    let manifest: PluginManifest = serde_json::from_str(&manifest_str).map_err(|e| e.to_string())?;
-
-    // API version check
-    if manifest.api_version != api_version {
-        return Err(format!(
-            "API version mismatch: plugin={}, app={}",
-            manifest.api_version, api_version
-        ));
-    }
+    let manifest = parse_manifest(&manifest_str, api_versions)?;
 
     if manifest.main.is_empty() {
         return Err(format!("Plugin {}@{} has no \"main\" entry", manifest.id, manifest.version));
@@ -313,8 +416,8 @@ pub fn plugin_manager_load_plugin(
         return Err(format!("Plugin folder not found: {}", folder_name));
     }
 
-    let api_version = state.api_version;
-    load_plugin_internal(&mut state, &plugin_path, &folder_name, api_version)?;
+    let api_versions = state.api_versions;
+    load_plugin_internal(&mut state, &plugin_path, &folder_name, api_versions)?;
     
     Ok(true)
 }
@@ -472,6 +575,40 @@ pub fn plugin_manager_set_cost(
     Ok(true)
 }
 
+// ==================== UI-НОДА СБОРКИ V2 ====================
+
+/// UI-нода сборки v2: `node.json` как есть в `data.node` с пометкой `data.apiVersion: 2`.
+/// В свойства NODE_WIN его переводит TS (`src/Utils/pluginNodeV2.ts`) — разбор описания
+/// в одном месте, общем с проверкой формата (`npm run plugins:check`). Цена и группа
+/// кладутся рядом, как у v1 (`syncCostsFromManifest`, раскладка по группам).
+fn v2_ui_node(plugin: &LoadedPlugin, node: serde_json::Value) -> PluginUINode {
+    let color_type = node
+        .get("colorType")
+        .and_then(|c| c.as_str())
+        .map(|s| s.to_string())
+        .or_else(|| plugin.manifest.color_type.clone());
+    let data = serde_json::json!({
+        "apiVersion": plugin.manifest.api_version,
+        "node": node,
+        "colorType": color_type,
+        "cost": plugin.manifest.cost,
+        "costUnit": plugin.manifest.cost_unit,
+    });
+    PluginUINode {
+        id: String::new(),
+        node_type: plugin.manifest.id.clone(),
+        position: serde_json::json!({"x": 0, "y": 0}),
+        width: 320.0,
+        height: 200.0,
+        plugin_id: Some(plugin.id.clone()),
+        plugin_version: Some(plugin.version.clone()),
+        plugin_path: Some(plugin.path.clone()),
+        plugin_name: Some(plugin.manifest.name.clone()),
+        ui_type: color_type,
+        data,
+    }
+}
+
 // ==================== GET PLUGIN UI DATA ====================
 
 #[tauri::command]
@@ -504,6 +641,10 @@ pub fn plugin_manager_get_plugin_ui(
 
     let raw = fs::read_to_string(&ui_path).map_err(|e| e.to_string())?;
     let ui_data: serde_json::Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+
+    if plugin.manifest.api_version >= 2 {
+        return Ok(Some(v2_ui_node(plugin, ui_data)));
+    }
 
     // Извлекаем uiType из data.colorType
     let ui_type = ui_data.get("data")
@@ -557,6 +698,9 @@ pub fn plugin_manager_get_all_ui_nodes(
         match fs::read_to_string(&ui_path) {
             Ok(raw) => {
                 match serde_json::from_str::<serde_json::Value>(&raw) {
+                    Ok(ui_data) if plugin.manifest.api_version >= 2 => {
+                        ui_nodes.push(v2_ui_node(plugin, ui_data));
+                    }
                     Ok(ui_data) => {
                         let ui_type = ui_data.get("data")
                             .and_then(|d| d.get("colorType"))
@@ -732,19 +876,12 @@ pub fn plugin_manager_install(
         s
     };
     
-    let manifest: PluginManifest = serde_json::from_str(&manifest_str).map_err(|e| e.to_string())?;
-
-    // API version check
+    // Версия формата, хозяева и система — те же правила, что при загрузке с диска.
     let state_ref = state.lock().map_err(|e| e.to_string())?;
-    let api_version = state_ref.api_version;
+    let api_versions = state_ref.api_versions;
     drop(state_ref);
 
-    if manifest.api_version != api_version {
-        return Err(format!(
-            "API version mismatch: plugin={}, app={}",
-            manifest.api_version, api_version
-        ));
-    }
+    let manifest = parse_manifest(&manifest_str, api_versions)?;
 
     let folder_name = format!("{}@{}", manifest.id, manifest.version);
     
@@ -775,7 +912,7 @@ pub fn plugin_manager_install(
 
     // Загружаем плагин
     let mut state_ref = state.lock().map_err(|e| e.to_string())?;
-    load_plugin_internal(&mut state_ref, &dest_path, &folder_name, api_version)?;
+    load_plugin_internal(&mut state_ref, &dest_path, &folder_name, api_versions)?;
     drop(state_ref);
 
     // Возвращаем инфо
@@ -1181,5 +1318,71 @@ mod archive_tests {
         // первая запись успела лечь — потому вызывающий и сносит папку целиком
         assert!(Path::new(&dir.join("a")).is_file());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod manifest_tests {
+    use super::{check_manifest, normalize_manifest, PluginManifest, SUPPORTED_API_VERSIONS};
+
+    fn разобрать(json: &str) -> PluginManifest {
+        serde_json::from_str(json).expect("plugin.json разбирается")
+    }
+
+    const V1: &str = r#"{
+        "id": "copyFile", "name": "Copy", "description": "", "version": "0.1", "apiVersion": 1,
+        "type": ["nodeui", "processing"], "main": "copyFile.js", "ui": "ui.json", "external": []
+    }"#;
+
+    /// plugin.json сборки v2 — как его пишет сборщик (PluginManifestV2 договора).
+    const V2: &str = r#"{
+        "id": "fileInfo", "name": "File Info", "version": "0.2", "apiVersion": 2,
+        "hosts": ["machine", "site"], "colorType": "helpers", "files": { "upgrade": true }
+    }"#;
+
+    #[test]
+    fn v1_разбирается_как_раньше() {
+        let mut m = разобрать(V1);
+        assert!(check_manifest(&m, SUPPORTED_API_VERSIONS, "mac").is_ok());
+        normalize_manifest(&mut m);
+        assert_eq!(m.main, "copyFile.js");
+        assert_eq!(m.ui.as_ref().and_then(|v| v.as_str()), Some("ui.json"));
+        assert!(m.hosts.is_empty());
+    }
+
+    #[test]
+    fn v2_без_main_и_ui_получает_run_и_node() {
+        let mut m = разобрать(V2);
+        assert!(check_manifest(&m, SUPPORTED_API_VERSIONS, "mac").is_ok());
+        normalize_manifest(&mut m);
+        assert_eq!(m.main, "run.js");
+        assert_eq!(m.ui.as_ref().and_then(|v| v.as_str()), Some("node.json"));
+        assert_eq!(m.plugin_type, vec!["nodeui", "processing"]);
+        assert_eq!(m.description, "");
+        assert_eq!(m.files.as_ref().and_then(|f| f.upgrade), Some(true));
+        assert_eq!(m.color_type.as_deref(), Some("helpers"));
+    }
+
+    #[test]
+    fn незнакомая_версия_формата_отвергается() {
+        let m = разобрать(&V2.replace("\"apiVersion\": 2", "\"apiVersion\": 3"));
+        let e = check_manifest(&m, SUPPORTED_API_VERSIONS, "mac").unwrap_err();
+        assert!(e.contains("API version"), "{e}");
+    }
+
+    #[test]
+    fn сборка_только_для_сайта_на_машине_не_грузится() {
+        let m = разобрать(&V2.replace(r#"["machine", "site"]"#, r#"["site"]"#));
+        let e = check_manifest(&m, SUPPORTED_API_VERSIONS, "mac").unwrap_err();
+        assert!(e.contains("не на машине"), "{e}");
+    }
+
+    #[test]
+    fn чужая_система_не_грузится() {
+        let m = разобрать(&V2.replace(r#""colorType""#, r#""platforms": ["mac", "win"], "colorType""#));
+        assert!(check_manifest(&m, SUPPORTED_API_VERSIONS, "mac").is_ok());
+        assert!(check_manifest(&m, SUPPORTED_API_VERSIONS, "win").is_ok());
+        let e = check_manifest(&m, SUPPORTED_API_VERSIONS, "linux").unwrap_err();
+        assert!(e.contains("linux"), "{e}");
     }
 }

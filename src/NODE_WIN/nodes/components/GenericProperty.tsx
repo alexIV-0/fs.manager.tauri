@@ -1,8 +1,9 @@
-import { Property, OverlaySettingsProperty, VideoAdjustmentProperty, KeyingProperty, ConvertSettingsProperty } from '@/NODE_WIN/definitions/types';
+import { Property, OverlaySettingsProperty, VideoAdjustmentProperty, KeyingProperty, ConvertSettingsProperty, PluginWindowProperty as PluginWindowPropertyType } from '@/NODE_WIN/definitions/types';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { useUpdateFlow } from '@/NODE_WIN/hooks/useUpdateFlow';
-import { useUpdateNodeInternals } from '@xyflow/react';
-import { memo } from 'react';
+import { useNodesData, useUpdateNodeInternals } from '@xyflow/react';
+import { memo, useEffect, useRef } from 'react';
+import { fieldVisible, type FieldLike } from '@kit/plugin/fields';
 import CheckboxProperty from '../properties/Checkbox';
 import ChipAutocompleteProperty from '../properties/ChipAutocompleteProperty';
 import CustomSlider from '../properties/CustomSlider';
@@ -30,8 +31,9 @@ import VideoAdjustmentPropertyComponent from '../properties/VideoAdjustmentPrope
 import KeyingPropertyComponent from '../properties/KeyingProperty';
 import ConvertPropertyComponent from '../properties/ConvertProperty';
 import TitleSettingsProperty from '../properties/TitleSettingsProperty';
+import PluginWindowPropertyComponent from '../properties/PluginWindowProperty';
 
-function GenericProperty({ property }: { property: Property }) {
+function PropertyControl({ property }: { property: Property }) {
 	const nodeId = useNodeContext();
 	const updateNodeInternals = useUpdateNodeInternals();
 	const { updateNodeProperty } = useUpdateFlow();
@@ -88,6 +90,8 @@ function GenericProperty({ property }: { property: Property }) {
 				return <AddPathPropertyButton property={property} />;
 			case 'overlaySettings':
 				return <OverlaySettingsPropertyComponent property={property as OverlaySettingsProperty} />;
+			case 'pluginWindow':
+				return <PluginWindowPropertyComponent property={property as PluginWindowPropertyType} />;
 			case 'videoAdjustment':
 				return <VideoAdjustmentPropertyComponent property={property as VideoAdjustmentProperty} />;
 			case 'keying':
@@ -109,6 +113,54 @@ function GenericProperty({ property }: { property: Property }) {
 	};
 
 	return renderControl();
+}
+
+/** Значение свойства для условий показа: у выбора бывает массив — берём первый. */
+function conditionValue(property: Property): unknown {
+	const value = (property.controlProps as { value?: unknown } | undefined)?.value;
+	return Array.isArray(value) ? value[0] : value;
+}
+
+/**
+ * Свойство с условием показа (`showIf`, только у нод плагинов v2). Читает значения всех
+ * свойств своей ноды и рисует контрол, только пока условие выполнено. Смысл условия — общий
+ * с сайтом (`kit/plugin/fields.ts`): по цепочке, скрытое поле условие `in` не выполняет.
+ *
+ * Подписка на данные ноды — только здесь: у свойств без условия её нет, и лишних
+ * перерисовок у нод v1 не появляется.
+ */
+function ConditionalProperty({ property }: { property: Property }) {
+	const nodeId = useNodeContext();
+	const updateNodeInternals = useUpdateNodeInternals();
+	const node = useNodesData(nodeId);
+	const properties = ((node?.data as { properties?: Property[] } | undefined)?.properties ?? []) as Property[];
+
+	const values: Record<string, unknown> = {};
+	const fields: FieldLike[] = [];
+	for (const p of properties) {
+		values[p.id] = conditionValue(p);
+		if (p.showIf) fields.push({ id: p.id, showIf: p.showIf });
+	}
+	const visible = fieldVisible({ id: property.id, showIf: property.showIf }, values, fields);
+
+	// Свойство появилось или пропало — высота ноды и места хендлов другие: без пересчёта
+	// рёбра приходят в старые позиции (см. NODE_WIN/CLAUDE.md, useUpdateNodeInternals).
+	const shown = useRef(visible);
+	useEffect(() => {
+		if (shown.current === visible) return;
+		shown.current = visible;
+		updateNodeInternals(nodeId);
+	}, [visible, nodeId, updateNodeInternals]);
+
+	return visible ? <PropertyControl property={property} /> : null;
+}
+
+/**
+ * Движок свойств ноды. Свойство с условием показа — через `ConditionalProperty`, остальные
+ * рисуются сразу. Развилка — по разным компонентам, а не условным хуком.
+ */
+function GenericProperty({ property }: { property: Property }) {
+	return property.showIf ? <ConditionalProperty property={property} /> : <PropertyControl property={property} />;
 }
 
 export default memo(GenericProperty);

@@ -1,7 +1,8 @@
 import { useColorFromTargetNode } from '@/NODE_WIN/hooks';
 import { useCascadeValidation } from '@/NODE_WIN/hooks/useCascadeValidation';
 import { isEdgeActive } from '@/NODE_WIN/utils/edgeActive';
-import { Button, Stack, Zoom } from '@mui/material';
+import { Button } from '@kit/ui/button';
+import { cn } from '@kit/ui/cn';
 import { BaseEdge, EdgeLabelRenderer, getBezierPath, useReactFlow, type EdgeProps, type Edge, type Node } from '@xyflow/react';
 import { Split, X } from 'lucide-react';
 import { nanoid } from 'nanoid';
@@ -128,16 +129,25 @@ function CustomEdge(props: EdgeProps) {
 						transform: `translate(-50%, -50%) translate(${labelX}px,${labelY}px)`,
 					}}
 				>
-					<Zoom in={isHovered}>
-						<Stack direction='row' gap={0.5}>
-							<Button className='button-edge__button' size='small' variant='contained' onClick={onSplitClick} title='Вставить Spy'>
-								<Split size={20} strokeWidth={1.5} />
-							</Button>
-							<Button className='button-edge__button' size='small' variant='contained' onClick={onDelete} title='Удалить'>
-								<X size={24} strokeWidth={1.25} />
-							</Button>
-						</Stack>
-					</Zoom>
+					{/* Кнопки видны при наведении на связь; без анимации появления (Zoom MUI убран). */}
+					<div className={cn('flex flex-row gap-1', !isHovered && 'invisible')}>
+						<Button
+							className='button-edge__button h-[30px] w-[30px] min-w-0 rounded-full p-0 [&_svg]:size-5'
+							size='icon'
+							onClick={onSplitClick}
+							title='Вставить Spy'
+						>
+							<Split size={20} strokeWidth={1.5} />
+						</Button>
+						<Button
+							className='button-edge__button h-[30px] w-[30px] min-w-0 rounded-full p-0 [&_svg]:size-6'
+							size='icon'
+							onClick={onDelete}
+							title='Удалить'
+						>
+							<X size={24} strokeWidth={1.25} />
+						</Button>
+					</div>
 				</div>
 			</EdgeLabelRenderer>
 		</g>

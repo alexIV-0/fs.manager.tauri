@@ -1,11 +1,11 @@
 import { complimentColor } from '@/NODE_WIN/utils/complimentColor';
 import { colorTypes_store } from '@/Store/Color/colorTypes_store';
-import { Box, BoxProps, Typography } from '@mui/material';
-import { memo, useMemo } from 'react';
+import { cn } from '@kit/ui/cn';
+import { memo, useMemo, type HTMLAttributes } from 'react';
 import { CustomNodeData } from '../definitions/types';
 import { getMultiVersionPlugins } from '../definitions';
 
-interface SideNodeProps extends BoxProps {
+interface SideNodeProps extends HTMLAttributes<HTMLDivElement> {
 	nodeData: CustomNodeData;
 }
 
@@ -20,48 +20,26 @@ const SideNode = ({ nodeData, ...props }: SideNodeProps) => {
 		return multi.has(nodeData.pluginId) ? nodeData.pluginVersion : null;
 	}, [nodeData.pluginId, nodeData.pluginVersion]);
 
+	// Цвета — из словаря групп (colorTypes_store), поэтому инлайн-стилем.
+	// `style` после `{...props}` — как прежний `sx`: переданный снаружи стиль им перекрывается.
 	return (
-		<Box
+		<div
 			{...props}
-			sx={{
-				height: '30px',
-				borderRadius: '4px',
-				transition: 'border-color 0.2s ease',
-				backgroundColor: props.draggable ? curColor : colorTypes.default,
-				cursor: props.draggable ? 'pointer' : 'not-allowed',
-				position: 'relative',
-			}}
+			className={cn('relative h-[30px] rounded', props.draggable ? 'cursor-pointer' : 'cursor-not-allowed')}
+			style={{ backgroundColor: (props.draggable ? curColor : colorTypes.default) as string }}
 		>
 			{showVersion && (
-				<Typography
-					sx={{
-						position: 'absolute',
-						left: 6,
-						top: '50%',
-						transform: 'translateY(-50%)',
-						fontSize: '10px',
-						fontWeight: 600,
-						color: textColor,
-						opacity: 0.35,
-						lineHeight: 1,
-						userSelect: 'none',
-					}}
+				<span
+					className='absolute left-1.5 top-1/2 -translate-y-1/2 select-none text-[0.625rem] font-semibold leading-none opacity-35'
+					style={{ color: textColor }}
 				>
 					{showVersion}
-				</Typography>
+				</span>
 			)}
-			<Typography
-				sx={{
-					fontSize: '16px',
-					fontWeight: 500,
-					color: textColor,
-					textAlign: 'center',
-					lineHeight: '30px',
-				}}
-			>
+			<p className='text-center text-base font-medium leading-[30px]' style={{ color: textColor }}>
 				{nodeData.label}
-			</Typography>
-		</Box>
+			</p>
+		</div>
 	);
 };
 

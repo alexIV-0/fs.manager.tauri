@@ -4,8 +4,8 @@
 //   Мульти-цель: первая цель — реальная загрузка → file_id, остальные — по file_id (без загрузки).
 // Все HTTP — через http.* (Rust/reqwest, без CORS). Зеркалит _publisher.ts autoPostTG.
 
-import path from 'path';
-import type { PluginContext } from '../../src/PluginAPI/host';
+import type { MachineContext } from '../../kit/plugin/define';
+import { baseName, extName } from '../../kit/utils/fileName';
 
 // `http` параметром: приходит из ctx точки входа через границу модуля.
 
@@ -57,7 +57,7 @@ function permalinkFor(chatId: string, result: any, messageId: number, threadId?:
 type Kind = 'video' | 'photo' | 'audio' | 'document';
 
 function kindByExt(file: string): Kind {
-	const e = path.extname(file).toLowerCase().replace(/^\./, '');
+	const e = extName(file).toLowerCase().replace(/^\./, '');
 	if (['mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi'].includes(e)) return 'video';
 	if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'heic'].includes(e)) return 'photo';
 	if (['mp3', 'ogg', 'oga', 'wav', 'm4a', 'aac', 'flac'].includes(e)) return 'audio';
@@ -95,7 +95,7 @@ export async function sendFileToTargets(
 	token: string,
 	file: string,
 	opts: { caption: string; sendAs: SendAs; targets: SendTarget[]; baseUrl: string; onStatus?: (text: string) => void },
-	http: PluginContext['http'],
+	http: MachineContext['machine']['http'],
 ): Promise<SendResult[]> {
 	const base = opts.baseUrl || 'https://api.telegram.org';
 	const { method, field, mime } = pickMethod(file, opts.sendAs);
@@ -130,7 +130,7 @@ export async function sendFileToTargets(
 				if (caption) fields.push({ field: 'caption', value: caption });
 				if (method === 'sendVideo') fields.push({ field: 'supports_streaming', value: 'true' });
 				const res = await http.upload(apiUrl(base, token, method), {
-					files: [{ field, path: file, filename: path.basename(file), mime }],
+					files: [{ field, path: file, filename: baseName(file), mime }],
 					fields,
 				});
 				result = parseTgBody(method, res.status, res.body);

@@ -1,7 +1,8 @@
 import { TimeCodeProperty, CustomNodeData, CustomNode, Property, isDynamicProperty, isPropertyTextEditable } from '@/NODE_WIN/definitions/types';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { useCascadeValidation } from '@/NODE_WIN/hooks/useCascadeValidation';
-import { Stack, TextField } from '@mui/material';
+import { cn } from '@kit/ui/cn';
+import { Input } from '@kit/ui/input';
 import { useEdges, useReactFlow, useUpdateNodeInternals } from '@xyflow/react';
 import { useEffect, useState, useCallback } from 'react';
 import { colorTypes_store } from '@/Store/Color/colorTypes_store';
@@ -176,36 +177,26 @@ export default function TimeCode({ property, onChange }: TimeCodeProps) {
 	};
 
 	return (
-		<Stack direction='column' px='12px' className='nodrag' gap={0.5}>
-			<Stack direction='row' alignItems='center' position='relative' gap={1}>
+		<div className='nodrag flex flex-col gap-1 px-3'>
+			<div className='relative flex flex-row items-center gap-2'>
 				{property.isInput && <InputHandle property={property} />}
 
 				<PropertyLabelEditor label={controlProps?.label ?? ''} canRename={canRename} onSave={handleSaveLabel} />
 
 				<TooltipOrDelete isDynamic={isDynamic} tooltip={tooltip} onDelete={handleDelete} property={property} />
-			</Stack>
+			</div>
 
-			<TextField
+			<Input
 				value={displayValue}
 				onChange={handleInputChange}
 				onBlur={handleBlur}
 				onKeyDown={handleKeyDown}
 				disabled={isExternal}
-				size='small'
 				placeholder='00:00:00'
-				sx={{
-					'& .MuiInputBase-input': {
-						fontFamily: 'monospace',
-						fontSize: '1rem',
-						color: isExternal ? '#ffffff80' : (colorTypes.default as string),
-					},
-					'& .MuiOutlinedInput-root': {
-						'& fieldset': {
-							borderColor: isExternal ? '#ffffff20' : undefined,
-						},
-					},
-				}}
+				// Значение пришло по связи — поле только показывает его: приглушённый текст и линия.
+				className={cn('h-auto py-1 font-mono text-base md:text-base', isExternal && 'border-border/40 text-ws-3')}
+				style={isExternal ? undefined : { color: colorTypes.default as string }}
 			/>
-		</Stack>
+		</div>
 	);
 }

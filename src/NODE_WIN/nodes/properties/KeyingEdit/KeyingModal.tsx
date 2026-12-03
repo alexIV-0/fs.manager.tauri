@@ -1,13 +1,12 @@
 // src/NODE_WIN/nodes/properties/KeyingEdit/KeyingModal.tsx
 
 import { useState, useRef, useCallback, useEffect } from 'react';
-import { commands, unwrap } from '@/Utils/specta';
-import { Typography } from '@mui/material';
+import { unwrap } from '@/Utils/specta';
 import { KeyingSettings, defaultKeyingSettings } from './types';
 import ModalShell from '../ModalShell';
 import KeyingPanel from './KeyingPanel';
 import KeyingPreview, { type PixelInfo } from './KeyingPreview';
-import { usePathStore } from '@/Store/Node/usePathStore';
+import { useWindowHost } from '../host';
 import { useUpstreamPreview } from '@/NODE_WIN/hooks/useUpstreamFile';
 import { toAbsolutePath, toStoredPath } from '@/Utils/projectPath';
 
@@ -27,6 +26,7 @@ interface KeyingModalProps {
 }
 
 export default function KeyingModal({ value, onSave, onClose }: KeyingModalProps) {
+	const host = useWindowHost();
 	const [settings, setSettings] = useState<KeyingSettings>(() => {
 		if (value) {
 			try {
@@ -38,7 +38,7 @@ export default function KeyingModal({ value, onSave, onClose }: KeyingModalProps
 
 	// Путь в settings.filePath хранится в stored-форме (relative к проекту если внутри,
 	// иначе absolute). UI работает с absolute, и только если файл реально существует.
-	const projectPath = usePathStore((s) => s.path);
+	const projectPath = host.useProjectPath();
 	const [effectiveFilePath, setEffectiveFilePath] = useState('');
 
 	// Результат ноды на входе — в превью, пока файл не выбран руками (в настройки не пишем).
@@ -49,7 +49,7 @@ export default function KeyingModal({ value, onSave, onClose }: KeyingModalProps
 		if (!saved) return;
 		const abs = toAbsolutePath(saved, projectPath);
 		(async () => {
-			const exists = await commands.checkFilePath(abs, null).then(unwrap).catch(() => false);
+			const exists = await host.files.check(abs, null).then(unwrap).catch(() => false);
 			if (exists && !up.upstreamWins()) setEffectiveFilePath(abs);
 		})();
 		// eslint-disable-next-line react-hooks/exhaustive-deps
@@ -97,9 +97,9 @@ export default function KeyingModal({ value, onSave, onClose }: KeyingModalProps
 			config={SHELL_CONFIG}
 			headerExtra={
 				eyedropperActive ? (
-					<Typography sx={{ fontSize: 11, color: '#ff9800', mr: 1 }}>
+					<span className='mr-2 text-[0.6875rem] text-warning'>
 						Click on preview to pick color...
-					</Typography>
+					</span>
 				) : undefined
 			}
 			canvasSlot={

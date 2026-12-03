@@ -48,6 +48,8 @@
 | логи | `src/mainLogWindow.tsx` | `src/LOG_WIN/` | 14 файлов / ~1 600 строк |
 | превью | `src/mainPreview.tsx` | `src/PREVIEW_WIN/` | 5 файлов / ~800 строк |
 
+**Интерфейс программы** (с 2026-12, `openspec/changes/move-program-ui-to-tailwind`). Все окна — Tailwind и `kit/ui` (копии элементов сайта `innovation-hub/components/ui`), одна тема `src/ui-theme.css` с именами переменных сайта. MUI и emotion в программе нет — сторожит `npm run ui:check`. Общие компоненты (редакторы Markdown и текста, описание проекта, выбор цвета, ввод чисел) — `src/components/`. Вид настраивается ползунками в «Настройки → Main → Вид»: размер шрифта (`font-size` у `<html>`), скругления (`--radius-scale`), отступы (`--space`) — `src/Utils/uiScale.ts`, хранятся в `localStorage['ui-scale']`, все окна меняются сразу через событие `storage`. Размеры текста в коде — в `rem` (шкала Tailwind или `text-[…rem]`), иначе ползунок шрифта их не меняет.
+
 ## 1. Главное окно ✅
 
 **Границы.** Три колонки файлового менеджера, настройки всей программы, поиск по проектам, конструктор плагинов, UI хранилища. Не исполняет обработку — только запускает её.
@@ -56,10 +58,10 @@
 - `MainFolderColumn/` — колонка главных папок (корни, которые добавил пользователь)
 - `ProjectFolderColumn/` — колонка проектов внутри главной папки + `ProjectStatsModal`
 - `FileExplorerColumn/` — колонка файлов, контекстное меню, drag-n-drop, локальная и облачная версии верхней панели (`TopPanelLocal` / `TopPanelGD`)
-- `options/` — все настройки: `tabs/` (Main, Nodes, Paths, Types, Storage, панель загрузки зависимостей), `PluginBuilderWin/`, `plugin/`
+- `options/` — все настройки: `tabs/` (Main, Nodes, Paths, Types, Storage, панель загрузки зависимостей), `plugin/`. Билдер плагинов с 2026-12 живёт в NODE_WIN (`src/NODE_WIN/builder/`)
 - `Storage/` — значки, статус синхронизации, панель передач, диалог добавления облачной папки
 - `ProjectSearch/` — модальное окно поиска по проектам с облаком плагинов
-- `Universal/` — обёртки над MUI, общие для окна
+- `Universal/` — немногие оставшиеся обёртки окна (`MyAutocomplete`, `MyTypography`, `MyStyledSearch`) на `kit/ui`
 - `hooks/` — контекстное меню, DnD, навигация по колонкам табом
 
 **Где план.** Отдельного нет; относящееся к настройкам папок — `ideasAndTest/+FOLDER_STATE_SSOT_PLAN.md`.
@@ -71,6 +73,8 @@
 **Границы.** Самый большой пласт. Граф обработки: ноды, рёбра, свойства, валидация, undo/redo, документация нод. Приходит извне только путь до папки, дальше окно живёт само.
 
 **Где код.** `src/NODE_WIN/`: `nodes/` (109 файлов; `properties/` — 43 компонента контролов на верхнем уровне плюс шесть подкаталогов-редакторов `ConvertEdit`/`KeyingEdit`/`OverlayEdit`/`TextEdit`/`TitleEdit`/`VideoAdjustEdit`, всего 92 файла), `hooks/` (21), `utils/` (17), `layout/` (10), `definitions/`, `edges/`.
+
+**Интерфейс** (с 2026-12, `openspec/changes/move-node-win-to-tailwind`): Tailwind и `kit/ui`, как во всей программе (см. выше «Интерфейс программы»); своё у окна нод — правило против мерцания в `src/NODE_WIN/node-win.css`. Окна настроек (`*Edit`) берут программу только через `host` (`nodes/properties/host.tsx`) — задел под окна плагинов на сайте. Режим «Билдер плагинов» (dev) — `src/NODE_WIN/builder/`, открывается из главного окна `openNodeWindow('', true)`.
 
 Ключевое устройство: React Flow 12 в **controlled-режиме**, единственная точка изменений — `onNodesChange`/`onEdgesChange` в `hooks/useFlowActions.tsx`. Ноды не пишутся как React-компоненты: `hooks/useFlowTypes.tsx` отдаёт `GenericNode` для всех типов, кроме `spy`, а состав ноды строится из `ui.json` плагина через `nodes/components/GenericProperty.tsx` (`switch (controlType)`).
 
@@ -178,7 +182,7 @@ runProcessing
 
 Это не один пласт, а три; их путают чаще всего.
 
-**8а. Авторинг.** Как плагин написать. `plugins-dev/<id>/` = `plugin.json` (манифест) + `ui.json` (целиковое определение ноды) + код. 45 плагинов. Спека — `plugins-dev/_template/plugin.md` (236 строк) и `ui.md` (680 строк), UI-конструктор — `src/MAIN_WIN/options/PluginBuilderWin/`. Правила и мины — `plugins-dev/CLAUDE.md`, процедура — скилл `/new-plugin`.
+**8а. Авторинг.** Как плагин написать. **Новый — в формате v2** (один плагин для машины и сайта): `plugins-dev/<id>/` = `plugin.json` + `node.ts` (описание ноды → `node.json`) + `run.ts` (исполнение → `run.js`); договор — `kit/plugin/contract.ts` (копия у сайта), заготовка — `plugins-dev/_template/`, проверка — `npm run plugins:check` со случаем `scripts/plugin-cases/<id>.mjs`. Старый формат v1 — `plugin.json` (манифест) + `ui.json` (целиковое определение ноды) + код; им написано большинство из 45 плагинов, перевод — `openspec/changes/move-plugins-to-v2/`. Спека v1 — `plugins-dev/_template/plugin.md` и `ui.md`, UI-конструктор v1 — режим «Билдер» окна NODE_WIN (`src/NODE_WIN/builder/`). Правила и мины — `plugins-dev/CLAUDE.md`, процедура — скилл `/new-plugin`.
 
 **8б. Host-API — одна живая копия.** Обёртки над IPC (`fs`, `http`, `ffmpeg`, `exec`, `ae`, `paths`, `system`, `fonts`) живут в `src/PluginAPI/host.ts` и передаются плагину третьим аргументом (`ctx`) из `processItem`. Плагин их **не бандлит** — импортирует только тип `PluginContext`, который стирается при сборке. Багфикс в обёртке действует на все 45 плагинов сразу, без пересборки.
 
@@ -447,7 +451,7 @@ runProcessing
 5. **Обновление на `tauri-plugin-updater`** вместо `electron-updater`.
 6. **Мультиоконность родная для Tauri 2**, но API отличается от Electron — отсюда отдельные точки входа и раздельные realm'ы вместо общего процесса рендера.
 
-Что было выброшено при переезде: `electron`, `electron-store`, `electron-updater`, `electron-builder`, `vite-plugin-electron`, `chokidar`, `winston`. Что сохранилось: React 19, MUI v7, Zustand v5, `@xyflow/react`, `@dnd-kit/*`, monaco-editor. `adm-zip` остался, но только внутри плагинов и упаковочных скриптов, не в приложении.
+Что было выброшено при переезде: `electron`, `electron-store`, `electron-updater`, `electron-builder`, `vite-plugin-electron`, `chokidar`, `winston`. Что сохранилось: React 19, Zustand v5, (MUI v7 — до 2026-12, потом заменён Tailwind и `kit/ui`), `@xyflow/react`, `@dnd-kit/*`, monaco-editor. `adm-zip` остался, но только внутри плагинов и упаковочных скриптов, не в приложении.
 
 История переезда подробно велась в `ideasAndTest/+MIGRATION_NOTES.md`; файл удалён 2026-08-10 как устаревший — его статусы («не начато») и пути (`src-tauri/src/services/*`) противоречили реальности. Восстановить при нужде: `git log --diff-filter=D -- 'ideasAndTest/+MIGRATION_NOTES.md'`.
 

@@ -15,7 +15,6 @@
 
 import { useRef, useState, useEffect, useCallback, useMemo } from 'react';
 import { VideoAdjustSettings, FgShadowSettings, defaultFgShadow } from './types';
-import { toFileUrl } from '@/Utils/mediaUtils';
 import type { PreviewRenderSpec } from '@/bindings';
 import { applyBoxBlur, applyFfmpegEq, makeShadowLayer } from '@/Utils/canvasFilters';
 import { checkerboardStyle } from '@/Utils/CheckerboardBg';
@@ -23,9 +22,10 @@ import { buildFfSwitchGraph, bgBlurRadius, shadowGeometry } from '@/Utils/ffmpeg
 import PreviewToolbar, { type PreviewToolbarHandle } from '../PreviewToolbar';
 import PreviewTimeline, { type PreviewTimelineHandle } from '../PreviewTimeline';
 import PreviewStateDot from '../PreviewStateDot';
-import { usePreviewCache } from '../usePreviewCache';
+import { useWindowHost } from '../host';
 import { PreviewState } from '../previewState';
 import { useViewportTransform } from '@/NODE_WIN/hooks/useViewportTransform';
+import { cn } from '@kit/ui/cn';
 
 const CONTROLS_H = 52;
 
@@ -77,6 +77,7 @@ interface Props {
 }
 
 export default function VideoAdjustPreview({ fgFilePath, bgFilePath, settings }: Props) {
+	const host = useWindowHost();
 	const containerRef  = useRef<HTMLDivElement>(null);
 	const previewAreaRef = useRef<HTMLDivElement>(null);
 	const canvasRef     = useRef<HTMLCanvasElement>(null);
@@ -103,8 +104,8 @@ export default function VideoAdjustPreview({ fgFilePath, bgFilePath, settings }:
 
 	// ── URLs ──────────────────────────────────────────────────────────────────────
 
-	const fgUrl    = fgFilePath ? toFileUrl(fgFilePath) : '';
-	const bgUrlRaw = settings.useFgAsBg ? fgUrl : (bgFilePath ? toFileUrl(bgFilePath) : '');
+	const fgUrl    = fgFilePath ? host.files.url(fgFilePath) : '';
+	const bgUrlRaw = settings.useFgAsBg ? fgUrl : (bgFilePath ? host.files.url(bgFilePath) : '');
 	const bgUrl    = settings.useFgAsBg ? '' : bgUrlRaw;
 
 	// ── Fit to view ───────────────────────────────────────────────────────────────
@@ -154,7 +155,7 @@ export default function VideoAdjustPreview({ fgFilePath, bgFilePath, settings }:
 		[fgFilePath, bgFilePath, graph, settings.useFgAsBg],
 	);
 
-	const { cellStates, frameUrl, frameState, requestFrame } = usePreviewCache({
+	const { cellStates, frameUrl, frameState, requestFrame } = host.usePreview({
 		duration,
 		cellCount,
 		buildSpec,
@@ -462,31 +463,24 @@ export default function VideoAdjustPreview({ fgFilePath, bgFilePath, settings }:
 	const dotState: PreviewState = showGreen ? 'cached' : 'approx';
 
 	return (
-		<div
-			ref={containerRef}
-			style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', background: '#111111' }}
-		>
+		<div ref={containerRef} className='flex h-full w-full flex-col bg-ws-well'>
 			{/* Hidden video elements */}
 			{fgUrl && <video ref={fgVideoRef} crossOrigin='anonymous' src={fgUrl} loop muted playsInline style={{ display: 'none' }} />}
 			{bgUrl && <video ref={bgVideoRef} crossOrigin='anonymous' src={bgUrl} loop muted playsInline style={{ display: 'none' }} />}
 
 			{/* Preview area with pan/zoom */}
-			<div
-				ref={previewAreaRef}
-				style={{ flex: 1, position: 'relative', overflow: 'hidden' }}
-				onDoubleClick={fitToView}
-			>
+			<div ref={previewAreaRef} className='relative flex-1 overflow-hidden' onDoubleClick={fitToView}>
 				{/* Frame background — checkerboard + border */}
-				<div style={{
-					position: 'absolute',
-					left: transform.offsetX,
-					top: transform.offsetY,
-					width: fw * transform.scale,
-					height: fh * transform.scale,
-					...checkerboardStyle,
-					border: '1px solid rgba(255,255,255,0.12)',
-					boxSizing: 'border-box',
-				}} />
+				<div
+					className='absolute box-border border border-foreground/[0.12]'
+					style={{
+						left: transform.offsetX,
+						top: transform.offsetY,
+						width: fw * transform.scale,
+						height: fh * transform.scale,
+						...checkerboardStyle,
+					}}
+				/>
 
 				{/* Canvas (🟡 live approximation) */}
 				<canvas
@@ -505,9 +499,11 @@ export default function VideoAdjustPreview({ fgFilePath, bgFilePath, settings }:
 				/>
 
 				{/* 🟢 Accurate ffmpeg composite (on-demand) */}
+				{/* max-w-none: сброс стилей Tailwind (preflight) ставит img/video max-width:100% — кадр, растянутый зумом шире области, сжимался бы. */}
 				{showGreen && frameUrl && (
 					<img
 						src={frameUrl}
+						className='max-w-none'
 						style={{
 							position: 'absolute',
 							left: transform.offsetX,
@@ -525,22 +521,13 @@ export default function VideoAdjustPreview({ fgFilePath, bgFilePath, settings }:
 				{accurate && (fgUrl || bgUrlRaw) && <PreviewStateDot state={dotState} showLabel />}
 
 				{!fgUrl && !bgUrlRaw && (
-					<div style={{
-						position: 'absolute', inset: 0,
-						display: 'flex', alignItems: 'center', justifyContent: 'center',
-						color: 'rgba(255,255,255,0.2)', fontSize: 13,
-						pointerEvents: 'none', textAlign: 'center', padding: 16,
-					}}>
+					<div className='pointer-events-none absolute inset-0 flex items-center justify-center p-4 text-center text-[0.8125rem] text-foreground/20'>
 						Select FG file to preview
 					</div>
 				)}
 
 				{/* Zoom indicator */}
-				<div style={{
-					position: 'absolute', bottom: 4, right: 8,
-					color: '#444', fontSize: 10, fontFamily: 'monospace',
-					pointerEvents: 'none',
-				}}>
+				<div className='pointer-events-none absolute bottom-1 right-2 font-mono text-[0.625rem] text-ws-5'>
 					{Math.round(transform.scale * 100)}%
 				</div>
 			</div>
@@ -562,7 +549,7 @@ export default function VideoAdjustPreview({ fgFilePath, bgFilePath, settings }:
 					/>
 				}
 				rightSlot={
-					<span style={{ color: '#333', fontSize: 10, fontFamily: 'monospace' }}>
+					<span className='font-mono text-[0.625rem] text-ws-5'>
 						{fw} × {fh}
 					</span>
 				}
@@ -570,16 +557,12 @@ export default function VideoAdjustPreview({ fgFilePath, bgFilePath, settings }:
 					<button
 						onClick={toggleAccurate}
 						disabled={!graph}
-						style={{
-							padding: '3px 8px', fontSize: 10,
-							fontWeight: accurate ? 600 : 400,
-							cursor: graph ? 'pointer' : 'default',
-							borderRadius: 3,
-							border: `1px solid ${accurate ? '#46b450' : '#333'}`,
-							background: accurate ? '#1e3a24' : '#1a1a1a',
-							color: accurate ? '#8fe0a0' : (graph ? '#888' : '#555'),
-							outline: 'none',
-						}}
+						className={cn(
+							'cursor-pointer rounded-3 border px-2 py-[3px] text-[0.625rem] outline-none disabled:cursor-default',
+							accurate
+								? 'border-success bg-success/15 font-semibold text-success'
+								: 'border-border bg-ws-control font-normal text-ws-3 disabled:text-ws-5',
+						)}
 						title='Render the exact ffmpeg composite for the current frame'
 					>
 						{accurate ? '🟢 Точный кадр: вкл' : 'Точный кадр'}

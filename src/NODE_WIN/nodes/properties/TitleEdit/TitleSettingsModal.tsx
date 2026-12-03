@@ -1,15 +1,16 @@
 // src/NODE_WIN/nodes/properties/TitleEdit/TitleSettingsModal.tsx
 
 import { useState, useRef, useCallback, useEffect } from 'react';
-import { Box, IconButton, Tabs, Tab, Typography, Tooltip } from '@mui/material';
 import { Check, Copy, LayoutList } from 'lucide-react';
-import { greyColor } from '@/Store/Color/grayColor';
-import { usePathStore } from '@/Store/Node/usePathStore';
-import { stashFontsInProject } from '@/Utils/projectFonts';
+import { Button } from '@kit/ui/button';
+import { Tabs, TabsList, TabsTrigger } from '@kit/ui/tabs';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
+import { cn } from '@kit/ui/cn';
 import { TitleSettings, TitleFormatSettings, VideoFormat, defaultTitleSettings } from './types';
 import { normalizeTitleSettings } from '@/Utils/titleAss';
 import { DEFAULT_MODAL_SIZE, MIN_MODAL_WIDTH, MIN_MODAL_HEIGHT, DEFAULT_SETTINGS_WIDTH, MIN_SETTINGS_WIDTH, MAX_SETTINGS_WIDTH } from './constants';
 import ModalShell from '../ModalShell';
+import { useWindowHost } from '../host';
 import TitlePreviewPane from './TitlePreviewPane';
 import TitleSettingsPanel from './TitleSettingsPanel';
 import PresetsPanel from './PresetsPanel';
@@ -55,7 +56,8 @@ export default function TitleSettingsModal({ value, onSave, onClose }: TitleSett
 		return defaultTitleSettings();
 	});
 
-	const projectPath = usePathStore((s) => s.path);
+	const host = useWindowHost();
+	const projectPath = host.useProjectPath();
 
 	const [activeFormat, setActiveFormat] = useState<VideoFormat>('landscape');
 	const [placeholderText, setPlaceholderText] = useState(DEFAULT_PLACEHOLDER);
@@ -108,16 +110,13 @@ export default function TitleSettingsModal({ value, onSave, onClose }: TitleSett
 	// целиком, и нода на воркере возьмёт шрифт оттуда, а не будет искать в системе.
 	// Сбой копирования сохранение не отменяет: настройки — работа пользователя.
 	const handleSave = useCallback(async () => {
-		await stashFontsInProject(
+		await host.fonts.stashInProject(
 			projectPath,
 			FORMAT_TABS.map((t) => settings[t.value]?.text?.font).filter(Boolean),
 		);
 		onSave(JSON.stringify(settings));
 		onClose();
-	}, [settings, projectPath, onSave, onClose]);
-
-	const defColor = greyColor(80);
-	const labelColor = greyColor(55);
+	}, [settings, projectPath, onSave, onClose, host]);
 
 	const activeLabel = FORMAT_TABS.find((t) => t.value === activeFormat)?.label ?? '';
 
@@ -127,70 +126,62 @@ export default function TitleSettingsModal({ value, onSave, onClose }: TitleSett
 			onClose={onClose}
 			onSave={handleSave}
 			config={SHELL_CONFIG}
+			// Подсказки в шапке — снизу: подсказка kit/ui не в портале, а окно режет всё, что за его краем.
 			headerLeft={
-				<Tooltip title='Presets'>
-					<IconButton
-						size='small'
-						onClick={() => setPresetsOpen((prev) => !prev)}
-						sx={{
-							color: presetsOpen ? defColor : labelColor,
-							backgroundColor: presetsOpen ? greyColor(25) : 'transparent',
-							borderRadius: 1,
-							'&:hover': { color: defColor },
-						}}
-					>
-						<LayoutList size={18} strokeWidth={1.5} />
-					</IconButton>
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<Button
+							variant='ghost'
+							size='icon'
+							onClick={() => setPresetsOpen((prev) => !prev)}
+							className={cn(
+								'h-[30px] w-[30px] rounded hover:text-ws-2 [&_svg]:size-[18px]',
+								presetsOpen ? 'bg-ws-raised text-ws-2 hover:bg-ws-raised' : 'text-ws-4 hover:bg-ws-hover',
+							)}
+						>
+							<LayoutList size={18} strokeWidth={1.5} />
+						</Button>
+					</TooltipTrigger>
+					<TooltipContent side='bottom'>Presets</TooltipContent>
 				</Tooltip>
 			}
 			headerCenter={
-				<Box sx={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 2 }}>
-					<Typography fontSize={13} fontWeight={500} color={defColor} sx={{ whiteSpace: 'nowrap' }}>
-						Title Settings
-					</Typography>
-					<Tabs
-						value={activeFormat}
-						onChange={(_, v) => handleFormatChange(v)}
-						sx={{
-							minHeight: 32,
-							'& .MuiTabs-indicator': { height: 2, backgroundColor: greyColor(70) },
-							'& .MuiTab-root': {
-								minHeight: 32, py: 0, px: 1.5, fontSize: 11,
-								color: labelColor, textTransform: 'none',
-								'&.Mui-selected': { color: defColor },
-							},
-						}}
-					>
-						{FORMAT_TABS.map((tab) => (
-							<Tab key={tab.value} value={tab.value} label={tab.label} disableRipple />
-						))}
+				<div className='flex flex-1 items-center justify-center gap-4'>
+					<span className='whitespace-nowrap text-[0.8125rem] font-medium text-ws-2'>Title Settings</span>
+					{/* activationMode='manual': стрелки только двигают фокус, формат меняется по клику/Enter — как у Tabs MUI. */}
+					<Tabs value={activeFormat} onValueChange={(v) => handleFormatChange(v as VideoFormat)} activationMode='manual'>
+						<TabsList className='h-8 gap-0 rounded-none bg-transparent p-0'>
+							{FORMAT_TABS.map((tab) => (
+								<TabsTrigger
+									key={tab.value}
+									value={tab.value}
+									className='h-8 rounded-none border-b-2 border-transparent px-3 py-0 text-[0.6875rem] font-normal text-ws-4 hover:text-ws-2 data-[state=active]:border-ws-3 data-[state=active]:bg-transparent data-[state=active]:text-ws-2 data-[state=active]:shadow-none'
+								>
+									{tab.label}
+								</TabsTrigger>
+							))}
+						</TabsList>
 					</Tabs>
-				</Box>
+				</div>
 			}
 			headerExtra={
-				<Tooltip title={`Скопировать настройки «${activeLabel}» в остальные форматы (размер кадра у каждого свой)`}>
-					<Box
-						component='button'
-						onClick={handleCopyToAll}
-						sx={{
-							display: 'inline-flex',
-							alignItems: 'center',
-							gap: '4px',
-							px: 1,
-							py: '3px',
-							borderRadius: '3px',
-							fontSize: 11,
-							cursor: 'pointer',
-							whiteSpace: 'nowrap',
-							border: `1px solid ${greyColor(28)}`,
-							backgroundColor: 'transparent',
-							color: justCopied ? defColor : labelColor,
-							'&:hover': { color: defColor, backgroundColor: greyColor(25) },
-						}}
-					>
-						{justCopied ? <Check size={14} strokeWidth={1.5} /> : <Copy size={14} strokeWidth={1.5} />}
-						{justCopied ? 'Copied' : 'Copy to all formats'}
-					</Box>
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<button
+							type='button'
+							onClick={handleCopyToAll}
+							className={cn(
+								'inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-3 border border-border bg-transparent px-2 py-[3px] text-[0.6875rem] hover:bg-ws-raised hover:text-ws-2',
+								justCopied ? 'text-ws-2' : 'text-ws-4',
+							)}
+						>
+							{justCopied ? <Check size={14} strokeWidth={1.5} /> : <Copy size={14} strokeWidth={1.5} />}
+							{justCopied ? 'Copied' : 'Copy to all formats'}
+						</button>
+					</TooltipTrigger>
+					<TooltipContent side='bottom'>
+						{`Скопировать настройки «${activeLabel}» в остальные форматы (размер кадра у каждого свой)`}
+					</TooltipContent>
 				</Tooltip>
 			}
 			canvasSlot={

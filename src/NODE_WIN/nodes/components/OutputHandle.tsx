@@ -126,8 +126,17 @@ function OutputHandle() {
 			}
 		}
 
-		// textedit — тип задан явно в outputType (например 'string')
+		// textedit — обычно тип задан явно; у typeFrom extension он вычисляется из текста.
 		if (outputProperty.controlType === 'textedit') {
+			if (outputProperty.outputType === 'typeByExtension') {
+				const raw = outputProperty.controlProps.inheritedValue || outputProperty.controlProps.value || '';
+				const ext = raw.match(/\.([^./\\]+)$/)?.[1] ?? raw;
+				if (!ext) return resetHandle();
+				const { label, color } = resolveTypeByExtension(ext);
+				setLabel(label);
+				setColor(color);
+				return;
+			}
 			setLabel(outputProperty.outputType);
 			setColor(outputProperty.outputType);
 			return;

@@ -1,9 +1,9 @@
-import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Typography } from '@mui/material';
+import { Button } from '@kit/ui/button';
+import { cn } from '@kit/ui/cn';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@kit/ui/dialog';
 import { useNodesData, useReactFlow } from '@xyflow/react';
 import { memo, useCallback, useMemo, useState } from 'react';
-import { colorTypes_store } from '@/Store/Color/colorTypes_store';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
-import { greyColor } from '@/Store/Color/grayColor';
 import { RichTextEditor } from '@/components/RichTextEditor';
 
 function stripHtml(html: string): string {
@@ -20,13 +20,6 @@ function CommentRichText() {
 	const commentHtml: string = (node?.data as any)?.comment ?? '';
 	const [isOpen, setIsOpen] = useState(false);
 	const [draft, setDraft] = useState('');
-
-	const borderColor = greyColor(25);
-	const previewBg = greyColor(15);
-	const previewBgHover = greyColor(18);
-	const gray40 = greyColor(40);
-	const gray65 = greyColor(65);
-	const defColor = colorTypes_store((s) => s.colorTypes.default) as string;
 
 	const previewText = useMemo(() => stripHtml(commentHtml), [commentHtml]);
 
@@ -53,69 +46,36 @@ function CommentRichText() {
 
 	return (
 		<>
-			<Box
-				className='node-comment'
-				sx={{
-					position: 'relative',
-					px: '12px',
-					pb: '12px',
-					display: 'flex',
-					flexDirection: 'column',
-					minHeight: 0,
-					marginBottom: '40px',
-				}}
-			>
-				<Typography variant='body1' className='nodrag node-comment-label' fontSize={'12px'} mb='4px' color={defColor}>
-					Comment
-				</Typography>
-				<Box
-					className='nodrag node-comment-preview'
-					onClick={handleOpen}
-					sx={{
-						width: '100%',
-						padding: '6px 8px',
-						borderRadius: '4px',
-						border: `1px solid ${borderColor}`,
-						cursor: 'pointer',
-						bgcolor: previewBg,
-						boxSizing: 'border-box',
-						transition: 'background-color 0.15s',
-						'&:hover': { bgcolor: previewBgHover },
-					}}
-				>
-					<Typography
-						className='node-comment-text'
-						sx={{
-							fontSize: '12px',
-							color: previewText ? gray65 : gray40,
-							fontStyle: previewText ? 'normal' : 'italic',
-							whiteSpace: 'nowrap',
-							overflow: 'hidden',
-							textOverflow: 'ellipsis',
-							userSelect: 'none',
-							display: 'block',
-							minHeight: '1.3em',
-							lineHeight: 1.3,
-						}}
+			{/* Комментарий = пояснение внизу ноды, как на сайте: отделён линией, без подписи и рамки. */}
+			<div className='relative mb-10 mt-auto flex min-h-0 flex-col border-t border-border/60 px-3 pb-3 pt-2.5'>
+				<div className='nodrag group w-full cursor-pointer px-0.5' onClick={handleOpen}>
+					{/* Многострочно, как пояснение на сайте, но не бесконечно — 4 строки. */}
+					<span
+						className={cn(
+							'line-clamp-4 block min-h-[1.3em] select-none text-[0.7812rem] leading-[1.45] text-ws-3 group-hover:text-ws-1',
+							!previewText && 'italic',
+						)}
 					>
 						{previewText || 'Комментарий...'}
-					</Typography>
-				</Box>
-			</Box>
+					</span>
+				</div>
+			</div>
 
-			<Dialog open={isOpen} onClose={handleClose} maxWidth='md' fullWidth>
-				<DialogTitle sx={{ fontSize: 13, py: 1, pb: 0.75 }}>Комментарий</DialogTitle>
-				<DialogContent sx={{ p: 2 }}>
+			<Dialog open={isOpen} onOpenChange={(open) => !open && handleClose()}>
+				<DialogContent className='max-w-[900px] gap-3 p-4' aria-describedby={undefined}>
+					<DialogHeader>
+						<DialogTitle className='text-[0.8125rem]'>Комментарий</DialogTitle>
+					</DialogHeader>
 					<RichTextEditor key={isOpen ? 'open' : 'closed'} value={draft} onChange={setDraft} minHeight={240} />
+					<DialogFooter>
+						<Button size='sm' variant='ghost' onClick={handleClose}>
+							Отмена
+						</Button>
+						<Button size='sm' onClick={handleSave}>
+							Сохранить
+						</Button>
+					</DialogFooter>
 				</DialogContent>
-				<DialogActions>
-					<Button size='small' onClick={handleClose}>
-						Отмена
-					</Button>
-					<Button size='small' variant='contained' onClick={handleSave}>
-						Сохранить
-					</Button>
-				</DialogActions>
 			</Dialog>
 		</>
 	);

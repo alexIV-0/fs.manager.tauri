@@ -17,13 +17,21 @@ import { DDMProperty } from '@/NODE_WIN/definitions/types';
 import { commands, unwrap } from '@/Utils/specta';
 import { usePathStore } from '@/Store/Node/usePathStore';
 import { listen, UnlistenFn } from '@tauri-apps/api/event';
-import { Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography } from '@mui/material';
+import { Button } from '@kit/ui/button';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@kit/ui/dialog';
+import { Label } from '@kit/ui/label';
+import { Textarea } from '@kit/ui/textarea';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import SimpleDDMProperty from './SimpleDDM';
 
 const ADD_NEW = 'Add New Account'; // вход через окно логина VK
 const ADD_PASTE = 'Вставить токен вручную'; // обход троттлинга: логин в браузере + вставка
 const PLATFORM = 'vk';
+
+// Окно диалога как у MUI `maxWidth='sm'`: до 600 px, по высоте не больше окна — тело
+// прокручивается, заголовок и кнопки остаются на месте.
+const DIALOG_CLASS = 'flex max-h-[calc(100vh-4rem)] max-w-[600px] flex-col border-border';
+const DIALOG_BODY_CLASS = 'flex min-h-0 flex-col gap-3 overflow-y-auto';
 
 // authorize-URL для ручного входа в браузере (тот же, что в vk_auth_open).
 // Kate Mobile (2685278) — offline-токен не привязан к IP. Только Video (без Клипов).
@@ -209,51 +217,55 @@ export default function VkAccountDDM({ property, onChange }: Props) {
 				isOptionDeletable={isDeletable}
 			/>
 
-			<Dialog open={pasteOpen} onClose={() => setPasteOpen(false)} fullWidth maxWidth='sm'>
-				<DialogTitle>Вставить токен VK</DialogTitle>
-				<DialogContent>
-					<Stack gap={1.5} mt={0.5}>
-						<Typography variant='body2' color='text.secondary'>
+			<Dialog open={pasteOpen} onOpenChange={(o) => !o && setPasteOpen(false)}>
+				<DialogContent showClose={false} aria-describedby={undefined} className={DIALOG_CLASS}>
+					<DialogHeader>
+						<DialogTitle>Вставить токен VK</DialogTitle>
+					</DialogHeader>
+
+					<div className={DIALOG_BODY_CLASS}>
+						<p className='text-sm text-muted-foreground'>
 							1. Открой страницу входа VK в браузере (там логин работает без капчи/троттлинга).
 							<br />
 							2. Войди → попадёшь на пустую страницу <code>blank.html#access_token=…</code>.
 							<br />
 							3. Скопируй адрес из строки браузера и вставь сюда (можно вставить и сам токен).
-						</Typography>
+						</p>
 
 						<Button
-							size='small'
-							variant='outlined'
+							size='sm'
+							variant='outline'
+							className='border-border bg-transparent'
 							onClick={() => commands.shellOpenPath(AUTH_URL).catch(() => {})}
 						>
 							Открыть страницу входа в браузере
 						</Button>
 
-						<TextField
-							label='blank.html#access_token=…  или токен'
-							value={pasteText}
-							onChange={(e) => setPasteText(e.target.value)}
-							multiline
-							minRows={3}
-							fullWidth
-							autoFocus
-						/>
+						<div className='flex flex-col gap-1.5'>
+							<Label htmlFor='vk-paste-token' className='text-xs font-normal text-muted-foreground'>
+								blank.html#access_token=…  или токен
+							</Label>
+							<Textarea
+								id='vk-paste-token'
+								value={pasteText}
+								onChange={(e) => setPasteText(e.target.value)}
+								rows={3}
+								autoFocus
+							/>
+						</div>
 
-						{pasteError && (
-							<Typography variant='body2' color='error'>
-								{pasteError}
-							</Typography>
-						)}
-					</Stack>
+						{pasteError && <p className='text-sm text-destructive'>{pasteError}</p>}
+					</div>
+
+					<DialogFooter>
+						<Button variant='ghost' onClick={() => setPasteOpen(false)} disabled={pasteBusy}>
+							Отмена
+						</Button>
+						<Button onClick={savePastedToken} disabled={pasteBusy}>
+							{pasteBusy ? 'Проверка…' : 'Сохранить'}
+						</Button>
+					</DialogFooter>
 				</DialogContent>
-				<DialogActions>
-					<Button onClick={() => setPasteOpen(false)} disabled={pasteBusy}>
-						Отмена
-					</Button>
-					<Button onClick={savePastedToken} disabled={pasteBusy} variant='contained'>
-						{pasteBusy ? 'Проверка…' : 'Сохранить'}
-					</Button>
-				</DialogActions>
 			</Dialog>
 		</>
 	);

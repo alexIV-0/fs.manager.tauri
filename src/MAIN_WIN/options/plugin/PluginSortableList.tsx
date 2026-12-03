@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { commands, unwrap } from '@/Utils/specta';
-import { Box, IconButton, List } from '@mui/material';
+import { Button } from '@kit/ui/button';
+import { Input } from '@kit/ui/input';
 import { plugin_Store, PluginItem } from '@/Store/MainWin/plugin_store';
 import { typeOfNodes_store } from '@/Store/MainWin/pathPattern_store';
-import { Plus } from 'lucide-react';
+import { Plus, Search } from 'lucide-react';
 
-import { MyStyledSearch } from '@/MAIN_WIN/Universal/MyStyledSearch';
-import { defGray, greyColor } from '@/Store/Color/grayColor';
+import { greyColor } from '@/Store/Color/grayColor';
 import { compareNodeGroups } from '@/Utils/nodeGroupOrder';
 import { AppUpdaterAccordion } from './AppUpdaterAccordion';
 import { useStore } from 'zustand';
@@ -148,85 +148,46 @@ export const PluginSortableList: React.FC = () => {
 
 	// Если идет загрузка, показываем скелетон или заглушку
 	if (isLoading) {
-		return <Box sx={{ p: 2, textAlign: 'center', color: 'text.secondary' }}>Загрузка плагинов...</Box>;
+		return <div className='p-4 text-center text-muted-foreground'>Загрузка плагинов...</div>;
 	}
 
 	return (
-		<Box
-			sx={{
-				width: '100%',
-				height: '100%',
-				display: 'flex',
-				flexDirection: 'column',
-				overflow: 'hidden',
-			}}
-		>
+		<div className='flex h-full w-full flex-col overflow-hidden'>
 			<PluginInstallDialog rows={installRows} onClose={() => setInstallRows([])} />
 
 			{/* App updater accordion — показывается только если установлен плагин updater */}
 			{hasUpdaterPlugin && (
-				<Box sx={{ px: 2, pt: 2, flexShrink: 0 }}>
+				<div className='shrink-0 px-4 pt-4'>
 					<AppUpdaterAccordion />
-				</Box>
+				</div>
 			)}
 
 			{/* Шапка с поиском и добавлением */}
-			<Box
-				sx={{
-					p: 2,
-					display: 'flex',
-					gap: 1,
-					alignItems: 'center',
-					borderBottom: '1px solid',
-					borderColor: 'divider',
-					flexShrink: 0,
-				}}
-			>
-				<MyStyledSearch value={searchQuery} onChange={handleSearch} placeholder='Поиск плагинов...' />
-				<IconButton
+			<div className='flex shrink-0 items-center gap-2 border-b border-border p-4'>
+				<div className='relative flex-1'>
+					<Search strokeWidth={0.5} size={20} className='pointer-events-none absolute left-0 top-1/2 -translate-y-1/2 text-ws-3' />
+					<Input
+						value={searchQuery}
+						onChange={(e) => handleSearch(e.target.value)}
+						placeholder='Поиск плагинов...'
+						className='h-9 pl-7 text-base md:text-sm'
+					/>
+				</div>
+				<Button
+					variant='ghost'
+					size='icon'
 					onClick={handleAddPlugin}
-					disableRipple
-					sx={{
-						p: 0.5,
-						color: defGray,
-						'&:hover': {
-							color: greyColor(75),
-							backgroundColor: 'transparent !important',
-						},
-						'&.Mui-disabled': {
-							color: greyColor(30),
-						},
-					}}
+					className='h-auto w-auto p-1 text-ws-3 hover:bg-transparent hover:text-ws-2 active:scale-100 disabled:text-ws-5 [&_svg]:size-auto'
 					title='Добавить плагин (.fsmplug)'
 				>
 					<Plus strokeWidth={2} size={24} />
-				</IconButton>
-			</Box>
+				</Button>
+			</div>
 
 			{/* Список: аккордеон на каждый тип ноды */}
-			<Box
-				sx={{
-					flex: 1,
-					overflow: 'auto',
-					p: 2,
-					'&::-webkit-scrollbar': {
-						width: '8px',
-					},
-					'&::-webkit-scrollbar-thumb': {
-						backgroundColor: 'rgba(0,0,0,0.2)',
-						borderRadius: '4px',
-					},
-				}}
-			>
+			<div className='flex-1 overflow-auto p-4 [&::-webkit-scrollbar-thumb]:rounded [&::-webkit-scrollbar-thumb]:bg-black/20 [&::-webkit-scrollbar]:w-2'>
 				{typeGroups.length > 0 ? (
-					<List
-						disablePadding
-						sx={{
-							display: 'flex',
-							flexDirection: 'column',
-							gap: 0.75,
-						}}
-					>
+					<div className='flex flex-col gap-1.5'>
 						{typeGroups.map(({ nodeType, color, rows }) => (
 							<PluginTypeAccordion
 								key={nodeType}
@@ -245,23 +206,13 @@ export const PluginSortableList: React.FC = () => {
 								))}
 							</PluginTypeAccordion>
 						))}
-					</List>
+					</div>
 				) : (
-					<Box
-						sx={{
-							p: 4,
-							textAlign: 'center',
-							color: 'text.secondary',
-							bgcolor: 'background.paper',
-							borderRadius: 1,
-							border: '1px dashed',
-							borderColor: 'divider',
-						}}
-					>
+					<div className='rounded border border-dashed border-border bg-card p-8 text-center text-muted-foreground'>
 						{searchQuery ? 'Ничего не найдено' : 'Список плагинов пуст. Нажмите + чтобы добавить тестовый плагин'}
-					</Box>
+					</div>
 				)}
-			</Box>
-		</Box>
+			</div>
+		</div>
 	);
 };

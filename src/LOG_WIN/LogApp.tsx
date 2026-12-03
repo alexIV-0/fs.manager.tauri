@@ -1,16 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { commands, unwrap } from '@/Utils/specta';
-import { Box, CssBaseline, Tab, Tabs, ThemeProvider, createTheme } from '@mui/material';
+import { Tabs, TabsList, TabsTrigger } from '@kit/ui/tabs';
+import { TooltipProvider } from '@kit/ui/tooltip';
 import { Archive, Zap } from 'lucide-react';
 import { nanoid } from 'nanoid';
-import { themeOptions } from '../theme/themeOptions';
 import type { ArchiveDay, LogEntry, ProcessingItemGroup, SourceFilter, StepInfo, TabKey } from './types';
 import { LIVE_FINISHED_LIMIT, effectiveCounts, findStepDeep, groupByHierarchy } from './utils';
 import { ArchiveView } from './components/ArchiveView';
 import { LiveView } from './components/LiveView';
 import { Toolbar } from './components/Toolbar';
-
-const theme = createTheme(themeOptions);
 
 // Fire-and-forget диагностическая запись в `app_data_dir/logs/diag.log` (см. diag_log.rs).
 // Используется только для отладки зависания LogApp — после починки можно снести вместе с
@@ -47,6 +45,10 @@ function snapshotState(map: Map<string, ProcessingItemGroup>): string {
 	}
 	return `items=${map.size} steps=${steps} subSteps=${substeps} logs=${logs} maxSubs=${maxSubs} maxLogs=${maxLogs}`;
 }
+
+// Вкладка: на всю высоту строки, активная — линия снизу цветом акцента.
+const TAB_CLASS =
+	'h-full gap-1.5 rounded-none border-b-2 border-transparent px-4 py-0 text-xs font-medium text-ws-3 hover:text-ws-1 data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:text-primary data-[state=active]:shadow-none';
 
 export default function LogApp() {
 	const [items, setItems] = useState<ProcessingItemGroup[]>([]);
@@ -390,10 +392,12 @@ export default function LogApp() {
 
 	// ── Render ───────────────────────────────────────────────────────────────
 
+	// Вкладки — строка с подчёркиванием активной (как были вкладки MUI). Переключение — по клику
+	// или Enter (activationMode='manual'): стрелки только двигают фокус, как у MUI.
+	// Один TooltipProvider на окно — подсказки кнопок панели и квадратиков шагов.
 	return (
-		<ThemeProvider theme={theme}>
-			<CssBaseline />
-			<Box sx={{ display: 'flex', flexDirection: 'column', height: '100vh', overflow: 'hidden' }}>
+		<TooltipProvider delayDuration={100}>
+			<div className='flex h-screen flex-col overflow-hidden'>
 				<Toolbar
 					stats={stats}
 					sourceFilter={sourceFilter}
@@ -409,23 +413,20 @@ export default function LogApp() {
 					onClearArchive={handleClearArchive}
 				/>
 
-				<Tabs
-					value={tab}
-					onChange={(_, v) => handleSelectTab(v)}
-					sx={{
-						minHeight: 34,
-						flexShrink: 0,
-						borderBottom: '1px solid',
-						borderColor: 'divider',
-						bgcolor: 'background.paper',
-						'& .MuiTab-root': { minHeight: 34, py: 0, fontSize: 12, textTransform: 'none' },
-					}}
-				>
-					<Tab value='live' icon={<Zap size={13} />} iconPosition='start' label='Текущие' />
-					<Tab value='archive' icon={<Archive size={13} />} iconPosition='start' label='Архив' />
+				<Tabs value={tab} onValueChange={(v) => handleSelectTab(v as TabKey)} activationMode='manual' className='shrink-0'>
+					<TabsList className='flex h-[34px] w-full justify-start rounded-none border-b bg-ws-panel p-0'>
+						<TabsTrigger value='live' className={TAB_CLASS}>
+							<Zap size={13} />
+							Текущие
+						</TabsTrigger>
+						<TabsTrigger value='archive' className={TAB_CLASS}>
+							<Archive size={13} />
+							Архив
+						</TabsTrigger>
+					</TabsList>
 				</Tabs>
 
-				<Box sx={{ flex: 1, overflowY: 'auto', bgcolor: 'background.default' }}>
+				<div className='flex-1 overflow-y-auto bg-background'>
 					{tab === 'live' ? (
 						<LiveView
 							items={items}
@@ -454,13 +455,8 @@ export default function LogApp() {
 							search={search}
 						/>
 					)}
-				</Box>
-			</Box>
-
-			<style>{`
-				@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
-				@keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.4; } }
-			`}</style>
-		</ThemeProvider>
+				</div>
+			</div>
+		</TooltipProvider>
 	);
 }

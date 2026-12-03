@@ -1,8 +1,10 @@
 import { CustomNodeData, DDMProperty, Property, isPropertyTextEditable } from '@/NODE_WIN/definitions/types';
 import { useResolveOptions } from '@/NODE_WIN/hooks/useResolveOptions';
-import { defGray, greyColor } from '@/Store/Color/grayColor';
-import { Box, Divider, IconButton, InputBase, MenuItem, Select, Stack, Typography } from '@mui/material';
-import { Trash2 } from 'lucide-react';
+import { cn } from '@kit/ui/cn';
+import { Command, CommandItem, CommandList } from '@kit/ui/command';
+import { Input } from '@kit/ui/input';
+import { Popover, PopoverContent, PopoverTrigger } from '@kit/ui/popover';
+import { ChevronDown, Trash2 } from 'lucide-react';
 import { useReactFlow, useStore } from '@xyflow/react';
 import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import InputHandle from '../components/InputHandle';
@@ -25,12 +27,13 @@ const getDividerText = (opt: string): string =>
 // (`{ "First": "только первый" }`). Тот же вид, что у подсказок масок в автокомплите.
 function OptionHint({ text }: { text?: string }) {
 	if (!text) return null;
-	return (
-		<Typography component='span' sx={{ flexShrink: 0, fontSize: '0.85rem', color: greyColor(50) }}>
-			{text}
-		</Typography>
-	);
+	return <span className='shrink-0 text-[0.85rem] text-ws-4'>{text}</span>;
 }
+
+// Пункт списка. Подсветка наведения/клавиатуры — как у пунктов Select из kit/ui
+// (мягкая заливка цветом выбора), а не яркий accent из CommandItem.
+const ITEM_CLASS =
+	"flex items-center gap-2 px-3 py-px text-[1.2rem] data-[selected='true']:bg-ws-select/35 data-[selected=true]:text-foreground";
 
 interface SimpleDDMProps {
 	property: DDMProperty;
@@ -70,10 +73,6 @@ function SimpleDDM({ property, onChange, onOptionDelete, isOptionDeletable, opti
 	);
 	const { resolveOptions } = useResolveOptions();
 
-	const defColor = defGray;
-	const borderColor = greyColor(30);
-	const searchBg = greyColor(18);
-
 	// Нормализуем value — может прийти массив
 	const normalizeValue = (v: string | string[]): string => (Array.isArray(v) ? (v[0] ?? '') : (v ?? ''));
 
@@ -86,6 +85,7 @@ function SimpleDDM({ property, onChange, onOptionDelete, isOptionDeletable, opti
 	const [open, setOpen] = useState(false);
 
 	const searchRef = useRef<HTMLInputElement>(null);
+	const listRef = useRef<HTMLDivElement>(null);
 
 	// Синхронизация value снаружи
 	useEffect(() => {
@@ -136,137 +136,128 @@ function SimpleDDM({ property, onChange, onOptionDelete, isOptionDeletable, opti
 		setSearchQuery('');
 	};
 
+	const showSearch = controlProps.freeInput || resolvedOptions.length > 10;
+
+	// Выбор пункта закрывает список; onChange — только если значение другое (как у MUI Select).
+	const choose = (val: string) => {
+		if (val !== selectValue) handleChange(val);
+		handleClose();
+	};
+
 	return (
-		<Stack direction='column' px='12px' gap={0.5}>
+		<div className='flex flex-col gap-1 px-3'>
 			{/* Label + tooltip */}
-			<Stack direction='row' alignItems='center' gap={1}>
+			<div className='flex flex-row items-center gap-2'>
 				{property.isInput && <InputHandle property={property} />}
 				<PropertyLabelEditor label={controlProps.label ?? ''} canRename={canRename} onSave={handleSaveLabel} />
 				<TooltipOrDelete isDynamic={false} tooltip={controlProps.tooltip ?? ''} onDelete={() => {}} property={property} />
-			</Stack>
+			</div>
 
-			{/* Select */}
-			<Select
-				value={selectValue}
-				onChange={(e) => handleChange(e.target.value as string)}
-				// В закрытом виде показываем ТОЛЬКО значение.
-				//
-				// По умолчанию Select рисует детей выбранного MenuItem, а там кроме текста
-				// живут корзина и значок «откуда учётка». Корзину это не выдавало — она
-				// прозрачна до наведения, — а значок вылезал в поле и ломал его в две строки.
-				// Пометки нужны при ВЫБОРЕ, то есть в раскрытом списке, и там они остаются.
-				renderValue={(v) => (v as string) ?? ''}
-				open={open}
-				onOpen={handleOpen}
-				onClose={handleClose}
-				variant='standard'
-				disableUnderline
-				fullWidth
-				className='nodrag'
-				sx={{
-					fontSize: '1.2rem',
-					color: greyColor(80),
-					borderBottom: `1px solid ${borderColor}`,
-					'.MuiSelect-select': { py: 0 },
-				}}
-				MenuProps={{
-					disablePortal: false,
-					anchorOrigin: { vertical: 'bottom', horizontal: 'left' },
-					transformOrigin: { vertical: 'top', horizontal: 'left' },
-					// Отключаем авто-фокус на пункты меню — фокус уходит на search
-					autoFocus: false,
-					PaperProps: {
-						sx: {
-							transform: `scale(${zoom}) !important`,
-							transformOrigin: 'top left',
-							marginTop: `${-(1 - zoom) * 0}px`,
-						},
-					},
-				}}
-			>
-				{/* Поле поиска — только если freeInput или список длинный */}
-				{(controlProps.freeInput || resolvedOptions.length > 10) && (
-					<Box sx={{ px: 1, pt: 1, pb: 0.5, backgroundColor: searchBg }} onKeyDown={(e) => e.stopPropagation()}>
-						<InputBase
-							inputRef={searchRef}
-							value={searchQuery}
-							onChange={(e) => setSearchQuery(e.target.value)}
-							placeholder='Поиск...'
-							fullWidth
-							sx={{
-								fontSize: '1.2rem',
-								color: defColor,
-								borderBottom: `1px solid ${borderColor}`,
-								pb: '2px',
-							}}
-						/>
-					</Box>
-				)}
+			{/* Select: поле + выпадающий список (поиск, разделители, пометки, корзина у пункта) */}
+			<Popover open={open} onOpenChange={(next) => (next ? handleOpen() : handleClose())}>
+				<PopoverTrigger asChild>
+					<button
+						type='button'
+						// В закрытом виде показываем ТОЛЬКО значение.
+						//
+						// По умолчанию Select рисует детей выбранного MenuItem, а там кроме текста
+						// живут корзина и значок «откуда учётка». Корзину это не выдавало — она
+						// прозрачна до наведения, — а значок вылезал в поле и ломал его в две строки.
+						// Пометки нужны при ВЫБОРЕ, то есть в раскрытом списке, и там они остаются.
+						className='nodrag flex w-full min-w-0 items-center gap-1 border-b border-border text-left text-[1.2rem] text-ws-2 outline-none focus-visible:border-ring'
+					>
+						<span className='min-w-0 flex-1 truncate'>{selectValue ?? ''}</span>
+						<ChevronDown className='h-4 w-4 shrink-0 opacity-50' />
+					</button>
+				</PopoverTrigger>
+				<PopoverContent
+					align='start'
+					className='nodrag w-auto min-w-[var(--radix-popover-trigger-width)] max-w-[480px] overflow-hidden p-0'
+					// Масштабируем список под текущий zoom канваса
+					style={{ transform: `scale(${zoom})`, transformOrigin: 'top left' }}
+					// Фокус — в поиск (его ставит handleOpen); без поиска — в список, чтобы работали стрелки.
+					onOpenAutoFocus={(e) => {
+						if (showSearch) return;
+						e.preventDefault();
+						listRef.current?.focus();
+					}}
+				>
+					<Command ref={listRef} shouldFilter={false} loop defaultValue={selectValue} tabIndex={-1} className='outline-none'>
+						{/* Поле поиска — только если freeInput или список длинный */}
+						{showSearch && (
+							<div className='bg-ws-control px-2 pb-1 pt-2' onKeyDown={(e) => e.stopPropagation()}>
+								<Input
+									ref={searchRef}
+									value={searchQuery}
+									onChange={(e) => setSearchQuery(e.target.value)}
+									placeholder='Поиск...'
+									className='h-auto px-0 pb-0.5 pt-0 text-[1.2rem] text-ws-2 md:text-[1.2rem]'
+								/>
+							</div>
+						)}
 
-				{(controlProps.freeInput || resolvedOptions.length > 10) && <Divider />}
+						{showSearch && <div className='h-px bg-border' />}
 
-				{/* Если freeInput и есть текст поиска — показываем опцию ввода произвольного значения */}
-				{controlProps.freeInput && searchQuery && !resolvedOptions.includes(searchQuery) && (
-					<MenuItem value='__free_input__' sx={{ fontSize: '1.2rem', fontStyle: 'italic', color: greyColor(60) }}>
-						Использовать: «{searchQuery}»
-					</MenuItem>
-				)}
+						<CommandList className='max-h-[60vh] py-1'>
+							{/* Если freeInput и есть текст поиска — показываем опцию ввода произвольного значения */}
+							{controlProps.freeInput && searchQuery && !resolvedOptions.includes(searchQuery) && (
+								<CommandItem
+									value='__free_input__'
+									onSelect={() => choose('__free_input__')}
+									className={cn(ITEM_CLASS, 'italic text-ws-4')}
+								>
+									Использовать: «{searchQuery}»
+								</CommandItem>
+							)}
 
-				{/* Основные опции */}
-				{hasRealOptions ? (
-					filteredOptions.map((opt, i) =>
-						isDivider(opt) ? (
-							<Box key={`div-${i}`} sx={{ px: 1.5, py: 0.25, pointerEvents: 'none', userSelect: 'none' }}>
-								<Divider textAlign='center' sx={{ my: 0.25, borderColor: 'rgba(255,255,255,0.12)' }}>
-									{getDividerText(opt) && (
-										<Typography sx={{ fontSize: 10, color: 'rgba(255,255,255,0.35)', lineHeight: 1 }}>
-											{getDividerText(opt)}
-										</Typography>
-									)}
-								</Divider>
-							</Box>
-						) : (
-							<MenuItem
-								key={opt}
-								value={opt}
-								sx={{
-									fontSize: '1.2rem',
-									p: '1px 12px',
-									display: 'flex',
-									alignItems: 'center',
-									gap: 1,
-									'&:hover .ddm-del': { opacity: 1 },
-								}}
-							>
-								<Box component='span' sx={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
-									{opt}
-								</Box>
-								{optionAdornment ? optionAdornment(opt) : <OptionHint text={controlProps.optionHints?.[opt]} />}
-								{onOptionDelete && isOptionDeletable?.(opt) && (
-									<IconButton
-										className='ddm-del'
-										size='small'
-										onMouseDown={(e) => e.stopPropagation()}
-										onClick={(e) => {
-											e.stopPropagation();
-											e.preventDefault();
-											onOptionDelete(opt);
-										}}
-										sx={{ opacity: 0, p: '2px', color: greyColor(55), '&:hover': { color: '#ff6b6b' } }}
-									>
-										<Trash2 size={14} />
-									</IconButton>
-								)}
-							</MenuItem>
-						),
-					)
-				) : (
-					<MenuItem disabled sx={{ fontSize: 13, p: '1px 12px', color: greyColor(45) }}>
-						Ничего не найдено
-					</MenuItem>
-				)}
-			</Select>
-		</Stack>
+							{/* Основные опции */}
+							{hasRealOptions ? (
+								filteredOptions.map((opt, i) =>
+									isDivider(opt) ? (
+										<div key={`div-${i}`} className='pointer-events-none select-none px-3 py-0.5'>
+											<div className='my-0.5 flex items-center gap-2'>
+												<div className='h-px flex-1 bg-border' />
+												{getDividerText(opt) && (
+													<span className='text-[0.625rem] leading-none text-ws-5'>{getDividerText(opt)}</span>
+												)}
+												{getDividerText(opt) && <div className='h-px flex-1 bg-border' />}
+											</div>
+										</div>
+									) : (
+										<CommandItem
+											key={opt}
+											value={opt}
+											onSelect={() => choose(opt)}
+											className={cn(ITEM_CLASS, 'group', opt === selectValue && 'bg-ws-select/15')}
+										>
+											<span className='min-w-0 flex-1 truncate'>{opt}</span>
+											{optionAdornment ? optionAdornment(opt) : <OptionHint text={controlProps.optionHints?.[opt]} />}
+											{onOptionDelete && isOptionDeletable?.(opt) && (
+												<button
+													type='button'
+													className='shrink-0 rounded-sm p-0.5 text-ws-4 opacity-0 hover:text-destructive group-hover:opacity-100'
+													onPointerDown={(e) => e.stopPropagation()}
+													onMouseDown={(e) => e.stopPropagation()}
+													onClick={(e) => {
+														e.stopPropagation();
+														e.preventDefault();
+														onOptionDelete(opt);
+													}}
+												>
+													<Trash2 size={14} />
+												</button>
+											)}
+										</CommandItem>
+									),
+								)
+							) : (
+								<div className='px-3 py-px text-[0.8125rem] text-ws-5'>Ничего не найдено</div>
+							)}
+						</CommandList>
+					</Command>
+				</PopoverContent>
+			</Popover>
+		</div>
 	);
 }
 

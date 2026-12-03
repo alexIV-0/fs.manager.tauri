@@ -1,15 +1,18 @@
-import { Box, TextField, Typography } from '@mui/material';
+import { cn } from '@kit/ui/cn';
+import { Input } from '@kit/ui/input';
 import { useState } from 'react';
 
 interface Props {
     innerText: string;
     onChange?: (newText: string) => void; // функция, вызываемая при сохранении
-    sx?: any;
+    /** Классы рамки (вместо прежнего `sx`). Размер шрифта, заданный здесь, наследуют и текст, и поле правки. */
+    className?: string;
+    style?: React.CSSProperties;
     /** Если true — режим редактирования не включается даже по double-click. */
     readOnly?: boolean;
 }
 
-function MyTypography({ innerText, onChange, sx, readOnly = false }: Props) {
+function MyTypography({ innerText, onChange, className, style, readOnly = false }: Props) {
     const [isEditing, setIsEditing] = useState(false);
     const [value, setValue] = useState(innerText);
 
@@ -35,46 +38,28 @@ function MyTypography({ innerText, onChange, sx, readOnly = false }: Props) {
     };
 
     return (
-        <Box
-            sx={{
-                display: 'inline-block',
-                minWidth: '160px',
-                pr: '6px',
-                ...sx,
-            }}
-        >
+        <div className={cn('inline-block min-w-[160px] pr-1.5 text-base', className)} style={style}>
             {isEditing ? (
-                <TextField
+                <Input
                     value={value}
                     onChange={(e) => setValue(e.target.value)}
                     onBlur={handleSave}
                     onKeyDown={handleKeyDown}
                     autoFocus
-                    variant='standard'
-                    size='small'
                     onFocus={(e) => e.target.select()}
-                    sx={{ fontSize: 'inherit', overflow: 'hidden', pl: '6px' }}
+                    className='h-auto overflow-hidden py-0.5 pl-1.5 text-[length:inherit] md:text-[length:inherit]'
                 />
             ) : (
-                <Typography
-                    variant='body1'
+                <p
                     onDoubleClick={handleDoubleClick}
-                    sx={{
-                        whiteSpace: 'nowrap',
-                        textOverflow: 'ellipsis',
-                        height: '100%',
-                        width: '100%',
-                        pl: '6px',
-                        overflow: 'hidden',
-                        // borderBottom: `0.5px solid ${gray}`,
-                        // '&:hover': { backgroundColor: gray[20] },
-                        ...sx,
-                    }}
+                    className='h-full w-full overflow-hidden text-ellipsis whitespace-nowrap pl-1.5'
+                    // borderBottom: `0.5px solid ${gray}`,
+                    // '&:hover': { backgroundColor: gray[20] },
                 >
                     {value}
-                </Typography>
+                </p>
             )}
-        </Box>
+        </div>
     );
 }
 

@@ -28,6 +28,11 @@ export const isValueValid = (property: Property): boolean => {
 		return true;
 	}
 
+	// Окно v2 хранит объект настроек; пустой объект — законное начальное значение.
+	if (property.controlType === 'pluginWindow') {
+		return typeof property.controlProps.value === 'object' && property.controlProps.value !== null;
+	}
+
 	if (!property.controlProps.value) {
 		return false;
 	}

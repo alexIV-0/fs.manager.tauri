@@ -5,10 +5,15 @@
 // file picker buttons, and accordion sections.
 
 import { memo } from 'react';
-import { Accordion, AccordionDetails, AccordionSummary, Box, Button, Checkbox, Stack, Tooltip, Typography } from '@mui/material';
+import { Button } from '@kit/ui/button';
+import { Checkbox } from '@kit/ui/checkbox';
+import { cn } from '@kit/ui/cn';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@kit/ui/collapsible';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
+import { TooltipPortal } from '@radix-ui/react-tooltip';
 import { ChevronDown, FolderOpen } from 'lucide-react';
 import { greyColor } from '@/Store/Color/grayColor';
-import { MyPopoverColor } from '@/MAIN_WIN/Universal/MyPopoverColor';
+import { MyPopoverColor } from '@/components/MyPopoverColor';
 import PanelSlider from './PanelSlider';
 
 // ── Colors shared across all panels ─────────────────────────────────────────
@@ -32,11 +37,7 @@ interface SectionLabelProps {
 }
 
 export const SectionLabel = memo(function SectionLabel({ children }: SectionLabelProps) {
-	return (
-		<Typography sx={{ fontSize: 10, color: greyColor(50), mb: 0.8, textTransform: 'uppercase', letterSpacing: '0.05em', userSelect: 'none' }}>
-			{children}
-		</Typography>
-	);
+	return <div className='mb-1.5 select-none text-[0.625rem] uppercase tracking-[0.05em] text-ws-4'>{children}</div>;
 });
 
 // ── CheckboxRow ───────────────────────────────────────────────────────────────
@@ -46,33 +47,33 @@ interface CheckboxRowProps {
 	label: string;
 	checked: boolean;
 	onChange: (checked: boolean) => void;
-	/** Override checked accent color. Default: greyColor(80). */
+	/** Override checked accent color. Default: цвет темы (primary), как у чекбокса kit/ui. */
 	accentColor?: string;
 	mb?: number;
 }
 
 export const CheckboxRow = memo(function CheckboxRow({ label, checked, onChange, accentColor, mb = 0.5 }: CheckboxRowProps) {
-	const labelColor = greyColor(50);
-	const defColor = accentColor ?? greyColor(80);
-
 	return (
-		<Box
-			sx={{ display: 'flex', alignItems: 'center', mb, cursor: 'pointer', userSelect: 'none' }}
+		<div
+			className='flex cursor-pointer select-none items-center'
+			// mb — в шагах по 8px, как было у MUI.
+			style={{ marginBottom: mb * 8 }}
 			onClick={() => onChange(!checked)}
 		>
 			<Checkbox
-				size='small'
 				checked={checked}
-				onChange={() => {}}
-				sx={{ p: 0, mr: 0.5, color: labelColor, '&.Mui-checked': { color: defColor } }}
+				// Переключает строка целиком (клик всплывает до неё), сам чекбокс ничего не делает.
+				onCheckedChange={() => {}}
+				className={cn('mr-1', !checked && 'border-ws-4')}
+				style={accentColor && checked ? { borderColor: accentColor, backgroundColor: accentColor } : undefined}
 			/>
-			<Typography sx={{ fontSize: 11, color: checked ? greyColor(80) : labelColor }}>{label}</Typography>
-		</Box>
+			<span className={cn('text-[0.6875rem]', checked ? 'text-ws-2' : 'text-ws-4')}>{label}</span>
+		</div>
 	);
 });
 
 // ── FilePickerButton ──────────────────────────────────────────────────────────
-// Outlined MUI Button with FolderOpen icon. Highlights when a file is loaded.
+// Outlined Button with FolderOpen icon. Highlights when a file is loaded.
 // Pass children for the label text (allows custom prefixes like "FG:").
 
 interface FilePickerButtonProps {
@@ -84,40 +85,36 @@ interface FilePickerButtonProps {
 }
 
 export const FilePickerButton = memo(function FilePickerButton({ filePath, onClick, disabled, tooltipTitle, children }: FilePickerButtonProps) {
-	const { labelColor, defColor, btnBg, btnActiveBg, btnBorder, btnActiveBorder } = panelColors;
+	const active = !!filePath && !disabled;
 
 	const btn = (
 		<Button
-			size='small'
-			fullWidth
-			startIcon={<FolderOpen size={13} />}
+			size='sm'
+			variant='outline'
 			onClick={onClick}
 			disabled={disabled}
-			variant='outlined'
-			sx={{
-				textTransform: 'none',
-				justifyContent: 'flex-start',
-				fontSize: 11,
-				px: 1,
-				py: 0.4,
-				color: filePath && !disabled ? defColor : labelColor,
-				borderColor: filePath && !disabled ? btnActiveBorder : btnBorder,
-				backgroundColor: btnBg,
-				'&:hover': { backgroundColor: btnActiveBg, borderColor: defColor },
-				'&.Mui-disabled': { opacity: 0.4 },
-			}}
+			className={cn(
+				'h-auto w-full justify-start gap-1.5 bg-ws-control px-2 py-[3px] text-[0.6875rem] font-normal hover:border-ws-2 hover:bg-ws-hover hover:text-ws-2 disabled:opacity-40 [&_svg]:size-[13px]',
+				active ? 'border-ws-4 text-ws-2' : 'border-border text-ws-4',
+			)}
 		>
-			<Box component='span' sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-				{children}
-			</Box>
+			<FolderOpen size={13} />
+			<span className='truncate'>{children}</span>
 		</Button>
 	);
 
 	if (tooltipTitle) {
-		// MUI requires a wrapper span around disabled buttons for Tooltip to work
+		// Disabled-кнопка не ловит наведение — подсказка висит на обёртке-span
 		return (
-			<Tooltip title={tooltipTitle} placement='left'>
-				<span style={{ display: 'block' }}>{btn}</span>
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<span className='block'>{btn}</span>
+				</TooltipTrigger>
+				<TooltipPortal>
+					<TooltipContent side='left' className='text-xs'>
+						{tooltipTitle}
+					</TooltipContent>
+				</TooltipPortal>
 			</Tooltip>
 		);
 	}
@@ -135,10 +132,10 @@ interface RowProps {
 
 export const Row = memo(function Row({ label, children }: RowProps) {
 	return (
-		<Box mb={1}>
-			<Typography sx={{ fontSize: 11, color: greyColor(55), mb: 0.3, userSelect: 'none' }}>{label}</Typography>
+		<div className='mb-2'>
+			<div className='mb-0.5 select-none text-[0.6875rem] text-ws-4'>{label}</div>
 			{children}
-		</Box>
+		</div>
 	);
 });
 
@@ -153,15 +150,13 @@ interface ColorRowProps {
 
 export const ColorRow = memo(function ColorRow({ label, value, onChange }: ColorRowProps) {
 	return (
-		<Box mb={1}>
-			<Typography sx={{ fontSize: 11, color: greyColor(55), mb: 0.3, userSelect: 'none' }}>{label}</Typography>
-			<Stack direction='row' alignItems='center' gap={1}>
+		<div className='mb-2'>
+			<div className='mb-0.5 select-none text-[0.6875rem] text-ws-4'>{label}</div>
+			<div className='flex flex-row items-center gap-2'>
 				<MyPopoverColor color={value} onChange={onChange} size={24} popoverOffset={[-10, 5]} />
-				<Typography fontSize={11} color={greyColor(55)} sx={{ fontFamily: 'monospace' }}>
-					{value}
-				</Typography>
-			</Stack>
-		</Box>
+				<span className='font-mono text-[0.6875rem] text-ws-4'>{value}</span>
+			</div>
+		</div>
 	);
 });
 
@@ -192,42 +187,16 @@ interface SectionAccordionProps {
 }
 
 export const SectionAccordion = memo(function SectionAccordion({ title, expanded, onToggle, children }: SectionAccordionProps) {
-	const border = greyColor(25);
-	const bg = greyColor(12);
-	const bgHover = greyColor(18);
-	const defColor = greyColor(80);
-
 	return (
-		<Accordion
-			expanded={expanded}
-			onChange={onToggle}
-			disableGutters
-			sx={{
-				backgroundColor: bg,
-				border: `1px solid ${border}`,
-				borderRadius: '4px !important',
-				mb: 0.5,
-				'&:before': { display: 'none' },
-				boxShadow: 'none',
-			}}
-		>
-			<AccordionSummary
-				expandIcon={<ChevronDown size={16} />}
-				sx={{
-					minHeight: 36,
-					'&.Mui-expanded': { minHeight: 36 },
-					'& .MuiAccordionSummary-content': { my: 0 },
-					'&:hover': { backgroundColor: bgHover },
-					borderRadius: '4px',
-				}}
-			>
-				<Typography fontSize={12} fontWeight={600} color={defColor}>
-					{title}
-				</Typography>
-			</AccordionSummary>
-			<AccordionDetails sx={{ pt: 1, pb: 1.5, px: 1.5, borderTop: `1px solid ${border}` }}>
+		<Collapsible open={expanded} onOpenChange={() => onToggle()} className='mb-1 rounded border border-border bg-ws-panel'>
+			<CollapsibleTrigger className='flex min-h-9 w-full items-center justify-between rounded px-4 text-left hover:bg-ws-hover'>
+				<span className='text-xs font-semibold text-ws-2'>{title}</span>
+				<ChevronDown size={16} className={cn('shrink-0 text-ws-3', expanded && 'rotate-180')} />
+			</CollapsibleTrigger>
+			{/* Содержимое не размонтируется при сворачивании — как у MUI Accordion. */}
+			<CollapsibleContent forceMount className='border-t border-border px-3 pb-3 pt-2 data-[state=closed]:hidden'>
 				{children}
-			</AccordionDetails>
-		</Accordion>
+			</CollapsibleContent>
+		</Collapsible>
 	);
 });

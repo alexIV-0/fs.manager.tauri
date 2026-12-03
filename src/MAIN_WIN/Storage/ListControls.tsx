@@ -8,8 +8,12 @@
 // Фильтр ищет и по имени, и по пути/папке: человек помнит либо «как называется», либо
 // «где лежит», и заставлять его выбирать заранее незачем.
 
-import { MenuItem, Select, Stack, TextField, Tooltip, IconButton } from '@mui/material';
 import { ArrowDownWideNarrow, ArrowUpNarrowWide, Search } from 'lucide-react';
+
+import { Button } from '@kit/ui/button';
+import { Input } from '@kit/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@kit/ui/select';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
 
 export type SortKey = 'name' | 'size' | 'date';
 
@@ -66,50 +70,64 @@ interface Props {
 
 export function ListControls({ query, onQuery, sort, onSort, desc, onDesc, dateLabel, shown, total }: Props) {
 	return (
-		<Stack direction='row' spacing={1} sx={{ px: 2, py: '6px', alignItems: 'center' }}>
-			<Search size={13} strokeWidth={1.5} opacity={0.6} />
-			<TextField
+		<div className='flex items-center gap-2 px-4 py-1.5'>
+			<Search size={13} strokeWidth={1.5} opacity={0.6} className='shrink-0' />
+			<Input
 				value={query}
 				onChange={(e) => onQuery(e.target.value)}
 				placeholder='Поиск по имени или папке'
-				variant='standard'
-				sx={{ flex: 1, minWidth: 0, '& input': { fontSize: 16, py: '2px' } }}
+				className='h-auto min-w-0 flex-1 py-0.5 text-base md:text-base'
 			/>
 
-			<Select
-				value={sort}
-				onChange={(e) => onSort(e.target.value as SortKey)}
-				variant='standard'
-				sx={{ fontSize: 15, minWidth: 110 }}
-			>
-				<MenuItem value='name' sx={{ fontSize: 15 }}>
-					По алфавиту
-				</MenuItem>
-				<MenuItem value='size' sx={{ fontSize: 15 }}>
-					По размеру
-				</MenuItem>
-				<MenuItem value='date' sx={{ fontSize: 15 }}>
-					{dateLabel}
-				</MenuItem>
+			<Select value={sort} onValueChange={(v) => onSort(v as SortKey)}>
+				<SelectTrigger className='h-auto w-auto min-w-[6.875rem] gap-1 py-0.5 text-[0.9375rem]'>
+					<SelectValue />
+				</SelectTrigger>
+				<SelectContent>
+					<SelectItem value='name' className='text-[0.9375rem]'>
+						По алфавиту
+					</SelectItem>
+					<SelectItem value='size' className='text-[0.9375rem]'>
+						По размеру
+					</SelectItem>
+					<SelectItem value='date' className='text-[0.9375rem]'>
+						{dateLabel}
+					</SelectItem>
+				</SelectContent>
 			</Select>
 
-			<Tooltip title={desc ? 'По убыванию' : 'По возрастанию'} arrow>
-				<IconButton size='small' sx={{ p: '2px' }} onClick={() => onDesc(!desc)}>
-					{desc ? (
-						<ArrowDownWideNarrow size={14} strokeWidth={1.5} />
-					) : (
-						<ArrowUpNarrowWide size={14} strokeWidth={1.5} />
-					)}
-				</IconButton>
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<Button
+						variant='ghost'
+						size='icon'
+						className='h-auto w-auto shrink-0 rounded-full p-0.5 hover:bg-ws-hover hover:text-foreground [&_svg]:size-auto'
+						onClick={() => onDesc(!desc)}
+					>
+						{desc ? (
+							<ArrowDownWideNarrow size={14} strokeWidth={1.5} />
+						) : (
+							<ArrowUpNarrowWide size={14} strokeWidth={1.5} />
+						)}
+					</Button>
+				</TooltipTrigger>
+				<TooltipContent side='bottom' className='text-xs'>
+					{desc ? 'По убыванию' : 'По возрастанию'}
+				</TooltipContent>
 			</Tooltip>
 
 			{shown !== total && (
-				<Tooltip title='Показано после фильтра' arrow>
-					<span style={{ fontSize: 11, opacity: 0.6, whiteSpace: 'nowrap' }}>
-						{shown} из {total}
-					</span>
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<span className='whitespace-nowrap text-[0.6875rem] opacity-60'>
+							{shown} из {total}
+						</span>
+					</TooltipTrigger>
+					<TooltipContent side='bottom' className='text-xs'>
+						Показано после фильтра
+					</TooltipContent>
 				</Tooltip>
 			)}
-		</Stack>
+		</div>
 	);
 }

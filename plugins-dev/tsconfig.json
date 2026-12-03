@@ -9,6 +9,7 @@
 		"skipLibCheck": true,
 		"forceConsistentCasingInFileNames": true,
 		"resolveJsonModule": true,
+		"jsx": "react-jsx",
 		"isolatedModules": true,
 		"noEmit": true,
 		"types": ["node"],
@@ -24,6 +25,6 @@
 			"@plugin-api/*": ["../src/PluginAPI/*.ts"]
 		}
 	},
-	"include": ["./**/*.ts"],
+	"include": ["./**/*.ts", "./**/*.tsx"],
 	"exclude": ["node_modules", "_template/convertFile-old"]
 }

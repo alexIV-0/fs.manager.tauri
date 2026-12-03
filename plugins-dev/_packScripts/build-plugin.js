@@ -67,6 +67,23 @@ const pluginDevPath = path.join(root, 'plugins-dev', pluginName);
 const manifestPath = path.join(pluginDevPath, 'plugin.json');
 
 const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf-8'));
+
+// Формат v2 (openspec/changes/add-portable-plugins) собирается своим путём:
+// node.ts → node.json, run.ts → run.js и т. д. Ниже — v1, без изменений.
+if (manifest.apiVersion === 2) {
+	const { buildPluginV2, BuildError } = await import('./build-plugin-v2.js');
+	console.log(`🔨 Building plugin v2: ${manifest.id}@${manifest.version}`);
+	try {
+		const { outDir, files } = await buildPluginV2({ root, pluginDir: pluginDevPath, manifest });
+		const extra = Object.keys(files);
+		console.log(`✅ Done: ${outDir}${extra.length ? ` (+ ${extra.join(', ')})` : ''}`);
+		process.exit(0);
+	} catch (e) {
+		console.error(`❌ ${manifest.id}@${manifest.version}:\n${e instanceof BuildError ? e.message : (e?.stack ?? e)}`);
+		process.exit(1);
+	}
+}
+
 const outDir = path.join(root, 'distr-plugins', `${manifest.id}@${manifest.version}`);
 
 await fs.mkdir(outDir, { recursive: true });

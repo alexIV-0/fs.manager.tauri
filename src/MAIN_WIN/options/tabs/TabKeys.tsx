@@ -11,13 +11,18 @@
 // подсказка `••••4f21` существует ровно для того, чтобы узнать ключ глазами, не
 // доставая его.
 
-import { Alert, Box, Button, Chip, CircularProgress, IconButton, Stack, Tooltip, Typography } from '@mui/material';
-import { KeyRound, RefreshCw, Trash2 } from 'lucide-react';
+import { Badge } from '@kit/ui/badge';
+import { Button } from '@kit/ui/button';
+import { cn } from '@kit/ui/cn';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
+import { CircleAlert, Info, KeyRound, Loader2, RefreshCw, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import type { VaultAccountMeta } from '@/bindings';
-import { greyColor } from '@/Store/Color/grayColor';
 import { commands, unwrap } from '@/Utils/specta';
+
+// Метка у строки учётки: источник, загружен ли, свежесть.
+const BADGE = 'h-[1.125rem] px-1.5 py-0 text-[0.625rem] font-normal';
 
 /** `expiresAt` в человеческий вид. `null` — у локальных учёток срока нет вовсе. */
 function expiryText(a: VaultAccountMeta): string {
@@ -98,117 +103,129 @@ export default function TabKeys() {
 	);
 
 	return (
-		<Stack gap={1.5} sx={{ p: 2, height: '100%', overflow: 'auto' }}>
-			<Stack direction='row' alignItems='center' gap={1}>
-				<KeyRound size={18} color={greyColor(60)} />
-				<Typography variant='subtitle1' color={greyColor(80)}>
-					Учётки внешних сервисов
-				</Typography>
-				<Box flex={1} />
+		<div className='flex h-full flex-col gap-3 overflow-auto p-4'>
+			<div className='flex flex-row items-center gap-2'>
+				<KeyRound size={18} className='text-ws-3' />
+				<span className='text-base text-ws-2'>Учётки внешних сервисов</span>
+				<div className='flex-1' />
 				<Button
-					size='small'
-					variant='outlined'
-					startIcon={busy ? <CircularProgress size={14} /> : <RefreshCw size={14} />}
+					size='sm'
+					variant='outline'
 					onClick={refreshFromSite}
 					disabled={busy || slugs.length === 0}
+					className='h-8 gap-1.5 px-3 text-[0.8125rem] [&_svg]:size-3.5'
 				>
+					{busy ? <Loader2 className='animate-spin' /> : <RefreshCw />}
 					Обновить с сайта
 				</Button>
-			</Stack>
+			</div>
 
-			<Typography variant='caption' color={greyColor(45)}>
+			<p className='text-xs text-ws-5'>
 				Локальные ключи лежат в хранилище учётных данных ОС; выданные сайтом — только в памяти
 				программы и после перезапуска запрашиваются заново. Здесь в любом случае только метки. Кнопка обновляет
 				сервисы, которые уже есть в списке: каталог с сайта пока не приезжает, поэтому новый сервис
 				появляется здесь после того, как его выберут в ноде. Наши (платформенные) ключи сайт выдаёт только
 				машинам с токеном rc_ от админа; под личным токеном mch_ приходят только ваши и командные учётки.
-			</Typography>
+			</p>
 
 			{message && (
-				<Alert severity={message.kind === 'error' ? 'error' : 'info'} onClose={() => setMessage(null)}>
-					{message.text}
-				</Alert>
+				<div
+					role='alert'
+					className={cn(
+						'flex items-start gap-2 rounded border px-3 py-2 text-sm',
+						message.kind === 'error' ? 'border-destructive/40 bg-destructive/10 text-destructive' : 'border-info/40 bg-info/10 text-info',
+					)}
+				>
+					{message.kind === 'error' ? <CircleAlert size={18} className='mt-px shrink-0' /> : <Info size={18} className='mt-px shrink-0' />}
+					<span className='min-w-0 flex-1 break-words text-ws-2'>{message.text}</span>
+					<button
+						type='button'
+						aria-label='Закрыть'
+						onClick={() => setMessage(null)}
+						className='shrink-0 rounded-sm opacity-70 hover:opacity-100'
+					>
+						<X size={16} />
+					</button>
+				</div>
 			)}
 
 			{loading ? (
-				<CircularProgress size={20} />
+				<Loader2 size={20} className='animate-spin text-primary' />
 			) : rows.length === 0 ? (
-				<Typography variant='body2' color={greyColor(45)}>
-					Сейф пуст. Учётка заводится в ноде: поле Account → «Добавить учётку…».
-				</Typography>
+				<p className='text-sm text-ws-5'>Сейф пуст. Учётка заводится в ноде: поле Account → «Добавить учётку…».</p>
 			) : (
-				<Stack gap={0.5}>
+				<div className='flex flex-col gap-1'>
 					{rows.map((a) => (
-						<Stack
+						<div
 							key={`${a.slug}/${a.label}`}
-							direction='row'
-							alignItems='center'
-							gap={1}
-							sx={{
-								px: 1,
-								py: 0.75,
-								borderRadius: 1,
-								border: `1px solid ${greyColor(20)}`,
-								'&:hover .row-del': { opacity: 1 },
-							}}
+							className='group flex flex-row items-center gap-2 rounded border border-border/60 px-2 py-1.5'
 						>
-							<Typography sx={{ width: 160, color: greyColor(55), fontSize: '0.85rem' }} noWrap>
-								{a.slug}
-							</Typography>
-							<Typography sx={{ flex: 1, color: greyColor(85), fontSize: '0.9rem' }} noWrap>
-								{a.label}
-							</Typography>
+							<span className='w-40 truncate text-[0.85rem] text-ws-4'>{a.slug}</span>
+							<span className='flex-1 truncate text-[0.9rem] text-ws-2'>{a.label}</span>
 
-							<Tooltip
-								title={
-									a.source === 'site'
+							<Tooltip>
+								<TooltipTrigger asChild>
+									<Badge
+										variant='outline'
+										className={cn(BADGE, a.source === 'site' ? 'border-primary/60 text-primary' : 'border-border text-ws-3')}
+									>
+										{a.source === 'site' ? 'сайт' : 'локально'}
+									</Badge>
+								</TooltipTrigger>
+								<TooltipContent className='max-w-xs text-xs'>
+									{a.source === 'site'
 										? 'Выдана сайтом: у копии есть срок, отзыв доезжает пульсом'
-										: 'Заведена на этой машине, на сайт не уезжает'
-								}
-							>
-								<Chip
-									size='small'
-									label={a.source === 'site' ? 'сайт' : 'локально'}
-									sx={{ height: 18, fontSize: 10 }}
-									color={a.source === 'site' ? 'primary' : 'default'}
-									variant='outlined'
-								/>
+										: 'Заведена на этой машине, на сайт не уезжает'}
+								</TooltipContent>
 							</Tooltip>
 
 							{a.loaded === false && (
-								<Tooltip title='Ключи с сайта живут в памяти программы: после перезапуска их надо запросить заново'>
-									<Chip size='small' label='не загружен' sx={{ height: 18, fontSize: 10 }} color='warning' variant='outlined' />
+								<Tooltip>
+									<TooltipTrigger asChild>
+										<Badge variant='outline' className={cn(BADGE, 'border-warning/60 text-warning')}>
+											не загружен
+										</Badge>
+									</TooltipTrigger>
+									<TooltipContent className='max-w-xs text-xs'>
+										Ключи с сайта живут в памяти программы: после перезапуска их надо запросить заново
+									</TooltipContent>
 								</Tooltip>
 							)}
 
 							{a.stale && (
-								<Tooltip title='На сайте меняли секреты — версия не подтверждается, ключ перезапросится'>
-									<Chip size='small' label='несвежая' sx={{ height: 18, fontSize: 10 }} variant='outlined' />
+								<Tooltip>
+									<TooltipTrigger asChild>
+										<Badge variant='outline' className={cn(BADGE, 'border-border text-ws-3')}>
+											несвежая
+										</Badge>
+									</TooltipTrigger>
+									<TooltipContent className='max-w-xs text-xs'>
+										На сайте меняли секреты — версия не подтверждается, ключ перезапросится
+									</TooltipContent>
 								</Tooltip>
 							)}
 
-							<Typography sx={{ width: 110, color: a.expired ? '#ff6b6b' : greyColor(40), fontSize: 11 }}>
-								{expiryText(a)}
-							</Typography>
+							<span className={cn('w-[110px] text-[0.6875rem]', a.expired ? 'text-destructive' : 'text-ws-5')}>{expiryText(a)}</span>
 
-							<Tooltip title={a.baseUrl || 'Адрес знает сама нода'}>
-								<Typography sx={{ width: 90, color: greyColor(35), fontSize: 11 }} noWrap>
-									{a.hasSecret ? a.hint : 'без ключа'}
-								</Typography>
+							<Tooltip>
+								<TooltipTrigger asChild>
+									<span className='w-[90px] truncate text-[0.6875rem] text-ws-5'>{a.hasSecret ? a.hint : 'без ключа'}</span>
+								</TooltipTrigger>
+								<TooltipContent className='max-w-xs text-xs'>{a.baseUrl || 'Адрес знает сама нода'}</TooltipContent>
 							</Tooltip>
 
-							<IconButton
-								className='row-del'
-								size='small'
+							<Button
+								variant='ghost'
+								size='icon'
 								onClick={() => remove(a)}
-								sx={{ opacity: 0, p: '2px', color: greyColor(45), '&:hover': { color: '#ff6b6b' } }}
+								className='h-auto w-auto p-0.5 text-ws-5 opacity-0 hover:bg-transparent hover:text-destructive group-hover:opacity-100 [&_svg]:size-3.5'
 							>
-								<Trash2 size={14} />
-							</IconButton>
-						</Stack>
+								<Trash2 />
+							</Button>
+						</div>
 					))}
-				</Stack>
+				</div>
 			)}
-		</Stack>
+		</div>
 	);
 }

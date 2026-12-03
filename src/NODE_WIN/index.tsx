@@ -3,10 +3,11 @@ import { usePathStore } from '@/Store/Node/usePathStore';
 import { commands, unwrap } from '@/Utils/specta';
 import { useSavedState } from '@/Store/Node/useSavedState';
 import { rebuildColorTypes } from '@/Store/Color/buildColorTypes';
-import ThemeWrapper from '@/theme/ThemeWrapper';
+import { TooltipProvider } from '@kit/ui/tooltip';
+import { Button } from '@kit/ui/button';
 import { ReactFlowProvider } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { memo, useEffect, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useEffect, useRef, useState } from 'react';
 
 import { SavedState } from './definitions/types';
 import NodeView from './layout/FlowNodeView';
@@ -23,6 +24,10 @@ import TopPanel from './layout/TopPanel';
 import Sidebar from './layout/Sidebar';
 import { ProcessingEventListener } from './nodes/components/ProcessingEventListener';
 import { ProcessingStatusBar } from './nodes/components/ProcessingStatusBar';
+import { useBuilderMode } from './builder/useBuilderMode';
+
+// Билдер плагинов (только dev) — отдельным чанком: в обычной работе окна он не грузится.
+const PluginBuilder = lazy(() => import('./builder'));
 
 // NodeApp.tsx - основной компонент
 function NodeApp() {
@@ -32,6 +37,8 @@ function NodeApp() {
 	const [isLoading, setIsLoading] = useState(true);
 	const [initError, setInitError] = useState<string | null>(null);
 	const [pluginUINodes, setPluginUINodes] = useState<CollectedUINode[]>([]);
+	// Режим окна: холст или билдер плагинов (dev) — src/NODE_WIN/builder/useBuilderMode.ts.
+	const { isBuilder, builderMounted, exitBuilder } = useBuilderMode();
 
 	// F12 toggles this window's DevTools (dev/devtools builds). Mirrors PreviewApp.
 	useKeyboardShortcut({ key: 'F12', skipOnInput: false, callback: () => window.tauriAPI.openDevTools() });
@@ -94,14 +101,27 @@ function NodeApp() {
 	}
 
 	return (
-		<LoadedNodeApp
-			path={path}
-			addPath={addPath}
-			savedState={savedState}
-			setSavedState={setSavedState}
-			initialized={initialized}
-			pluginUINodes={pluginUINodes}
-		/>
+		<>
+			{/* В режиме билдера холст скрыт, но не размонтирован: несохранённый граф и история
+			    отмены остаются. Билдер, однажды открытый, тоже живёт скрытым. */}
+			<div className={isBuilder ? 'hidden' : 'contents'}>
+				<LoadedNodeApp
+					path={path}
+					addPath={addPath}
+					savedState={savedState}
+					setSavedState={setSavedState}
+					initialized={initialized}
+					pluginUINodes={pluginUINodes}
+				/>
+			</div>
+			{builderMounted && (
+				<TooltipProvider delayDuration={300}>
+					<Suspense fallback={isBuilder ? <FullScreenLoader message='Loading Plugin Builder...' /> : null}>
+						<PluginBuilder visible={isBuilder} onExit={exitBuilder} />
+					</Suspense>
+				</TooltipProvider>
+			)}
+		</>
 	);
 }
 
@@ -192,8 +212,8 @@ function LoadedNodeApp({ path, addPath, savedState, setSavedState, initialized, 
 	}
 
 	return (
-		<div style={{ width: '100vw', height: '100vh' }}>
-			<ThemeWrapper>
+		<div className='h-screen w-screen'>
+			<TooltipProvider delayDuration={300}>
 				<ReactFlowProvider>
 					{/* слушатель событий обработки — без UI */}
 					<ProcessingEventListener />
@@ -206,7 +226,7 @@ function LoadedNodeApp({ path, addPath, savedState, setSavedState, initialized, 
 					{/* всплывающий статус-бар снизу */}
 					<ProcessingStatusBar />
 				</ReactFlowProvider>
-			</ThemeWrapper>
+			</TooltipProvider>
 		</div>
 	);
 }
@@ -215,77 +235,30 @@ function LoadedNodeApp({ path, addPath, savedState, setSavedState, initialized, 
  *  не прочитался конкретный проект, и повтор имеет смысл. */
 function FlowLoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
 	return (
-		<div
-			style={{
-				width: '100vw',
-				height: '100vh',
-				display: 'flex',
-				justifyContent: 'center',
-				alignItems: 'center',
-				backgroundColor: '#1a1a1a',
-				color: 'white',
-				flexDirection: 'column',
-				gap: '16px',
-				padding: '40px',
-				textAlign: 'center',
-			}}
-		>
-			<div style={{ fontSize: '22px', fontWeight: 500 }}>Не удалось получить настройки нод</div>
-			<div style={{ fontSize: '14px', color: '#bbb', maxWidth: '640px', lineHeight: 1.5 }}>
+		<div className='flex h-screen w-screen flex-col items-center justify-center gap-4 bg-ws-well p-10 text-center text-ws-1'>
+			<div className='text-[1.375rem] font-medium'>Не удалось получить настройки нод</div>
+			<div className='max-w-[640px] text-sm leading-normal text-ws-3'>
 				Файл <code>options.json</code> есть в облаке, но скачать его не получилось. Пустой холст не
 				показываем намеренно: сохранение затёрло бы облачный граф.
 			</div>
-			<div style={{ fontSize: '13px', color: '#e57373', maxWidth: '640px', wordBreak: 'break-word' }}>{message}</div>
-			<button
-				onClick={onRetry}
-				style={{
-					marginTop: '8px',
-					padding: '8px 20px',
-					fontSize: '14px',
-					color: 'white',
-					backgroundColor: '#2f6f3f',
-					border: '1px solid #4CAF50',
-					borderRadius: '4px',
-					cursor: 'pointer',
-				}}
-			>
+			<div className='max-w-[640px] break-words text-[0.8125rem] text-destructive'>{message}</div>
+			<Button className='mt-2' onClick={onRetry}>
 				Повторить
-			</button>
+			</Button>
 		</div>
 	);
 }
 
 function FullScreenLoader({ message = 'Loading...' }) {
 	return (
-		<div
-			style={{
-				width: '100vw',
-				height: '100vh',
-				display: 'flex',
-				justifyContent: 'center',
-				alignItems: 'center',
-				backgroundColor: '#1a1a1a',
-				color: 'white',
-				flexDirection: 'column',
-				gap: '20px',
-				padding: 0,
-			}}
-		>
-			<div style={{ fontSize: '24px', fontWeight: '500' }}>{message}</div>
-			<div style={{ width: '300px', height: '4px', backgroundColor: '#333', borderRadius: '2px' }}>
-				<div
-					style={{
-						width: '40%',
-						height: '100%',
-						backgroundColor: '#4CAF50',
-						animation: 'loading 1.5s ease-in-out infinite',
-						borderRadius: '2px',
-					}}
-				/>
+		<div className='flex h-screen w-screen flex-col items-center justify-center gap-5 bg-ws-well text-ws-1'>
+			<div className='text-2xl font-medium'>{message}</div>
+			<div className='h-1 w-[300px] overflow-hidden rounded-full bg-ws-control'>
+				<div className='h-full w-2/5 animate-[nw-loading_1.5s_ease-in-out_infinite] rounded-full bg-primary' />
 			</div>
-			<div style={{ fontSize: '14px', color: '#888', marginTop: '10px' }}>Loading plugins and resources...</div>
+			<div className='mt-2.5 text-sm text-ws-4'>Loading plugins and resources...</div>
 			<style>{`
-				@keyframes loading {
+				@keyframes nw-loading {
 					0% { transform: translateX(0%); }
 					100% { transform: translateX(150%); }
 				}

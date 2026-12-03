@@ -1,6 +1,5 @@
-import { Modal, Box, Typography } from '@mui/material';
+import { Dialog, DialogContent, DialogTitle } from '@kit/ui/dialog';
 import { X, BarChart3 } from 'lucide-react';
-import { greyColor, defGray } from '@/Store/Color/grayColor';
 
 // Модалка статистики проекта. Пока — пустой каркас; в будущем это отдельный
 // большой раздел (метрики обработки, автопостинга и т.д.) для конкретного проекта.
@@ -13,76 +12,35 @@ interface ProjectStatsModalProps {
 
 export function ProjectStatsModal({ open, onClose, projectName, projectPath }: ProjectStatsModalProps) {
 	return (
-		<Modal open={open} onClose={onClose}>
-			<Box
-				sx={{
-					position: 'absolute',
-					top: '50%',
-					left: '50%',
-					transform: 'translate(-50%, -50%)',
-					width: '70%',
-					height: '70%',
-					display: 'flex',
-					flexDirection: 'column',
-					bgcolor: greyColor(18),
-					border: `2px solid ${greyColor(40)}`,
-					borderRadius: '4px',
-					boxShadow: 24,
-					overflow: 'hidden',
-				}}
+		<Dialog
+			open={open}
+			onOpenChange={(next) => {
+				// Щелчок мимо окна и Esc — как прежний onClose модалки.
+				if (!next) onClose();
+			}}
+		>
+			<DialogContent
+				aria-describedby={undefined}
+				showClose={false}
+				className='flex h-[70%] w-[70%] max-w-none flex-col gap-0 overflow-hidden rounded border-2 border-border bg-popover p-0 sm:rounded'
 			>
 				{/* Заголовок */}
-				<Box
-					sx={{
-						display: 'flex',
-						justifyContent: 'space-between',
-						alignItems: 'center',
-						p: 2,
-						borderBottom: `1px solid ${greyColor(50)}`,
-						flexShrink: 0,
-					}}
-				>
-					<Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+				<div className='flex shrink-0 items-center justify-between border-b border-border p-4'>
+					<div className='flex items-center gap-2'>
 						<BarChart3 size={20} />
-						<Typography sx={{ fontSize: 18, fontWeight: 600 }}>Статистика — {projectName}</Typography>
-					</Box>
-					<Box
-						component='button'
-						onClick={onClose}
-						sx={{
-							background: 'none',
-							border: 'none',
-							cursor: 'pointer',
-							padding: '4px',
-							display: 'flex',
-							alignItems: 'center',
-							'&:hover': { opacity: 0.7 },
-						}}
-					>
+						<DialogTitle className='text-lg font-semibold leading-normal tracking-normal'>Статистика — {projectName}</DialogTitle>
+					</div>
+					<button type='button' onClick={onClose} className='flex items-center p-1 hover:opacity-70'>
 						<X size={20} />
-					</Box>
-				</Box>
+					</button>
+				</div>
 
 				{/* Контент — заглушка */}
-				<Box
-					sx={{
-						flex: 1,
-						display: 'flex',
-						flexDirection: 'column',
-						justifyContent: 'center',
-						alignItems: 'center',
-						gap: 1,
-						p: 2,
-					}}
-				>
-					<Typography color={defGray} sx={{ fontSize: 16 }}>
-						Статистика проекта появится здесь
-					</Typography>
-					<Typography color={defGray} sx={{ fontSize: 12, opacity: 0.6 }}>
-						{projectPath}
-					</Typography>
-				</Box>
-			</Box>
-		</Modal>
+				<div className='flex flex-1 flex-col items-center justify-center gap-2 p-4'>
+					<p className='text-base text-ws-4'>Статистика проекта появится здесь</p>
+					<p className='text-xs text-ws-4 opacity-60'>{projectPath}</p>
+				</div>
+			</DialogContent>
+		</Dialog>
 	);
 }

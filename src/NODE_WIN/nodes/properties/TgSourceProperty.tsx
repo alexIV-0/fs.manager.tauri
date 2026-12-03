@@ -14,12 +14,26 @@ import { DDMProperty } from '@/NODE_WIN/definitions/types';
 import { commands, unwrap } from '@/Utils/specta';
 import { usePathStore } from '@/Store/Node/usePathStore';
 import { useNodeId, useReactFlow } from '@xyflow/react';
-import { Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { Button } from '@kit/ui/button';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@kit/ui/dialog';
+import { Input } from '@kit/ui/input';
+import { Label } from '@kit/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@kit/ui/select';
 import { Eye, MessageSquarePlus, Plus, Search } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import SimpleDDMProperty from './SimpleDDM';
 
 const PLATFORM = 'telegram';
+
+// Окно диалога как у MUI `maxWidth='sm'`: до 600 px, по высоте не больше окна — тело
+// прокручивается, заголовок и кнопки остаются на месте.
+const DIALOG_CLASS = 'flex max-h-[calc(100vh-4rem)] max-w-[600px] flex-col border-border';
+const DIALOG_BODY_CLASS = 'flex min-h-0 flex-col gap-3 overflow-y-auto';
+
+// Текстовая кнопка под полем (бывший `Button variant='text'` MUI). Кнопка живёт внутри ноды,
+// поэтому фокус — рамкой: кольцо kit/ui это box-shadow, а его в нодах гасит node-win.css.
+const LINK_BUTTON =
+	'h-7 gap-1 px-2 text-xs font-medium text-primary hover:bg-primary/10 hover:text-primary focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-0 focus-visible:outline-ring [&_svg]:size-3.5';
 
 interface Props {
 	property: DDMProperty;
@@ -487,15 +501,16 @@ export default function TgSourceProperty({ property, onChange }: Props) {
 				isOptionDeletable={isDeletable}
 			/>
 
-			<Stack px='12px' gap={0.5}>
-				<Stack direction='row' gap={0.5} flexWrap='wrap'>
-					<Button size='small' variant='text' startIcon={<Search size={14} />} onClick={discoverSources} disabled={discoverBusy}>
+			<div className='flex flex-col gap-1 px-3'>
+				<div className='flex flex-row flex-wrap gap-1'>
+					<Button variant='ghost' size='sm' className={LINK_BUTTON} onClick={discoverSources} disabled={discoverBusy}>
+						<Search size={14} />
 						{discoverBusy ? 'Поиск…' : 'Найти чаты'}
 					</Button>
 					<Button
-						size='small'
-						variant='text'
-						startIcon={<Plus size={14} />}
+						variant='ghost'
+						size='sm'
+						className={LINK_BUTTON}
 						onClick={() => {
 							setError('');
 							setChatText('');
@@ -503,27 +518,29 @@ export default function TgSourceProperty({ property, onChange }: Props) {
 							setOpen(true);
 						}}
 					>
+						<Plus size={14} />
 						Добавить вручную
 					</Button>
-					<Button size='small' variant='text' startIcon={<Eye size={14} />} onClick={checkChat} disabled={checkBusy}>
+					<Button variant='ghost' size='sm' className={LINK_BUTTON} onClick={checkChat} disabled={checkBusy}>
+						<Eye size={14} />
 						{checkBusy ? 'Проверка…' : 'Проверить'}
 					</Button>
-					<Button size='small' variant='text' startIcon={<MessageSquarePlus size={14} />} onClick={openCreate}>
+					<Button variant='ghost' size='sm' className={LINK_BUTTON} onClick={openCreate}>
+						<MessageSquarePlus size={14} />
 						Создать тему
 					</Button>
-				</Stack>
-				{status && (
-					<Typography variant='caption' color='text.secondary'>
-						{status}
-					</Typography>
-				)}
-			</Stack>
+				</div>
+				{status && <span className='text-xs text-muted-foreground'>{status}</span>}
+			</div>
 
-			<Dialog open={open} onClose={() => setOpen(false)} fullWidth maxWidth='sm'>
-				<DialogTitle>Добавить источник Telegram</DialogTitle>
-				<DialogContent>
-					<Stack gap={1.5} mt={0.5}>
-						<Typography variant='body2' color='text.secondary'>
+			<Dialog open={open} onOpenChange={(o) => !o && setOpen(false)}>
+				<DialogContent showClose={false} aria-describedby={undefined} className={DIALOG_CLASS}>
+					<DialogHeader>
+						<DialogTitle>Добавить источник Telegram</DialogTitle>
+					</DialogHeader>
+
+					<div className={DIALOG_BODY_CLASS}>
+						<p className='text-sm text-muted-foreground'>
 							Бот должен быть в чате/супергруппе (для сбора медиа — <b>администратором</b> или с
 							выключенным privacy mode). Варианты ввода:
 							<br />
@@ -533,96 +550,105 @@ export default function TgSourceProperty({ property, onChange }: Props) {
 							• <b>тема форума</b>: ссылка на тему вида <code>t.me/c/&lt;id&gt;/&lt;thread&gt;</code> (правый
 							клик по теме → «Копировать ссылку»). Имя темы подтянется позже через «Найти чаты»;
 							пока покажется как <code>Topic #N</code>.
-						</Typography>
+						</p>
 
-						<TextField
-							label='@username  /  id  /  t.me/username  /  t.me/c/<id>/<thread>'
-							value={chatText}
-							onChange={(e) => setChatText(e.target.value)}
-							fullWidth
-							autoFocus
-						/>
+						<div className='flex flex-col gap-1.5'>
+							<Label htmlFor='tg-source-chat' className='text-xs font-normal text-muted-foreground'>
+								@username  /  id  /  t.me/username  /  t.me/c/&lt;id&gt;/&lt;thread&gt;
+							</Label>
+							<Input id='tg-source-chat' value={chatText} onChange={(e) => setChatText(e.target.value)} autoFocus />
+						</div>
 
-						<TextField
-							label='Имя темы (необязательно — для ссылки на тему)'
-							value={nameText}
-							onChange={(e) => setNameText(e.target.value)}
-							fullWidth
-							helperText='Bot API не отдаёт имя темы по ссылке. Впиши, как назвать её в списке (напр. «# vk post publish»). Для обычного чата — оставь пустым.'
-						/>
+						<div className='flex flex-col gap-1.5'>
+							<Label htmlFor='tg-source-topic-name' className='text-xs font-normal text-muted-foreground'>
+								Имя темы (необязательно — для ссылки на тему)
+							</Label>
+							<Input id='tg-source-topic-name' value={nameText} onChange={(e) => setNameText(e.target.value)} />
+							<p className='text-xs text-muted-foreground'>
+								Bot API не отдаёт имя темы по ссылке. Впиши, как назвать её в списке (напр. «# vk post
+								publish»). Для обычного чата — оставь пустым.
+							</p>
+						</div>
 
-						{error && (
-							<Typography variant='body2' color='error'>
-								{error}
-							</Typography>
-						)}
-					</Stack>
+						{error && <p className='text-sm text-destructive'>{error}</p>}
+					</div>
+
+					<DialogFooter>
+						<Button variant='ghost' onClick={() => setOpen(false)} disabled={busy}>
+							Отмена
+						</Button>
+						<Button onClick={addSource} disabled={busy}>
+							{busy ? 'Проверка…' : 'Добавить'}
+						</Button>
+					</DialogFooter>
 				</DialogContent>
-				<DialogActions>
-					<Button onClick={() => setOpen(false)} disabled={busy}>
-						Отмена
-					</Button>
-					<Button onClick={addSource} disabled={busy} variant='contained'>
-						{busy ? 'Проверка…' : 'Добавить'}
-					</Button>
-				</DialogActions>
 			</Dialog>
 
-			<Dialog open={checkOpen} onClose={() => setCheckOpen(false)} fullWidth maxWidth='sm'>
-				<DialogTitle>Что бот видит в чате</DialogTitle>
-				<DialogContent>
-					<Typography variant='body2' color='text.secondary' sx={{ whiteSpace: 'pre-line', fontFamily: 'monospace', fontSize: 12 }}>
-						{checkText}
-					</Typography>
+			<Dialog open={checkOpen} onOpenChange={(o) => !o && setCheckOpen(false)}>
+				<DialogContent showClose={false} aria-describedby={undefined} className={DIALOG_CLASS}>
+					<DialogHeader>
+						<DialogTitle>Что бот видит в чате</DialogTitle>
+					</DialogHeader>
+
+					<p className='min-h-0 overflow-y-auto whitespace-pre-line font-mono text-xs text-muted-foreground'>{checkText}</p>
+
+					<DialogFooter>
+						<Button variant='ghost' onClick={() => setCheckOpen(false)}>
+							Закрыть
+						</Button>
+					</DialogFooter>
 				</DialogContent>
-				<DialogActions>
-					<Button onClick={() => setCheckOpen(false)}>Закрыть</Button>
-				</DialogActions>
 			</Dialog>
 
-			<Dialog open={createOpen} onClose={() => setCreateOpen(false)} fullWidth maxWidth='sm'>
-				<DialogTitle>Создать тему форума</DialogTitle>
-				<DialogContent>
-					<Stack gap={1.5} mt={0.5}>
-						<Typography variant='body2' color='text.secondary'>
+			<Dialog open={createOpen} onOpenChange={(o) => !o && setCreateOpen(false)}>
+				<DialogContent showClose={false} aria-describedby={undefined} className={DIALOG_CLASS}>
+					<DialogHeader>
+						<DialogTitle>Создать тему форума</DialogTitle>
+					</DialogHeader>
+
+					<div className={DIALOG_BODY_CLASS}>
+						<p className='text-sm text-muted-foreground'>
 							Создаёт тему в выбранной группе (бот должен быть <b>админом</b> с правом управлять темами).
 							Если тема с таким именем уже есть — просто выберется существующая.
-						</Typography>
-						<TextField
-							select
-							label='Группа'
-							value={createGroupId}
-							onChange={(e) => setCreateGroupId(e.target.value)}
-							fullWidth
-							disabled={createGroups.length === 0}
-						>
-							{createGroups.map((g) => (
-								<MenuItem key={g.id} value={String(g.id)}>
-									{g.title}
-								</MenuItem>
-							))}
-						</TextField>
-						<TextField
-							label='Имя темы (= имя папки проекта)'
-							value={createName}
-							onChange={(e) => setCreateName(e.target.value)}
-							fullWidth
-						/>
-						{createMsg && (
-							<Typography variant='body2' color='text.secondary'>
-								{createMsg}
-							</Typography>
-						)}
-					</Stack>
+						</p>
+
+						<div className='flex flex-col gap-1.5'>
+							<Label htmlFor='tg-create-group' className='text-xs font-normal text-muted-foreground'>
+								Группа
+							</Label>
+							<Select value={createGroupId} onValueChange={setCreateGroupId} disabled={createGroups.length === 0}>
+								<SelectTrigger id='tg-create-group'>
+									<SelectValue />
+								</SelectTrigger>
+								<SelectContent>
+									{createGroups.map((g) => (
+										<SelectItem key={g.id} value={String(g.id)}>
+											{g.title}
+										</SelectItem>
+									))}
+								</SelectContent>
+							</Select>
+						</div>
+
+						<div className='flex flex-col gap-1.5'>
+							<Label htmlFor='tg-create-name' className='text-xs font-normal text-muted-foreground'>
+								Имя темы (= имя папки проекта)
+							</Label>
+							<Input id='tg-create-name' value={createName} onChange={(e) => setCreateName(e.target.value)} />
+						</div>
+
+						{createMsg && <p className='text-sm text-muted-foreground'>{createMsg}</p>}
+					</div>
+
+					<DialogFooter>
+						<Button variant='ghost' onClick={() => setCreateOpen(false)} disabled={createBusy}>
+							Отмена
+						</Button>
+						<Button onClick={createTopic} disabled={createBusy}>
+							{createBusy ? 'Создание…' : 'Создать / выбрать'}
+						</Button>
+					</DialogFooter>
 				</DialogContent>
-				<DialogActions>
-					<Button onClick={() => setCreateOpen(false)} disabled={createBusy}>
-						Отмена
-					</Button>
-					<Button onClick={createTopic} disabled={createBusy} variant='contained'>
-						{createBusy ? 'Создание…' : 'Создать / выбрать'}
-					</Button>
-				</DialogActions>
 			</Dialog>
 		</>
 	);

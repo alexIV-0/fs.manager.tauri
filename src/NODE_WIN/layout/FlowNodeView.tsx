@@ -8,7 +8,6 @@ import { greyColor, steelColor } from '@/Store/Color/grayColor';
 import { useQuickAdd } from '../hooks/useQuickAdd';
 import { useCopyPaste } from '../hooks/useCopyPaste';
 import QuickAddModal from './QuickAddModal';
-import '../nodes/skinSite.css';
 import NodeWarningDialog from './NodeWarningDialog';
 import FlowIssuesPanel from './FlowIssuesPanel';
 // import { getAllNodes } from '@/NODE_WIN/definitions';
@@ -28,7 +27,6 @@ export default function NodeView() {
 	return (
 		<>
 			<ReactFlow
-				className='skin-site'
 				nodes={nodes}
 				edges={edges}
 				nodeTypes={nodeTypes} // теперь безопасно

@@ -92,7 +92,8 @@ function NodeEncodeSettings({ textColor }: { textColor: string }) {
 		<GearPopover
 			tooltip={`Кодирование: ${encode.container.toUpperCase()} · ${encode.codec}${encode.alpha ? ' + alpha' : ''} · crf ${encode.crf}`}
 			icon={<Settings2 size={16} strokeWidth={1.75} />}
-			iconSx={{ color: textColor, mr: 0.25 }}
+			iconClassName='mr-0.5'
+			iconStyle={{ color: textColor }}
 			caption='// настройки кодирования (выход ноды)'
 		>
 			<EncodeSettingsPanel value={encode} onChange={handleChange} />

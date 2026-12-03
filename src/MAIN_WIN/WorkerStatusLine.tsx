@@ -8,10 +8,10 @@
 // Отсчёт локальный (тик в секунду) от `nextPollAt`, как в PostingStatusLine: раннер
 // обновляет состояние по событиям, а секунды крутит интерфейс.
 
-import { Button, Typography } from '@mui/material';
+import { Button } from '@kit/ui/button';
 import { useEffect, useState } from 'react';
 import { useWorker_store } from '@/Store/Processing/useWorker_store';
-import { statusTextSx } from './Universal/StatusRow';
+import { statusTextClass } from './statusBar';
 import { formatCountdown } from '@/Utils/format';
 import { commands, unwrap } from '@/Utils/specta';
 import { isMachineUuidConflict } from '@/PROCESSING/remoteWorker/runner';
@@ -76,11 +76,14 @@ export default function WorkerStatusLine() {
 
 	return (
 		<>
-			<Typography variant='body1' sx={statusTextSx(isWorking)}>
-				{text}
-			</Typography>
+			<p className={statusTextClass(isWorking)}>{text}</p>
 			{!isWorking && isMachineUuidConflict(status.lastError) && (
-				<Button size='small' onClick={() => void resetMachineIdentity()}>
+				<Button
+					variant='ghost'
+					size='sm'
+					className='h-auto px-1.5 py-1 text-xs uppercase text-primary hover:bg-primary/10 hover:text-primary'
+					onClick={() => void resetMachineIdentity()}
+				>
 					сбросить идентификатор машины
 				</Button>
 			)}

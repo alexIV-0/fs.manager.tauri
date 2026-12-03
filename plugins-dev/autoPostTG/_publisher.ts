@@ -4,8 +4,8 @@
 //   из ответа → ОСТАЛЬНЫЕ каналы постим по file_id (http.fetch, без повторной загрузки).
 // Все HTTP — через http.* (Rust/reqwest, без CORS).
 
-import path from 'path';
-import type { PluginContext } from '../../src/PluginAPI/host';
+import type { MachineContext } from '../../kit/plugin/define';
+import { baseName } from '../../kit/utils/fileName';
 
 // Сервисы приходят параметром из ctx точки входа через границу модуля —
 // у файла не остаётся собственного состояния, плагин кэшируется.
@@ -69,7 +69,7 @@ export async function publishToChannels(
 	token: string,
 	file: string,
 	opts: { caption: string; targets: PostTarget[]; sendAs: SendAs; baseUrl: string; onStatus?: (text: string) => void },
-	http: PluginContext['http'],
+	http: MachineContext['machine']['http'],
 ): Promise<ChannelResult[]> {
 	const base = opts.baseUrl || 'https://api.telegram.org';
 	const method = opts.sendAs === 'document' ? 'sendDocument' : 'sendVideo';
@@ -108,7 +108,7 @@ export async function publishToChannels(
 				if (caption) fields.push({ field: 'caption', value: caption });
 				if (method === 'sendVideo') fields.push({ field: 'supports_streaming', value: 'true' });
 				const res = await http.upload(apiUrl(base, token, method), {
-					files: [{ field, path: file, filename: path.basename(file), mime: 'video/mp4' }],
+					files: [{ field, path: file, filename: baseName(file), mime: 'video/mp4' }],
 					fields,
 				});
 				result = parseTgBody(method, res.status, res.body);

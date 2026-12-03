@@ -1,7 +1,7 @@
-import { Box, IconButton, Typography } from '@mui/material';
+import { Button } from '@kit/ui/button';
 import { commands } from '@/Utils/specta';
 import { FolderSymlink } from 'lucide-react';
-import { bottomBoxStyle, topShadowFor } from '../mainStyles';
+import { topShadowFor } from '../mainStyles';
 import { useActiveFolderIsOnline } from '../hooks/useActiveFolderIsOnline';
 import { useColumnView_Store } from '@/Store/MainWin/useColumnView_store';
 import { ensureMirrorDir } from '@/Utils/storageSeam';
@@ -21,36 +21,22 @@ export function TopPanelGD() {
 	};
 
 	return (
-		<Box
-			sx={{
-				...bottomBoxStyle,
-				...topShadowFor(isOnlineFolder),
-				position: 'relative',
-				display: 'flex',
-				alignItems: 'center',
-				pl: 2,
-				mb: 1,
-				height: 26,
-			}}
+		<div
+			className='relative z-[1] mb-2 flex h-[26px] shrink-0 items-center pl-4'
+			// Тень полосы — общая для трёх полос (mainStyles.topShadowFor): зелёная у облачной папки.
+			style={{ boxShadow: topShadowFor(isOnlineFolder).boxShadow }}
 		>
-			<IconButton sx={{ p: 0 }} size='small' onClick={() => void handleOpenInFinder()}>
-				<FolderSymlink strokeWidth={1} size={20} />
-			</IconButton>
-			<Typography
-				variant='caption'
-				sx={{
-					position: 'absolute',
-					left: 0,
-					right: 0,
-					textAlign: 'center',
-					color: 'text.disabled',
-					pointerEvents: 'none',
-					userSelect: 'none',
-					fontWeight: 500,
-				}}
+			<Button
+				variant='ghost'
+				size='icon'
+				className='h-auto w-auto rounded-full p-0 text-ws-3 hover:bg-transparent hover:text-ws-1 [&_svg]:size-5'
+				onClick={() => void handleOpenInFinder()}
 			>
+				<FolderSymlink strokeWidth={1} size={20} />
+			</Button>
+			<span className='pointer-events-none absolute inset-x-0 select-none text-center text-xs font-medium text-ws-4'>
 				Папка Пользователя
-			</Typography>
-		</Box>
+			</span>
+		</div>
 	);
 }

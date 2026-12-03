@@ -6,8 +6,11 @@ import { initTauriAPI } from './Utils/tauri-api';
 import { disableNativeAutofill } from './Utils/disableNativeAutofill';
 import { enableTextFieldShortcuts } from './Utils/enableTextFieldShortcuts';
 import '@/index.css';
+import '@/ui-theme.css';
+import { initUiScale } from '@/Utils/uiScale';
 
 async function bootstrap() {
+	initUiScale(); // размер шрифта, скругления, отступы — из настроек «Вид»
 	disableNativeAutofill();
 	enableTextFieldShortcuts();
 	await initTauriAPI();

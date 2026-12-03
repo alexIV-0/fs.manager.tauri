@@ -1,13 +1,14 @@
 // src/NODE_WIN/nodes/properties/OverlayEdit/OverlaySettingsPanel.tsx
 
 import { memo } from 'react';
-import { commands, unwrap } from '@/Utils/specta';
-import { Box, Typography, Divider } from '@mui/material';
-import { greyColor } from '@/Store/Color/grayColor';
+import { unwrap } from '@/Utils/specta';
+import { cn } from '@kit/ui/cn';
+import { Separator } from '@kit/ui/separator';
 import { OverlayFormatSettings } from './types';
 import PanelSlider from '../PanelSlider';
 import { SectionLabel, CheckboxRow, FilePickerButton } from '../PanelUI';
 import { NumInput } from '@/components/NumInput';
+import { useWindowHost } from '../host';
 
 // ── 3×3 position presets ───────────────────────────────────────────────────
 
@@ -92,15 +93,7 @@ function OverlaySettingsPanel({
 	lockAspect,
 	onLockAspectChange,
 }: OverlaySettingsPanelProps) {
-	const border = greyColor(25);
-	const labelColor = greyColor(50);
-	const defColor = greyColor(80);
-	const btnBg = greyColor(20);
-	const btnActiveBg = greyColor(38);
-	const btnBorder = greyColor(28);
-	const btnActiveBorder = greyColor(55);
-	const numInputBg = greyColor(20);
-	const numInputBorder = greyColor(30);
+	const host = useWindowHost();
 
 	const { bgWidth, bgHeight, posX, posY, scaleW, scaleH, rotation } = settings;
 	const activePreset = detectActivePreset(settings);
@@ -114,9 +107,10 @@ function OverlaySettingsPanel({
 		fontSize: 11,
 		fontFamily: 'monospace',
 		textAlign: 'center',
-		backgroundColor: numInputBg,
-		color: defColor,
-		border: `1px solid ${numInputBorder}`,
+		// NumInput принимает только style — цвета через переменные темы (node-win.css).
+		backgroundColor: 'hsl(var(--ws-control))',
+		color: 'hsl(var(--ws-text-2))',
+		border: '1px solid hsl(var(--border))',
 		borderRadius: 3,
 		padding: '3px 6px',
 		outline: 'none',
@@ -124,8 +118,8 @@ function OverlaySettingsPanel({
 	};
 
 	const selectFile = (cb: (path: string) => void) => {
-		commands
-			.selectFiles({
+		host.files
+			.pick({
 				multiSelect: false,
 				filters: [{ name: 'Media', extensions: ['mp4', 'mov', 'avi', 'mkv', 'webm', 'mts', 'png', 'jpg', 'jpeg', 'gif', 'webp'] }],
 			})
@@ -134,26 +128,15 @@ function OverlaySettingsPanel({
 	};
 
 	return (
-		<Box
-			className='nodrag'
-			sx={{
-				width,
-				minWidth: width,
-				maxWidth: width,
-				backgroundColor: greyColor(15),
-				borderLeft: `1px solid ${border}`,
-				display: 'flex',
-				flexDirection: 'column',
-				overflowY: 'auto',
-				overflowX: 'hidden',
-				flexShrink: 0,
-			}}
+		<div
+			className='nodrag flex shrink-0 flex-col overflow-y-auto overflow-x-hidden border-l border-border bg-ws-panel'
+			style={{ width, minWidth: width, maxWidth: width }}
 		>
 			{/* ══ Preview Files ═════════════════════════════════════════════════ */}
-			<Box sx={{ p: 1.5, pb: 1 }}>
+			<div className='p-3 pb-2'>
 				<SectionLabel>Preview Files</SectionLabel>
 
-				<Box sx={{ mb: 0.5 }}>
+				<div className='mb-1'>
 					<FilePickerButton
 						filePath={fgFilePath}
 						onClick={() => selectFile(onFgFile)}
@@ -161,7 +144,7 @@ function OverlaySettingsPanel({
 					>
 						FG: {fgFilePath ? fileBasename(fgFilePath) : 'Set Foreground...'}
 					</FilePickerButton>
-				</Box>
+				</div>
 
 				<FilePickerButton
 					filePath={bgFilePath}
@@ -170,63 +153,49 @@ function OverlaySettingsPanel({
 				>
 					BG: {bgFilePath ? fileBasename(bgFilePath) : 'Set Background...'}
 				</FilePickerButton>
-			</Box>
+			</div>
 
-			<Divider sx={{ borderColor: border }} />
+			<Separator />
 
 			{/* ══ BG Canvas Size ════════════════════════════════════════════════ */}
-			<Box sx={{ p: 1.5, pb: 1 }}>
+			<div className='p-3 pb-2'>
 				<SectionLabel>BG Canvas Size</SectionLabel>
-				<Box sx={{ display: 'flex', gap: 0.5, alignItems: 'center' }}>
+				<div className='flex items-center gap-1'>
 					<NumInput value={bgWidth} min={1} integer onChange={(v) => onChange({ ...settings, bgWidth: v })} style={numInputStyle} />
-					<Typography sx={{ fontSize: 11, color: labelColor, flexShrink: 0 }}>×</Typography>
+					<span className='shrink-0 text-[0.6875rem] text-ws-4'>×</span>
 					<NumInput value={bgHeight} min={1} integer onChange={(v) => onChange({ ...settings, bgHeight: v })} style={numInputStyle} />
-				</Box>
-			</Box>
+				</div>
+			</div>
 
-			<Divider sx={{ borderColor: border }} />
+			<Separator />
 
 			{/* ══ Position Preset (3×3) ═════════════════════════════════════════ */}
-			<Box sx={{ p: 1.5, pb: 1 }}>
+			<div className='p-3 pb-2'>
 				<SectionLabel>Position Preset</SectionLabel>
-				<Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '4px' }}>
+				<div className='grid grid-cols-3 gap-1'>
 					{PRESETS_9.map(({ id, symbol }) => {
 						const isActive = activePreset === id;
 						return (
-							<Box
+							<button
+								type='button'
 								key={id}
 								onClick={() => handlePreset(id)}
-								sx={{
-									height: 30,
-									display: 'flex',
-									alignItems: 'center',
-									justifyContent: 'center',
-									cursor: 'pointer',
-									fontSize: 16,
-									borderRadius: '3px',
-									border: `1px solid ${isActive ? btnActiveBorder : btnBorder}`,
-									backgroundColor: isActive ? btnActiveBg : btnBg,
-									color: isActive ? defColor : labelColor,
-									userSelect: 'none',
-									transition: 'background-color 0.1s, border-color 0.1s',
-									'&:hover': {
-										backgroundColor: isActive ? btnActiveBg : greyColor(28),
-										borderColor: defColor,
-										color: defColor,
-									},
-								}}
+								className={cn(
+									'flex h-[30px] cursor-pointer select-none items-center justify-center rounded-3 border text-base hover:border-ws-2 hover:text-ws-2',
+									isActive ? 'border-ws-4 bg-ws-bubble text-ws-2' : 'border-border bg-ws-control text-ws-4 hover:bg-ws-hover',
+								)}
 							>
 								{symbol}
-							</Box>
+							</button>
 						);
 					})}
-				</Box>
-			</Box>
+				</div>
+			</div>
 
-			<Divider sx={{ borderColor: border }} />
+			<Separator />
 
 			{/* ══ FG Transform ══════════════════════════════════════════════════ */}
-			<Box sx={{ p: 1.5 }}>
+			<div className='p-3'>
 				<SectionLabel>FG Transform</SectionLabel>
 
 				<PanelSlider
@@ -290,8 +259,8 @@ function OverlaySettingsPanel({
 					step={0.1}
 					onChange={(v) => onChange({ ...settings, rotation: v })}
 				/>
-			</Box>
-		</Box>
+			</div>
+		</div>
 	);
 }
 

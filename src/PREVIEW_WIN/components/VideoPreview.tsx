@@ -126,59 +126,33 @@ export function VideoPreview({ filePath }: { filePath: string }) {
 	};
 
 	return (
-		<div
-			className="vp-root"
-			style={{
-				height: '100vh',
-				width: '100vw',
-				position: 'relative',
-				...checkerboardStyle,
-				userSelect: 'none',
-				overflow: 'hidden',
-			}}
-			onWheel={handleWheel}
-		>
-			{/* Plyr 1:1 в окно; фон прозрачный — под альфой виден checkerboard. Акцент — голубой. */}
+		<div className="vp-root relative h-screen w-screen select-none overflow-hidden" style={checkerboardStyle} onWheel={handleWheel}>
+			{/* Plyr 1:1 в окно; фон прозрачный — под альфой виден checkerboard. Акцент — голубой (токен info). */}
 			<style>{`
-				.vp-root { --plyr-color-main: #4fc3f7; }
+				.vp-root { --plyr-color-main: hsl(var(--info)); }
 				.vp-root .plyr { width: 100%; height: 100%; }
 				.vp-root .plyr--video, .vp-root .plyr__video-wrapper { height: 100%; background: transparent; }
 				.vp-root .plyr video { width: 100%; height: 100%; object-fit: contain; }
 			`}</style>
 
 			{/* Императивный контейнер плеера (React внутрь не лезет) */}
-			<div ref={hostRef} style={{ width: '100%', height: '100%' }} />
+			<div ref={hostRef} className="h-full w-full" />
 
 			{/* Оверлеи — отдельный слой, React-управляемый, без конфликта с DOM Plyr */}
 			{hasAlpha && (
-				<div style={{
-					position: 'absolute', top: 8, right: 8, zIndex: 10,
-					background: 'rgba(120, 100, 220, 0.85)', color: '#fff',
-					fontSize: 10, fontFamily: 'system-ui, sans-serif', fontWeight: 600,
-					letterSpacing: '0.08em',
-					padding: '3px 8px', borderRadius: 4, pointerEvents: 'none',
-				}}>
+				<div className="pointer-events-none absolute right-2 top-2 z-10 rounded bg-violet/85 px-2 py-[3px] font-[system-ui,sans-serif] text-[0.625rem] font-semibold tracking-[0.08em] text-foreground">
 					ALPHA
 				</div>
 			)}
 
 			{transcoding && (
-				<div style={{
-					position: 'absolute', top: 8, left: 8, zIndex: 10,
-					background: 'rgba(0,0,0,0.7)', color: '#bbb',
-					fontSize: 11, fontFamily: 'system-ui, sans-serif',
-					padding: '4px 10px', borderRadius: 4, pointerEvents: 'none',
-				}}>
+				<div className="pointer-events-none absolute left-2 top-2 z-10 rounded bg-surface-overlay/70 px-2.5 py-1 font-[system-ui,sans-serif] text-[0.6875rem] text-ws-2">
 					transcoding...
 				</div>
 			)}
 
 			{error && (
-				<div style={{
-					position: 'absolute', top: '40%', left: '50%', zIndex: 10,
-					transform: 'translate(-50%, -50%)', color: '#f55', fontSize: 13,
-					background: 'rgba(0,0,0,0.7)', padding: '8px 16px', borderRadius: 4,
-				}}>
+				<div className="absolute left-1/2 top-[40%] z-10 -translate-x-1/2 -translate-y-1/2 rounded bg-surface-overlay/70 px-4 py-2 text-[0.8125rem] text-destructive">
 					Cannot decode this format. Try opening with the system player.
 				</div>
 			)}

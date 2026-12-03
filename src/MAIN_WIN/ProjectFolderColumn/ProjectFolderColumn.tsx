@@ -4,23 +4,24 @@ import { options_store } from '@/Store/MainWin/options_store';
 import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
 import { restrictToParentElement } from '@dnd-kit/modifiers';
 import { SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from '@dnd-kit/sortable';
-import { Box, Button, IconButton, List, Tooltip } from '@mui/material';
+import { Button } from '@kit/ui/button';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
+import { cn } from '@kit/ui/cn';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { FolderItem } from '../MainFolderColumn/FolderItem';
 import { SortableItem } from '../MainFolderColumn/SortableItem';
 import {
-	automationListStyle,
-	bottomBoxStyle,
-	bottomShadowStyle,
-	listStyle,
-	mainBoxStyle,
-	resizeHandleStyle,
-	resizeHandleStyleLeft,
-	topButtonStyle,
-	topShadowFor,
-} from '../mainStyles';
+	COLUMN_BOTTOM_BAR,
+	COLUMN_BOX,
+	COLUMN_ICON_BUTTON,
+	COLUMN_LIST,
+	COLUMN_LIST_BOX,
+	COLUMN_RESIZE_HANDLE,
+	COLUMN_TEXT_BUTTON,
+} from '../MainFolderColumn/columnClasses';
+import { topShadowFor } from '../mainStyles';
 import { setActiveFolders_store } from '@/Store/MainWin/activeFolder_store';
 import { persistEnabled } from '@/Utils/folderState';
 import { setProjectPaused, ensureDir } from '@/Utils/storageSeam';
@@ -277,46 +278,40 @@ export function ProjectFolderColumn() {
 	}, [activeMainFolder, mainFolderArr]);
 
 	return (
-		<Box
+		<div
 			ref={boxRef}
 			onMouseDown={() => useColumnFocus_store.getState().setFocusedColumn('project')}
-			sx={{
-				...mainBoxStyle,
+			className={cn(
+				COLUMN_BOX,
+				// Сдвиг на -1px: левая рамка накладывается на правую рамку соседней
+				// колонки → на стыке одна линия вместо двух.
+				'-ml-px',
+				isColumnFocused ? 'z-[2]' : 'z-[1]',
+			)}
+			style={{
 				width: optionsObj.projectFolderWidth,
 				// Рамка меняет цвет, когда колонка в фокусе (см. columnFocusStyle.ts)
 				border: columnBorder(isColumnFocused),
-				// Сдвиг на -1px: левая рамка накладывается на правую рамку соседней
-				// колонки → на стыке одна линия вместо двух.
-				ml: '-1px',
-				zIndex: isColumnFocused ? 2 : 1,
 				// pointerEvents: isScanning ? 'none' : 'auto',
 			}}
 		>
-			<Box
-				sx={{
-					...bottomBoxStyle,
-					...topShadowFor(isOnlineFolder),
-					display: 'flex',
-					flexDirection: 'row',
-				}}
-			>
-				<Button fullWidth onClick={onOffAllAutomation} sx={topButtonStyle}>
+			{/* Тень полосы зелёная, когда главная папка облачная — считается в коде (mainStyles.topShadowFor). */}
+			<div className='flex flex-row' style={topShadowFor(isOnlineFolder)}>
+				<Button variant='ghost' onClick={onOffAllAutomation} className={cn(COLUMN_TEXT_BUTTON, 'w-full flex-1 px-0.5')}>
 					on/off all
 				</Button>
-				<IconButton sx={{ p: 0, margin: '0 10px' }} size='small' onClick={cycleSortMode} disabled={isScanning}>
+				<Button variant='ghost' size='icon' className={cn(COLUMN_ICON_BUTTON, 'mx-2.5')} onClick={cycleSortMode} disabled={isScanning}>
 					{sortMode === 'manual' ? (
-						<Box component='span' sx={{ fontSize: '13px', fontWeight: 'bold', lineHeight: 1, userSelect: 'none' }}>
-							M
-						</Box>
+						<span className='select-none text-[0.8125rem] font-bold leading-none'>M</span>
 					) : sortMode === 'asc' ? (
 						<ChevronDown size={20} />
 					) : (
 						<ChevronUp size={20} />
 					)}
-				</IconButton>
-			</Box>
+				</Button>
+			</div>
 
-			<Box sx={listStyle}>
+			<div className={COLUMN_LIST_BOX}>
 				<DndContext
 					sensors={sensors}
 					collisionDetection={closestCenter}
@@ -324,7 +319,7 @@ export function ProjectFolderColumn() {
 					modifiers={[restrictToParentElement]}
 				>
 					<SortableContext items={displayedFolders} strategy={verticalListSortingStrategy}>
-						<List disablePadding sx={automationListStyle}>
+						<ul className={COLUMN_LIST}>
 							{displayedFolders.map((folder) => (
 								<SortableItem key={folder} id={folder}>
 									<ProjectFolderItem
@@ -334,10 +329,10 @@ export function ProjectFolderColumn() {
 									/>
 								</SortableItem>
 							))}
-						</List>
+						</ul>
 					</SortableContext>
 				</DndContext>
-			</Box>
+			</div>
 
 			{/* В облачной папке кнопка погашена намеренно. Папку ПРОЕКТА программа
 			    завести не может: `/mkdir` создаёт папку внутри проекта (нужен
@@ -345,36 +340,29 @@ export function ProjectFolderColumn() {
 			    под неё у бэкенда нет. Раньше кнопка молча делала пустую папку на
 			    диске: каталог о ней не знает, значит ни переименования, ни `options`
 			    внутри — призрак, который к тому же ловил `(1)` при следующем нажатии.
-			    Тултип на `span`: MUI не показывает подсказку на отключённой кнопке. */}
-			<Box sx={{ ...bottomBoxStyle, ...bottomShadowStyle }}>
-				<Tooltip
-					title={
-						isOnlineFolder
+			    Подсказка на `span`: на отключённой кнопке события мыши не приходят. */}
+			<div className={COLUMN_BOTTOM_BAR}>
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<span className='flex'>
+							<Button
+								variant='ghost'
+								onClick={addNewFolder}
+								className={cn(COLUMN_TEXT_BUTTON, 'w-full p-0')}
+								disabled={isScanning || isOnlineFolder}
+							>
+								add new folder
+							</Button>
+						</span>
+					</TooltipTrigger>
+					<TooltipContent side='top' className='max-w-xs text-xs'>
+						{isOnlineFolder
 							? 'Папку проекта в облаке заводит владелец на сайте — программа работает с уже созданной'
-							: 'Создать новую папку проекта'
-					}
-					placement='top'
-					arrow
-				>
-					<span style={{ display: 'flex' }}>
-						<Button
-							fullWidth
-							onClick={addNewFolder}
-							sx={{ p: 0 }}
-							disabled={isScanning || isOnlineFolder}
-						>
-							add new folder
-						</Button>
-					</span>
+							: 'Создать новую папку проекта'}
+					</TooltipContent>
 				</Tooltip>
-			</Box>
-			<Box
-				sx={{
-					...resizeHandleStyle,
-					...resizeHandleStyleLeft,
-				}}
-				onMouseDown={startResizing}
-			/>
-		</Box>
+			</div>
+			<div className={COLUMN_RESIZE_HANDLE} onMouseDown={startResizing} />
+		</div>
 	);
 }

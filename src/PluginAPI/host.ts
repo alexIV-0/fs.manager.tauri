@@ -25,6 +25,7 @@
 import { tauriAPI } from '../Utils/tauri-api';
 import { listFolder } from '../Utils/storageSeam';
 import { ensureProjectFont, normalizeFontName, projectFontsDir } from '../Utils/projectFonts';
+import { formatNameByPattern, type Description } from '../Utils/formatNameByPattern';
 import type { HwCaps } from '../Utils/hwaccel';
 
 // ─── Низкоуровневый invoke ───────────────────────────────────────────────────
@@ -1350,6 +1351,32 @@ export const hostServices: PluginHostServices = {
 export type SendFn = (type: string, payload: any) => void;
 
 /**
+ * Маски программы (`$projectName`, `$findTime`, `$random(3)`, алиасы путей…) для плагина —
+ * общий движок `Utils/masks.ts` через `formatNameByPattern`, уже с `description` шага.
+ *
+ * Зачем сервисом: плагину v2 импорт из `src/` запрещён, а маски бывают не только в пути
+ * результата (тот разбирает `ctx.output`), но и в пути-источнике — папка поиска у
+ * `getFileFromFolder`, путь у `createPath` (move-plugins-to-v2, волна 3). Копия движка в
+ * плагине разошлась бы с ним молча. Плагину v1 сервис тоже приходит (`ctx.masks`), v2 —
+ * `ctx.machine.masks`.
+ */
+export interface PluginMasks {
+	/**
+	 * Строка с масками → текст. `file` — файл для масок файла (`$fileName`, `$index`);
+	 * `strict` — бросать на нераскрытой маске (там, где строка становится путём к записи).
+	 */
+	format(opts: { string: string; file?: string; strict?: boolean }): string;
+}
+
+/** Сервис масок с `description` шага (`processItem`); вне обработки — пустой. */
+export function pluginMasks(description: Partial<Description> | undefined): PluginMasks {
+	const desc = description ?? {};
+	return {
+		format: ({ string, file, strict }) => formatNameByPattern({ string, description: desc, file, strict }),
+	};
+}
+
+/**
  * Полный третий аргумент плагина. Плагины импортируют этот тип:
  *
  *   import type { PluginContext } from '../../src/PluginAPI/host';
@@ -1384,6 +1411,9 @@ export interface PluginContext extends PluginHostServices {
 	 * доходит — аппаратный путь тихо не включался бы вовсе.
 	 */
 	hwCaps: HwCaps | null;
+
+	/** Маски программы с `description` этого шага — см. `PluginMasks`. */
+	masks: PluginMasks;
 
 	/**
 	 * Узаконенный шов для команд СВОЕЙ площадки: `vk_groups_get`,

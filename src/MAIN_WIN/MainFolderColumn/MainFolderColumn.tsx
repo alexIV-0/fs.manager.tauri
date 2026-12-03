@@ -4,7 +4,10 @@ import { options_store } from '@/Store/MainWin/options_store';
 import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
 import { restrictToParentElement } from '@dnd-kit/modifiers';
 import { SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from '@dnd-kit/sortable';
-import { Box, Button, IconButton, InputBase, List, Tooltip } from '@mui/material';
+import { Button } from '@kit/ui/button';
+import { Input } from '@kit/ui/input';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
+import { cn } from '@kit/ui/cn';
 import { ChevronDown, ChevronUp, Cloud, Search, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
@@ -18,17 +21,7 @@ import { ownerDisplayName, storage_store } from '@/Store/MainWin/storage_store';
 import { AddOnlineFolderDialog } from '../Storage/AddOnlineFolderDialog';
 import { FolderItem } from './FolderItem';
 import { SortableItem } from './SortableItem';
-import {
-	mainBoxStyle,
-	topButtonStyle,
-	topShadowStyle,
-	listStyle,
-	automationListStyle,
-	bottomBoxStyle,
-	bottomShadowStyle,
-	resizeHandleStyle,
-	resizeHandleStyleLeft,
-} from '../mainStyles';
+import { COLUMN_BOX, COLUMN_BOTTOM_BAR, COLUMN_ICON_BUTTON, COLUMN_LIST, COLUMN_LIST_BOX, COLUMN_RESIZE_HANDLE, COLUMN_TEXT_BUTTON, COLUMN_TOP_BAR } from './columnClasses';
 
 export function MainFolderColumn() {
 	const { optionsObj, updateOptions } = options_store();
@@ -247,68 +240,68 @@ export function MainFolderColumn() {
 	}, [isResizing]);
 
 	return (
-		<Box
+		<div
 			ref={boxRef}
 			onMouseDown={() => useColumnFocus_store.getState().setFocusedColumn('main')}
-			sx={{
-				...mainBoxStyle,
+			className={cn(
+				COLUMN_BOX,
+				// Фокусная колонка рисуется поверх соседних, чтобы её голубая рамка
+				// перекрывала серую рамку соседа на стыке (колонки сдвинуты на -1px).
+				isColumnFocused ? 'z-[2]' : 'z-[1]',
+			)}
+			style={{
 				width: optionsObj.mainFolderWidth,
 				// Рамка меняет цвет, когда колонка в фокусе (см. columnFocusStyle.ts)
 				border: columnBorder(isColumnFocused),
-				// Фокусная колонка рисуется поверх соседних, чтобы её голубая рамка
-				// перекрывала серую рамку соседа на стыке (колонки сдвинуты на -1px).
-				zIndex: isColumnFocused ? 2 : 1,
 				// pointerEvents: isScanning ? 'none' : 'auto',
 			}}
 		>
-			<Box sx={{ ...bottomBoxStyle, ...topShadowStyle, display: 'flex', flexDirection: 'row' }}>
-				<Button fullWidth onClick={onOffAllAutomation} sx={topButtonStyle}>
+			<div className={cn(COLUMN_TOP_BAR, 'flex flex-row')}>
+				<Button variant='ghost' onClick={onOffAllAutomation} className={cn(COLUMN_TEXT_BUTTON, 'w-full flex-1 px-0.5')}>
 					on/off all
 				</Button>
-				<IconButton sx={{ p: 0, margin: '0 10px' }} size='small' onClick={cycleSortMode} disabled={isScanning}>
+				<Button variant='ghost' size='icon' className={cn(COLUMN_ICON_BUTTON, 'mx-2.5')} onClick={cycleSortMode} disabled={isScanning}>
 					{sortMode === 'manual' ? (
-						<Box component='span' sx={{ fontSize: '13px', fontWeight: 'bold', lineHeight: 1, userSelect: 'none' }}>
-							M
-						</Box>
+						<span className='select-none text-[0.8125rem] font-bold leading-none'>M</span>
 					) : sortMode === 'asc' ? (
 						<ChevronDown size={20} />
 					) : (
 						<ChevronUp size={20} />
 					)}
-				</IconButton>
-			</Box>
+				</Button>
+			</div>
 
-			<InputBase
-				value={filter}
-				onChange={(e) => setFilter(e.target.value)}
-				placeholder='фильтр'
-				startAdornment={<Search size={12} strokeWidth={1} style={{ opacity: 0.4, marginRight: 4 }} />}
-				endAdornment={
-					filter ? (
-						<X
-							size={12}
-							strokeWidth={1}
-							style={{ opacity: 0.5, cursor: 'pointer' }}
-							onClick={() => setFilter('')}
-						/>
-					) : null
-				}
-				sx={{ px: 1, py: '1px', fontSize: 12, borderBottom: '1px solid', borderColor: 'divider' }}
-			/>
+			<div className='relative shrink-0'>
+				<Search size={12} strokeWidth={1} className='pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 opacity-40' />
+				<Input
+					value={filter}
+					onChange={(e) => setFilter(e.target.value)}
+					placeholder='фильтр'
+					className='h-[28px] py-0 pl-6 pr-6 text-xs md:text-xs'
+				/>
+				{filter ? (
+					<X
+						size={12}
+						strokeWidth={1}
+						className='absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer opacity-50'
+						onClick={() => setFilter('')}
+					/>
+				) : null}
+			</div>
 
-			<Box sx={listStyle}>
+			<div className={COLUMN_LIST_BOX}>
 				<DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd} modifiers={[restrictToParentElement]}>
 					<SortableContext items={displayedFolders} strategy={verticalListSortingStrategy}>
-						<List disablePadding sx={automationListStyle}>
+						<ul className={COLUMN_LIST}>
 							{displayedFolders.map((folder) => (
 								<SortableItem key={folder.id} id={folder.id}>
 									<FolderItem obj={folder} isActive={folder.id === activeMainFolder} />
 								</SortableItem>
 							))}
-						</List>
+						</ul>
 					</SortableContext>
 				</DndContext>
-			</Box>
+			</div>
 
 			{/* Две кнопки добавления одинаковой ширины. Отдельной кнопки обновления
 			    здесь нет намеренно: у каждой папки своя, на строке при наведении, и
@@ -317,33 +310,44 @@ export function MainFolderColumn() {
 			    Без подключённого хранилища облачной кнопки нет совсем (раньше висела
 			    погашенной): тому, кто облаком не пользуется, она не объясняет ничего,
 			    а «+ папка» при этом занимает всю ширину. */}
-			<Box sx={{ ...bottomBoxStyle, ...bottomShadowStyle, display: 'flex', alignItems: 'center' }}>
-				<Tooltip title='Добавить локальную папку с диска' placement='top' arrow>
-					<span style={{ flex: 1, display: 'flex' }}>
-						<Button onClick={addNewFolder} sx={{ p: 0, flex: 1, minWidth: 0 }} disabled={isScanning}>
-							+ папка
-						</Button>
-					</span>
+			<div className={cn(COLUMN_BOTTOM_BAR, 'flex items-center')}>
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<span className='flex flex-1'>
+							<Button variant='ghost' onClick={addNewFolder} className={cn(COLUMN_TEXT_BUTTON, 'min-w-0 flex-1 p-0')} disabled={isScanning}>
+								+ папка
+							</Button>
+						</span>
+					</TooltipTrigger>
+					<TooltipContent side='top' className='text-xs'>
+						Добавить локальную папку с диска
+					</TooltipContent>
 				</Tooltip>
 
 				{storageStatus.connected && (
-					<Tooltip title='Добавить папку из облака' placement='top' arrow>
-						<span style={{ flex: 1, display: 'flex' }}>
-							<Button
-								onClick={() => setAddOnlineOpen(true)}
-								sx={{ p: 0, flex: 1, minWidth: 0 }}
-								disabled={isScanning}
-								startIcon={<Cloud size={13} strokeWidth={1} />}
-							>
-								+ из облака
-							</Button>
-						</span>
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<span className='flex flex-1'>
+								<Button
+									variant='ghost'
+									onClick={() => setAddOnlineOpen(true)}
+									className={cn(COLUMN_TEXT_BUTTON, 'min-w-0 flex-1 p-0')}
+									disabled={isScanning}
+								>
+									<Cloud size={13} strokeWidth={1} />
+									+ из облака
+								</Button>
+							</span>
+						</TooltipTrigger>
+						<TooltipContent side='top' className='text-xs'>
+							Добавить папку из облака
+						</TooltipContent>
 					</Tooltip>
 				)}
-			</Box>
+			</div>
 
 			<AddOnlineFolderDialog open={addOnlineOpen} onClose={() => setAddOnlineOpen(false)} />
-			<Box sx={{ ...resizeHandleStyle, ...resizeHandleStyleLeft }} onMouseDown={startResizing} />
-		</Box>
+			<div className={COLUMN_RESIZE_HANDLE} onMouseDown={startResizing} />
+		</div>
 	);
 }

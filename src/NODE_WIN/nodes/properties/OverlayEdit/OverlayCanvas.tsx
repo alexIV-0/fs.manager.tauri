@@ -6,10 +6,11 @@ import { drawChecker } from '../TitleEdit/canvasUtils';
 import { useCanvasTransform } from '@/NODE_WIN/hooks/useCanvasTransform';
 import { HANDLE_SIZE, ROTATION_HANDLE_DIST } from './constants';
 import { CHECKER_COLOR_LIGHT, CHECKER_COLOR_DARK } from '@/Utils/CheckerboardBg';
-import { commands, unwrap } from '@/Utils/specta';
-import { toFileUrl } from '@/Utils/mediaUtils';
+// Точный кадр, сведения о файле и ссылка на кадр — через host окна (host.tsx), не напрямую.
+import { unwrap } from '@/Utils/specta';
 import { buildOverlayGraph } from '@/Utils/ffmpegGraphs/overlayGraph';
-import { ffmpeg as hostFfmpeg } from '@/PluginAPI/host';
+import { useWindowHost, type WindowHost } from '../host';
+import { cn } from '@kit/ui/cn';
 import PreviewStateDot from '../PreviewStateDot';
 
 interface OverlayCanvasProps {
@@ -33,9 +34,9 @@ interface ProbeDims { width: number; height: number; pixFmt: string; }
 // поворота (displayWidth/Height) — ровно те, что берёт экспорт overlayAndOffset.
 // По сторонам потока у телефонного вертикального видео (1920×1080 + 90°) превью
 // выбирало пресет landscape, и точный кадр показывал логотип не там.
-async function probeDims(filePath: string): Promise<ProbeDims | null> {
+async function probeDims(probe: WindowHost['files']['probe'], filePath: string): Promise<ProbeDims | null> {
 	try {
-		const info = await hostFfmpeg.getInfo(filePath);
+		const info = await probe(filePath);
 		if (!info.hasVideo) return null;
 		return {
 			width: info.displayWidth || info.width,
@@ -171,6 +172,7 @@ export default function OverlayCanvas({
 	bgFilePath,
 }: OverlayCanvasProps) {
 	const containerRef = useRef<HTMLDivElement>(null);
+	const host = useWindowHost();
 
 	// ── Accurate frame (on-demand ffmpeg composite, same builder as the export) ──
 	const [accurate, setAccurate] = useState(false);
@@ -181,10 +183,10 @@ export default function OverlayCanvas({
 	const cachedProbe = useCallback(async (p: string): Promise<ProbeDims | null> => {
 		const hit = probeCache.current.get(p);
 		if (hit) return hit;
-		const dims = await probeDims(p);
+		const dims = await probeDims(host.files.probe, p);
 		if (dims) probeCache.current.set(p, dims);
 		return dims;
-	}, []);
+	}, [host]);
 
 	const renderAccurate = useCallback(async () => {
 		if (!fgFilePath || !bgFilePath || !allFormats) return;
@@ -199,8 +201,8 @@ export default function OverlayCanvas({
 				fgPixFmt: fgD?.pixFmt ?? '',
 				offsetBG: false,
 			});
-			const res = await commands
-				.previewRenderFrame({
+			const res = await host.preview
+				.renderFrame({
 					inputs: [
 						{ path: bgFilePath, seek: 0 },
 						{ path: fgFilePath, seek: 0 },
@@ -213,14 +215,14 @@ export default function OverlayCanvas({
 					namespace: 'overlay',
 				})
 				.then(unwrap);
-			setAccurateUrl(toFileUrl(res.path));
+			setAccurateUrl(host.files.url(res.path));
 		} catch (e) {
 			console.warn('[overlay] accurate render failed:', e);
 			setAccurateUrl(null);
 		} finally {
 			setAccurateLoading(false);
 		}
-	}, [fgFilePath, bgFilePath, allFormats, cachedProbe]);
+	}, [fgFilePath, bgFilePath, allFormats, cachedProbe, host]);
 
 	const toggleAccurate = useCallback(() => {
 		setAccurate((prev) => {
@@ -676,23 +678,21 @@ export default function OverlayCanvas({
 	// ── Render ────────────────────────────────────────────────────────────────
 
 	return (
-		<div ref={containerRef} style={{ width: '100%', height: '100%', position: 'relative', overflow: 'hidden' }}>
-			<canvas ref={canvasRef} style={{ display: 'block' }} />
+		<div ref={containerRef} className='relative h-full w-full overflow-hidden'>
+			<canvas ref={canvasRef} className='block' />
 
 			{/* 🟢 Accurate ffmpeg composite (on-demand) over the BG frame rect */}
+			{/* max-w-none: сброс стилей Tailwind (preflight) ставит img/video max-width:100% — кадр, растянутый зумом шире области, сжимался бы. */}
 			{accurate && accurateUrl && (
 				<img
 					src={accurateUrl}
 					alt='Accurate composite'
+					className='pointer-events-none absolute z-[2] max-w-none object-contain'
 					style={{
-						position: 'absolute',
 						left: transform.offsetX,
 						top: transform.offsetY,
 						width: settings.bgWidth * transform.scale,
 						height: settings.bgHeight * transform.scale,
-						objectFit: 'contain',
-						pointerEvents: 'none',
-						zIndex: 2,
 					}}
 				/>
 			)}
@@ -701,15 +701,10 @@ export default function OverlayCanvas({
 			{fgFilePath && bgFilePath && (
 				<button
 					onClick={toggleAccurate}
-					style={{
-						position: 'absolute', top: 8, right: 8, zIndex: 4,
-						padding: '3px 8px', fontSize: 10, borderRadius: 3,
-						fontWeight: accurate ? 600 : 400,
-						border: `1px solid ${accurate ? '#46b450' : '#333'}`,
-						background: accurate ? '#1e3a24' : '#1a1a1acc',
-						color: accurate ? '#8fe0a0' : '#aaa',
-						cursor: 'pointer', outline: 'none',
-					}}
+					className={cn(
+						'absolute right-2 top-2 z-[4] cursor-pointer rounded-3 border px-2 py-[3px] text-[0.625rem] outline-none',
+						accurate ? 'border-success bg-success/15 font-semibold text-success' : 'border-border bg-ws-well/80 font-normal text-ws-3',
+					)}
 					title='Render the exact ffmpeg composite for the current settings'
 				>
 					{accurate ? (accurateLoading ? '⏳ Точный кадр…' : '🟢 Точный кадр') : 'Точный кадр'}
@@ -721,19 +716,8 @@ export default function OverlayCanvas({
 
 			{/* Размер BG холста */}
 			<div
-				style={{
-					position: 'absolute',
-					left: sizeLeft,
-					top: Math.max(4, sizeTop),
-					fontSize: 11,
-					color: 'rgba(255,255,255,0.45)',
-					userSelect: 'none',
-					pointerEvents: 'all',
-					display: 'flex',
-					alignItems: 'center',
-					gap: 3,
-					whiteSpace: 'nowrap',
-				}}
+				className='pointer-events-auto absolute flex select-none items-center gap-[3px] whitespace-nowrap text-[0.6875rem] text-foreground/45'
+				style={{ left: sizeLeft, top: Math.max(4, sizeTop) }}
 			>
 				{isEditingSize ? (
 					<>
@@ -748,9 +732,9 @@ export default function OverlayCanvas({
 								if (e.key === 'Enter') applySizeInput();
 								if (e.key === 'Escape') setIsEditingSize(false);
 							}}
-							style={sizeInputStyle}
+							className={sizeInputClass}
 						/>
-						<span style={{ color: 'rgba(255,255,255,0.3)' }}>×</span>
+						<span className='text-foreground/30'>×</span>
 						<input
 							type='number'
 							value={sizeInput.h}
@@ -761,13 +745,13 @@ export default function OverlayCanvas({
 								if (e.key === 'Enter') applySizeInput();
 								if (e.key === 'Escape') setIsEditingSize(false);
 							}}
-							style={sizeInputStyle}
+							className={sizeInputClass}
 						/>
 					</>
 				) : (
 					<span
 						title='Double click to edit BG size'
-						style={{ cursor: 'text' }}
+						className='cursor-text'
 						onDoubleClick={() => {
 							setSizeInput({ w: settings.bgWidth, h: settings.bgHeight });
 							setIsEditingSize(true);
@@ -779,47 +763,16 @@ export default function OverlayCanvas({
 			</div>
 
 			{/* Подсказки */}
-			<div
-				style={{
-					position: 'absolute',
-					bottom: 8,
-					left: 8,
-					fontSize: 10,
-					color: 'rgba(255,255,255,0.2)',
-					pointerEvents: 'none',
-					userSelect: 'none',
-				}}
-			>
+			<div className='pointer-events-none absolute bottom-2 left-2 select-none text-[0.625rem] text-foreground/20'>
 				Scroll — zoom · Middle btn — pan · Drag layer — move · Handles — resize · ○ — rotate · Dbl click outside — fit
 			</div>
 
-			<div
-				style={{
-					position: 'absolute',
-					bottom: 8,
-					right: 8,
-					fontSize: 11,
-					color: 'rgba(255,255,255,0.35)',
-					pointerEvents: 'none',
-					userSelect: 'none',
-					fontFamily: 'monospace',
-				}}
-			>
+			<div className='pointer-events-none absolute bottom-2 right-2 select-none font-mono text-[0.6875rem] text-foreground/35'>
 				{Math.round(transform.scale * 100)}%
 			</div>
 		</div>
 	);
 }
 
-const sizeInputStyle: React.CSSProperties = {
-	width: 54,
-	fontSize: 11,
-	fontFamily: 'monospace',
-	textAlign: 'center',
-	backgroundColor: 'rgba(0,0,0,0.7)',
-	color: '#fff',
-	border: '1px solid rgba(255,255,255,0.3)',
-	borderRadius: 3,
-	padding: '1px 4px',
-	outline: 'none',
-};
+const sizeInputClass =
+	'w-[54px] rounded-3 border border-foreground/30 bg-ws-well/70 px-1 py-px text-center font-mono text-[0.6875rem] text-foreground outline-none';

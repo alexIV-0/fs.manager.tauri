@@ -1,8 +1,6 @@
 // src/NODE_WIN/nodes/properties/TitleEdit/TitleSettingsPanel.tsx
 
 import { useState, useCallback } from 'react';
-import { Box } from '@mui/material';
-import { greyColor } from '@/Store/Color/grayColor';
 import { TitleFormatSettings } from './types';
 import { TextSection } from './sections/TextSection';
 import { PositionSection } from './sections/PositionSection';
@@ -31,21 +29,10 @@ export default function TitleSettingsPanel({ settings, onChange, width }: TitleS
 	const isOpen = (key: SectionKey) => expanded.includes(key);
 
 	return (
-		<Box
-			sx={{
-				width,
-				height: '100%',
-				overflowY: 'auto',
-				overflowX: 'hidden',
-				p: 1,
-				boxSizing: 'border-box',
-				borderLeft: `1px solid ${greyColor(25)}`,
-				'&::-webkit-scrollbar': { width: 6 },
-				'&::-webkit-scrollbar-thumb': {
-					backgroundColor: greyColor(30),
-					borderRadius: 3,
-				},
-			}}
+		// Ширина панели — из ModalShell (её тянут мышью), поэтому в `style`.
+		<div
+			style={{ width }}
+			className='box-border h-full overflow-y-auto overflow-x-hidden border-l border-border p-2 [&::-webkit-scrollbar-thumb]:rounded-[3px] [&::-webkit-scrollbar-thumb]:bg-ws-bubble [&::-webkit-scrollbar]:w-1.5'
 		>
 			<TextSection settings={settings} expanded={isOpen('text')} onToggle={() => toggle('text')} onChange={onChange} />
 			<PositionSection settings={settings} expanded={isOpen('position')} onToggle={() => toggle('position')} onChange={onChange} />
@@ -53,6 +40,6 @@ export default function TitleSettingsPanel({ settings, onChange, width }: TitleS
 			<OutlineSection settings={settings} expanded={isOpen('outline')} onToggle={() => toggle('outline')} onChange={onChange} />
 			<ShadowSection settings={settings} expanded={isOpen('shadow')} onToggle={() => toggle('shadow')} onChange={onChange} />
 			<AnimationSection settings={settings} expanded={isOpen('animation')} onToggle={() => toggle('animation')} onChange={onChange} />
-		</Box>
+		</div>
 	);
 }

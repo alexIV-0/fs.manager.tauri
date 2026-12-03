@@ -4,10 +4,10 @@ import { listFolder } from '@/Utils/storageSeam';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { useCascadeValidation } from '@/NODE_WIN/hooks/useCascadeValidation';
 import { colorTypes_store } from '@/Store/Color/colorTypes_store';
-import { greyColor } from '@/Store/Color/grayColor';
 import { typeOfFile_store } from '@/Store/MainWin/pathPattern_store';
 import { usePathStore } from '@/Store/Node/usePathStore';
-import { Box, List, ListItem, ListItemButton, Paper, Popper, Stack, Typography } from '@mui/material';
+import { cn } from '@kit/ui/cn';
+import { Popover, PopoverAnchor, PopoverContent } from '@kit/ui/popover';
 import { useReactFlow, useStore, useUpdateNodeInternals } from '@xyflow/react';
 import { Folder, File, ChevronRight } from 'lucide-react';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
@@ -216,183 +216,126 @@ function PathNavigator({ property, onChange }: PathNavigatorProps) {
 		});
 	}, [nodeId, property.id, reactFlow, handleEdgeRemoval, handleNodePropertyChange, updateNodeInternals]);
 
-	const borderColor = greyColor(25);
-	const bgColor = greyColor(15);
-	const hoverColor = greyColor(22);
-	const segColor = greyColor(80);
-	const sepColor = greyColor(40);
-
 	return (
-		<Stack direction='column' px='12px' className='nodrag' gap={0.5}>
-			<Stack direction='row' alignItems='center' gap={1}>
+		<div className='nodrag flex flex-col gap-1 px-3'>
+			<div className='flex items-center gap-2'>
 				{property.isInput && <InputHandle property={property} />}
 				<PropertyLabelEditor label={controlProps?.label ?? ''} canRename={canRename} onSave={handleSaveLabel} />
 				<TooltipOrDelete isDynamic={isDynamic} tooltip={tooltip} onDelete={handleDelete} property={property} />
-			</Stack>
+			</div>
 
-			<Box
-				ref={containerRef}
-				onClick={handleAppendClick}
-				sx={{
-					display: 'flex',
-					alignItems: 'center',
-					flexWrap: 'wrap',
-					gap: '2px',
-					minHeight: 32,
-					px: 1,
-					py: '4px',
-					border: `1px solid ${borderColor}`,
-					borderRadius: '4px',
-					backgroundColor: bgColor,
-					cursor: 'pointer',
-					userSelect: 'none',
-				}}
-			>
-				{segments.length === 0 && (
-					<Typography sx={{ fontSize: '1.1rem', color: greyColor(40), flex: 1, pointerEvents: 'none' }}>Click to browse...</Typography>
-				)}
-
-				{segments.map((seg, i) => {
-					const isLast = i === segments.length - 1;
-					const isActive = activeSegIndex === i;
-					return (
-						<Box key={i} sx={{ display: 'flex', alignItems: 'center', gap: '2px' }}>
-							{i > 0 && <ChevronRight size={12} color={sepColor} style={{ flexShrink: 0 }} />}
-							<Box
-								onClick={(e) => handleSegmentClick(i, e)}
-								sx={{
-									px: '4px',
-									py: '1px',
-									borderRadius: '3px',
-									fontSize: '1.1rem',
-									color: isActive ? '#fff' : segColor,
-									backgroundColor: isActive ? greyColor(35) : 'transparent',
-									cursor: 'pointer',
-									display: 'flex',
-									alignItems: 'center',
-									gap: '4px',
-									'&:hover': { backgroundColor: greyColor(28), color: '#fff' },
-									transition: 'background-color 0.15s',
-								}}
-							>
-								{isLast ? isFolderValue ? <Folder size={12} /> : <File size={12} /> : null}
-								{seg}
-							</Box>
-						</Box>
-					);
-				})}
-
-				{segments.length > 0 && isFolderValue && (
-					<Box
-						onClick={(e) => e.stopPropagation()}
-						sx={{
-							px: '4px',
-							py: '1px',
-							borderRadius: '3px',
-							color: greyColor(35),
-							display: 'flex',
-							alignItems: 'center',
-						}}
+			{/* Закрытие — подложкой ниже и слушателем mousedown на документе, поэтому свои
+			    закрытия Radix выключены. */}
+			<Popover open={activeSegIndex !== null && Boolean(anchorEl)}>
+				<PopoverAnchor asChild>
+					<div
+						ref={containerRef}
+						onClick={handleAppendClick}
+						className='flex min-h-8 cursor-pointer select-none flex-wrap items-center gap-0.5 rounded border border-foreground/10 bg-ws-control px-2 py-1'
 					>
-						<ChevronRight size={12} />
-					</Box>
+						{segments.length === 0 && <span className='pointer-events-none flex-1 text-sm text-ws-5'>Click to browse...</span>}
+
+						{segments.map((seg, i) => {
+							const isLast = i === segments.length - 1;
+							const isActive = activeSegIndex === i;
+							return (
+								<div key={i} className='flex items-center gap-0.5'>
+									{i > 0 && <ChevronRight size={12} className='shrink-0 text-ws-5' />}
+									<div
+										onClick={(e) => handleSegmentClick(i, e)}
+										className={cn(
+											'flex cursor-pointer items-center gap-1 rounded-sm px-1 py-px text-sm hover:bg-ws-hover hover:text-ws-1',
+											isActive ? 'bg-ws-select/35 text-ws-1' : 'text-ws-2',
+										)}
+									>
+										{isLast ? isFolderValue ? <Folder size={12} /> : <File size={12} /> : null}
+										{seg}
+									</div>
+								</div>
+							);
+						})}
+
+						{segments.length > 0 && isFolderValue && (
+							<div onClick={(e) => e.stopPropagation()} className='flex items-center rounded-sm px-1 py-px text-ws-5'>
+								<ChevronRight size={12} />
+							</div>
+						)}
+					</div>
+				</PopoverAnchor>
+
+				{/* Backdrop — перехватывает клики и скролл канваса пока дропдаун открыт */}
+				{activeSegIndex !== null && (
+					<div
+						onMouseDown={() => {
+							setActiveSegIndex(null);
+							setAnchorEl(null);
+						}}
+						onWheel={(e) => e.stopPropagation()}
+						className='fixed inset-0 z-[1299]'
+					/>
 				)}
-			</Box>
 
-			{/* Backdrop — перехватывает клики и скролл канваса пока дропдаун открыт */}
-			{activeSegIndex !== null && (
-				<Box
-					onMouseDown={() => {
-						setActiveSegIndex(null);
-						setAnchorEl(null);
-					}}
-					onWheel={(e) => e.stopPropagation()}
-					sx={{ position: 'fixed', inset: 0, zIndex: 1299 }}
-				/>
-			)}
-
-			<Popper
-				open={activeSegIndex !== null && Boolean(anchorEl)}
-				anchorEl={containerRef.current}
-				placement='bottom-start'
-				style={{ zIndex: 1300, width: containerRef.current?.offsetWidth }}
-				modifiers={[{ name: 'offset', options: { offset: [0, 4] } }]}
-			>
-				<Paper
-					className='nowheel'
-					sx={{
-						width: '100%',
-						maxHeight: 280,
-						overflowY: 'auto',
-						backgroundColor: greyColor(18),
-						border: `1px solid ${borderColor}`,
-						transform: `scale(${zoom}) !important`,
-						transformOrigin: 'top left',
-					}}
+				{/* Внешний слой — только место (ширина поля без масштаба); видимая выпадашка внутри
+				    масштабирована под zoom холста от левого верхнего угла — как раньше в Popper. */}
+				<PopoverContent
+					side='bottom'
+					align='start'
+					sideOffset={4}
+					className='z-[1300] w-auto rounded-none border-0 bg-transparent p-0 shadow-none'
+					style={{ width: containerRef.current?.offsetWidth }}
+					onOpenAutoFocus={(e) => e.preventDefault()}
+					onCloseAutoFocus={(e) => e.preventDefault()}
+					onInteractOutside={(e) => e.preventDefault()}
+					onEscapeKeyDown={(e) => e.preventDefault()}
 				>
-					<List dense disablePadding>
+					<div
+						className='nowheel max-h-[280px] w-full overflow-y-auto rounded-md border border-foreground/10 bg-popover text-popover-foreground'
+						style={{ transform: `scale(${zoom})`, transformOrigin: 'top left' }}
+					>
 						{items.map((item) => {
 							const ext = item.name.includes('.') ? item.name.split('.').pop()?.toLowerCase() : '';
 							const typeColor = !item.isDir && ext ? fileTypes.find((ft) => ft.path.includes(ext))?.color : undefined;
 							return (
-								<ListItem key={item.name} disablePadding>
-									<ListItemButton
-										onMouseDown={(e) => {
-											e.preventDefault();
-											handleSelectItem(item);
-										}}
-										sx={{
-											gap: 1,
-											py: '3px',
-											fontSize: '1.1rem',
-											color: segColor,
-											'&:hover': { backgroundColor: hoverColor, color: '#fff' },
-										}}
-									>
-										{item.isDir ? (
-											<Folder size={14} color={greyColor(60)} style={{ flexShrink: 0 }} />
-										) : (
-											<Box
-												component='span'
-												sx={{
-													width: 8,
-													height: 8,
-													borderRadius: '50%',
-													flexShrink: 0,
-													backgroundColor: typeColor ?? greyColor(50),
-												}}
-											/>
-										)}
-										<Typography sx={{ fontSize: '1.1rem', lineHeight: 1.4 }}>{item.name}</Typography>
-									</ListItemButton>
-								</ListItem>
+								<div
+									key={item.name}
+									onMouseDown={(e) => {
+										e.preventDefault();
+										handleSelectItem(item);
+									}}
+									className='flex w-full cursor-pointer items-center gap-2 px-3 py-[3px] text-sm text-ws-2 hover:bg-ws-hover hover:text-ws-1'
+								>
+									{item.isDir ? (
+										<Folder size={14} className='shrink-0 text-ws-3' />
+									) : (
+										// Цвет точки — цвет типа файла из словаря; без типа — нейтральный
+										<span
+											className={cn('h-2 w-2 shrink-0 rounded-full', !typeColor && 'bg-ws-4')}
+											style={typeColor ? { backgroundColor: typeColor } : undefined}
+										/>
+									)}
+									<span className='leading-snug'>{item.name}</span>
+								</div>
 							);
 						})}
 						{[
 							{ name: CUSTOM_FILE, isDir: false },
 							{ name: CUSTOM_FOLDER, isDir: true },
 						].map((item) => (
-							<ListItem key={item.name} disablePadding>
-								<ListItemButton
-									onMouseDown={(e) => {
-										e.preventDefault();
-										handleSelectItem(item);
-									}}
-									sx={{
-										gap: 1,
-										py: '3px',
-										color: greyColor(55),
-										'&:hover': { backgroundColor: hoverColor },
-									}}
-								>
-									<Typography sx={{ fontSize: '1.1rem', lineHeight: 1.4, fontStyle: 'italic' }}>{item.name}</Typography>
-								</ListItemButton>
-							</ListItem>
+							<div
+								key={item.name}
+								onMouseDown={(e) => {
+									e.preventDefault();
+									handleSelectItem(item);
+								}}
+								className='flex w-full cursor-pointer items-center px-3 py-[3px] text-sm italic leading-snug text-ws-3 hover:bg-ws-hover'
+							>
+								{item.name}
+							</div>
 						))}
-					</List>
-				</Paper>
-			</Popper>
-		</Stack>
+					</div>
+				</PopoverContent>
+			</Popover>
+		</div>
 	);
 }
 

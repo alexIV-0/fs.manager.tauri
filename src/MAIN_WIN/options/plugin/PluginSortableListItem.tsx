@@ -1,9 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { ListItem, ListItemIcon, IconButton, Checkbox, Typography, Box, Chip } from '@mui/material';
+import { Badge } from '@kit/ui/badge';
+import { Button } from '@kit/ui/button';
+import { Checkbox } from '@kit/ui/checkbox';
+import { cn } from '@kit/ui/cn';
+import { Input } from '@kit/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@kit/ui/select';
 import { Trash2, AlertCircle } from 'lucide-react';
 import { plugin_Store, PluginItem } from '@/Store/MainWin/plugin_store';
-import { defGray, greyColor } from '@/Store/Color/grayColor';
-import { COST_UNITS } from '@/MAIN_WIN/options/PluginBuilderWin/types';
+import { COST_UNITS } from '@/NODE_WIN/builder/types';
 
 interface SortableListItemProps {
 	plugin: PluginItem;
@@ -43,116 +47,71 @@ export const PluginSortableListItem: React.FC<SortableListItemProps> = ({ plugin
 
 	// Определяем цвета в зависимости от статуса
 	const getTextColor = () => {
-		if (!plugin.exists) return 'error.dark';
-		if (!plugin.enabled) return greyColor(50);
-		return greyColor(85);
+		if (!plugin.exists) return 'text-destructive';
+		if (!plugin.enabled) return 'text-ws-4';
+		return 'text-ws-2';
 	};
 
 	const getBorderColor = () => {
-		if (!plugin.exists) return 'error.main';
-		if (!plugin.enabled) return greyColor(30);
-		return greyColor(30);
+		if (!plugin.exists) return 'border-destructive hover:border-destructive';
+		if (!plugin.enabled) return 'border-border hover:border-ws-4';
+		return 'border-border hover:border-ws-4';
+	};
+
+	// Фон строки: отсутствующий — красноватый, выключенный — приглушённый,
+	// актуальная версия из нескольких — чуть светлее остальных.
+	const getBackground = () => {
+		if (!plugin.exists) return 'bg-destructive/[0.08] hover:bg-destructive/[0.12]';
+		if (!plugin.enabled) return 'bg-ws-control hover:bg-ws-hover';
+		return isMainVersion ? 'bg-ws-bubble hover:bg-ws-hover' : 'bg-ws-raised hover:bg-ws-hover';
 	};
 
 	return (
-		<ListItem
-			sx={{
-				mb: 0.5,
-				py: 0.5,
-				px: 1, // Отступы слева и справа одинаковые
-				minHeight: '40px',
-				// greyColor(25) — тот же тон, что был у строки внутри группы
-				// (Paper greyColor(10) под полупрозрачным action.selected).
-				bgcolor: !plugin.exists
-					? 'rgba(211, 47, 47, 0.08)' // Светло-красный фон для отсутствующих
-					: !plugin.enabled
-						? 'action.disabledBackground'
-						: isMainVersion
-							? greyColor(30)
-							: greyColor(25),
-				borderRadius: 1,
-				border: '1px solid',
-				borderColor: getBorderColor(),
-				'&:hover': {
-					bgcolor: !plugin.exists ? 'rgba(211, 47, 47, 0.12)' : 'action.hover',
-					borderColor: !plugin.exists ? 'error.dark' : greyColor(50),
-				},
-				transition: 'background-color 0.2s, border-color 0.2s',
-				display: 'flex',
-				alignItems: 'center',
-				gap: 1,
-			}}
+		<div
+			className={cn(
+				// Отступы слева и справа одинаковые
+				'mb-1 flex min-h-10 items-center gap-2 rounded border px-2 py-1 transition-colors duration-200',
+				getBackground(),
+				getBorderColor(),
+			)}
 		>
 			{/* Чекбокс включения/выключения */}
-			<ListItemIcon sx={{ minWidth: '36px', flexShrink: 0 }}>
+			<div className='flex min-w-9 shrink-0 items-center'>
 				<Checkbox
 					checked={plugin.enabled}
-					onChange={handleToggle}
+					onCheckedChange={handleToggle}
 					disabled={!plugin.exists}
 					tabIndex={-1}
-					disableRipple
-					sx={{
-						p: 0.5,
-						color: !plugin.exists ? 'error.main' : defGray,
-						'&.Mui-checked': {
-							color: !plugin.exists ? 'error.dark' : greyColor(80),
-						},
-						'&.Mui-disabled': {
-							color: greyColor(30),
-						},
-					}}
+					className={cn('m-1', !plugin.exists ? 'border-destructive data-[state=checked]:bg-destructive' : 'border-ws-3 data-[state=checked]:border-ws-2 data-[state=checked]:bg-ws-2')}
 				/>
-			</ListItemIcon>
+			</div>
 
 			{/* Информация о плагине - с правильным overflow control */}
-			<Box
-				sx={{
-					flex: 1,
-					minWidth: 0, // ВАЖНО: позволяет контенту сжиматься и показывать ellipsis
-					display: 'flex',
-					flexDirection: 'column',
-					gap: 0.25,
-				}}
+			<div
+				// min-w-0 ВАЖНО: позволяет контенту сжиматься и показывать ellipsis
+				className='flex min-w-0 flex-1 flex-col gap-0.5'
 			>
 				{/* Название и типы */}
-				<Box
-					sx={{
-						display: 'flex',
-						alignItems: 'center',
-						gap: 1,
-						minWidth: 0,
-					}}
-				>
-					<Typography
-						variant='body1'
-						sx={{
-							userSelect: 'none',
-							cursor: 'default',
-							fontWeight: plugin.enabled ? 500 : 400,
-							color: getTextColor(),
-							textDecoration: !plugin.exists ? 'line-through' : 'none',
-							overflow: 'hidden',
-							textOverflow: 'ellipsis',
-							whiteSpace: 'nowrap',
-							flex: 1,
-							minWidth: 0,
-						}}
+				<div className='flex min-w-0 items-center gap-2'>
+					<span
+						className={cn(
+							'min-w-0 flex-1 cursor-default select-none truncate text-base',
+							plugin.enabled ? 'font-medium' : 'font-normal',
+							!plugin.exists && 'line-through',
+							getTextColor(),
+						)}
 					>
 						{plugin.name}
-					</Typography>
+					</span>
 
 					{/* Cost / costUnit — централизованная цена из plugin.json */}
-					<Box
-						sx={{
-							display: 'flex',
-							alignItems: 'center',
-							gap: 0.5,
-							flexShrink: 0,
-							opacity: plugin.exists ? (plugin.enabled ? 1 : 0.6) : 0.4,
-						}}
+					<div
+						className='flex shrink-0 items-center gap-1'
+						style={{ opacity: plugin.exists ? (plugin.enabled ? 1 : 0.6) : 0.4 }}
 						onClick={(e) => e.stopPropagation()}
 					>
-						<input
+						<Input
+							variant='box'
 							type='text'
 							value={costDraft}
 							disabled={!plugin.exists}
@@ -165,156 +124,94 @@ export const PluginSortableListItem: React.FC<SortableListItemProps> = ({ plugin
 									(e.target as HTMLInputElement).blur();
 								}
 							}}
-							style={{
-								width: 48,
-								background: 'transparent',
-								border: `1px solid ${greyColor(30)}`,
-								borderRadius: 4,
-								padding: '2px 4px',
-								color: greyColor(85),
-								fontSize: 12,
-								fontFamily: 'monospace',
-								outline: 'none',
-								textAlign: 'right',
-							}}
+							className='h-6 w-12 rounded bg-transparent px-1 py-0.5 text-right font-mono text-xs text-ws-2 ring-offset-0 focus-visible:ring-1 focus-visible:ring-offset-0 md:text-xs'
 							title='Стоимость работы плагина (записывается в plugin.json)'
 						/>
-						<select
-							value={plugin.costUnit ?? 'run'}
-							disabled={!plugin.exists}
-							onChange={(e) => commitCost(costDraft, e.target.value)}
-							style={{
-								background: 'transparent',
-								border: `1px solid ${greyColor(30)}`,
-								borderRadius: 4,
-								padding: '2px 18px 2px 4px',
-								color: greyColor(85),
-								fontSize: 12,
-								fontFamily: 'monospace',
-								outline: 'none',
-								appearance: 'none',
-								WebkitAppearance: 'none',
-								cursor: 'pointer',
-								backgroundImage: "url(\"data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5'%3E%3Cpath d='M0 0l4 5 4-5z' fill='%23888'/%3E%3C%2Fsvg%3E\")",
-								backgroundRepeat: 'no-repeat',
-								backgroundPosition: 'right 4px center',
-							}}
-							title='Единица измерения стоимости'
-						>
-							{COST_UNITS.map((u) => (
-								<option key={u} value={u}>
-									{u}
-								</option>
-							))}
-						</select>
-					</Box>
+						<Select value={plugin.costUnit ?? 'run'} disabled={!plugin.exists} onValueChange={(v) => commitCost(costDraft, v)}>
+							<SelectTrigger
+								variant='box'
+								className='h-6 w-auto gap-1 rounded bg-transparent px-1 py-0.5 font-mono text-xs text-ws-2 ring-offset-0 focus:ring-1 focus:ring-offset-0 [&>svg]:h-3 [&>svg]:w-3'
+								title='Единица измерения стоимости'
+							>
+								<SelectValue />
+							</SelectTrigger>
+							<SelectContent>
+								{COST_UNITS.map((u) => (
+									<SelectItem key={u} value={u} className='font-mono text-xs'>
+										{u}
+									</SelectItem>
+								))}
+							</SelectContent>
+						</Select>
+					</div>
 
 					{/* Типы плагина */}
-					<Box sx={{ display: 'flex', gap: 0.5, flexShrink: 0 }}>
+					<div className='flex shrink-0 gap-1'>
 						{plugin.type.map((t) => (
-							<Chip
+							<Badge
 								key={t}
-								label={t}
-								size='small'
-								variant='outlined'
-								sx={{
-									height: 18,
-									'& .MuiChip-label': {
-										px: 0.8,
-										fontSize: '0.65rem',
-									},
-									opacity: plugin.enabled ? 1 : 0.6,
-								}}
-							/>
+								variant='outline'
+								className={cn('h-[1.125rem] px-1.5 py-0 text-[0.65rem] font-normal text-ws-2', !plugin.enabled && 'opacity-60')}
+							>
+								{t}
+							</Badge>
 						))}
-					</Box>
-				</Box>
+					</div>
+				</div>
 
 				{/* Описание */}
 				{plugin.description && (
-					<Box
-						sx={{
-							userSelect: 'none',
-							cursor: 'default',
-							overflow: 'hidden',
-							textOverflow: 'ellipsis',
-							fontSize: '0.75rem',
-							lineHeight: 1.4,
-							color: plugin.enabled ? 'text.secondary' : 'text.disabled',
-							'& p': { margin: '0 0 2px 0' },
-							'& ul, & ol': { paddingLeft: 2, margin: '2px 0' },
-							'& strong': { fontWeight: 700 },
-							'& em': { fontStyle: 'italic' },
-						}}
+					<div
+						className={cn(
+							'cursor-default select-none overflow-hidden text-ellipsis text-xs leading-[1.4]',
+							'[&_em]:italic [&_ol]:my-0.5 [&_ol]:list-decimal [&_ol]:pl-4 [&_p]:mb-0.5 [&_strong]:font-bold [&_ul]:my-0.5 [&_ul]:list-disc [&_ul]:pl-4',
+							plugin.enabled ? 'text-muted-foreground' : 'text-ws-5',
+						)}
 						dangerouslySetInnerHTML={{ __html: plugin.description }}
 					/>
 				)}
-			</Box>
+			</div>
 
 			{/* Правая часть: индикаторы и кнопки */}
-			<Box
-				sx={{
-					display: 'flex',
-					alignItems: 'center',
-					gap: 0.5,
-					flexShrink: 0, // Не сжимаются при нехватке места
-					ml: 1,
-				}}
+			<div
+				// shrink-0: не сжимаются при нехватке места
+				className='ml-2 flex shrink-0 items-center gap-1'
 			>
 				{/* Индикатор отсутствия плагина */}
 				{!plugin.exists && (
-					<Chip
-						icon={<AlertCircle size={14} />}
-						label='отсутствует'
-						size='small'
-						color='error'
-						variant='outlined'
-						sx={{
-							height: 24,
-							'& .MuiChip-label': { px: 1, fontSize: '0.7rem' },
-						}}
-					/>
+					<Badge variant='outline' className='h-6 gap-1 border-destructive px-2 py-0 text-[0.7rem] font-normal text-destructive'>
+						<AlertCircle size={14} />
+						отсутствует
+					</Badge>
 				)}
 
 				{/* Версия плагина */}
-				<Typography
-					variant='caption'
-					sx={{
-						userSelect: 'none',
-						cursor: 'default',
-						color: plugin.enabled ? greyColor(70) : greyColor(40),
-						bgcolor: !plugin.exists ? 'rgba(211, 47, 47, 0.15)' : greyColor(20),
-						px: 1,
-						py: 0.5,
-						borderRadius: 1,
-						lineHeight: 1,
-						fontWeight: isMainVersion ? 600 : 400,
-						border: !plugin.exists ? '1px solid' : 'none',
-						borderColor: 'error.main',
-						whiteSpace: 'nowrap',
-					}}
+				<span
+					className={cn(
+						'cursor-default select-none whitespace-nowrap rounded px-2 py-1 text-xs leading-none',
+						plugin.enabled ? 'text-ws-3' : 'text-ws-5',
+						!plugin.exists ? 'border border-destructive bg-destructive/15' : 'bg-ws-control',
+						isMainVersion ? 'font-semibold' : 'font-normal',
+					)}
 				>
 					v{plugin.version}
 					{isMainVersion && ' • акт'}
-				</Typography>
+				</span>
 
 				{/* Кнопка удаления */}
-				<IconButton
+				<Button
+					variant='ghost'
+					size='icon'
 					aria-label='delete'
 					onClick={handleRemove}
-					size='small'
-					sx={{
-						p: 0.5,
-						color: !plugin.exists ? 'error.main' : defGray,
-						'&:hover': {
-							color: 'error.main',
-							backgroundColor: 'transparent',
-						},
-					}}
+					className={cn(
+						'h-auto w-auto p-1 hover:bg-transparent hover:text-destructive active:scale-100 [&_svg]:size-auto',
+						!plugin.exists ? 'text-destructive' : 'text-ws-3',
+					)}
 				>
 					<Trash2 strokeWidth={1.2} size={20} />
-				</IconButton>
-			</Box>
-		</ListItem>
+				</Button>
+			</div>
+		</div>
 	);
 };

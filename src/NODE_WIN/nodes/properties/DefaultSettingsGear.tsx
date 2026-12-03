@@ -1,12 +1,13 @@
 import { useCallback, useState } from 'react';
-import { MenuItem, Select, Stack, TextField } from '@mui/material';
 import { Settings } from 'lucide-react';
+import { cn } from '@kit/ui/cn';
+import { Input } from '@kit/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@kit/ui/select';
 import { useReactFlow } from '@xyflow/react';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { CustomNodeData, Property } from '@/NODE_WIN/definitions/types';
-import { greyColor } from '@/Store/Color/grayColor';
 import { NUMERIC_FORMATS, numericConfigFor, secondsToTimecode, timecodeToSeconds } from '@/Utils/numericFormat';
-import { CheckRow, Dots, GearHint, GearPopover, LabeledRow, NumBox, gearBoxSx, gearSelSx } from './GearPopover';
+import { CheckRow, Dots, GearHint, GearPopover, LabeledRow, NumBox, gearBoxClass, gearSelClass } from './GearPopover';
 
 interface DefaultSettingsGearProps {
 	property: Property;
@@ -61,21 +62,21 @@ export default function DefaultSettingsGear({ property }: DefaultSettingsGearPro
 		<GearPopover
 			tooltip='Дефолтные настройки'
 			icon={<Settings size={17} strokeWidth={1.25} />}
-			iconSx={{ width: 26, padding: 0, color: greyColor(45), '&:hover': { color: greyColor(75) } }}
+			iconClassName='h-auto w-[26px] p-0 text-ws-4 hover:text-ws-2 [&_svg]:size-[17px]'
 			caption='// дефолтные настройки (для этого флоу)'
 		>
 			<LabeledRow label='format'>
-				<Select
-					size='small'
-					value={config.format}
-					onChange={(e) => setCp({ format: e.target.value })}
-					sx={{ ...gearSelSx, minWidth: 130 }}
-				>
-					{NUMERIC_FORMATS.map((f) => (
-						<MenuItem key={f} value={f}>
-							{f}
-						</MenuItem>
-					))}
+				<Select value={config.format} onValueChange={(v) => setCp({ format: v })}>
+					<SelectTrigger className={cn(gearSelClass, 'min-w-[130px]')}>
+						<SelectValue />
+					</SelectTrigger>
+					<SelectContent>
+						{NUMERIC_FORMATS.map((f) => (
+							<SelectItem key={f} value={f} className='font-mono text-[0.8125rem]'>
+								{f}
+							</SelectItem>
+						))}
+					</SelectContent>
 				</Select>
 			</LabeledRow>
 
@@ -85,7 +86,7 @@ export default function DefaultSettingsGear({ property }: DefaultSettingsGearPro
 			</LabeledRow>
 
 			<LabeledRow label='range'>
-				<Stack direction='row' alignItems='center' gap={0.5}>
+				<div className='flex flex-row items-center gap-1'>
 					{isTimecode ? (
 						<>
 							<TcBox value={min} onChange={(v) => setBounds(v, max)} />
@@ -99,7 +100,7 @@ export default function DefaultSettingsGear({ property }: DefaultSettingsGearPro
 							<NumBox value={max} onChange={(v) => setBounds(min, v)} w={64} />
 						</>
 					)}
-				</Stack>
+				</div>
 			</LabeledRow>
 
 			{/* Знаки после запятой имеют смысл только у float. */}
@@ -154,8 +155,8 @@ function TcBox({ value, onChange }: { value: number; onChange: (v: number) => vo
 	};
 
 	return (
-		<TextField
-			size='small'
+		<Input
+			type='text'
 			value={editing ? text : secondsToTimecode(value)}
 			placeholder='00:00:00'
 			onFocus={() => {
@@ -171,7 +172,8 @@ function TcBox({ value, onChange }: { value: number; onChange: (v: number) => vo
 					setEditing(false);
 				}
 			}}
-			sx={gearBoxSx(90)}
+			className={gearBoxClass}
+			style={{ width: 90 }}
 		/>
 	);
 }

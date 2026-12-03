@@ -7,9 +7,10 @@
  * сервер, а соседние (пути к ffmpeg/AE) — нет.
  */
 
-import { Box, Button, CircularProgress, Tooltip, Typography } from '@mui/material';
-import { RefreshCw } from 'lucide-react';
-import { greyColor, steelColor } from '@/Store/Color/grayColor';
+import { Loader2, RefreshCw } from 'lucide-react';
+import { Button } from '@kit/ui/button';
+import { cn } from '@kit/ui/cn';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
 import { settingsSync_store } from '@/Store/MainWin/settingsSync_store';
 
 export function SettingsSyncRow() {
@@ -26,36 +27,38 @@ export function SettingsSyncRow() {
 					: 'подключено';
 
 	return (
-		<Box sx={{ px: 1, py: 0.5, display: 'flex', alignItems: 'center', gap: 1 }}>
-			<Typography sx={{ fontSize: 11, color: lastError ? '#f38ba8' : steelColor(55), fontFamily: 'monospace' }}>
-				словари: {text}
-			</Typography>
+		<div className='flex items-center gap-2 px-2 py-1'>
+			<p className={cn('font-mono text-[0.6875rem]', lastError ? 'text-destructive' : 'text-ws-4')}>словари: {text}</p>
 
 			{configured ? (
-				<Tooltip title={lastError ?? 'Синхронизировать словари с сайтом'} arrow>
-					<span>
-						<Button
-							size='small'
-							disabled={busy}
-							onClick={() => void sync()}
-							startIcon={busy ? <CircularProgress size={12} /> : <RefreshCw size={13} />}
-							sx={{ textTransform: 'none', fontSize: 11, color: greyColor(70), minWidth: 0 }}
-						>
-							синхронизировать
-						</Button>
-					</span>
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<span>
+							<Button
+								variant='ghost'
+								size='sm'
+								disabled={busy}
+								onClick={() => void sync()}
+								className='h-auto gap-1 px-1.5 py-1 text-[0.6875rem] font-normal text-ws-3 [&_svg]:size-auto'
+							>
+								{busy ? <Loader2 size={12} className='animate-spin text-primary' /> : <RefreshCw size={13} />}
+								синхронизировать
+							</Button>
+						</span>
+					</TooltipTrigger>
+					<TooltipContent side='bottom' className='text-xs'>
+						{lastError ?? 'Синхронизировать словари с сайтом'}
+					</TooltipContent>
 				</Tooltip>
 			) : null}
-		</Box>
+		</div>
 	);
 }
 
 /** Пометка «этот словарь никуда не уезжает» — рядом с машинно-локальными секциями. */
 export function LocalOnlyNote({ why }: { why: string }) {
 	return (
-		<Typography sx={{ px: 1, fontSize: 10, color: greyColor(45), fontFamily: 'monospace' }}>
-			только на этой машине — {why}
-		</Typography>
+		<p className='px-2 font-mono text-[0.625rem] text-ws-5'>только на этой машине — {why}</p>
 	);
 }
 

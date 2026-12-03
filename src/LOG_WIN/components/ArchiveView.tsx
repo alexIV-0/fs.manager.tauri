@@ -1,4 +1,5 @@
-import { Box, Chip, LinearProgress, Stack, Typography } from '@mui/material';
+import { badgeVariants } from '@kit/ui/badge';
+import { cn } from '@kit/ui/cn';
 import { Archive, CalendarDays } from 'lucide-react';
 import type { ArchiveDay, ProcessingItemGroup, SourceFilter } from '../types';
 import { fmtBytes } from '../utils';
@@ -34,52 +35,47 @@ export function ArchiveView({
 }: ArchiveViewProps) {
 	if (archiveDays.length === 0) {
 		return (
-			<Box sx={{ p: 1 }}>
-				<Box
-					sx={{
-						display: 'flex',
-						flexDirection: 'column',
-						alignItems: 'center',
-						justifyContent: 'center',
-						gap: 1,
-						color: 'text.disabled',
-						py: 6,
-					}}
-				>
-					<Archive size={36} style={{ opacity: 0.2 }} />
-					<Typography variant='body2'>Архив пуст — завершённые обработки сохраняются сюда по дням</Typography>
-				</Box>
-			</Box>
+			<div className='p-2'>
+				<div className='flex flex-col items-center justify-center gap-2 py-12 text-ws-4'>
+					<Archive size={36} className='opacity-20' />
+					<span className='text-sm'>Архив пуст — завершённые обработки сохраняются сюда по дням</span>
+				</div>
+			</div>
 		);
 	}
 
 	return (
-		<Box sx={{ p: 1 }}>
-			{/* Список дней */}
-			<Stack direction='row' spacing={0.75} flexWrap='wrap' useFlexGap sx={{ mb: 1 }}>
+		<div className='p-2'>
+			{/* Список дней: выбранный — залитый чип, остальные — контурные */}
+			<div className='mb-2 flex flex-wrap gap-1.5'>
 				{archiveDays.map((d) => (
-					<Chip
+					<button
+						type='button'
 						key={d.date}
-						icon={<CalendarDays size={13} />}
-						label={`${d.date} · ${d.items} · ${fmtBytes(d.bytes)}`}
-						size='small'
 						onClick={() => onOpenDay(d.date)}
-						variant={archiveDate === d.date ? 'filled' : 'outlined'}
-						sx={{ fontSize: 11, height: 24, cursor: 'pointer' }}
-					/>
+						className={cn(
+							badgeVariants({ variant: archiveDate === d.date ? 'secondary' : 'outline' }),
+							'h-6 cursor-pointer gap-1 px-2 py-0 text-[0.6875rem] font-normal',
+							archiveDate === d.date ? 'border-transparent' : 'text-ws-2 hover:bg-ws-hover',
+						)}
+					>
+						<CalendarDays size={13} />
+						{`${d.date} · ${d.items} · ${fmtBytes(d.bytes)}`}
+					</button>
 				))}
-			</Stack>
+			</div>
 
 			{archiveLoading ? (
-				<Box sx={{ px: 1 }}>
-					<LinearProgress sx={{ height: 3 }} />
-				</Box>
+				<div className='px-2'>
+					{/* Неопределённый прогресс: день грузится */}
+					<div className='h-[3px] w-full animate-pulse rounded-full bg-primary/60' />
+				</div>
 			) : archiveDate == null ? (
 				<EmptyState text='Выберите день, чтобы открыть логи' />
 			) : archiveVisibleItems.length === 0 ? (
 				<EmptyState text='За этот день записей нет' />
 			) : (
-				<Box sx={{ mt: 0.5 }}>
+				<div className='mt-1'>
 					{Array.from(archiveFileHierarchy.entries()).map(([mf, projects]) => (
 						<MainFolderGroup
 							key={mf}
@@ -92,8 +88,8 @@ export function ArchiveView({
 							search={search}
 						/>
 					))}
-				</Box>
+				</div>
 			)}
-		</Box>
+		</div>
 	);
 }

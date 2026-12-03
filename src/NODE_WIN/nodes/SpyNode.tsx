@@ -3,7 +3,7 @@ import { complimentColor } from '@/NODE_WIN/utils/complimentColor';
 import { isEdgeActive } from '@/NODE_WIN/utils/edgeActive';
 import { colorTypes_store } from '@/Store/Color/colorTypes_store';
 import { useEditableField } from '@/hooks/useEditableField';
-import { Box, TextField, Typography } from '@mui/material';
+import { Input } from '@kit/ui/input';
 import { Handle, NodeProps, Position, useEdges, useNodesData, useReactFlow, useUpdateNodeInternals } from '@xyflow/react';
 import { memo, useEffect, useMemo } from 'react';
 
@@ -75,20 +75,14 @@ function SpyNode(props: NodeProps) {
 	};
 
 	return (
-		<Box
-			sx={{
-				position: 'relative',
+		<div
+			className='relative flex w-fit max-w-[240px] items-center justify-center px-3'
+			style={{
 				minWidth: NODE_W,
-				maxWidth: 240,
-				width: 'fit-content',
 				height: NODE_H,
 				borderRadius: `${NODE_H / 2}px`,
-				bgcolor: color,
+				backgroundColor: color,
 				opacity: hasIncoming ? 1 : 0.5,
-				display: 'flex',
-				alignItems: 'center',
-				justifyContent: 'center',
-				px: 1.5,
 				transition: 'background-color 0.2s ease, opacity 0.2s ease',
 				// Подсветку выделения рисуем кольцом на самой пилюле (повторяет её радиус),
 				// а дефолтный outline обёртки гасим в index.css (.react-flow__node-spy.selected).
@@ -107,45 +101,24 @@ function SpyNode(props: NodeProps) {
 			/>
 
 			{isEditing ? (
-				<TextField
+				<Input
 					{...inputProps}
-					variant='standard'
-					className='nodrag'
-					sx={{
-						width: 140,
-						'& input': {
-							color: textColor,
-							fontWeight: 500,
-							fontSize: '1rem',
-							padding: 0,
-							textAlign: 'center',
-						},
-						'& .MuiInput-underline:before': { borderBottomColor: textColor },
-						'& .MuiInput-underline:after': { borderBottomColor: textColor },
-						'& .MuiInput-underline:hover:not(.Mui-disabled):before': { borderBottomColor: textColor },
-					}}
+					className='nodrag h-auto w-[140px] p-0 text-center text-base font-medium md:text-base'
+					// Линия снизу и текст — цветом, контрастным к пилюле.
+					style={{ color: textColor, borderBottomColor: textColor }}
 				/>
 			) : (
-				<Typography
+				<span
 					onDoubleClick={(e) => {
 						e.stopPropagation();
 						e.preventDefault();
 						startEditing();
 					}}
-					sx={{
-						cursor: 'text',
-						color: textColor,
-						fontWeight: 500,
-						fontSize: '1rem',
-						lineHeight: 1,
-						whiteSpace: 'nowrap',
-						overflow: 'hidden',
-						textOverflow: 'ellipsis',
-						userSelect: 'none',
-					}}
+					className='cursor-text select-none truncate text-base font-medium leading-none'
+					style={{ color: textColor }}
 				>
 					{label}
-				</Typography>
+				</span>
 			)}
 
 			<Handle
@@ -155,7 +128,7 @@ function SpyNode(props: NodeProps) {
 				style={{ ...handleBase, right: -HANDLE / 2, left: 'auto' }}
 				isConnectable={true}
 			/>
-		</Box>
+		</div>
 	);
 }
 

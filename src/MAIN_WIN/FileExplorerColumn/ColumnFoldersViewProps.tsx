@@ -1,9 +1,7 @@
 // ColumnFolderView.tsx
-import { Box, List } from '@mui/material';
+import { cn } from '@kit/ui/cn';
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useKeyboardShortcut } from '@/hooks/useKeyboardShortcut';
-import { greyColor } from '@/Store/Color/grayColor';
-import { contentStyle, resizeHandleStyle, resizeHandleStyleBottom, resizeHandleStyleLeft } from '../mainStyles';
 import { DraggableFileItem } from './DraggableFileItem';
 import { DraggableFolderItem } from './DraggableFolderItem';
 import { DroppableColumn } from './DroppableColumn';
@@ -450,56 +448,25 @@ export function ColumnFolderView({
 	});
 
 	return (
-		<Box
-			ref={boxRef}
-			sx={{
-				display: 'flex',
-				flexDirection: 'column',
-				position: 'relative',
-				borderBottom: `1px solid ${greyColor(80)}`,
-				height: containerHeight,
-			}}
-		>
+		<div ref={boxRef} className='relative flex flex-col border-b border-border' style={{ height: containerHeight }}>
 			{topPanel}
 
 			{/* Rubber band overlay (position: fixed → не зависит от scroll) */}
 			{rbRect && (
-				<Box
-					sx={{
-						position: 'fixed',
-						pointerEvents: 'none',
-						zIndex: 9999,
-						left: rbRect.left,
-						top: rbRect.top,
-						width: rbRect.width,
-						height: rbRect.height,
-						backgroundColor: 'rgba(0, 123, 255, 0.08)',
-						border: '1px solid rgba(0, 123, 255, 0.45)',
-						borderRadius: '2px',
-					}}
+				<div
+					className='pointer-events-none fixed z-[9999] rounded-[2px] border border-primary/45 bg-primary/[0.08]'
+					style={{ left: rbRect.left, top: rbRect.top, width: rbRect.width, height: rbRect.height }}
 				/>
 			)}
 
 			{/* Контент с колонками */}
-			<Box
+			<div
 				ref={contentRef}
-				sx={{
-					...contentStyle,
-					flex: 1,
-					display: 'flex',
-					overflowX: 'auto',
-					overflowY: 'hidden',
-					position: 'relative',
-					'&::-webkit-scrollbar': { height: 8 },
-					'&::-webkit-scrollbar-track': { background: 'transparent' },
-					'&::-webkit-scrollbar-thumb': {
-						backgroundColor: 'rgba(255,255,255,0.15)',
-						borderRadius: 4,
-					},
-					'&:hover::-webkit-scrollbar-thumb': {
-						backgroundColor: 'rgba(255,255,255,0.4)',
-					},
-				}}
+				className={cn(
+					'relative flex flex-1 overflow-x-auto overflow-y-hidden',
+					'[&::-webkit-scrollbar]:h-[8px] [&::-webkit-scrollbar-track]:bg-transparent',
+					'[&::-webkit-scrollbar-thumb]:rounded-[4px] [&::-webkit-scrollbar-thumb]:bg-ws-1/15 [&:hover::-webkit-scrollbar-thumb]:bg-ws-1/40',
+				)}
 			>
 				{columns.map((col, i) => {
 					const isLast = i === columns.length - 1;
@@ -507,9 +474,10 @@ export function ColumnFolderView({
 					const isExternalOver = externalDropIndex === i;
 
 					return (
-						<Box
+						<div
 							key={col.path}
-							sx={{ display: 'flex', position: 'relative', ...(isLast && { flex: 1, minWidth: minLastColumnWidth }) }}
+							className={cn('relative flex', isLast && 'flex-1')}
+							style={isLast ? { minWidth: minLastColumnWidth } : undefined}
 							onDragOver={(e: React.DragEvent) => {
 								if (isDraggingOut()) return;
 								if (!e.dataTransfer.types.includes('Files')) return;
@@ -560,46 +528,32 @@ export function ColumnFolderView({
 								id={`column-${sourceType}-${i}`}
 								path={col.path}
 								source={sourceType}
-								sx={isLast ? { flex: 1 } : undefined}
+								className={isLast ? 'flex-1' : undefined}
 							>
-								<Box
+								<div
 									id={`col-${sourceType}-${i}`}
-									style={
-										sourceType === focusedColumn && col.path === activeColumnPath
-											? { backgroundColor: 'rgba(255,255,255,0.025)' }
-											: undefined
-									}
-									sx={{
-										display: 'flex',
-										flexDirection: 'column',
-										...(isLast
-											? { flex: 1, minWidth: minLastColumnWidth }
-											: { width, flexGrow: 0, flexShrink: 0, minWidth: width }),
-										borderRight: isLast ? 'none' : `1px solid ${greyColor(50)}`,
-										overflow: 'hidden',
-										height: '100%',
-										...(isLast && {
-											'& .MuiListItemText-primary': {
-												overflow: 'hidden',
-												textOverflow: 'ellipsis',
-												whiteSpace: 'nowrap',
-											},
-										}),
-									}}
+									className={cn(
+										'flex h-full flex-col overflow-hidden',
+										isLast ? 'flex-1' : 'shrink-0 grow-0 border-r border-border',
+										// Подсветка колонки, куда пойдёт вставка (фокусная панель + активная колонка)
+										sourceType === focusedColumn && col.path === activeColumnPath && 'bg-ws-1/[0.025]',
+									)}
+									style={isLast ? { minWidth: minLastColumnWidth } : { width, minWidth: width }}
 								>
-									<Box
+									<div
 										onMouseDown={(e) => handleRbMouseDown(e, i)}
 										onClick={(e) => {
 											// Клик по ПУСТОМУ месту колонки → делаем её панель активной целью
 											// вставки (чтобы Cmd+V знал, куда). Клик по файлу/папке игнорируем —
 											// их onSelect (selectItem) и так активирует панель.
-											if ((e.target as HTMLElement).closest('.MuiListItem-root')) return;
+											// Строка файла/папки помечена data-item-path (CurentFileItem / CurentFolderItem).
+											if ((e.target as HTMLElement).closest('[data-item-path]')) return;
 											useColumnFocus_store.getState().setFocusedColumn(sourceType);
 											useColumnView_Store.setState({ lastActiveInstance: sourceType, activeColumnPath: col.path });
 										}}
 										onContextMenu={(e) => {
 											// Показываем меню пустого места только если клик не попал на элемент списка
-											if ((e.target as HTMLElement).closest('.MuiListItem-root')) return;
+											if ((e.target as HTMLElement).closest('[data-item-path]')) return;
 											e.preventDefault();
 											e.stopPropagation();
 											setEmptyMenu({
@@ -607,29 +561,15 @@ export function ColumnFolderView({
 												colPath: col.path,
 											});
 										}}
-										sx={{
-											flex: 1,
-											minHeight: 0,
-											display: 'flex',
-											flexDirection: 'column',
-											overflowY: 'auto',
-											overflowX: 'hidden',
-											'&::-webkit-scrollbar': { width: 8 },
-											'&::-webkit-scrollbar-track': { background: 'transparent' },
-											'&::-webkit-scrollbar-thumb': {
-												backgroundColor: 'rgba(255,255,255,0)',
-												borderRadius: 4,
-											},
-											'&:hover::-webkit-scrollbar-thumb': {
-												backgroundColor: 'rgba(255,255,255,0.3)',
-											},
-											'&:active::-webkit-scrollbar-thumb': {
-												backgroundColor: 'rgba(255,255,255,0.5)',
-											},
-										}}
+										className={cn(
+											'flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden',
+											'[&::-webkit-scrollbar]:w-[8px] [&::-webkit-scrollbar-track]:bg-transparent',
+											'[&::-webkit-scrollbar-thumb]:rounded-[4px] [&::-webkit-scrollbar-thumb]:bg-transparent',
+											'[&:hover::-webkit-scrollbar-thumb]:bg-ws-1/30 [&:active::-webkit-scrollbar-thumb]:bg-ws-1/50',
+										)}
 									>
 										{/* Папки */}
-										<List dense disablePadding>
+										<ul className='relative'>
 											{col.items
 												.filter((item: { isDir: any }) => item.isDir)
 												.map((item: any) => (
@@ -651,10 +591,10 @@ export function ColumnFolderView({
 														storage={item.storage}
 													/>
 												))}
-										</List>
+										</ul>
 
 										{/* Файлы */}
-										<List dense disablePadding>
+										<ul className='relative'>
 											{col.items
 												.filter((item: { isDir: any }) => !item.isDir)
 												.map((item: any) => (
@@ -676,51 +616,32 @@ export function ColumnFolderView({
 														storage={item.storage}
 													/>
 												))}
-										</List>
-									</Box>
-								</Box>
+										</ul>
+									</div>
+								</div>
 							</DroppableColumn>
 
 							{/* Визуальный индикатор внешнего drop */}
-							{isExternalOver && (
-								<Box
-									sx={{
-										position: 'absolute',
-										top: 0,
-										left: 0,
-										right: 0,
-										bottom: 0,
-										// border: '2px solid #4caf50',
-										backgroundColor: 'rgba(76, 175, 80, 0.05)',
-										borderRadius: 1,
-										pointerEvents: 'none',
-										zIndex: 10,
-										boxSizing: 'border-box',
-									}}
-								/>
-							)}
+							{isExternalOver && <div className='pointer-events-none absolute inset-0 z-10 rounded bg-success/5' />}
 
 							{/* Ручка ресайза справа */}
 							{!isLast && (
-								<Box
-									sx={{
-										...resizeHandleStyle,
-										...resizeHandleStyleLeft,
-										position: 'absolute',
-										top: 0,
-										bottom: 0,
-										right: -3,
-										zIndex: 100,
-									}}
+								<div
+									className='absolute -right-[3px] bottom-0 top-0 z-[100] w-[4px] cursor-col-resize hover:bg-primary hover:opacity-80 active:bg-primary-hover'
 									onMouseDown={(e) => startResizingColumn(i, e)}
 								/>
 							)}
-						</Box>
+						</div>
 					);
 				})}
-			</Box>
+			</div>
 
-			{bottomResizeHandle && <Box sx={{ ...resizeHandleStyle, ...resizeHandleStyleBottom }} onMouseDown={startResizingHeight} />}
+			{bottomResizeHandle && (
+				<div
+					className='absolute -bottom-[2px] left-0 right-0 z-[300] h-[4px] w-full cursor-row-resize hover:bg-primary hover:opacity-80 active:bg-primary-hover'
+					onMouseDown={startResizingHeight}
+				/>
+			)}
 
 			{/* Контекстное меню пустого места */}
 			<FileFolderContextMenu
@@ -731,6 +652,6 @@ export function ColumnFolderView({
 				onClose={() => setEmptyMenu(null)}
 				items={emptyMenuItems}
 			/>
-		</Box>
+		</div>
 	);
 }

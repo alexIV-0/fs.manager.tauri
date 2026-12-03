@@ -2519,9 +2519,19 @@ async pathJoin(segments: string[]) : Promise<Result<string, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async openNodeWindow(data: string) : Promise<Result<boolean, string>> {
+/**
+ * Открыть окно редактора нод (или вывести вперёд уже открытое).
+ *
+ * `data` — путь проекта. `builder: true` — открыть окно в режиме билдера плагинов (только
+ * dev-сборка, в выпуске — ошибка). В режиме билдера проект не трогаем: `data` не
+ * запоминается и `update-data` не шлётся — холст под билдером остаётся с прежним проектом.
+ *
+ * Режим окна: новое окно получает его в адресе (`nodeWin.html?mode=builder`), уже открытое —
+ * событием `node-win-mode` (`"builder"` | `"canvas"`). Открытие проекта возвращает окно к холсту.
+ */
+async openNodeWindow(data: string, builder: boolean | null) : Promise<Result<boolean, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("open_node_window", { data }) };
+    return { status: "ok", data: await TAURI_INVOKE("open_node_window", { data, builder }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -3440,8 +3450,29 @@ mtime: number | null; fileId: string | null }
  * (success/stdout/stderr/error).
  */
 export type PluginBuildResult = { success: boolean; stdout: string; stderr: string; error?: string | null }
+/**
+ * Необязательные файлы сборки v2 (`files` в plugin.json).
+ */
+export type PluginFilesV2 = { upgrade?: boolean | null; graph?: boolean | null; window?: boolean | null; windowCss?: boolean | null }
 export type PluginInfo = { id: string; version: string; name: string; description: string; type: string[]; hasUI: boolean; path: string; manifest: PluginManifest; uiType: string | null; cost: string; costUnit: string }
-export type PluginManifest = { id: string; name: string; description: string; version: string; apiVersion: number; type: string[]; main: string; ui: JsonValue | null; external: string[]; cost?: string; costUnit?: string; resourcePool?: string | null }
+/**
+ * Манифест плагина. Один тип на оба формата: у v2 (`PluginManifestV2` договора) нет
+ * `main`, `ui`, `type`, `external` — их подставляет `normalize_manifest` при загрузке,
+ * чтобы остальной код менеджера и фронта не различал форматы.
+ */
+export type PluginManifest = { id: string; name: string; description?: string; version: string; apiVersion: number; type?: string[]; main?: string; ui?: JsonValue | null; external?: string[];
+/**
+ * Где сборка может выполняться: `machine`, `site`. Машина грузит только с `machine`.
+ */
+hosts?: string[];
+/**
+ * На каких системах: `mac`, `win`, `linux`. Нет — на любых.
+ */
+platforms?: string[] | null; files?: PluginFilesV2 | null; colorType?: string | null; minApp?: string | null;
+/**
+ * Номер сборки и хеш содержимого — ставят сборщик и каталог (add-plugin-catalog).
+ */
+build?: number | null; hash?: string | null; cost?: string; costUnit?: string; resourcePool?: string | null }
 export type PluginUINode = { id: string; type: string; position: JsonValue; width: number; height: number; plugin_id?: string | null; plugin_version?: string | null; plugin_path?: string | null; plugin_name?: string | null; ui_type?: string | null; data: JsonValue }
 export type PreviewAudioResult = { 
 /**

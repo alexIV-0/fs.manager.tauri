@@ -435,11 +435,11 @@ pub fn run() {
             // Теперь JS-вызов идемпотентен (см. plugin_manager_init), а реальная
             // загрузка происходит здесь до открытия любого окна.
             let plugins_path = plugin_state.plugins_path.clone();
-            let api_version = plugin_state.api_version;
+            let api_versions = plugin_state.api_versions;
             if let Err(e) = commands::plugin_commands::load_all_plugins(
                 &mut plugin_state,
                 &plugins_path,
-                api_version,
+                api_versions,
             ) {
                 eprintln!("[PluginManager] startup load failed: {}", e);
             } else {

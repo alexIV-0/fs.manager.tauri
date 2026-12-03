@@ -3,7 +3,7 @@ import { useCascadeValidation } from '@/NODE_WIN/hooks/useCascadeValidation';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { colorTypes_store } from '@/Store/Color/colorTypes_store';
 import { typeOfFile_store } from '@/Store/MainWin/pathPattern_store';
-import { IconButton, Menu, MenuItem, Stack, Typography } from '@mui/material';
+import { Button } from '@kit/ui/button';
 import { useReactFlow, useUpdateNodeInternals } from '@xyflow/react';
 import { Plus } from 'lucide-react';
 import { nanoid } from 'nanoid';
@@ -66,6 +66,10 @@ export default function AddPathPropertyButton({ property }: AddPathPropertyButto
 		if (!node) return undefined;
 
 		const props = (node.data as CustomNodeData).properties as Property[];
+
+		// У группы v2 источник workflow записан в описании; у v1 — прежний поиск ниже.
+		const declared = (addLinkProp?.controlProps as any)?.jsonSourcePropertyId;
+		if (typeof declared === 'string' && declared) return declared;
 
 		// Сначала ищем pathNavigator
 		const pathNav = props.find((p) => p.controlType === 'pathNavigator');
@@ -142,35 +146,24 @@ export default function AddPathPropertyButton({ property }: AddPathPropertyButto
 	]);
 
 	return (
-		<Stack direction='column' px='12px' className='nodrag' gap={0.5}>
+		<div className='nodrag flex flex-col gap-1 px-3'>
 			{label && (
-				<Typography variant='subtitle2' fontWeight={400} noWrap color={defColor} sx={{ cursor: 'default', opacity: 0.7 }}>
+				<span className='cursor-default truncate text-sm opacity-70' style={{ color: defColor }}>
 					{label}
-				</Typography>
+				</span>
 			)}
 
-			<Stack direction='row' alignItems='center' gap={1}>
+			<div className='flex items-center gap-2'>
 				{/* Кнопка + */}
-				<IconButton
-					size='small'
+				<Button
+					variant='ghost'
+					size='icon'
 					onClick={handleAdd}
-					className='nodrag'
-					sx={{
-						width: 22,
-						height: 22,
-						border: `1px solid ${defColor}`,
-						borderRadius: '4px',
-						padding: 0,
-						color: defColor,
-						'&:hover': {
-							backgroundColor: 'rgba(255,255,255,0.08)',
-							borderColor: '#fff',
-							color: '#fff',
-						},
-					}}
+					className={ADD_BUTTON_CLASS}
+					style={{ '--prop-color': defColor } as React.CSSProperties}
 				>
 					<Plus size={14} />
-				</IconButton>
+				</Button>
 
 				{/* Тип результата */}
 				<DDMonly
@@ -178,7 +171,11 @@ export default function AddPathPropertyButton({ property }: AddPathPropertyButto
 					value={selectedType}
 					onChange={handleTypeChange}
 				/>
-			</Stack>
-		</Stack>
+			</div>
+		</div>
 	);
 }
+
+/** Квадратная «+» в цвет подписи (`--prop-color` — цвет из словаря), при наведении светлеет. */
+const ADD_BUTTON_CLASS =
+	'nodrag h-[22px] w-[22px] rounded border border-[color:var(--prop-color)] p-0 text-[color:var(--prop-color)] hover:border-ws-1 hover:bg-foreground/[0.08] hover:text-ws-1 [&_svg]:size-3.5';

@@ -1,10 +1,14 @@
 import React from 'react';
-import { Accordion, AccordionDetails, AccordionSummary, Box, Chip, LinearProgress, Stack, Tooltip, Typography } from '@mui/material';
+import { Badge } from '@kit/ui/badge';
+import { cn } from '@kit/ui/cn';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@kit/ui/collapsible';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
 import { AlertCircle, CheckCircle, ChevronDown, Clock, Loader, X } from 'lucide-react';
 import type { ProcessingItemGroup, SourceFilter } from '../types';
 import { effectiveCounts, fmtCost, progress } from '../utils';
 import { useStepElapsed } from '../hooks';
 import { LogLine } from './LogLine';
+import { COUNT_BADGE } from './SectionHeader';
 import { StepRow } from './StepRow';
 import { StepSquare } from './StepSquare';
 
@@ -32,19 +36,16 @@ export const ItemAccordion = React.memo(function ItemAccordion({
 
 	const { errors: effErrors, warns: effWarns } = effectiveCounts(group);
 	const hasError = effErrors > 0;
-	const borderColor = hasError
-		? 'rgba(248,81,73,0.4)'
-		: isRunning
-			? 'rgba(88,166,255,0.25)'
-			: isQueued
-				? 'rgba(139,148,158,0.25)'
-				: 'divider';
+	const borderColor = hasError ? 'border-destructive/40' : isRunning ? 'border-info/25' : isQueued ? 'border-ws-3/25' : 'border-border';
 
 	const stepSquares = group.steps.map((s) => (
-		<Tooltip key={s.stepId} title={`${s.label}: ${s.status}`}>
-			<Box sx={{ cursor: 'default' }}>
-				<StepSquare status={s.status} />
-			</Box>
+		<Tooltip key={s.stepId}>
+			<TooltipTrigger asChild>
+				<span className='flex cursor-default'>
+					<StepSquare status={s.status} />
+				</span>
+			</TooltipTrigger>
+			<TooltipContent className='text-xs'>{`${s.label}: ${s.status}`}</TooltipContent>
 		</Tooltip>
 	));
 
@@ -57,134 +58,93 @@ export const ItemAccordion = React.memo(function ItemAccordion({
 	);
 
 	return (
-		<Accordion
-			disableGutters
-			elevation={0}
-			expanded={expanded}
-			onChange={onToggle}
-			// unmountOnExit: пока item свёрнут, его логи НЕ висят в DOM. Это главное лекарство
-			// от зависания — рендерятся только строки логов раскрытых элементов.
-			slotProps={{ transition: { unmountOnExit: true } }}
-			sx={{
-				border: '1px solid',
-				borderColor,
-				'&:not(:last-child)': { borderBottom: 0 },
-				'&::before': { display: 'none' },
-				ml: 0,
-			}}
+		<Collapsible
+			open={expanded}
+			onOpenChange={onToggle}
+			// Содержимое свёрнутого item'а не монтируется (CollapsibleContent без forceMount): его логи
+			// НЕ висят в DOM. Это главное лекарство от зависания — рендерятся только строки логов
+			// раскрытых элементов (раньше — unmountOnExit у Accordion MUI).
+			className={cn('border bg-ws-panel [&:not(:last-child)]:border-b-0', borderColor)}
 		>
-			<AccordionSummary
-				expandIcon={<ChevronDown size={14} />}
-				sx={{
-					flexDirection: 'row-reverse',
-					minHeight: 34,
-					bgcolor: hasError
-						? 'rgba(248,81,73,0.06)'
-						: isRunning
-							? 'rgba(88,166,255,0.04)'
-							: isQueued
-								? 'rgba(139,148,158,0.04)'
-								: 'background.paper',
-					'& .MuiAccordionSummary-content': { alignItems: 'center', gap: 1, ml: 0.75, overflow: 'hidden' },
-				}}
+			{/* Шапка: стрелка слева, дальше статус, имя, шаги, прогресс, время, стоимость, счётчики. */}
+			<CollapsibleTrigger
+				className={cn(
+					'flex min-h-[34px] w-full items-center px-4 text-left',
+					hasError ? 'bg-destructive/[0.06]' : isRunning ? 'bg-info/[0.04]' : isQueued ? 'bg-ws-3/[0.04]' : 'bg-ws-panel',
+				)}
 			>
-				{isRunning ? (
-					<Loader size={13} style={{ color: '#58a6ff', flexShrink: 0, animation: 'spin 1s linear infinite' }} />
-				) : isQueued ? (
-					<Clock size={13} style={{ color: '#8b949e', flexShrink: 0 }} />
-				) : hasError ? (
-					<AlertCircle size={13} style={{ color: '#f85149', flexShrink: 0 }} />
-				) : group.status === 'aborted' ? (
-					<X size={13} style={{ color: '#8b949e', flexShrink: 0 }} />
-				) : (
-					<CheckCircle size={13} style={{ color: '#3fb950', flexShrink: 0 }} />
-				)}
+				<ChevronDown size={14} className={cn('shrink-0 text-ws-3 transition-transform', expanded && 'rotate-180')} />
 
-				<Typography noWrap sx={{ fontFamily: 'Consolas, monospace', fontSize: 12, fontWeight: 600, flex: 1, minWidth: 0 }}>
-					{group.itemName}
-				</Typography>
+				<span className='ml-1.5 flex min-w-0 flex-1 items-center gap-2 overflow-hidden'>
+					{isRunning ? (
+						<Loader size={13} className='shrink-0 animate-spin text-info' />
+					) : isQueued ? (
+						<Clock size={13} className='shrink-0 text-ws-3' />
+					) : hasError ? (
+						<AlertCircle size={13} className='shrink-0 text-destructive' />
+					) : group.status === 'aborted' ? (
+						<X size={13} className='shrink-0 text-ws-3' />
+					) : (
+						<CheckCircle size={13} className='shrink-0 text-success' />
+					)}
 
-				<Stack direction='row' spacing={0.25} sx={{ flexShrink: 0 }}>
-					{stepSquares}
-				</Stack>
+					<span className='min-w-0 flex-1 truncate font-mono text-xs font-semibold'>{group.itemName}</span>
 
-				{group.steps.length > 0 && (
-					<Box sx={{ width: 60, flexShrink: 0 }}>
-						<LinearProgress
-							variant='determinate'
-							value={pct}
-							sx={{
-								height: 4,
-								borderRadius: 2,
-								bgcolor: 'rgba(255,255,255,0.08)',
-								'& .MuiLinearProgress-bar': {
-									bgcolor: hasError ? '#f85149' : isRunning ? '#58a6ff' : '#3fb950',
-								},
-							}}
-						/>
-					</Box>
-				)}
+					<span className='flex shrink-0 gap-0.5'>{stepSquares}</span>
 
-				{group.steps.length > 0 && (
-					<Typography sx={{ fontSize: 10, color: 'text.disabled', minWidth: 28, textAlign: 'right' }}>{pct}%</Typography>
-				)}
+					{group.steps.length > 0 && (
+						<span className='block h-1 w-[60px] shrink-0 overflow-hidden rounded-full bg-foreground/[0.08]'>
+							<span
+								className={cn('block h-full rounded-full', hasError ? 'bg-destructive' : isRunning ? 'bg-info' : 'bg-success')}
+								style={{ width: `${pct}%` }}
+							/>
+						</span>
+					)}
 
-				<Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25, color: 'text.disabled', flexShrink: 0 }}>
-					<Clock size={10} />
-					<Typography sx={{ fontSize: 10, fontFamily: 'Consolas, monospace' }}>{time}</Typography>
-				</Box>
+					{group.steps.length > 0 && <span className='min-w-[28px] text-right text-[0.625rem] text-ws-4'>{pct}%</span>}
 
-				{group.totalCost !== undefined && (
-					<Box sx={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
-						<Typography sx={{ fontSize: 10, fontFamily: 'Consolas, monospace', fontWeight: 600, color: '#3fb950' }}>
-							{fmtCost(group.totalCost)}
-						</Typography>
-					</Box>
-				)}
+					<span className='flex shrink-0 items-center gap-0.5 text-ws-4'>
+						<Clock size={10} />
+						<span className='font-mono text-[0.625rem]'>{time}</span>
+					</span>
 
-				{hasError && (
-					<Chip
-						label={effErrors}
-						size='small'
-						sx={{ height: 16, fontSize: 10, bgcolor: 'rgba(248,81,73,0.2)', color: '#f85149', flexShrink: 0 }}
-					/>
-				)}
-				{effWarns > 0 && (
-					<Chip
-						label={effWarns}
-						size='small'
-						sx={{ height: 16, fontSize: 10, bgcolor: 'rgba(210,153,34,0.2)', color: '#d29922', flexShrink: 0 }}
-					/>
-				)}
-			</AccordionSummary>
+					{group.totalCost !== undefined && (
+						<span className='flex shrink-0 items-center'>
+							<span className='font-mono text-[0.625rem] font-semibold text-success'>{fmtCost(group.totalCost)}</span>
+						</span>
+					)}
 
-			<AccordionDetails
-				sx={{
-					p: '6px 8px',
-					borderTop: '1px solid',
-					borderColor: 'divider',
-					bgcolor: 'background.default',
-				}}
-			>
+					{hasError && (
+						<Badge variant='secondary' className={cn(COUNT_BADGE, 'bg-destructive/20 text-destructive hover:bg-destructive/20')}>
+							{effErrors}
+						</Badge>
+					)}
+					{effWarns > 0 && (
+						<Badge variant='secondary' className={cn(COUNT_BADGE, 'bg-warning/20 text-warning hover:bg-warning/20')}>
+							{effWarns}
+						</Badge>
+					)}
+				</span>
+			</CollapsibleTrigger>
+
+			<CollapsibleContent className='border-t bg-background px-2 py-1.5'>
 				{/* Логи item-уровня (без stepId) */}
 				{itemLevelLogs.length > 0 && (
-					<Box sx={{ mb: 0.5 }}>
+					<div className='mb-1'>
 						{itemLevelLogs.map((e) => (
 							<LogLine key={e.id} entry={e} />
 						))}
-					</Box>
+					</div>
 				)}
 
 				{group.steps.length === 0 ? (
-					<Typography variant='caption' sx={{ color: 'text.disabled' }}>
-						Шаги не определены
-					</Typography>
+					<span className='text-xs text-ws-4'>Шаги не определены</span>
 				) : (
 					group.steps.map((step) => (
 						<StepRow key={step.stepId} step={step} levelFilter={levelFilter} sourceFilter={sourceFilter} search={search} />
 					))
 				)}
-			</AccordionDetails>
-		</Accordion>
+			</CollapsibleContent>
+		</Collapsible>
 	);
 });

@@ -16,12 +16,15 @@ import { create } from 'zustand';
 type NodeWarningState = {
 	/** Текст открытого предупреждения. `null` — модалки нет. */
 	message: string | null;
-	showWarning: (message: string) => void;
+	/** Заголовок модалки; без него — «Нода не добавлена» (первый и самый частый случай). */
+	title: string | null;
+	showWarning: (message: string, title?: string) => void;
 	closeWarning: () => void;
 };
 
 export const useNodeWarning_store = create<NodeWarningState>((set) => ({
 	message: null,
-	showWarning: (message) => set({ message }),
-	closeWarning: () => set({ message: null }),
+	title: null,
+	showWarning: (message, title) => set({ message, title: title ?? null }),
+	closeWarning: () => set({ message: null, title: null }),
 }));

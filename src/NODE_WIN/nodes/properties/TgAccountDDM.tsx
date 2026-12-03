@@ -11,11 +11,19 @@
 import { DDMProperty } from '@/NODE_WIN/definitions/types';
 import { commands, unwrap } from '@/Utils/specta';
 import { usePathStore } from '@/Store/Node/usePathStore';
-import { Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography } from '@mui/material';
+import { Button } from '@kit/ui/button';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@kit/ui/dialog';
+import { Input } from '@kit/ui/input';
+import { Label } from '@kit/ui/label';
 import { useCallback, useState } from 'react';
 import SimpleDDMProperty from './SimpleDDM';
 
 const ADD_BOT = 'Add Bot'; // вставка токена бота @BotFather
+
+// Окно диалога как у MUI `maxWidth='sm'`: до 600 px, по высоте не больше окна — тело
+// прокручивается, заголовок и кнопки остаются на месте.
+const DIALOG_CLASS = 'flex max-h-[calc(100vh-4rem)] max-w-[600px] flex-col border-border';
+const DIALOG_BODY_CLASS = 'flex min-h-0 flex-col gap-3 overflow-y-auto';
 
 interface Props {
 	property: DDMProperty;
@@ -122,42 +130,41 @@ export default function TgAccountDDM({ property, onChange }: Props) {
 				isOptionDeletable={isDeletable}
 			/>
 
-			<Dialog open={open} onClose={() => setOpen(false)} fullWidth maxWidth='sm'>
-				<DialogTitle>Добавить бота Telegram</DialogTitle>
-				<DialogContent>
-					<Stack gap={1.5} mt={0.5}>
-						<Typography variant='body2' color='text.secondary'>
+			<Dialog open={open} onOpenChange={(o) => !o && setOpen(false)}>
+				<DialogContent showClose={false} aria-describedby={undefined} className={DIALOG_CLASS}>
+					<DialogHeader>
+						<DialogTitle>Добавить бота Telegram</DialogTitle>
+					</DialogHeader>
+
+					<div className={DIALOG_BODY_CLASS}>
+						<p className='text-sm text-muted-foreground'>
 							1. В Telegram открой <code>@BotFather</code> → <code>/newbot</code> (или возьми готового).
 							<br />
 							2. Скопируй токен вида <code>123456789:AA...</code> и вставь сюда.
 							<br />
 							3. Для <b>постинга</b> — добавь бота админом канала с правом «Публиковать сообщения».
 							Для <b>сбора</b> — админом супергруппы (или отключи privacy mode), чтобы он видел медиа.
-						</Typography>
+						</p>
 
-						<TextField
-							label='Bot token (123456789:AA...)'
-							value={tokenText}
-							onChange={(e) => setTokenText(e.target.value)}
-							fullWidth
-							autoFocus
-						/>
+						<div className='flex flex-col gap-1.5'>
+							<Label htmlFor='tg-bot-token' className='text-xs font-normal text-muted-foreground'>
+								Bot token (123456789:AA...)
+							</Label>
+							<Input id='tg-bot-token' value={tokenText} onChange={(e) => setTokenText(e.target.value)} autoFocus />
+						</div>
 
-						{error && (
-							<Typography variant='body2' color='error'>
-								{error}
-							</Typography>
-						)}
-					</Stack>
+						{error && <p className='text-sm text-destructive'>{error}</p>}
+					</div>
+
+					<DialogFooter>
+						<Button variant='ghost' onClick={() => setOpen(false)} disabled={busy}>
+							Отмена
+						</Button>
+						<Button onClick={saveBot} disabled={busy}>
+							{busy ? 'Проверка…' : 'Сохранить'}
+						</Button>
+					</DialogFooter>
 				</DialogContent>
-				<DialogActions>
-					<Button onClick={() => setOpen(false)} disabled={busy}>
-						Отмена
-					</Button>
-					<Button onClick={saveBot} disabled={busy} variant='contained'>
-						{busy ? 'Проверка…' : 'Сохранить'}
-					</Button>
-				</DialogActions>
 			</Dialog>
 		</>
 	);

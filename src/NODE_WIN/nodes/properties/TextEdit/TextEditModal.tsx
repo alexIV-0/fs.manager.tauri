@@ -3,7 +3,6 @@ import { X, Maximize2, Minimize2, BookmarkPlus, FolderOpen, Play, Loader2 } from
 import { TextEditModalProps, ResizeDirection } from './types';
 import { LANGUAGES, PRESETS } from './constants';
 import { ResizeHandle } from './ResizeHandle';
-import { greyColor } from '@/Store/Color/grayColor';
 
 function TextEditModal({
 	label,
@@ -30,14 +29,17 @@ function TextEditModal({
 	onRun,
 	onClearRun,
 }: TextEditModalProps) {
-	const grey12 = greyColor(12);
-	const grey20 = greyColor(20);
-	const grey28 = greyColor(28);
-	const grey35 = greyColor(35);
-	const grey45 = greyColor(45);
-	const grey55 = greyColor(55);
-	const grey60 = greyColor(60);
-	const grey65 = greyColor(65);
+	// Цвета — токены темы (node-win.css); bgModal/bgHeader/borderColor/defColor приходят пропсами.
+	const grey12 = 'hsl(var(--ws-well))';
+	const grey20 = 'hsl(var(--ws-control))';
+	const grey28 = 'hsl(var(--border))';
+	const grey35 = 'hsl(var(--ws-bubble))';
+	const grey45 = 'hsl(var(--ws-text-5))';
+	const grey55 = 'hsl(var(--ws-text-4))';
+	const grey60 = 'hsl(var(--ws-text-3))';
+	const grey65 = 'hsl(var(--ws-text-3))';
+	const success = 'hsl(var(--success))';
+	const destructive = 'hsl(var(--destructive))';
 
 	const btnBase: React.CSSProperties = {
 		display: 'inline-flex',
@@ -206,9 +208,9 @@ function TextEditModal({
 							title='Выполнить код с текущими значениями входов'
 							style={{
 								...btnBase,
-								backgroundColor: '#1f3a24',
-								border: `1px solid #2e7d32`,
-								color: '#a5d6a7',
+								backgroundColor: 'hsl(var(--success) / 0.15)',
+								border: '1px solid hsl(var(--success) / 0.6)',
+								color: success,
 								padding: '3px 12px',
 								fontSize: 12,
 								cursor: running ? 'default' : 'pointer',
@@ -226,7 +228,7 @@ function TextEditModal({
 							...btnBase,
 							backgroundColor: grey35,
 							border: `1px solid ${grey45}`,
-							color: '#fff',
+							color: 'hsl(var(--foreground))',
 							padding: '3px 16px',
 							fontSize: 12,
 						}}
@@ -268,12 +270,12 @@ function TextEditModal({
 								borderBottom: `1px solid ${borderColor}`,
 							}}
 						>
-							<span style={{ fontSize: 11, fontWeight: 600, color: runResult.ok ? '#a5d6a7' : '#ef9a9a' }}>
+							<span style={{ fontSize: 11, fontWeight: 600, color: runResult.ok ? success : destructive }}>
 								{runResult.ok ? '● Результат' : '● Ошибка'}
 							</span>
 							<span style={{ fontSize: 10, color: grey55 }}>{runResult.durationMs} ms</span>
 							{runResult.unavailable.length > 0 && (
-								<span style={{ fontSize: 10, color: '#e6b422' }} title='Эти входы — коннекторы; их значение придёт из пайплайна, в тесте они undefined'>
+								<span style={{ fontSize: 10, color: 'hsl(var(--warning))' }} title='Эти входы — коннекторы; их значение придёт из пайплайна, в тесте они undefined'>
 									⚠ входы недоступны в тесте: {runResult.unavailable.join(', ')}
 								</span>
 							)}
@@ -307,9 +309,9 @@ function TextEditModal({
 								</div>
 							)}
 							{runResult.ok ? (
-								<div style={{ color: '#c8e6c9' }}>{formatResult(runResult.result)}</div>
+								<div style={{ color: success }}>{formatResult(runResult.result)}</div>
 							) : (
-								<div style={{ color: '#ef9a9a' }}>{runResult.error}</div>
+								<div style={{ color: destructive }}>{runResult.error}</div>
 							)}
 						</div>
 					</div>

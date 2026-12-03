@@ -3,6 +3,7 @@ import { NodeContextProvider } from '@/NODE_WIN/hooks/useNodeContext';
 import { NodeProps } from '@xyflow/react';
 import { memo } from 'react';
 import { Comment, GenericProperty, NodeHeader, NodeResize, NodeShell, OutputHandle } from './components';
+import NodeOutdatedLine from './components/NodeOutdatedLine';
 import './index.css';
 
 function GenericNode(props: NodeProps) {
@@ -11,6 +12,8 @@ function GenericNode(props: NodeProps) {
 		<NodeContextProvider nodeId={props.id}>
 			<NodeShell nodeId={props.id} sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
 				<NodeHeader />
+				{/* Линия плагина устарела — пометка и кнопка «Обновить» (иначе ничего). */}
+				<NodeOutdatedLine />
 				{properties.map((property) => {
 					return <GenericProperty key={property.id} property={property} />;
 				})}

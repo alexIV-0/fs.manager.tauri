@@ -1,11 +1,10 @@
 // Статусбар отдельного процесса автопостинга. Всегда видим (как основной), стиль тот же
-// (Typography 1.4rem). Состояние тянет из usePosting_store (обновляет планировщик каждый тик).
+// (statusTextClass, 1.4rem). Состояние тянет из usePosting_store (обновляет планировщик каждый тик).
 // Обратный отсчёт — локальный (1с) от nextDueAt.
 
-import { Typography } from '@mui/material';
 import { useEffect, useState } from 'react';
 import { usePosting_store } from '@/Store/Processing/usePosting_store';
-import { statusTextSx } from './Universal/StatusRow';
+import { statusTextClass } from './statusBar';
 import { formatCountdown } from '@/Utils/format';
 
 export default function PostingStatusLine() {
@@ -31,9 +30,5 @@ export default function PostingStatusLine() {
 		else if (status.lastError) text += ` · ⚠ ${status.lastError}`;
 	}
 
-	return (
-		<Typography variant='body1' sx={statusTextSx(isPosting)}>
-			{text}
-		</Typography>
-	);
+	return <p className={statusTextClass(isPosting)}>{text}</p>;
 }

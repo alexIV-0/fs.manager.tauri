@@ -104,7 +104,7 @@ export function useResolveOptions(propertyId?: string) {
 					}
 
 					// ⚠️ При добавлении нового #tag — также добавить его в HASH_OPTIONS
-					// в src/MAIN_WIN/options/PluginBuilderWin/types.ts
+					// в src/NODE_WIN/builder/types.ts
 					switch (tag) {
 						case 'typeOfFile': {
 							return typeOfFile_store.getState().patternStore.map((p) => p.name);

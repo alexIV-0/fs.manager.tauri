@@ -2,11 +2,11 @@
 
 import { memo, useState, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { Box, Button, Stack } from '@mui/material';
 import { Scissors } from 'lucide-react';
+import { Button } from '@kit/ui/button';
+import { cn } from '@kit/ui/cn';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { useUpdateFlow } from '@/NODE_WIN/hooks/useUpdateFlow';
-import { greyColor } from '@/Store/Color/grayColor';
 import { KeyingProperty } from '@/NODE_WIN/definitions/types';
 import KeyingModal from './KeyingEdit/KeyingModal';
 import ModalPropertyHeader from './ModalPropertyHeader';
@@ -50,37 +50,29 @@ function KeyingPropertyComponent({ property }: KeyingPropertyProps) {
 	})();
 
 	return (
-		<Stack direction='column' px='12px' className='nodrag' gap={0.5}>
+		<div className='nodrag flex flex-col gap-1 px-3'>
 			<ModalPropertyHeader property={property} />
 			<Button
-				variant='outlined'
-				size='small'
-				startIcon={<Scissors size={16} strokeWidth={1.5} />}
+				variant='outline'
+				size='sm'
 				onClick={handleOpen}
-				sx={{
-					textTransform: 'none',
-					borderColor: hasSettings ? greyColor(60) : greyColor(30),
-					color: hasSettings ? greyColor(80) : greyColor(50),
-					fontSize: '1rem',
-					justifyContent: 'flex-start',
-					'&:hover': {
-						borderColor: greyColor(80),
-						color: greyColor(90),
-						backgroundColor: greyColor(20),
-					},
-				}}
+				className={cn(
+					'h-8 justify-start bg-transparent px-2.5 text-base hover:border-ws-2 hover:bg-ws-control hover:text-ws-1',
+					hasSettings ? 'border-ws-4 text-ws-2' : 'border-border text-ws-4',
+				)}
 			>
+				<Scissors size={16} strokeWidth={1.5} />
 				{hasSettings ? 'Edit Keying Settings' : 'Open Keying Settings'}
 			</Button>
 
-			{summary && <Box sx={{ fontSize: 10, color: greyColor(45), pl: 0.5 }}>{summary}</Box>}
+			{summary && <div className='pl-1 text-[0.625rem] text-ws-5'>{summary}</div>}
 
 			{isOpen &&
 				createPortal(
 					<KeyingModal value={property.controlProps.value} onSave={handleSave} onClose={handleClose} />,
 					document.body,
 				)}
-		</Stack>
+		</div>
 	);
 }
 

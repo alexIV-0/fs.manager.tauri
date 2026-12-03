@@ -1,16 +1,10 @@
 {
 	"id": "mohoRender",
 	"name": "Moho Render",
-	"version": "0.1",
-	"apiVersion": 1,
-	"type": [
-		"nodeui",
-		"processing"
-	],
-	"description": "Plugin description",
-	"main": "mohoRender.js",
-	"ui": "ui.json",
-	"external": [],
+	"version": "0.2",
+	"apiVersion": 2,
+	"description": "Рендерит Moho-проект через CLI Moho (-render -output …). Формат — видео или последовательность кадров; папка результата — «Куда сохранить».",
+	"platforms": ["mac", "win"],
 	"cost": "0",
 	"costUnit": "run"
 }

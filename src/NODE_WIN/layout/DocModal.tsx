@@ -1,18 +1,12 @@
 import { createContext, useContext, memo, useState, useMemo, useRef, useCallback, useEffect } from 'react';
-import {
-	Box,
-	Chip,
-	Collapse,
-	Divider,
-	InputAdornment,
-	Modal,
-	Stack,
-	TextField,
-	ToggleButton,
-	ToggleButtonGroup,
-	Tooltip,
-	Typography,
-} from '@mui/material';
+import { Badge } from '@kit/ui/badge';
+import { Collapsible, CollapsibleContent } from '@kit/ui/collapsible';
+import { Dialog, DialogContent, DialogTitle } from '@kit/ui/dialog';
+import { Input } from '@kit/ui/input';
+import { Separator } from '@kit/ui/separator';
+import { ToggleGroup, ToggleGroupItem } from '@kit/ui/toggle-group';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
+import { cn } from '@kit/ui/cn';
 import { ChevronDown, ChevronRight, Search } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import { ReactFlow, ReactFlowProvider, NodeProps, NodeChange, applyNodeChanges, Background } from '@xyflow/react';
@@ -20,12 +14,11 @@ import { colorTypes_store } from '@/Store/Color/colorTypes_store';
 import { getNodeDefinitions } from '@/NODE_WIN/definitions';
 import { CustomNodeData, Property } from '@/NODE_WIN/definitions/types';
 import { complimentColor } from '@/NODE_WIN/utils/complimentColor';
-import { greyColor } from '@/Store/Color/grayColor';
 import { NodeContextProvider } from '@/NODE_WIN/hooks/useNodeContext';
 import { Comment, GenericProperty, NodeHeader, NodeResize, NodeShell, OutputHandle } from '@/NODE_WIN/nodes/components';
 import '@/NODE_WIN/nodes/index.css';
 import SidebarAccordion from './SidebarAccordion';
-import MyDivider from '@/MAIN_WIN/Universal/myDivider';
+import MyDivider from '@/components/myDivider';
 
 /** Detect if a string contains HTML tags */
 function isHtml(s: string): boolean {
@@ -61,17 +54,13 @@ function DocGenericNodeInner(props: NodeProps) {
 			<NodeShell nodeId={props.id} sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
 				<NodeHeader />
 				{properties.map((property) => (
-					<Box
+					<div
 						key={property.id}
 						data-prop-id={property.id}
-						sx={{
-							position: 'relative',
-							transition: 'background-color 0.2s',
-							bgcolor: activePropertyId === property.id ? 'rgba(255,255,255,0.07)' : 'transparent',
-						}}
+						className={cn('relative', activePropertyId === property.id ? 'bg-ws-1/[0.07]' : 'bg-transparent')}
 					>
 						<GenericProperty property={property} />
-					</Box>
+					</div>
 				))}
 				<Comment />
 				<div className='nodrag output-handlers'>
@@ -111,7 +100,33 @@ interface DocSidebarProps {
 	onDocSelect: (section: string, file: string) => void;
 }
 
-const DOC_SECTION_COLOR = '#89b4fa';
+/** Кнопка режима сайдбара — как в основном Sidebar. */
+const MODE_ITEM =
+	'h-6 min-w-0 rounded-none border-l border-border px-3 text-[0.6875rem] font-medium text-ws-3 first:border-l-0 hover:bg-ws-1/10 hover:text-ws-2 data-[state=on]:bg-ws-1/15 data-[state=on]:text-ws-1';
+
+/**
+ * Оформление документа из docs/ (ReactMarkdown без плагинов, как и было). Сброс Tailwind
+ * снимает у заголовков размер, у списков маркеры — здесь они заданы явно.
+ */
+const DOC_CSS = `
+.nw-doc { max-width: 820px; color: hsl(var(--ws-text-3)); font-size: 14px; line-height: 1.65; }
+.nw-doc h1 { font-size: 24px; font-weight: 700; margin: 0 0 12px; color: hsl(var(--ws-text-1)); }
+.nw-doc h2 { font-size: 19px; font-weight: 700; margin: 20px 0 8px; color: hsl(var(--ws-text-1)); }
+.nw-doc h3 { font-size: 16px; font-weight: 600; margin: 16px 0 6px; color: hsl(var(--ws-text-1)); }
+.nw-doc p { margin: 0 0 10px 0; }
+.nw-doc ul, .nw-doc ol { padding-left: 24px; margin: 8px 0; }
+.nw-doc ul { list-style: disc; }
+.nw-doc ol { list-style: decimal; }
+.nw-doc li { margin-bottom: 4px; }
+.nw-doc li p { margin: 0; }
+.nw-doc img { max-width: 100%; border-radius: 4px; display: block; margin: 12px 0; }
+.nw-doc strong { color: hsl(var(--ws-text-1)); font-weight: 700; }
+.nw-doc em { font-style: italic; }
+.nw-doc code { background-color: hsl(var(--ws-panel)); padding: 1px 4px; border-radius: 4px; font-family: monospace; font-size: 12px; }
+.nw-doc pre { background-color: hsl(var(--ws-panel)); padding: 12px; border-radius: 4px; overflow: auto; font-size: 12px; line-height: 1.5; }
+.nw-doc blockquote { border-left: 3px solid hsl(var(--primary)); padding-left: 16px; margin: 10px 0; font-style: italic; }
+.nw-doc a { color: hsl(var(--primary)); text-decoration: underline; }
+`;
 
 function DocSidebar({ selectedNodeType, onNodeSelect, selectedDoc, onDocSelect }: DocSidebarProps) {
 	const [mode, setMode] = useState<SidebarMode>('on');
@@ -131,11 +146,6 @@ function DocSidebar({ selectedNodeType, onNodeSelect, selectedDoc, onDocSelect }
 	useEffect(() => {
 		localStorage.setItem('doc-sidebar-groups', JSON.stringify(openDocGroups));
 	}, [openDocGroups]);
-
-	const gray15 = greyColor(15);
-	const gray40 = greyColor(40);
-	const gray60 = greyColor(60);
-	const gray80 = greyColor(80);
 
 	useEffect(() => {
 		window.docs
@@ -221,208 +231,134 @@ function DocSidebar({ selectedNodeType, onNodeSelect, selectedDoc, onDocSelect }
 	};
 
 	return (
-		<Box
+		<div
 			onMouseEnter={onPeekEnter}
 			onMouseLeave={onPeekLeave}
-			sx={{
-				width: visible ? width : PEEK_W,
-				flexShrink: 0,
-				height: '100%',
-				display: 'flex',
-				flexDirection: 'column',
-				bgcolor: gray15,
-				borderRight: `1px solid ${gray40}`,
-				position: 'relative',
-				transition: 'width 0.25s ease',
-				overflow: 'hidden',
-				userSelect: 'none',
-			}}
+			className='relative flex h-full shrink-0 select-none flex-col overflow-hidden border-r border-border bg-ws-panel transition-[width] [transition-duration:250ms] [transition-timing-function:ease]'
+			style={{ width: visible ? width : PEEK_W }}
 		>
 			{/* Content — hidden when collapsed */}
 			{visible && (
 				<>
-					<Box sx={{ flex: 1, overflow: 'auto', pt: 0.5, display: 'flex', flexDirection: 'column' }}>
+					<div className='flex flex-1 flex-col overflow-auto pt-1'>
 						{/* Поиск — общий для Programm и Nodes */}
-						<Box px={1} py={1}>
-							<TextField
-								size='small'
-								fullWidth
-								placeholder='Search...'
-								value={search}
-								onChange={(e) => setSearch(e.target.value)}
-								slotProps={{
-									input: {
-										startAdornment: (
-											<InputAdornment position='start'>
-												<Search size={14} />
-											</InputAdornment>
-										),
-									},
-								}}
-								sx={{
-									'& .MuiOutlinedInput-root': { fontSize: 12, height: 28 },
-								}}
-							/>
-						</Box>
+						<div className='p-2'>
+							<div className='relative'>
+								<Search size={14} className='pointer-events-none absolute left-1 top-1/2 -translate-y-1/2 text-muted-foreground' />
+								<Input placeholder='Search...' value={search} onChange={(e) => setSearch(e.target.value)} className='h-7 pl-6 text-xs md:text-xs' />
+							</div>
+						</div>
 
 						<MyDivider text='Programm' />
 						{filteredDocSections.length === 0 ? (
-							<Box sx={{ px: 2, py: 1.5, opacity: 0.4 }}>
-								<Typography variant='caption' sx={{ fontStyle: 'italic' }}>
-									{search.trim() ? 'Ничего не найдено' : 'Документация не найдена'}
-								</Typography>
-							</Box>
+							<div className='px-4 py-3 opacity-40'>
+								<span className='text-xs italic'>{search.trim() ? 'Ничего не найдено' : 'Документация не найдена'}</span>
+							</div>
 						) : (
-							<Stack direction='column' gap={0.5} px={1} py={0.5}>
+							<div className='flex flex-col gap-1 px-2 py-1'>
 								{filteredDocSections.map((section) => {
 									const open = isDocGroupOpen(section.name);
-									const textColor = complimentColor(DOC_SECTION_COLOR);
 									return (
-										<Box key={section.name}>
-											<Stack
-												direction='row'
-												alignItems='center'
-												gap={0.5}
-												px={1}
-												py={0.3}
-												sx={{
-													cursor: 'pointer',
-													borderRadius: '4px',
-													backgroundColor: DOC_SECTION_COLOR + '33',
-													borderLeft: `3px solid ${DOC_SECTION_COLOR}`,
-													userSelect: 'none',
-													'&:hover': { backgroundColor: DOC_SECTION_COLOR + '55' },
-												}}
+										<div key={section.name}>
+											<div
+												className='flex cursor-pointer select-none flex-row items-center gap-1 rounded border-l-[3px] border-primary bg-primary/20 px-2 py-[2.4px] text-primary hover:bg-primary/[0.33]'
 												onClick={() => toggleDocGroup(section.name)}
 											>
-												{open ? (
-													<ChevronDown size={14} color={DOC_SECTION_COLOR} />
-												) : (
-													<ChevronRight size={14} color={DOC_SECTION_COLOR} />
-												)}
-												<Typography fontSize={11} fontWeight={600} color={DOC_SECTION_COLOR} textTransform='uppercase'>
-													{section.name}
-												</Typography>
-												<Typography fontSize={10} sx={{ opacity: 0.5, ml: 'auto', color: textColor }}>
-													{section.files.length}
-												</Typography>
-											</Stack>
+												{open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+												<span className='text-[0.6875rem] font-semibold uppercase'>{section.name}</span>
+												<span className='ml-auto text-[0.625rem] text-ws-2 opacity-50'>{section.files.length}</span>
+											</div>
 
-											<Collapse in={open}>
-												<Stack direction='column' gap={0.2} pt={0.3} pb={0.3}>
-													{section.files.map((file) => {
-														const isActive = selectedDoc?.section === section.name && selectedDoc?.file === file.fileName;
-														return (
-															<Box
-																key={file.fileName}
-																onClick={() => onDocSelect(section.name, file.fileName)}
-																sx={{
-																	px: 1.5,
-																	py: 0.5,
-																	fontSize: 12,
-																	color: isActive ? gray80 : gray60,
-																	cursor: 'pointer',
-																	borderRadius: '4px',
-																	bgcolor: isActive ? 'rgba(255,255,255,0.06)' : 'transparent',
-																	borderLeft: '2px solid',
-																	borderLeftColor: isActive ? DOC_SECTION_COLOR : 'transparent',
-																	'&:hover': { bgcolor: 'rgba(255,255,255,0.04)' },
-																	transition: 'background-color 0.15s, border-left-color 0.15s',
-																}}
-															>
-																{file.name}
-															</Box>
-														);
-													})}
-												</Stack>
-											</Collapse>
-										</Box>
+											<Collapsible open={open}>
+												<CollapsibleContent>
+													<div className='flex flex-col gap-[1.6px] py-[2.4px]'>
+														{section.files.map((file) => {
+															const isActive = selectedDoc?.section === section.name && selectedDoc?.file === file.fileName;
+															return (
+																<div
+																	key={file.fileName}
+																	onClick={() => onDocSelect(section.name, file.fileName)}
+																	className={cn(
+																		'cursor-pointer rounded border-l-2 px-3 py-1 text-xs transition-colors duration-150 hover:bg-ws-1/[0.04]',
+																		isActive ? 'border-l-primary bg-ws-1/[0.06] text-ws-2' : 'border-l-transparent bg-transparent text-ws-3',
+																	)}
+																>
+																	{file.name}
+																</div>
+															);
+														})}
+													</div>
+												</CollapsibleContent>
+											</Collapsible>
+										</div>
 									);
 								})}
-							</Stack>
+							</div>
 						)}
 
 						<MyDivider text='Nodes' />
-						<Box sx={{ flex: 1, minHeight: 0 }}>
+						<div className='min-h-0 flex-1'>
 							<SidebarAccordion onNodeClick={onNodeSelect} selectedNodeType={selectedNodeType} externalSearch={search} />
-						</Box>
-					</Box>
+						</div>
+					</div>
 
 					{/* Mode buttons at bottom */}
-					<Stack alignItems='center' py={1} sx={{ borderTop: `1px solid ${gray40}` }}>
-						<ToggleButtonGroup
+					<div className='flex flex-col items-center border-t border-border py-2'>
+						<ToggleGroup
+							type='single'
 							value={mode}
-							exclusive
-							onChange={(_, val) => {
-								if (val) setMode(val);
+							onValueChange={(val) => {
+								if (val) setMode(val as SidebarMode);
 							}}
-							size='small'
-							sx={{ height: 24 }}
+							className='gap-0 overflow-hidden rounded-md border border-border'
 						>
-							<Tooltip title='Always visible'>
-								<ToggleButton value='on' sx={{ px: 1.5, fontSize: 11 }}>
-									ON
-								</ToggleButton>
+							<Tooltip>
+								<TooltipTrigger asChild>
+									<ToggleGroupItem value='on' className={MODE_ITEM}>
+										ON
+									</ToggleGroupItem>
+								</TooltipTrigger>
+								<TooltipContent className='text-xs'>Always visible</TooltipContent>
 							</Tooltip>
-							<Tooltip title='Hidden'>
-								<ToggleButton value='off' sx={{ px: 1.5, fontSize: 11 }}>
-									OFF
-								</ToggleButton>
+							<Tooltip>
+								<TooltipTrigger asChild>
+									<ToggleGroupItem value='off' className={MODE_ITEM}>
+										OFF
+									</ToggleGroupItem>
+								</TooltipTrigger>
+								<TooltipContent className='text-xs'>Hidden</TooltipContent>
 							</Tooltip>
-							<Tooltip title='Show on hover'>
-								<ToggleButton value='auto' sx={{ px: 1.5, fontSize: 11 }}>
-									AUTO
-								</ToggleButton>
+							<Tooltip>
+								<TooltipTrigger asChild>
+									<ToggleGroupItem value='auto' className={MODE_ITEM}>
+										AUTO
+									</ToggleGroupItem>
+								</TooltipTrigger>
+								<TooltipContent className='text-xs'>Show on hover</TooltipContent>
 							</Tooltip>
-						</ToggleButtonGroup>
-					</Stack>
+						</ToggleGroup>
+					</div>
 
 					{/* Resize handle — right edge */}
-					<Box
+					<div
 						onMouseDown={onResizeStart}
-						sx={{
-							position: 'absolute',
-							right: 0,
-							top: 0,
-							bottom: 0,
-							width: 5,
-							cursor: 'ew-resize',
-							zIndex: 10,
-							'&:hover': { bgcolor: '#ffffff15' },
-							transition: 'background-color 0.2s',
-						}}
+						className='absolute bottom-0 right-0 top-0 z-10 w-[5px] cursor-ew-resize transition-colors hover:bg-ws-1/[0.08]'
 					/>
 				</>
 			)}
 
 			{/* Peek strip when hidden */}
 			{!visible && (
-				<Box
+				<div
 					onClick={onPeekClick}
-					sx={{
-						position: 'absolute',
-						right: 0,
-						top: 0,
-						bottom: 0,
-						width: PEEK_W,
-						display: 'flex',
-						alignItems: 'center',
-						justifyContent: 'center',
-						cursor: 'pointer',
-						'&::after': {
-							content: '""',
-							display: 'block',
-							width: '3px',
-							height: '40px',
-							borderRadius: '2px',
-							bgcolor: '#ffffff20',
-							transition: 'background-color 0.2s',
-						},
-						'&:hover::after': { bgcolor: '#ffffff50' },
-					}}
+					className={cn(
+						'absolute bottom-0 right-0 top-0 flex cursor-pointer items-center justify-center',
+						"after:block after:h-10 after:w-[3px] after:rounded-[2px] after:bg-ws-1/[0.13] after:transition-colors after:content-[''] hover:after:bg-ws-1/30",
+					)}
+					style={{ width: PEEK_W }}
 				/>
 			)}
-		</Box>
+		</div>
 	);
 }
 
@@ -439,84 +375,51 @@ function DocDescriptionEntry({ property, isActive, entryRef }: DocDescriptionEnt
 	const label: string = cp.label ?? property.id;
 	const tooltip: string = cp.tooltip ?? '';
 
-	const gray80 = greyColor(80);
-	const gray50 = greyColor(50);
-	const gray15 = greyColor(15);
-
 	return (
 		<>
-			<Box
+			<div
 				ref={entryRef}
-				sx={{
-					px: 2,
-					py: 1.5,
-					bgcolor: isActive ? 'rgba(255,255,255,0.06)' : 'transparent',
-					borderLeft: '3px solid',
-					borderLeftColor: isActive ? 'primary.main' : 'transparent',
-					transition: 'background-color 0.3s, border-left-color 0.3s',
-					scrollMarginTop: 8,
-				}}
+				className={cn(
+					'scroll-mt-2 border-l-[3px] px-4 py-3 transition-colors duration-300',
+					isActive ? 'border-l-primary bg-ws-1/[0.06]' : 'border-l-transparent bg-transparent',
+				)}
 			>
-				<Typography variant='body2' fontWeight={600} sx={{ color: gray80, mb: 0.75 }}>
-					{label}
-				</Typography>
+				<p className='mb-1.5 text-sm font-semibold text-ws-2'>{label}</p>
 				{tooltip ? (
-					<Box sx={{ fontSize: 13, lineHeight: 1.6, color: gray50 }}>
+					<div className='text-[0.8125rem] leading-[1.6] text-ws-4'>
 						{isHtml(tooltip) ? (
 							<div
 								// eslint-disable-next-line react/no-danger
 								dangerouslySetInnerHTML={{ __html: tooltip }}
-								style={{ fontSize: 13, lineHeight: 1.6 }}
+								// Сброс Tailwind снимает маркеры списков и жирность — возвращаем.
+								className='text-[0.8125rem] leading-[1.6] [&_b]:font-bold [&_ol]:list-decimal [&_ol]:pl-6 [&_p]:mb-1.5 [&_strong]:font-bold [&_ul]:list-disc [&_ul]:pl-6'
 							/>
 						) : (
 							<ReactMarkdown
 								components={{
-									p: ({ node, ...props }) => <p style={{ margin: '0 0 6px 0' }} {...props} />,
-									ul: ({ node, ...props }) => <ul style={{ paddingLeft: 20, margin: '6px 0' }} {...props} />,
-									ol: ({ node, ...props }) => <ol style={{ paddingLeft: 20, margin: '6px 0' }} {...props} />,
-									li: ({ node, ...props }) => <li style={{ marginBottom: 4 }} {...props} />,
-									strong: ({ node, ...props }) => <strong style={{ color: '#eeeeee', fontWeight: 700 }} {...props} />,
-									em: ({ node, ...props }) => <em style={{ fontStyle: 'italic' }} {...props} />,
-									code: ({ node, ...props }) => (
-										<code
-											style={{
-												backgroundColor: gray15,
-												padding: '1px 4px',
-												borderRadius: 4,
-												fontFamily: 'monospace',
-												fontSize: 12,
-											}}
-											{...props}
-										/>
-									),
-									blockquote: ({ node, ...props }) => (
-										<blockquote
-											style={{
-												borderLeft: '3px solid #89b4fa',
-												paddingLeft: 12,
-												margin: '8px 0',
-												fontStyle: 'italic',
-											}}
-											{...props}
-										/>
-									),
-									a: ({ node, ...props }) => <a style={{ color: '#89b4fa', textDecoration: 'underline' }} {...props} />,
-									h1: ({ node, ...props }) => <h1 style={{ fontSize: 16, fontWeight: 700, margin: '8px 0 4px 0' }} {...props} />,
-									h2: ({ node, ...props }) => <h2 style={{ fontSize: 15, fontWeight: 700, margin: '8px 0 4px 0' }} {...props} />,
-									h3: ({ node, ...props }) => <h3 style={{ fontSize: 14, fontWeight: 600, margin: '6px 0 4px 0' }} {...props} />,
+									p: ({ node, ...props }) => <p className='mb-1.5' {...props} />,
+									ul: ({ node, ...props }) => <ul className='my-1.5 list-disc pl-5' {...props} />,
+									ol: ({ node, ...props }) => <ol className='my-1.5 list-decimal pl-5' {...props} />,
+									li: ({ node, ...props }) => <li className='mb-1' {...props} />,
+									strong: ({ node, ...props }) => <strong className='font-bold text-ws-1' {...props} />,
+									em: ({ node, ...props }) => <em className='italic' {...props} />,
+									code: ({ node, ...props }) => <code className='rounded bg-ws-panel px-1 py-px font-mono text-xs' {...props} />,
+									blockquote: ({ node, ...props }) => <blockquote className='my-2 border-l-[3px] border-primary pl-3 italic' {...props} />,
+									a: ({ node, ...props }) => <a className='text-primary underline' {...props} />,
+									h1: ({ node, ...props }) => <h1 className='mb-1 mt-2 text-base font-bold' {...props} />,
+									h2: ({ node, ...props }) => <h2 className='mb-1 mt-2 text-[0.9375rem] font-bold' {...props} />,
+									h3: ({ node, ...props }) => <h3 className='mb-1 mt-1.5 text-sm font-semibold' {...props} />,
 								}}
 							>
 								{tooltip}
 							</ReactMarkdown>
 						)}
-					</Box>
+					</div>
 				) : (
-					<Typography variant='caption' sx={{ color: gray50, opacity: 0.5 }}>
-						No description
-					</Typography>
+					<span className='text-xs text-ws-4 opacity-50'>No description</span>
 				)}
-			</Box>
-			<Divider sx={{ opacity: 0.25 }} />
+			</div>
+			<Separator className='opacity-25' />
 		</>
 	);
 }
@@ -603,8 +506,6 @@ function DocMiniFlow({ selectedNode, onWidthChange }: DocMiniFlowProps) {
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, []);
 
-	const gray17 = greyColor(17);
-
 	return (
 		<ReactFlow
 			nodes={nodes}
@@ -620,7 +521,7 @@ function DocMiniFlow({ selectedNode, onWidthChange }: DocMiniFlowProps) {
 			preventScrolling={false}
 			proOptions={{ hideAttribution: true }}
 			defaultViewport={{ x: 20, y: 20, zoom: 1 }}
-			style={{ background: gray17 }}
+			style={{ background: 'hsl(var(--ws-control))' }}
 			// Do NOT set elementsSelectable={false} — it adds pointer-events:none to nodes,
 			// which blocks all clicks to inner property controls.
 		/>
@@ -643,11 +544,6 @@ function DocModal({ open, onClose }: DocModalProps) {
 	const [docContent, setDocContent] = useState<string>('');
 	// Width of the mini ReactFlow container — tracks node resize
 	const [canvasWidth, setCanvasWidth] = useState(370);
-
-	const gray15 = greyColor(15);
-	const gray40 = greyColor(40);
-	const gray30 = greyColor(30);
-	const gray60 = greyColor(60);
 
 	// Refs to description entries for scroll-into-view
 	const descRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -720,141 +616,80 @@ function DocModal({ open, onClose }: DocModalProps) {
 	const docContextValue = useMemo(() => ({ activePropertyId, onPropertyClick: handlePropertyClick }), [activePropertyId, handlePropertyClick]);
 
 	return (
-		<Modal open={open} onClose={onClose}>
-			<Box
-				sx={{
-					position: 'absolute',
-					top: '50%',
-					left: '50%',
-					transform: 'translate(-50%, -50%)',
-					width: '96vw',
-					height: '88vh',
-					display: 'flex',
-					flexDirection: 'row',
-					bgcolor: gray15,
-					border: `1px solid ${gray40}`,
-					borderRadius: 2,
-					boxShadow: 24,
-					overflow: 'hidden',
-				}}
+		<Dialog
+			open={open}
+			onOpenChange={(next) => {
+				if (!next) onClose();
+			}}
+		>
+			<DialogContent
+				aria-describedby={undefined}
+				showClose={false}
+				className='flex h-[88vh] w-[96vw] max-w-none flex-row gap-0 overflow-hidden rounded-sm border-border bg-ws-panel p-0 sm:rounded-sm'
 			>
+				<DialogTitle className='sr-only'>Документация</DialogTitle>
+				<style href='nw-doc-md' precedence='nw-prose'>
+					{DOC_CSS}
+				</style>
+
 				{/* ── Left: sidebar ──────────────────────────────────────────── */}
 				<DocSidebar selectedNodeType={selectedType} onNodeSelect={handleNodeSelect} selectedDoc={selectedDoc} onDocSelect={handleDocSelect} />
 
 				{/* ── Right: content ─────────────────────────────────────────── */}
-				<Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0 }}>
+				<div className='flex min-w-0 flex-1 flex-col overflow-hidden'>
 					{selectedDoc ? (
-						<Box sx={{ flex: 1, overflow: 'auto', px: 4, py: 3 }}>
-							<Box
-								sx={{
-									maxWidth: 820,
-									color: gray60,
-									fontSize: 14,
-									lineHeight: 1.65,
-									'& h1': { fontSize: 24, fontWeight: 700, mt: 0, mb: 1.5, color: '#eee' },
-									'& h2': { fontSize: 19, fontWeight: 700, mt: 2.5, mb: 1, color: '#eee' },
-									'& h3': { fontSize: 16, fontWeight: 600, mt: 2, mb: 0.75, color: '#eee' },
-									'& p': { margin: '0 0 10px 0' },
-									'& ul, & ol': { paddingLeft: 3, margin: '8px 0' },
-									'& li': { marginBottom: '4px' },
-									'& li p': { margin: 0 },
-									'& img': { maxWidth: '100%', borderRadius: '4px', display: 'block', margin: '12px 0' },
-									'& strong': { color: '#eee', fontWeight: 700 },
-									'& em': { fontStyle: 'italic' },
-									'& code': {
-										bgcolor: gray15,
-										px: '4px',
-										py: '1px',
-										borderRadius: '4px',
-										fontFamily: 'monospace',
-										fontSize: 12,
-									},
-									'& pre': {
-										bgcolor: gray15,
-										p: 1.5,
-										borderRadius: 1,
-										overflow: 'auto',
-										fontSize: 12,
-										lineHeight: 1.5,
-									},
-									'& blockquote': {
-										borderLeft: '3px solid #89b4fa',
-										paddingLeft: 2,
-										margin: '10px 0',
-										fontStyle: 'italic',
-									},
-									'& a': { color: '#89b4fa', textDecoration: 'underline' },
-								}}
-							>
+						<div className='flex-1 overflow-auto px-8 py-6'>
+							<div className='nw-doc'>
 								<ReactMarkdown>{docContent}</ReactMarkdown>
-							</Box>
-						</Box>
+							</div>
+						</div>
 					) : !selectedNode ? (
-						<Box sx={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', opacity: 0.4 }}>
-							<Typography variant='body2'>Выберите документ или ноду слева</Typography>
-						</Box>
+						<div className='flex flex-1 items-center justify-center opacity-40'>
+							<p className='text-sm'>Выберите документ или ноду слева</p>
+						</div>
 					) : (
 						<>
 							{/* Node info header */}
-							<Box sx={{ px: 2.5, py: 1.5, flexShrink: 0, borderBottom: `1px solid ${gray40}` }}>
-								<Stack direction='row' alignItems='center' gap={1.5} mb={selectedData!.comment ? 0.5 : 0}>
-									<Box sx={{ px: 1.5, py: 0.4, bgcolor: nodeColor ?? 'transparent', borderRadius: 1 }}>
-										<Typography variant='h6' sx={{ color: nodeTc, fontWeight: 700, lineHeight: 1.3 }}>
+							<div className='shrink-0 border-b border-border px-5 py-3'>
+								<div className={cn('flex flex-row items-center gap-3', selectedData!.comment ? 'mb-1' : 'mb-0')}>
+									{/* Цвет группы — из словаря (colorTypes_store) */}
+									<div className='rounded px-3 py-[3.2px]' style={{ backgroundColor: nodeColor ?? 'transparent' }}>
+										<span className='text-base font-bold leading-[1.3]' style={{ color: nodeTc }}>
 											{selectedData!.label}
-										</Typography>
-									</Box>
-									<Chip
-										label={selectedData!.colorType}
-										size='small'
-										variant='outlined'
-										sx={{
-											height: 20,
-											borderColor: nodeColor ?? gray30,
-											color: nodeColor ?? gray60,
-											'& .MuiChip-label': { px: 1, fontSize: '0.65rem' },
-										}}
-									/>
-								</Stack>
+										</span>
+									</div>
+									<Badge
+										variant='outline'
+										className='h-5 border-border px-2 py-0 text-[0.65rem] font-normal text-ws-3'
+										style={nodeColor ? { borderColor: nodeColor, color: nodeColor } : undefined}
+									>
+										{selectedData!.colorType}
+									</Badge>
+								</div>
 								{selectedData!.comment && (
-									<Box
-										sx={{
-											color: gray60,
-											mt: 0.5,
-											fontSize: 14,
-											lineHeight: 1.5,
-											'& p': { margin: '0 0 4px 0' },
-											'& ul, & ol': { paddingLeft: 2.5, margin: '4px 0' },
-											'& strong': { fontWeight: 700 },
-											'& em': { fontStyle: 'italic' },
-										}}
+									<div
+										className='mt-1 text-sm leading-normal text-ws-3 [&_em]:italic [&_ol]:my-1 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:mb-1 [&_strong]:font-bold [&_ul]:my-1 [&_ul]:list-disc [&_ul]:pl-5'
 										dangerouslySetInnerHTML={{ __html: selectedData!.comment }}
 									/>
 								)}
-							</Box>
+							</div>
 
 							{/* Two-area row: node preview + descriptions (no visual separator) */}
 							<DocContext.Provider value={docContextValue}>
-								<Box sx={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
+								<div className='flex flex-1 overflow-hidden'>
 									{/* Mini ReactFlow — width tracks node resize */}
-									<Box
-										sx={{
-											width: canvasWidth,
-											flexShrink: 0,
-											overflow: 'hidden',
-											transition: 'width 0.1s',
-										}}
-									>
+									<div className='shrink-0 overflow-hidden transition-[width] duration-100' style={{ width: canvasWidth }}>
 										<ReactFlowProvider>
 											<DocMiniFlow selectedNode={selectedNode} onWidthChange={handleWidthChange} />
 										</ReactFlowProvider>
-									</Box>
+									</div>
 
 									{/* Descriptions — fills remaining width */}
-									<Box sx={{ flex: 1, overflow: 'auto', minWidth: 0 }}>
+									<div className='min-w-0 flex-1 overflow-auto'>
 										{propertiesWithDesc.length === 0 ? (
-											<Box sx={{ p: 3, opacity: 0.4 }}>
-												<Typography variant='body2'>No property descriptions available</Typography>
-											</Box>
+											<div className='p-6 opacity-40'>
+												<p className='text-sm'>No property descriptions available</p>
+											</div>
 										) : (
 											propertiesWithDesc.map((property) => (
 												<DocDescriptionEntry
@@ -867,14 +702,14 @@ function DocModal({ open, onClose }: DocModalProps) {
 												/>
 											))
 										)}
-									</Box>
-								</Box>
+									</div>
+								</div>
 							</DocContext.Provider>
 						</>
 					)}
-				</Box>
-			</Box>
-		</Modal>
+				</div>
+			</DialogContent>
+		</Dialog>
 	);
 }
 

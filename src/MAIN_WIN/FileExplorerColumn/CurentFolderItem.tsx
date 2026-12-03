@@ -1,7 +1,7 @@
-import { greyColor } from '@/Store/Color/grayColor';
 import { prefetchDir } from '@/Store/helpers/readDirContent';
 import { clipboardFs_store } from '@/Store/MainWin/clipboardFs_store';
-import { ListItem, ListItemButton, ListItemText, TextField } from '@mui/material';
+import { Input } from '@kit/ui/input';
+import { cn } from '@kit/ui/cn';
 import { Folder } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { FileFolderContextMenu } from './ContextMenu/FileFolderContextMenu';
@@ -65,7 +65,6 @@ export function CurentFolderItem({
 		},
 	});
 
-	const grey = greyColor(80);
 	const listItemRef = useRef<HTMLLIElement>(null);
 
 	// Enter/F2 на выделенном элементе — начать переименование
@@ -102,8 +101,8 @@ export function CurentFolderItem({
 		selection,
 		onRename: () => {
 			handleMenuClose();
-			// Откладываем до следующего тика, чтобы MUI Menu успел вернуть фокус,
-			// иначе autoFocus на TextField немедленно потеряет фокус и onBlur скроет поле
+			// Откладываем до следующего тика, чтобы меню успело закрыться,
+			// иначе autoFocus на поле немедленно потеряет фокус и onBlur скроет поле
 			setTimeout(() => startEditing(), 0);
 		},
 		// Несколько путей — по строке на каждый: так их вставляют в терминал и в чат.
@@ -145,8 +144,7 @@ export function CurentFolderItem({
 
 	return (
 		<>
-			<ListItem
-				disablePadding
+			<li
 				ref={listItemRef}
 				data-item-path={path}
 				onContextMenu={(e) => {
@@ -157,21 +155,17 @@ export function CurentFolderItem({
 					handleContextMenu(e, t.length > 1 ? undefined : onSelect);
 				}}
 				onMouseEnter={() => prefetchDir(path)}
-				sx={{
-					height: 34,
-					backgroundColor: isMultiSelected
-						? '#007bff33'
-						: isSelected
-							? isActiveSelection
-								? '#007bff4c'
-								: 'rgba(150,150,150,0.22)'
-							: 'transparent',
-					outline: isMultiSelected ? '1px solid #007bff66' : 'none',
-					'&:hover': { backgroundColor: isMultiSelected ? '#007bff44' : '#ffffff0b' },
-					transition: 'background-color 0.1s ease',
-				}}
+				className={cn(
+					'relative flex h-[34px] w-full items-center transition-colors duration-100',
+					// Наведение заменяет подсветку выбора бледной — как было в MUI-версии.
+					isMultiSelected
+						? 'bg-primary/20 outline outline-1 outline-primary/40 hover:bg-primary/25'
+						: cn(isSelected ? (isActiveSelection ? 'bg-primary/30' : 'bg-ws-3/[0.22]') : 'bg-transparent', 'hover:bg-ws-1/[0.04]'),
+				)}
 			>
-				<ListItemButton
+				<div
+					role='button'
+					tabIndex={0}
 					onClick={(e) => {
 						if (e.shiftKey) {
 							e.preventDefault();
@@ -183,52 +177,38 @@ export function CurentFolderItem({
 							onSelect();
 						}
 					}}
-					dense
-					disableRipple
-					sx={{
-						gap: 1,
-						'&:hover .folder-icon': { color: '#007bff' },
-					}}
+					className='flex min-w-0 flex-1 items-center gap-2 px-4 py-1 outline-none hover:bg-ws-1/[0.08] focus-visible:bg-ws-1/[0.12]'
 				>
 					<Folder
 						size={24}
-						className='folder-icon'
-						fill={isSelected && isActiveSelection ? '#007bff' : grey}
-						color={isSelected && isActiveSelection ? '#007bff' : grey}
-						style={{ flexShrink: 0, opacity: isCut ? 0.4 : 1, transition: 'opacity 0.2s ease' }}
+						className={cn(
+							'folder-icon shrink-0 transition-opacity duration-200',
+							isSelected && isActiveSelection ? 'fill-primary text-primary' : 'fill-ws-2 text-ws-2',
+							isCut ? 'opacity-40' : 'opacity-100',
+						)}
 					/>
 
 					{isEditing && rename ? (
-						<TextField
+						<Input
 							{...inputProps}
 							onKeyDown={(e) => {
 								inputProps.onKeyDown(e);
 								e.stopPropagation();
 							}}
 							onClick={(e) => e.stopPropagation()}
-							size='small'
-							sx={{ fontSize: 16 }}
+							className='h-7 min-w-0 flex-1 px-1 py-0 text-base md:text-base'
 						/>
 					) : (
-						<ListItemText
-							primary={name}
-							slots={{ primary: 'span' }}
-							sx={{
-								m: 0,
-								whiteSpace: 'nowrap',
-								overflow: 'hidden',
-								textOverflow: 'ellipsis',
-								fontWeight: isSelected ? 600 : 400,
-								fontSize: '1.2rem',
-								color: isSelected ? '#64afffff' : '#ffffffd9',
-								opacity: isCut ? 0.4 : 1,
-								cursor: 'pointer',
-								transition: 'color 0.2s ease, opacity 0.2s ease',
-								'&:hover': {
-									color: isSelected && isActiveSelection ? '#91c8ffff' : '#ffffff',
-								},
-							}}
-						/>
+						<span
+							className={cn(
+								'min-w-0 flex-auto cursor-pointer truncate text-[1.2rem] transition-[color,opacity] duration-200',
+								isSelected ? 'font-semibold text-primary' : 'font-normal text-ws-1/85',
+								isSelected && isActiveSelection ? 'hover:text-primary-hover' : 'hover:text-ws-1',
+								isCut ? 'opacity-40' : 'opacity-100',
+							)}
+						>
+							{name}
+						</span>
 					)}
 
 					{/* Агрегат поддерева: сразу видно, скачана папка целиком или нет.
@@ -241,8 +221,8 @@ export function CurentFolderItem({
 							actionHint={badgeAction?.hint}
 						/>
 					)}
-				</ListItemButton>
-			</ListItem>
+				</div>
+			</li>
 
 			<FileFolderContextMenu
 				menuId={menuId}

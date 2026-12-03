@@ -1,16 +1,10 @@
 {
 	"id": "promptUpdater",
 	"name": "Prompt Updater",
-	"version": "0.1",
-	"apiVersion": 1,
-	"type": [
-		"nodeui",
-		"processing"
-	],
-	"description": "Обновление готового промпта данными из разных источников для формирования нового промпта",
-	"main": "promptUpdater.js",
-	"ui": "ui.json",
-	"external": [],
+	"version": "0.2",
+	"apiVersion": 2,
+	"description": "Подставляет именованные входы в места [имя] готового промпта.",
+	"colorType": "helpers",
 	"cost": "0",
 	"costUnit": "run"
 }

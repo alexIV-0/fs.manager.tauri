@@ -19,11 +19,13 @@
 // тысяча файлов = тысяча обращений к диску). Поэтому обе стороны спрашиваются
 // ОДНИМ вызовом и ровно тогда, когда человек навёл курсор на выбор.
 
-import { Box, CircularProgress, IconButton, Tooltip } from '@mui/material';
-import { CloudDownload, CloudUpload } from 'lucide-react';
+import { CloudDownload, CloudUpload, Loader2 } from 'lucide-react';
 import { useRef, useState } from 'react';
 
 import type { FileState, SyncDetail } from '@/bindings';
+import { Button } from '@kit/ui/button';
+import { cn } from '@kit/ui/cn';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
 import { syncDetail } from '@/Utils/storageSeam';
 import { pullFromCloud, pushToCloud } from './fileActions';
 import { explainDivergence } from './syncText';
@@ -81,19 +83,19 @@ export function SyncChoice({ path, state }: Props) {
 
 	if (busy) {
 		return (
-			<Box sx={{ display: 'flex', alignItems: 'center', px: 0.5 }}>
-				<CircularProgress size={12} />
-			</Box>
+			<div className='flex items-center px-1'>
+				<Loader2 size={12} className='animate-spin text-primary' />
+			</div>
 		);
 	}
 
 	const подсказка = (действие?: string) => (
-		<Box sx={{ fontSize: 11, lineHeight: 1.45 }}>
-			{действие && <Box sx={{ fontWeight: 600 }}>{действие}</Box>}
+		<div className='text-[0.6875rem] leading-[1.45]'>
+			{действие && <div className='font-semibold'>{действие}</div>}
 			{explainDivergence(detail).map((line) => (
-				<Box key={line}>{line}</Box>
+				<div key={line}>{line}</div>
 			))}
-		</Box>
+		</div>
 	);
 
 	const стрелка = (dir: 'down' | 'up') => {
@@ -102,30 +104,35 @@ export function SyncChoice({ path, state }: Props) {
 		const Icon = dir === 'down' ? CloudDownload : CloudUpload;
 		const главная = ПО_УМОЛЧАНИЮ[state];
 		return (
-			<Tooltip title={подсказка(текст)} placement='left' arrow>
-				<IconButton
-					size='small'
-					// Приглушаем не главное направление: в расхождении одна из сторон
-					// обычно правее, и подсказать это яркостью дешевле, чем текстом.
-					sx={{ p: '2px', opacity: !главная || главная === dir ? 1 : 0.5 }}
-					onClick={(e) => {
-						e.stopPropagation();
-						void act(dir);
-					}}
-				>
-					<Icon size={13} strokeWidth={1} />
-				</IconButton>
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<Button
+						variant='ghost'
+						size='icon'
+						// Приглушаем не главное направление: в расхождении одна из сторон
+						// обычно правее, и подсказать это яркостью дешевле, чем текстом.
+						// Без переходов и сжатия при нажатии: стрелки стоят в строке файла.
+						className={cn(
+							'h-auto w-auto rounded-full p-0.5 transition-none hover:bg-ws-hover hover:text-foreground active:scale-100 [&_svg]:size-auto',
+							!главная || главная === dir ? 'opacity-100' : 'opacity-50',
+						)}
+						onClick={(e) => {
+							e.stopPropagation();
+							void act(dir);
+						}}
+					>
+						<Icon size={13} strokeWidth={1} />
+					</Button>
+				</TooltipTrigger>
+				<TooltipContent side='left'>{подсказка(текст)}</TooltipContent>
 			</Tooltip>
 		);
 	};
 
 	return (
-		<Box
-			onMouseEnter={askDetail}
-			sx={{ display: 'flex', alignItems: 'center', gap: 0.25, flexShrink: 0 }}
-		>
+		<div onMouseEnter={askDetail} className='flex shrink-0 items-center gap-0.5'>
 			{стрелка('down')}
 			{стрелка('up')}
-		</Box>
+		</div>
 	);
 }

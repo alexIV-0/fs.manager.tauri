@@ -13,8 +13,10 @@
 // Висит один на всё окно (`AppMain`), потому что копирование зовут из четырёх мест
 // сразу — меню файла, меню папки, Ctrl+V и перетаскивание.
 
-import { Box, Button, Dialog, DialogContent, DialogTitle, LinearProgress, Typography } from '@mui/material';
 import { CloudDownload } from 'lucide-react';
+
+import { Button } from '@kit/ui/button';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@kit/ui/dialog';
 
 import { hydrateGate_store } from '@/Store/MainWin/hydrateGate_store';
 import { humanSize } from '@/Utils/format';
@@ -34,64 +36,65 @@ export function HydrateGateOverlay() {
 	const pct = bytes > 0 ? Math.min(100, (bytesDone / bytes) * 100) : total > 0 ? (done / total) * 100 : 0;
 
 	return (
-		<Dialog
-			open
-			disableEscapeKeyDown
-			maxWidth='xs'
-			fullWidth
-			sx={{ '& .MuiPaper-root': { backgroundColor: '#2d3748', color: 'white' } }}
-		>
-			<DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1, fontSize: '1rem' }}>
-				<CloudDownload size={18} />
-				{title}: скачиваю файлы из облака
-			</DialogTitle>
-			<DialogContent>
-				<Typography sx={{ fontSize: '0.85rem', opacity: 0.8, mb: 1 }}>
-					{считаем
-						? 'Считаю, чего не хватает…'
-						: `${done} из ${total} · ${humanSize(bytesDone)} из ${humanSize(bytes)}`}
-					{failed > 0 && ` · не удалось: ${failed}`}
-				</Typography>
+		// Закрыть окно можно только «Отменить»: ни Esc, ни щелчок мимо его не убирают.
+		<Dialog open>
+			<DialogContent
+				aria-describedby={undefined}
+				showClose={false}
+				onEscapeKeyDown={(e) => e.preventDefault()}
+				onInteractOutside={(e) => e.preventDefault()}
+				className='max-w-[444px] gap-0 bg-surface-3 p-0 text-foreground'
+			>
+				<DialogHeader className='px-6 py-4 text-left'>
+					<DialogTitle className='flex items-center gap-2 text-base font-medium leading-normal'>
+						<CloudDownload size={18} className='shrink-0' />
+						{title}: скачиваю файлы из облака
+					</DialogTitle>
+				</DialogHeader>
 
-				<LinearProgress
-					variant={считаем ? 'indeterminate' : 'determinate'}
-					value={pct}
-					sx={{
-						height: 6,
-						borderRadius: 3,
-						backgroundColor: 'rgba(255,255,255,0.12)',
-						'& .MuiLinearProgress-bar': { backgroundColor: '#4dabf7' },
-					}}
-				/>
+				<div className='px-6 pb-5'>
+					<p className='mb-2 text-[0.85rem] opacity-80'>
+						{считаем
+							? 'Считаю, чего не хватает…'
+							: `${done} из ${total} · ${humanSize(bytesDone)} из ${humanSize(bytes)}`}
+						{failed > 0 && ` · не удалось: ${failed}`}
+					</p>
 
-				{/* Имя текущего файла — единственное доказательство, что дело движется,
-				    когда файл большой и проценты стоят на месте минутами. */}
-				<Typography
-					sx={{
-						mt: 1,
-						fontSize: '0.78rem',
-						opacity: 0.6,
-						whiteSpace: 'nowrap',
-						overflow: 'hidden',
-						textOverflow: 'ellipsis',
-					}}
-				>
-					{cancelled
-						? 'Останавливаюсь — доезжает начатый файл…'
-						: считаем
-							? 'Читаю содержимое папок из каталога'
-							: current || '\u00A0'}
-				</Typography>
+					{/* Полоса: пока список собирается — бегущий отрезок, потом — доля по байтам. */}
+					<div className='relative h-1.5 w-full overflow-hidden rounded-full bg-foreground/10'>
+						{считаем ? (
+							<div className='absolute inset-0 duration-1000 ease-in-out animate-in slide-in-from-left-full repeat-infinite'>
+								<div className='ml-auto h-full w-1/3 rounded-full bg-info' />
+							</div>
+						) : (
+							<div className='h-full rounded-full bg-info transition-[width] duration-300' style={{ width: `${pct}%` }} />
+						)}
+					</div>
 
-				<Typography sx={{ mt: 1.5, fontSize: '0.75rem', opacity: 0.5 }}>
-					{title} начнётся, когда всё окажется на диске.
-				</Typography>
+					{/* Имя текущего файла — единственное доказательство, что дело движется,
+					    когда файл большой и проценты стоят на месте минутами. */}
+					<p className='mt-2 truncate text-[0.78rem] opacity-60'>
+						{cancelled
+							? 'Останавливаюсь — доезжает начатый файл…'
+							: считаем
+								? 'Читаю содержимое папок из каталога'
+								: current || '\u00A0'}
+					</p>
 
-				<Box sx={{ display: 'flex', justifyContent: 'flex-end', mt: 2 }}>
-					<Button size='small' onClick={cancel} disabled={cancelled} sx={{ color: '#f56565' }}>
-						Отменить
-					</Button>
-				</Box>
+					<p className='mt-3 text-xs opacity-50'>{title} начнётся, когда всё окажется на диске.</p>
+
+					<div className='mt-4 flex justify-end'>
+						<Button
+							variant='ghost'
+							size='sm'
+							onClick={cancel}
+							disabled={cancelled}
+							className='text-destructive hover:bg-destructive/10 hover:text-destructive'
+						>
+							Отменить
+						</Button>
+					</div>
+				</div>
 			</DialogContent>
 		</Dialog>
 	);

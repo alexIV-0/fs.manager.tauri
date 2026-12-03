@@ -7,19 +7,11 @@
 // Клиенты, уже добавленные в список, здесь не показываются — второй раз добавить
 // ту же папку нельзя (как и локальную).
 
-import {
-	Box,
-	Dialog,
-	DialogContent,
-	DialogTitle,
-	InputAdornment,
-	List,
-	ListItemButton,
-	TextField,
-	Typography,
-} from '@mui/material';
 import { Cloud, Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
+
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@kit/ui/dialog';
+import { Input } from '@kit/ui/input';
 
 import { mainFolders_stor } from '@/Store/MainWin/mainFolders_store';
 import { setActiveFolders_store } from '@/Store/MainWin/activeFolder_store';
@@ -115,85 +107,78 @@ export function AddOnlineFolderDialog({ open, onClose }: Props) {
 	};
 
 	return (
-		<Dialog open={open} onClose={onClose} maxWidth='xs' fullWidth>
-			<DialogTitle component='div' sx={{ pb: 1 }}>
-				<Typography variant='subtitle2'>Добавить папку из облака</Typography>
-			</DialogTitle>
+		<Dialog
+			open={open}
+			onOpenChange={(v) => {
+				if (!v) onClose();
+			}}
+		>
+			<DialogContent
+				aria-describedby={undefined}
+				showClose={false}
+				className='flex max-h-[calc(100%-4rem)] max-w-[444px] flex-col gap-0 bg-popover p-0'
+			>
+				<DialogHeader className='px-6 pb-2 pt-4 text-left'>
+					<DialogTitle className='text-sm font-medium leading-normal'>Добавить папку из облака</DialogTitle>
+				</DialogHeader>
 
-			<DialogContent dividers sx={{ p: 0 }}>
-				{!status.connected ? (
-					<Typography variant='caption' sx={{ display: 'block', p: 2, color: 'text.disabled' }}>
-						Хранилище не подключено. Настройки → Хранилище.
-					</Typography>
-				) : error ? (
-					<Typography variant='caption' sx={{ display: 'block', p: 2, color: 'error.main' }}>
-						{error}
-					</Typography>
-				) : available.length === 0 ? (
-					<Typography variant='caption' sx={{ display: 'block', p: 2, color: 'text.disabled' }}>
-						{rows.length === 0 ? 'В хранилище нет папок' : 'Все папки уже добавлены'}
-					</Typography>
-				) : (
-					<>
-						<TextField
-							fullWidth
-							size='small'
-							autoFocus
-							placeholder='Поиск…'
-							value={query}
-							onChange={(e) => setQuery(e.target.value)}
-							variant='standard'
-							sx={{ px: 2, py: 1, borderBottom: 1, borderColor: 'divider' }}
-							slotProps={{
-								input: {
-									disableUnderline: true,
-									sx: { fontSize: 13 },
-									startAdornment: (
-										<InputAdornment position='start' sx={{ mr: 0.5 }}>
-											<Search size={14} strokeWidth={1.5} opacity={0.55} />
-										</InputAdornment>
-									),
-								},
-							}}
-						/>
-						{filtered.length === 0 ? (
-							<Typography variant='caption' sx={{ display: 'block', p: 2, color: 'text.disabled' }}>
-								Ничего не найдено
-							</Typography>
-						) : (
-							<List disablePadding>
-								{filtered.map((r) => (
-									<ListItemButton key={r.id} onClick={() => void add(r.path)} sx={{ gap: 1, py: '4px' }}>
-										<Cloud size={14} strokeWidth={1} opacity={0.55} />
-										<Typography variant='body2' noWrap sx={{ flex: 1, minWidth: 0, fontSize: 13 }}>
-											{ownerDisplayName(r.name, ownerTeams[r.name.toLowerCase()])}
-										</Typography>
-										{/* Хранитель папок команды и так называется командой — дважды не пишем. */}
-										{ownerTeams[r.name.toLowerCase()] !== undefined && ownerTeams[r.name.toLowerCase()] !== r.name && (
-											<Typography variant='caption' sx={{ color: 'text.disabled', fontSize: 10, whiteSpace: 'nowrap' }}>
-												{ownerTeams[r.name.toLowerCase()] ?? 'Личное'}
-											</Typography>
-										)}
-										{countOf(r.id) > 0 && (
-											<Typography variant='caption' sx={{ color: 'text.disabled', fontSize: 10 }}>
-												{countOf(r.id)}
-											</Typography>
-										)}
-									</ListItemButton>
-								))}
-							</List>
-						)}
-					</>
+				<div className='flex-auto overflow-y-auto border-y border-border'>
+					{!status.connected ? (
+						<p className='p-4 text-xs text-ws-4'>Хранилище не подключено. Настройки → Хранилище.</p>
+					) : error ? (
+						<p className='p-4 text-xs text-destructive'>{error}</p>
+					) : available.length === 0 ? (
+						<p className='p-4 text-xs text-ws-4'>
+							{rows.length === 0 ? 'В хранилище нет папок' : 'Все папки уже добавлены'}
+						</p>
+					) : (
+						<>
+							<div className='flex items-center gap-1 border-b border-border px-4 py-2'>
+								<Search size={14} strokeWidth={1.5} opacity={0.55} className='shrink-0' />
+								<Input
+									autoFocus
+									placeholder='Поиск…'
+									value={query}
+									onChange={(e) => setQuery(e.target.value)}
+									className='h-auto border-0 px-0 py-0.5 text-[0.8125rem] md:text-[0.8125rem]'
+								/>
+							</div>
+							{filtered.length === 0 ? (
+								<p className='p-4 text-xs text-ws-4'>Ничего не найдено</p>
+							) : (
+								<div>
+									{filtered.map((r) => (
+										<button
+											key={r.id}
+											type='button'
+											onClick={() => void add(r.path)}
+											className='flex w-full items-center gap-2 px-4 py-1 text-left hover:bg-ws-hover focus-visible:bg-ws-hover focus-visible:outline-none'
+										>
+											<Cloud size={14} strokeWidth={1} opacity={0.55} className='shrink-0' />
+											<span className='min-w-0 flex-1 truncate text-[0.8125rem]'>
+												{ownerDisplayName(r.name, ownerTeams[r.name.toLowerCase()])}
+											</span>
+											{/* Хранитель папок команды и так называется командой — дважды не пишем. */}
+											{ownerTeams[r.name.toLowerCase()] !== undefined && ownerTeams[r.name.toLowerCase()] !== r.name && (
+												<span className='whitespace-nowrap text-[0.625rem] text-ws-4'>
+													{ownerTeams[r.name.toLowerCase()] ?? 'Личное'}
+												</span>
+											)}
+											{countOf(r.id) > 0 && <span className='text-[0.625rem] text-ws-4'>{countOf(r.id)}</span>}
+										</button>
+									))}
+								</div>
+							)}
+						</>
+					)}
+				</div>
+
+				{status.mock && (
+					<div className='px-4 py-1'>
+						<span className='text-[0.625rem] text-warning'>демо-данные, не настоящее хранилище</span>
+					</div>
 				)}
 			</DialogContent>
-
-			{status.mock && (
-				<Box sx={{ px: 2, py: '4px' }}>
-					<Typography variant='caption' sx={{ color: 'warning.main', fontSize: 10 }}>
-						демо-данные, не настоящее хранилище
-					</Typography>
-				</Box>
-			)}
 		</Dialog>
 	);
 }

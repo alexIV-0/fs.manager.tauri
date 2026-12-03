@@ -2,7 +2,7 @@
 import { setActiveFolders_store } from '@/Store/MainWin/activeFolder_store';
 import { localFolders_stor } from '@/Store/MainWin/localFolders_store';
 import { mainFolders_stor } from '@/Store/MainWin/mainFolders_store';
-import { Box, Button, Typography } from '@mui/material';
+import { Button } from '@kit/ui/button';
 import { useEffect, useRef } from 'react';
 import { useKeyboardShortcut } from '@/hooks/useKeyboardShortcut';
 import { ColumnFolderView } from './ColumnFoldersViewProps';
@@ -355,29 +355,17 @@ export function UniversalFolderView({ type, containerHeight = '100%', onStartRes
 	// ==============================
 	if (type === 'local' && !localFolder) {
 		return (
-			<Box
-				sx={{
-					display: 'flex',
-					flexDirection: 'column',
-					alignItems: 'center',
-					justifyContent: 'center',
-					height: '100%',
-					gap: 2,
-					p: 2,
-				}}
-			>
-				<Typography variant='h6' align='center'>
+			<div className='flex h-full flex-col items-center justify-center gap-4 p-4'>
+				<h6 className='text-center text-xl font-medium leading-relaxed'>
 					Выберите локальную папку.
 					<br />
 					В неё создасться такая же структура (главная папка/имя проекта).
 					<br />
 					И в неё будут копироваться все найденные файлы
 					<br />и будет происходить вся обработка
-				</Typography>
-				<Button variant='contained' onClick={handleSelectFolder}>
-					Выбрать папку
-				</Button>
-			</Box>
+				</h6>
+				<Button onClick={handleSelectFolder}>Выбрать папку</Button>
+			</div>
 		);
 	}
 
@@ -389,7 +377,7 @@ export function UniversalFolderView({ type, containerHeight = '100%', onStartRes
 	// 🔹 Рендер основного контента
 	// ==============================
 	return (
-		<Box sx={{ height: containerHeight, display: 'flex', flexDirection: 'column' }}>
+		<div className='flex flex-col' style={{ height: containerHeight }}>
 			<ColumnFolderView
 				columns={columns}
 				selectItem={handleSelectItem}
@@ -403,6 +391,6 @@ export function UniversalFolderView({ type, containerHeight = '100%', onStartRes
 				topPanel={type === 'gd' ? <TopPanelGD /> : <TopPanelLocal />}
 				sourceType={type}
 			/>
-		</Box>
+		</div>
 	);
 }

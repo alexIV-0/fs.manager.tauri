@@ -1,10 +1,9 @@
 // CurentProjectFolder.tsx
-import { Box } from '@mui/material';
-import { mainBoxStyle } from '../mainStyles';
+import { cn } from '@kit/ui/cn';
+import { COLUMN_BOX } from '../MainFolderColumn/columnClasses';
 import { DndContext, DragEndEvent, DragStartEvent, PointerSensor, useSensor, useSensors, DragOverlay } from '@dnd-kit/core';
 import { useState, useRef, useEffect } from 'react';
 import { DragData } from '../hooks/useDnDContext';
-import { greyColor } from '@/Store/Color/grayColor';
 import { Plus } from 'lucide-react';
 import { useColumnView_Store } from '@/Store/MainWin/useColumnView_store';
 import { useColumnFocus_store } from '@/Store/MainWin/columnFocus_store';
@@ -30,9 +29,6 @@ export function CurentProjectFolder() {
 	const [dragIntent, setDragIntent] = useState<'move' | 'copy' | null>(null);
 	const [multiDragCount, setMultiDragCount] = useState(1);
 	const [isResizingHeight, setIsResizingHeight] = useState(false);
-
-	const gray80 = greyColor(80);
-	const gray40 = greyColor(40);
 
 	// ✅ ПРАВИЛЬНО - используем хук в компоненте
 	const { refreshAffectedColumns } = useColumnView_Store();
@@ -237,60 +233,40 @@ export function CurentProjectFolder() {
 
 	return (
 		<DndContext sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
-			<Box
+			<div
 				ref={containerRef}
-				sx={{
-					...mainBoxStyle,
-					flex: 1,
+				className={cn(
+					COLUMN_BOX,
+					// Сдвиг на -1px: схлопываем стык с колонкой проектов в одну линию.
+					'-ml-px flex-1 overflow-hidden',
+					isColumnFocused ? 'z-[2]' : 'z-[1]',
+					activeItem ? 'cursor-grabbing' : 'cursor-default',
+				)}
+				style={{
 					// Рамка меняет цвет, когда фокус на gd/local (см. columnFocusStyle.ts)
 					border: columnBorder(isColumnFocused),
-					// Сдвиг на -1px: схлопываем стык с колонкой проектов в одну линию.
-					ml: '-1px',
-					zIndex: isColumnFocused ? 2 : 1,
-					overflow: 'hidden',
-					cursor: activeItem ? 'grabbing' : 'default',
-					display: 'flex',
-					flexDirection: 'column',
-					position: 'relative',
 				}}
 			>
 				{/* GD панель с фиксированной высотой */}
-				<Box sx={{ height: gdHeight, flexShrink: 0 }}>
+				<div className='shrink-0' style={{ height: gdHeight }}>
 					<UniversalFolderView type='gd' containerHeight='100%' onStartResize={startResizingHeight} />
-				</Box>
+				</div>
 
 				{/* Ресайз хендл */}
-				<Box
-					sx={{
-						height: '6px',
-						backgroundColor: isResizingHeight ? 'primary.main' : 'transparent',
-						cursor: 'row-resize',
-						display: 'flex',
-						alignItems: 'center',
-						justifyContent: 'center',
-						position: 'relative',
-						flexShrink: 0,
-						'&:hover': {
-							backgroundColor: 'primary.main',
-						},
-						'&::before': {
-							content: '""',
-							position: 'absolute',
-							top: '2px',
-							bottom: '-10px',
-							left: 0,
-							right: 0,
-							zIndex: 1,
-						},
-					}}
+				<div
+					className={cn(
+						'relative flex h-[6px] shrink-0 cursor-row-resize items-center justify-center hover:bg-primary',
+						"before:absolute before:-bottom-[10px] before:left-0 before:right-0 before:top-[2px] before:z-[1] before:content-['']",
+						isResizingHeight ? 'bg-primary' : 'bg-transparent',
+					)}
 					onMouseDown={startResizingHeight}
 				/>
 
 				{/* Local панель занимает оставшуюся высоту */}
-				<Box sx={{ flex: 1, minHeight: 0 }}>
+				<div className='min-h-0 flex-1'>
 					<UniversalFolderView type='local' containerHeight='100%' />
-				</Box>
-			</Box>
+				</div>
+			</div>
 
 			<DragOverlay
 				style={{
@@ -299,61 +275,21 @@ export function CurentProjectFolder() {
 				}}
 			>
 				{activeItem ? (
-					<Box
-						sx={{
-							position: 'relative',
-							opacity: 0.8,
-							transform: 'scale(1.05)',
-							backgroundColor: 'background.paper',
-							borderRadius: 1.5,
-							overflow: 'visible',
-							border: dragIntent === 'copy' ? `2px solid ${gray80}` : `2px dashed ${gray80}`,
-						}}
+					<div
+						className={cn(
+							'relative scale-105 overflow-visible rounded-6 border-2 border-ws-3 bg-ws-panel opacity-80',
+							dragIntent === 'copy' ? 'border-solid' : 'border-dashed',
+						)}
 					>
 						{dragIntent === 'copy' && (
-							<Box
-								sx={{
-									position: 'absolute',
-									top: 0,
-									right: 0,
-									width: 25,
-									height: 25,
-									borderRadius: '50%',
-									backgroundColor: gray40,
-									display: 'flex',
-									alignItems: 'center',
-									justifyContent: 'center',
-									zIndex: 2147483647,
-									transform: 'translate(50%, -50%)',
-								}}
-							>
+							<div className='absolute right-0 top-0 z-[2147483647] flex h-[25px] w-[25px] -translate-y-1/2 translate-x-1/2 items-center justify-center rounded-full bg-ws-bubble'>
 								<Plus size={20} strokeWidth={3} />
-							</Box>
+							</div>
 						)}
 						{multiDragCount > 1 && (
-							<Box
-								sx={{
-									position: 'absolute',
-									top: 0,
-									left: 0,
-									minWidth: 20,
-									height: 20,
-									px: 0.5,
-									borderRadius: '10px',
-									backgroundColor: '#1976d2',
-									display: 'flex',
-									alignItems: 'center',
-									justifyContent: 'center',
-									zIndex: 2147483647,
-									transform: 'translate(-40%, -40%)',
-									fontSize: 11,
-									fontWeight: 700,
-									color: 'white',
-									lineHeight: 1,
-								}}
-							>
+							<div className='absolute left-0 top-0 z-[2147483647] flex h-[20px] min-w-[20px] -translate-x-[40%] -translate-y-[40%] items-center justify-center rounded-[10px] bg-primary px-1 text-[0.6875rem] font-bold leading-none text-primary-foreground'>
 								{multiDragCount}
-							</Box>
+							</div>
 						)}
 
 						{activeItem.type === 'folder' ? (
@@ -361,7 +297,7 @@ export function CurentProjectFolder() {
 						) : (
 							<CurrentFileItem name={activeItem.name} path={activeItem.path} isSelected={false} onSelect={() => {}} />
 						)}
-					</Box>
+					</div>
 				) : null}
 			</DragOverlay>
 		</DndContext>

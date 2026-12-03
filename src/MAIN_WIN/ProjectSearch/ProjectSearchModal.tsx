@@ -1,4 +1,7 @@
-import { Modal, TextField, Box, List, Chip, Typography } from '@mui/material';
+import { badgeVariants } from '@kit/ui/badge';
+import { Dialog, DialogContent, DialogTitle } from '@kit/ui/dialog';
+import { Input } from '@kit/ui/input';
+import { cn } from '@kit/ui/cn';
 import { X } from 'lucide-react';
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { mainFolders_stor } from '@/Store/MainWin/mainFolders_store';
@@ -6,7 +9,6 @@ import { setActiveFolders_store } from '@/Store/MainWin/activeFolder_store';
 import { useProjectSearch_store } from '@/Store/MainWin/projectSearch_store';
 import { plugin_Store } from '@/Store/MainWin/plugin_store';
 import { colorTypes_store } from '@/Store/Color/colorTypes_store';
-import { greyColor, defGray } from '@/Store/Color/grayColor';
 import { complimentColor } from '@/NODE_WIN/utils/complimentColor';
 import { withAlpha } from '@/Utils/color';
 import { ProjectListItem, type RowState } from './ProjectListItem';
@@ -45,6 +47,9 @@ interface ProjectRow {
  * запросов. Восемь — компромисс, заметно быстрее очереди и без залпа.
  */
 const READ_CONCURRENCY = 8;
+
+/** Фокус чипа: кольцо только с клавиатуры, не после щелчка мышью (как в ProjectListItem). */
+const CHIP_FOCUS = 'focus:ring-0 focus:ring-offset-0 focus-visible:ring-2 focus-visible:ring-offset-1';
 
 export const ProjectSearchModal = ({ open, onClose }: { open: boolean; onClose: () => void }) => {
 	const { searchQuery, selectedPlugins, setSearchQuery, togglePlugin, clearFilters } = useProjectSearch_store();
@@ -249,158 +254,108 @@ export const ProjectSearchModal = ({ open, onClose }: { open: boolean; onClose: 
 	const stillReading = rows.some((r) => r.state === 'loading');
 
 	return (
-		<Modal open={open} onClose={onClose}>
-			<Box
-				sx={{
-					position: 'absolute',
-					top: '50%',
-					left: '50%',
-					transform: 'translate(-50%, -50%)',
-					width: '90%',
-					height: '90%',
-					display: 'flex',
-					flexDirection: 'column',
-					bgcolor: greyColor(18),
-					border: `2px solid ${greyColor(40)}`,
-					borderRadius: '4px',
-					boxShadow: 24,
-					overflow: 'hidden',
-				}}
+		<Dialog
+			open={open}
+			onOpenChange={(next) => {
+				// Щелчок мимо окна и Esc — как прежний onClose модалки.
+				if (!next) onClose();
+			}}
+		>
+			<DialogContent
+				aria-describedby={undefined}
+				showClose={false}
+				className='flex h-[90%] w-[90%] max-w-none flex-col gap-0 overflow-hidden rounded border-2 border-border bg-popover p-0 sm:rounded'
 			>
 				{/* Заголовок */}
-				<Box
-					sx={{
-						display: 'flex',
-						justifyContent: 'space-between',
-						alignItems: 'center',
-						p: 2,
-						borderBottom: `1px solid ${greyColor(50)}`,
-						flexShrink: 0,
-					}}
-				>
-					<Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1.5 }}>
-						<Typography sx={{ fontSize: 18, fontWeight: 600 }}>Поиск проектов</Typography>
+				<div className='flex shrink-0 items-center justify-between border-b border-border p-4'>
+					<div className='flex items-baseline gap-3'>
+						<DialogTitle className='text-lg font-semibold leading-normal tracking-normal'>Поиск проектов</DialogTitle>
 						{/* Счётчик теперь честный: показываем ровно то, что на экране. */}
 						{rows.length > 0 && (
-							<Typography sx={{ fontSize: 12, color: defGray }}>
+							<span className='text-xs text-ws-4'>
 								{visibleRows.length} из {rows.length}
 								{stillReading ? ' · читаем плагины…' : ''}
-							</Typography>
+							</span>
 						)}
-					</Box>
-					<Box
-						component='button'
-						onClick={onClose}
-						sx={{
-							background: 'none',
-							border: 'none',
-							cursor: 'pointer',
-							padding: '4px',
-							display: 'flex',
-							alignItems: 'center',
-							'&:hover': { opacity: 0.7 },
-						}}
-					>
+					</div>
+					<button type='button' onClick={onClose} className='flex items-center p-1 hover:opacity-70'>
 						<X size={20} />
-					</Box>
-				</Box>
+					</button>
+				</div>
 
 				{/* Контент */}
-				<Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', p: 2 }}>
+				<div className='flex flex-1 flex-col overflow-hidden p-4'>
 					{loadingFolders ? (
-						<Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', flex: 1 }}>
-							<Typography color={defGray}>Загрузка проектов...</Typography>
-						</Box>
+						<div className='flex flex-1 items-center justify-center'>
+							<p className='text-base text-ws-4'>Загрузка проектов...</p>
+						</div>
 					) : rows.length === 0 ? (
-						<Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', flex: 1 }}>
-							<Typography color={defGray}>Нет проектов</Typography>
-						</Box>
+						<div className='flex flex-1 items-center justify-center'>
+							<p className='text-base text-ws-4'>Нет проектов</p>
+						</div>
 					) : (
 						<>
-							<TextField
-								fullWidth
+							<Input
 								placeholder='Поиск по имени папки или главной папки...'
 								value={searchQuery}
 								onChange={(e) => setSearchQuery(e.target.value)}
-								size='small'
-								sx={{ mb: 2, flexShrink: 0 }}
+								className='mb-4 shrink-0'
 							/>
 
 							{/* Облако плагинов */}
 							{allPlugins.length > 0 && (
-								<Box
-									sx={{
-										mb: 2,
-										p: 1.5,
-										backgroundColor: 'rgba(0, 0, 0, 0.15)',
-										borderRadius: '4px',
-										display: 'flex',
-										flexWrap: 'wrap',
-										gap: 1,
-										flexShrink: 0,
-									}}
-								>
+								<div className='mb-4 flex shrink-0 flex-wrap gap-2 rounded bg-black/15 p-3'>
 									{allPlugins.map((plugin) => {
 										const isSelected = selectedPlugins.includes(plugin.id);
 										const bgColor = colorTypes[plugin.colorType] || '#666666';
 										return (
-											<Chip
+											// Чип — кнопка с видом Badge: как MUI Chip, доступен с клавиатуры.
+											<button
+												type='button'
 												key={plugin.id}
-												label={plugin.id}
 												onClick={() => togglePlugin(plugin.id)}
-												size='small'
-												sx={{
-													cursor: 'pointer',
+												className={cn(
+													badgeVariants({ variant: 'outline' }),
+													CHIP_FOCUS,
+													'h-6 cursor-pointer border-none px-2 py-0 text-[0.8125rem] hover:opacity-90',
+													isSelected ? 'font-semibold' : 'font-normal',
+												)}
+												// Цвет чипа — цвет типа плагина из словаря.
+												style={{
 													backgroundColor: isSelected ? bgColor : withAlpha(bgColor, 0.25),
 													color: complimentColor(bgColor),
-													border: 'none',
-													'&:hover': { opacity: 0.9 },
-													fontWeight: isSelected ? 600 : 400,
 												}}
-											/>
+											>
+												{plugin.id}
+											</button>
 										);
 									})}
 									{selectedPlugins.length > 0 && (
-										<Chip
-											icon={<X size={16} />}
-											label='Очистить'
+										<button
+											type='button'
 											onClick={clearFilters}
-											size='small'
-											variant='outlined'
-											sx={{ cursor: 'pointer' }}
-										/>
+											className={cn(
+												badgeVariants({ variant: 'outline' }),
+												CHIP_FOCUS,
+												'h-6 cursor-pointer gap-1 py-0 pl-1 pr-2 text-[0.8125rem] font-normal hover:bg-ws-1/10',
+											)}
+										>
+											<X size={16} />
+											Очистить
+										</button>
 									)}
-								</Box>
+								</div>
 							)}
 
 							{/* Список проектов, сгруппированный по главным папкам */}
-							<Box
-								sx={{
-									border: `1px solid ${greyColor(50)}`,
-									borderRadius: '4px',
-									flex: 1,
-									overflow: 'hidden',
-									display: 'flex',
-									flexDirection: 'column',
-								}}
-							>
+							<div className='flex flex-1 flex-col overflow-hidden rounded border border-border'>
 								{visibleRows.length > 0 ? (
-									<List sx={{ p: 0, flex: 1, overflow: 'auto' }}>
+									<ul className='relative m-0 flex-1 list-none overflow-auto p-0'>
 										{Array.from(grouped.entries()).map(([mainFolderId, rowsInMain]) => (
-											<Box key={mainFolderId}>
-												<Box
-													sx={{
-														px: 2,
-														py: 1,
-														backgroundColor: greyColor(25),
-														borderBottom: `1px solid ${greyColor(40)}`,
-														fontSize: '12px',
-														fontWeight: 600,
-														color: greyColor(60),
-													}}
-												>
+											<div key={mainFolderId}>
+												<div className='border-b border-border bg-muted px-4 py-2 text-xs font-semibold text-ws-3'>
 													📁 {rowsInMain[0].mainFolderName}
-												</Box>
+												</div>
 
 												{rowsInMain.map((row) => (
 													<ProjectListItem
@@ -416,19 +371,19 @@ export const ProjectSearchModal = ({ open, onClose }: { open: boolean; onClose: 
 														onRetry={() => void retryRow(row)}
 													/>
 												))}
-											</Box>
+											</div>
 										))}
-									</List>
+									</ul>
 								) : (
-									<Box sx={{ p: 2, textAlign: 'center', color: defGray }}>
+									<div className='p-4 text-center text-ws-4'>
 										{stillReading ? 'Читаем плагины проектов…' : 'Проекты не найдены'}
-									</Box>
+									</div>
 								)}
-							</Box>
+							</div>
 						</>
 					)}
-				</Box>
-			</Box>
-		</Modal>
+				</div>
+			</DialogContent>
+		</Dialog>
 	);
 };

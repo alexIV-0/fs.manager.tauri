@@ -1,6 +1,7 @@
-import { greyColor, steelColor } from '@/Store/Color/grayColor';
+import { greyColor } from '@/Store/Color/grayColor';
 import { useProcessingStatus_store } from '@/Store/Node/useProcessingStatus_store';
-import { Box, IconButton, Typography } from '@mui/material';
+import { Button } from '@kit/ui/button';
+import { cn } from '@kit/ui/cn';
 import { X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
@@ -55,46 +56,36 @@ export function ProcessingStatusBar() {
 
 	if (!visible) return null;
 
+	const isError = typeof statusText === 'string' && statusText.startsWith('❌');
+
 	return (
-		<Box
-			sx={{
-				position: 'fixed',
-				bottom: 0,
-				left: 0,
-				right: 0,
-				zIndex: 9999,
-				backgroundColor: greyColor(12),
-				borderTop: `1px solid ${steelColor(40)}`,
-				boxShadow: `0 -4px 20px ${greyColor(5)}`,
-				px: 2,
-				py: 0.75,
-			}}
+		<div
+			className='fixed inset-x-0 bottom-0 z-[9999] border-t border-border bg-ws-well px-4 py-1.5'
+			// Тень — инлайн: файл лежит в nodes/, а там классы теней запрещены (node-win:check).
+			style={{ boxShadow: `0 -4px 20px ${greyColor(5)}` }}
 		>
-			<Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1.5, mt: 0.25 }}>
-				<Typography
-					sx={{
-						flex: 1,
-						fontSize: '1.1rem',
-						color: typeof statusText === 'string' && statusText.startsWith('❌') ? '#ef9a9a' : '#e0e0e0',
-						whiteSpace: 'pre-wrap',
-						wordBreak: 'break-word',
-						lineHeight: 1.5,
-					}}
+			<div className='mt-0.5 flex items-start gap-3'>
+				<p
+					className={cn(
+						'flex-1 whitespace-pre-wrap break-words text-[1.1rem] leading-normal',
+						isError ? 'text-destructive' : 'text-ws-2',
+					)}
 				>
 					{typeof statusText === 'string' ? statusText : String(statusText ?? '')}
-				</Typography>
+				</p>
 
-				<IconButton
-					size='small'
+				<Button
+					variant='ghost'
+					size='icon'
 					onClick={() => {
 						setVisible(false);
 						resetAll();
 					}}
-					sx={{ color: greyColor(40), flexShrink: 0, mt: 0.25 }}
+					className='mt-0.5 h-6 w-6 shrink-0 text-ws-5 hover:bg-ws-hover hover:text-ws-2 [&_svg]:size-3.5'
 				>
 					<X size={14} />
-				</IconButton>
-			</Box>
-		</Box>
+				</Button>
+			</div>
+		</div>
 	);
 }

@@ -5,7 +5,7 @@ import { DragEvent, useCallback } from 'react';
 import { getPropertyValueAndType } from '../utils/getPropertyData';
 import { Property } from '../definitions/types';
 import { isValueValid } from '../utils/validation';
-import { getNodeDefinitions } from '../definitions';
+import { findAddableDefinition } from '../definitions';
 import { findSingletonDuplicate } from '../utils/singletonGuard';
 import { useNodeWarning_store } from '@/Store/Node/useNodeWarning_store';
 
@@ -21,8 +21,9 @@ export const useDragAndDrop = () => {
 		(event: DragEvent) => {
 			event.preventDefault();
 
-			const nodeType = event.dataTransfer.getData('application/reactflow');
-			const nodeReference = getNodeDefinitions().find((node) => node.type === nodeType);
+			// Сайдбар кладёт id определения (`type@линия`); у плагина ставится последняя линия.
+			const nodeKey = event.dataTransfer.getData('application/reactflow');
+			const nodeReference = findAddableDefinition(nodeKey);
 
 			if (!nodeReference) return;
 

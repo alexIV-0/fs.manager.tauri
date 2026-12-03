@@ -1,10 +1,12 @@
-import { IconButton, Tooltip } from '@mui/material';
+import { Button } from '@kit/ui/button';
+import { cn } from '@kit/ui/cn';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
+import { TooltipPortal } from '@radix-ui/react-tooltip';
 import { Square, SquareCheck } from 'lucide-react';
 import { useCallback } from 'react';
 import { useReactFlow } from '@xyflow/react';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { CustomNodeData, Property } from '@/NODE_WIN/definitions/types';
-import { greyColor, greenColor } from '@/Store/Color/grayColor';
 import { serviceSlugFromOptions } from '@/Utils/vendorServices';
 
 interface ExposeToSiteToggleProps {
@@ -57,21 +59,27 @@ export default function ExposeToSiteToggle({ property }: ExposeToSiteToggleProps
 	}, [nodeId, property.id, reactFlow]);
 
 	return (
-		<Tooltip title={exposed ? 'Показывается на сайте' : 'Показать на сайте'} placement='top' arrow>
-			<IconButton
-				disableRipple
-				size='small'
-				onClick={handleToggle}
-				className='nodrag'
-				sx={{
-					width: 26,
-					padding: 0,
-					color: exposed ? greenColor(55) : greyColor(40),
-					'&:hover': { color: exposed ? greenColor(65) : greyColor(70) },
-				}}
-			>
-				{exposed ? <SquareCheck size={18} strokeWidth={1.5} /> : <Square size={18} strokeWidth={1.25} />}
-			</IconButton>
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<Button
+					variant='ghost'
+					size='icon'
+					onClick={handleToggle}
+					className={cn(
+						// Без фона и масштаба на нажатие; фокус — обводкой (тени внутри ноды гасит node-win.css).
+						'nodrag h-[26px] w-[26px] p-0 hover:bg-transparent active:scale-100 focus-visible:outline focus-visible:outline-1 focus-visible:outline-ring [&_svg]:size-auto',
+						exposed ? 'text-success hover:text-success/80' : 'text-ws-5 hover:text-ws-3',
+					)}
+				>
+					{exposed ? <SquareCheck size={18} strokeWidth={1.5} /> : <Square size={18} strokeWidth={1.25} />}
+				</Button>
+			</TooltipTrigger>
+			{/* Портал — подсказка не должна масштабироваться с холстом и прятаться под соседней нодой. */}
+			<TooltipPortal>
+				<TooltipContent side='top' className='text-xs'>
+					{exposed ? 'Показывается на сайте' : 'Показать на сайте'}
+				</TooltipContent>
+			</TooltipPortal>
 		</Tooltip>
 	);
 }

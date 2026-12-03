@@ -1,0 +1,324 @@
+// runPluginV2.ts — исполнение шага с плагином v2 на машине
+// (openspec/changes/add-portable-plugins, спека plugin-hosts; виды полей и повторяемые
+// входы — move-plugins-to-v2, design, решения 1–3).
+//
+// Тот же `run.js`, что выполняет сервер сайта: `run({ inputs, params }, ctx)`.
+//   inputs — порты описания из `execObj.import` (значения уже разрешены processItem'ом);
+//            повторяемый вход (`repeat`) — все копии одним списком `inputs[id]` и каждая
+//            отдельно `inputs['<id>#n']` (n с 1: сам вход, затем копии «+» по порядку);
+//   params — поля описания: значение из графа, связь во вход поля его перекрывает,
+//            незаданное — умолчанием, скрытое условием — не передаётся (`effectiveParams`).
+//            Значение — к виду поля: списки (`tags`, `saveTo`, `range`) — как есть,
+//            `timecode` — секундами, `path` — полным путём (относительный — от папки проекта);
+//   ctx    — MachineContext (machineContext.ts) с временной папкой шага; связь в поле
+//            `saveTo` уходит не в params, а в `ctx.output` (папка перед частями маски);
+//   выход  — RunOutputs → прежний выход ноды: один выход — его список.
+//
+// Остальное (пул ресурсов, события лог-окна, проверка выходов, цена) — общее с v1 и
+// живёт в processItem.
+
+import type { FieldValue, NodeDescription, NodeField, RunFn, RunInputs, RunOutputs, RunParams } from '@kit/plugin/contract';
+import type { MachineContext } from '@kit/plugin/define';
+import { effectiveParams } from '@kit/plugin/fields';
+import { convertTimecodeToSeconds } from '@kit/utils/timecode';
+import { isAbsolute, join } from '@plugin-api/path';
+import type { PluginContext } from '@/PluginAPI/host';
+import { createMachineContext } from '@/PluginAPI/machineContext';
+import { repeatAddId } from '@/Utils/pluginNodeV2';
+import { nanoid } from 'nanoid';
+
+/** Значение входа как строка договора: пути и тексты как есть, остальное — текстом. */
+function asInputValue(v: unknown): string | null {
+	if (v === null || v === undefined) return null;
+	if (typeof v === 'string') return v;
+	if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+	try {
+		return JSON.stringify(v);
+	} catch {
+		return String(v);
+	}
+}
+
+/** Пришедшее связью — списком, без пустот (значения как есть). */
+function rawList(raw: unknown): unknown[] {
+	const list = Array.isArray(raw) ? raw : raw === undefined ? [] : [raw];
+	return list.filter((v) => v !== null && v !== undefined);
+}
+
+function inputList(raw: unknown): string[] {
+	return rawList(raw)
+		.map(asInputValue)
+		.filter((v): v is string => v !== null);
+}
+
+/** Число из значения: строка таймкода (`00:01:30`, `90`) — секундами. */
+function toNumber(v: unknown, timecode: boolean): number | undefined {
+	if (typeof v === 'number') return Number.isFinite(v) ? v : undefined;
+	if (typeof v !== 'string' || v.trim() === '') return undefined;
+	if (timecode) return convertTimecodeToSeconds(v);
+	const n = Number(v.trim().replace(',', '.'));
+	return Number.isFinite(n) ? n : undefined;
+}
+
+/** Пара `[от, до]`: массив, JSON-строка «[a, b]» или два значения подряд. */
+function toRange(list: readonly unknown[], timecode: boolean): [number, number] | undefined {
+	let pair: readonly unknown[] = list;
+	if (list.length === 1) {
+		const one = list[0];
+		if (Array.isArray(one)) pair = one;
+		else if (typeof one === 'string' && one.trim().startsWith('[')) {
+			try {
+				const parsed = JSON.parse(one);
+				if (Array.isArray(parsed)) pair = parsed;
+			} catch {
+				// не JSON — пары нет
+			}
+		}
+	}
+	if (pair.length < 2) return undefined;
+	const lo = toNumber(pair[0], timecode);
+	const hi = toNumber(pair[1], timecode);
+	return lo === undefined || hi === undefined ? undefined : [lo, hi];
+}
+
+/** Список строк (`tags`, `saveTo`): одна строка — список из неё. */
+function stringList(value: unknown): string[] {
+	if (Array.isArray(value)) return value.map(asInputValue).filter((v): v is string => v !== null && v !== '');
+	return typeof value === 'string' && value !== '' ? [value] : [];
+}
+
+/**
+ * Путь из `pathNavigator`: относительный — от папки проекта (`projectPathGD`), как его
+ * разворачивали плагины v1 (`selectFile`, `AEprocess`, `AIcomfyUI`).
+ */
+function fullPath(value: string, description: Record<string, any>): string {
+	if (value === '' || isAbsolute(value) || !description.projectPathGD) return value;
+	return join(description.projectPathGD, ...value.split(/[\\/]/).filter(Boolean));
+}
+
+/** Значение свойства из графа (`execObj[id]`) — к виду поля. */
+function fromGraph(field: NodeField, value: unknown, description: Record<string, any>): FieldValue | undefined {
+	if (value === undefined) return undefined;
+	switch (field.kind) {
+		case 'tags':
+		case 'saveTo':
+			return stringList(value);
+		case 'range':
+			return Array.isArray(value) ? toRange(value, field.format === 'timecode') : undefined;
+		case 'timecode':
+			// Значение `timecode` v1 бывает и строкой таймкода.
+			return toNumber(Array.isArray(value) ? value[0] : value, true);
+		case 'path': {
+			const v = Array.isArray(value) ? value[0] : value;
+			return typeof v === 'string' ? fullPath(v, description) : undefined;
+		}
+		default:
+			// У выбора в программе бывает массив (`autocomplete`) — берём первый.
+			if (Array.isArray(value)) return (value[0] ?? undefined) as FieldValue | undefined;
+			return value as FieldValue;
+	}
+}
+
+/** Значение поля, пришедшее связью (список выхода ноды), — к виду поля. */
+function fromConnection(field: NodeField, list: readonly unknown[]): FieldValue | undefined {
+	const strings = inputList(list);
+	switch (field.kind) {
+		case 'tags':
+			return strings;
+		case 'range':
+			return toRange(list, field.format === 'timecode');
+		case 'timecode':
+			return toNumber(list[0], true);
+		case 'number':
+		case 'slider':
+			return toNumber(list[0], false) ?? strings[0];
+		case 'checkbox':
+			return list[0] === true || strings[0] === 'true' || strings[0] === '1';
+		default:
+			return strings[0];
+	}
+}
+
+/** Ключи `execObj`, которые кладёт сборка очереди, а не свойства ноды (createProcessQueue). */
+const STEP_KEYS = new Set(['id', 'nodeType', 'import', 'isTerminal', 'output', 'functionName', 'nodeLabel', 'pluginId', 'pluginVersion', 'colorType', 'cost', 'costUnit']);
+
+/**
+ * Копии повторяемых входов: вход → ключи копий по порядку.
+ *
+ * «+» (`addLink`) добавляет копию как свойство-связь с подписью, и, как у v1, её значение
+ * лежит в `execObj` и `import` ПО ПОДПИСИ (`getNeededPropsFromNode`). Чья это копия, по
+ * подписи не понять — по месту: «+» вставляет копию прямо перед собой, а `execObj` хранит
+ * свойства по порядку, значит копии входа — ключи между ключом входа и ключом его «+»
+ * (неподключённые тоже — их значение `[]`).
+ *
+ * Порядок ключей теряется, если граф прошёл сериализацию с сортировкой (задача воркера
+ * через Rust). Тогда подключённые копии, которым места не нашлось, отходят первому
+ * повторяемому входу в порядке `import`; неподключённые не видны.
+ */
+export function repeatCopies(execObj: Record<string, any>, node: NodeDescription): Map<string, string[]> {
+	const repeats = node.inputs.filter((p) => p.repeat);
+	const out = new Map<string, string[]>(repeats.map((p) => [p.id, []]));
+	if (repeats.length === 0) return out;
+
+	const known = new Set([
+		...node.inputs.map((p) => p.id),
+		...node.fields.map((f) => f.id),
+		...(node.customInputs ?? []).map((g) => g.id),
+		...repeats.map((p) => repeatAddId(p.id)),
+	]);
+	const isCopy = (key: string) => !known.has(key) && !STEP_KEYS.has(key);
+	const keys = Object.keys(execObj);
+	const taken = new Set<string>();
+	for (const port of repeats) {
+		const from = keys.indexOf(port.id);
+		const to = keys.indexOf(repeatAddId(port.id));
+		if (from < 0 || to <= from) continue;
+		for (const key of keys.slice(from + 1, to)) {
+			if (!isCopy(key) || taken.has(key)) continue;
+			out.get(port.id)!.push(key);
+			taken.add(key);
+		}
+	}
+	const rest = (node.customInputs?.length ? [] : Object.keys(execObj.import ?? {})).filter((key) => isCopy(key) && !taken.has(key));
+	if (rest.length) out.get(repeats[0].id)!.push(...rest);
+	return out;
+}
+
+export interface RunV2Args {
+	execObj: Record<string, any>;
+	node: NodeDescription;
+	run: RunFn<MachineContext>;
+	pluginCtx: PluginContext;
+	runId: string;
+	/**
+	 * `description` элемента: маски путей (`ctx.output`), словарь видов файлов
+	 * (`ctx.fileKinds`), `infoText` (`ctx.progress`), папка проекта (поле `path`).
+	 * Вне обработки — пустой.
+	 */
+	description?: Record<string, any>;
+}
+
+/** Служебные ключи, которые не бывают свойствами, добавленными человеком. */
+const CUSTOM_STEP_KEYS = new Set([...STEP_KEYS, 'output', 'isValid', 'comment', 'label']);
+
+/** Ключ независимого свойства `customInputs`, а не статического порта/поля/кнопки. */
+function isCustomKey(key: string, node: NodeDescription): boolean {
+	if (CUSTOM_STEP_KEYS.has(key)) return false;
+	if (node.inputs.some((p) => p.id === key || (p.repeat && repeatAddId(p.id) === key))) return false;
+	if (node.fields.some((f) => f.id === key)) return false;
+	return !(node.customInputs ?? []).some((g) => g.id === key);
+}
+
+/** Литеральное значение добавленного свойства — без преобразования его смысла. */
+function customParam(value: unknown): FieldValue | undefined {
+	if (value === undefined) return undefined;
+	if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
+	if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
+	if (Array.isArray(value)) {
+		if (value.every((v) => typeof v === 'string')) return value as string[];
+		if (value.every((v) => typeof v === 'number' && Number.isFinite(v))) return value as number[];
+		return value.map(asInputValue).filter((v): v is string => v !== null);
+	}
+	if (typeof value === 'object') return value as Record<string, unknown>;
+	return String(value);
+}
+
+export interface CallArgsV2 {
+	inputs: RunInputs;
+	params: RunParams;
+	/** Пути, пришедшие связью в поля `saveTo`: id поля → пути (для `ctx.output`). */
+	saveToLinks: Record<string, string[]>;
+}
+
+/** Входы и параметры для `run` — отдельно, чтобы их было видно в журнале и проверке. */
+export function callArgsV2(execObj: Record<string, any>, node: NodeDescription, description: Record<string, any> = {}): CallArgsV2 {
+	const imported: Record<string, unknown> = execObj.import ?? {};
+
+	const inputs: RunInputs = {};
+	const copies = repeatCopies(execObj, node);
+	for (const port of node.inputs) {
+		const own = inputList(imported[port.id]);
+		if (!port.repeat) {
+			inputs[port.id] = own;
+			continue;
+		}
+		const each = [own, ...(copies.get(port.id) ?? []).map((key) => inputList(imported[key]))];
+		inputs[port.id] = each.flat();
+		each.forEach((list, i) => {
+			inputs[`${port.id}#${i + 1}`] = list;
+		});
+	}
+
+	// Независимые свойства, добавленные человеком: значения со связей — по их именам.
+	// Позиция в execObj не нужна, поэтому сортировка ключей задачи воркера безразлична.
+	if (node.customInputs?.length) {
+		for (const [key, value] of Object.entries(imported)) {
+			if (isCustomKey(key, node)) inputs[key] = inputList(value);
+		}
+	}
+
+	const raw: Record<string, FieldValue> = {};
+	const saveToLinks: Record<string, string[]> = {};
+	for (const field of node.fields) {
+		const connected = field.input ? rawList(imported[field.id]) : [];
+		let value: FieldValue | undefined;
+		if (field.kind === 'saveTo') {
+			// Связь в «Куда сохранить» — папка перед частями маски (как `import.targetPath`
+			// у v1), а не замена самих частей: их по-прежнему берут из графа.
+			const links = inputList(connected);
+			if (links.length) saveToLinks[field.id] = links;
+			value = fromGraph(field, execObj[field.id], description);
+		} else {
+			const linked = connected.length > 0 ? fromConnection(field, connected) : undefined;
+			value = linked !== undefined ? linked : fromGraph(field, execObj[field.id], description);
+		}
+		if (value !== undefined) raw[field.id] = value;
+	}
+	if (node.customInputs?.length) {
+		for (const [key, value] of Object.entries(execObj)) {
+			if (!isCustomKey(key, node)) continue;
+			// Как _item[label] у v1: у Link здесь место значения ('' / accepted type), а
+			// inputs[label] затем перекрывает его. Это сохраняет и порядок ключей aeInput.
+			const param = customParam(value);
+			if (param !== undefined) raw[key] = param;
+		}
+	}
+	return { inputs, params: effectiveParams(node.fields, raw), saveToLinks };
+}
+
+/** Выход ноды из `RunOutputs`: у программы выход один — первый объявленный. */
+export function outputOfV2(outputs: RunOutputs, node: NodeDescription): unknown[] {
+	if (!outputs || typeof outputs !== 'object' || Array.isArray(outputs)) {
+		throw new Error(`run.js плагина ${node.id}@${node.line} вернул не объект выходов: ${JSON.stringify(outputs)?.slice(0, 200)}`);
+	}
+	const port = node.outputs[0];
+	if (!port) return [];
+	const value = (outputs as Record<string, unknown>)[port.id];
+	if (value === undefined) return [];
+	return Array.isArray(value) ? value : [value];
+}
+
+export async function runPluginV2({ execObj, node, run, pluginCtx, runId, description = {} }: RunV2Args): Promise<unknown[]> {
+	const { inputs, params, saveToLinks } = callArgsV2(execObj, node, description);
+
+	// Своя временная папка шага: сюда плагин кладёт выходные файлы (на сайте — то же).
+	const { fs, paths } = pluginCtx;
+	const safeStep = String(pluginCtx.stepId ?? 'step').replace(/[^A-Za-z0-9_.-]/g, '_');
+	const tmpDir = join(await paths.tmpdir(), 'ffw-plugins', runId.replace(/[^A-Za-z0-9_.-]/g, '_'), `${node.id}-${safeStep}-${nanoid(6)}`);
+	await fs.mkdir(tmpDir);
+
+	let keepTmp = false;
+	try {
+		const ctx = createMachineContext(pluginCtx, tmpDir, { node, description, params, saveToLinks, isTerminal: Boolean(execObj.isTerminal) });
+		const outputs = await run({ inputs, params }, ctx);
+		const output = outputOfV2(outputs, node);
+		// Выходные файлы во временной папке нужны следующим нодам — тогда папку не трогаем.
+		// Пустую или ненужную (результаты легли по путям `ctx.output`) убираем сразу.
+		keepTmp = output.some((v) => typeof v === 'string' && (v === tmpDir || v.startsWith(`${tmpDir}/`) || v.startsWith(`${tmpDir}\\`)));
+		return output;
+	} finally {
+		if (!keepTmp) {
+			await fs.remove(tmpDir).catch((e: unknown) => pluginCtx.log('warn', `временная папка шага не убрана: ${tmpDir} (${e instanceof Error ? e.message : String(e)})`));
+		}
+	}
+}

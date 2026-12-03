@@ -1,6 +1,6 @@
-import { CheckboxProps } from '@mui/material';
 import { Edge, Node, Viewport } from '@xyflow/react';
 import type { NumericFormat } from '@/Utils/numericFormat';
+import type { FieldCondition } from '@kit/plugin/contract';
 
 export enum HandlerType {
 	TARGET = 'target',
@@ -110,6 +110,12 @@ export interface PropertyBase<CT extends string, CP> {
 	 */
 	exposedToSite?: boolean;
 	/**
+	 * Условие показа — только у свойств нод плагинов v2 (из `node.json`, грамматика
+	 * `FieldCondition` договора). Пока условие ложно, `GenericProperty` свойство не рисует,
+	 * а движок обработки не передаёт его значение в `run`. У нод v1 поля нет.
+	 */
+	showIf?: FieldCondition;
+	/**
 	 * Свойство добавлено пользователем на ноде через «+» (а не пришло из ui.json
 	 * плагина): у него редактируется имя, оно удаляется корзиной и ему можно
 	 * написать свой tooltip. См. `isDynamicProperty`.
@@ -169,6 +175,7 @@ export const EXPOSABLE_MODAL_CONTROL_TYPES: ReadonlySet<string> = new Set([
 	'videoAdjustment',
 	'keying',
 	'convertSettings',
+	'pluginWindow',
 	'collectScheme',
 	// Значение — дерево требований к папке. Своим редактором рисует и нода, и сайт:
 	// сайт разворачивает это дерево в форму сбора файлов, поэтому ему нужны и имя
@@ -253,7 +260,17 @@ export const ENCODE_CONTROL_TYPES: ReadonlySet<string> = new Set([
  */
 export const BARE_ENCODE_CONTROL_TYPE = 'encodeSettings';
 
-export interface CheckboxPropertyControlProps extends CheckboxProps {
+/**
+ * Общие поля чекбокса — вместо MUI `CheckboxProps` (переезд NODE_WIN на kit/ui).
+ * Из MUI-набора не читалось ни одно поле — ни в коде, ни в ui.json плагинов (там у
+ * чекбокса только label/tooltip/value), поэтому здесь только два общих флага.
+ */
+interface CheckboxBaseProps {
+	checked?: boolean;
+	disabled?: boolean;
+}
+
+export interface CheckboxPropertyControlProps extends CheckboxBaseProps {
 	label?: string;
 	tooltip?: string;
 	value: boolean;
@@ -444,6 +461,16 @@ export interface OverlaySettingsPropertyControlProps {
 
 export type OverlaySettingsProperty = PropertyBase<'overlaySettings', OverlaySettingsPropertyControlProps>;
 
+export interface PluginWindowPropertyControlProps {
+	label?: string;
+	tooltip?: string;
+	value: Record<string, unknown>;
+	pluginId: string;
+	pluginVersion: string;
+}
+
+export type PluginWindowProperty = PropertyBase<'pluginWindow', PluginWindowPropertyControlProps>;
+
 export interface VideoAdjustmentPropertyControlProps {
 	label?: string;
 	tooltip?: string;
@@ -587,6 +614,7 @@ export type Property =
 	| JsonNavigatorProperty
 	| AddPathProperty
 	| OverlaySettingsProperty
+	| PluginWindowProperty
 	| VideoAdjustmentProperty
 	| KeyingProperty
 	| ConvertSettingsProperty

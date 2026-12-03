@@ -7,10 +7,11 @@
 // Эмиты log-window событий идут через invoke в Rust → forward в logWindow.
 
 import { basename, dirname, join } from '@plugin-api/path';
-import { loadPlugin } from '@/PluginAPI/loader';
+import { loadNodeDescription, loadPlugin, loadPluginManifest } from '@/PluginAPI/loader';
+import { runPluginV2 } from './runPluginV2';
 // Host-API плагинов: единственная живая копия обёрток. Раньше они инлайнились в
 // каждый бандл из plugins-dev/_template/tauri.ts — см. шапку host.ts.
-import { hostServices, invokeHost, execOnLane, ffmpegOnLane, isHostAbort, type PluginContext } from '@/PluginAPI/host';
+import { hostServices, invokeHost, execOnLane, ffmpegOnLane, isHostAbort, pluginMasks, type PluginContext } from '@/PluginAPI/host';
 import { acquirePool, releasePool, resolvePool } from './ResourcePool';
 import { typeOfFile_store } from '@/Store/MainWin/pathPattern_store';
 import { commands, unwrap } from '@/Utils/specta';
@@ -579,9 +580,17 @@ async function executeDefault(stepId: string, stepObj: any, ctx: ExecutionContex
 		// вызовов одного плагина гонялись бы за общим module-local `_bound`.
 		const execToken = `${ctx.itemId}-${stepId}-${Date.now().toString(36)}`;
 		const pluginModule = await loadPlugin(execObj.pluginId, execObj.pluginVersion, execToken);
-		const pluginFn = resolveCallable(pluginModule);
+		// Формат сборки: v2 (`run.js` + `node.json`) зовётся по договору kit/plugin/contract.ts,
+		// v1 — как раньше. Манифест загрузчик уже прочёл и держит в кэше.
+		const { apiVersion } = await loadPluginManifest(execObj.pluginId, execObj.pluginVersion);
+		const isV2 = apiVersion === 2;
+		const pluginFn = isV2 ? (typeof pluginModule?.default === 'function' ? pluginModule.default : null) : resolveCallable(pluginModule);
 		if (!pluginFn) {
-			throw new Error(`Plugin ${execObj.pluginId}@${execObj.pluginVersion} has no callable export`);
+			throw new Error(
+				isV2
+					? `Plugin ${execObj.pluginId}@${execObj.pluginVersion}: в run.js нет export default`
+					: `Plugin ${execObj.pluginId}@${execObj.pluginVersion} has no callable export`,
+			);
 		}
 
 		// Захватывает стоимость от плагинов с costUnit='fromSite'
@@ -633,6 +642,8 @@ async function executeDefault(stepId: string, stepObj: any, ctx: ExecutionContex
 			// Снимок возможностей железа, загруженный на старте прогона (startProcessing).
 			// Через контекст, а не импортом: у плагина своя копия hwaccel.ts в бандле.
 			hwCaps: getHwCaps(),
+			// Маски с description этого шага (у итерации Loop — со своим loopIndex).
+			masks: pluginMasks(ctx.description),
 			pluginId: execObj.pluginId,
 			pluginVersion: execObj.pluginVersion,
 			log: (level, text, meta) => send('log', { level, text, meta, itemId: ctx.itemId, stepId: logStepId }),
@@ -647,12 +658,20 @@ async function executeDefault(stepId: string, stepObj: any, ctx: ExecutionContex
 		// module-local `_bound`, в который мы биндим per-execution sendToMW через
 		// onLoad. loader.ts даёт свежий module-instance на каждый execToken, так
 		// что параллельные вызовы одного плагина не делят `_bound`.
-		if (typeof pluginModule.onLoad === 'function') {
+		if (!isV2 && typeof pluginModule.onLoad === 'function') {
 			pluginModule.onLoad({ sendToMW });
 		}
 
-		const result = await pluginFn(execObj, ctx.description, pluginCtx);
-		const output = Array.isArray(result) ? result : [result];
+		let output: unknown[];
+		if (isV2) {
+			// Строка состояния на старте шага; дальше плагин пишет её сам (`ctx.progress`), как v1.
+			sendToMW('statusbar', { text: `${ctx.description?.infoText ?? ''}: [${execObj.nodeLabel ?? execObj.pluginId}]` });
+			const node = await loadNodeDescription(execObj.pluginId, execObj.pluginVersion);
+			output = await runPluginV2({ execObj, node, run: pluginFn, pluginCtx, runId: ctx.runId, description: ctx.description ?? {} });
+		} else {
+			const result = await pluginFn(execObj, ctx.description, pluginCtx);
+			output = Array.isArray(result) ? result : [result];
+		}
 		// До `node:done` и до записи в results: несуществующий выход должен падать
 		// здесь, на своём узле, а не через одну ноду в виде «файл не найден».
 		await assertOutputsExist(output, stepId);

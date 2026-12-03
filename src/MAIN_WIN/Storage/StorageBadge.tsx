@@ -11,9 +11,10 @@
 // одновременно либо синхронизирован, либо качается, и терять эту информацию нельзя.
 
 import type { CSSProperties } from 'react';
-import { Box, Tooltip, alpha, useTheme } from '@mui/material';
 import { Cloud, CloudDownload, CircleCheck, CircleArrowUp, RefreshCw, TriangleAlert, Pin } from 'lucide-react';
 import type { FileState, FolderAggregate } from '@/bindings';
+import { cn } from '@kit/ui/cn';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
 
 const SIZE = 20;
 /** Как в TopPanelGD/TopPanelLocal: единообразие толщины делает иконку «своей». */
@@ -59,25 +60,17 @@ const FOLDER_LOOK: Record<FolderAggregate, Look> = {
 	error: { Icon: TriangleAlert, tone: 'error', title: 'Внутри есть ошибка' },
 };
 
-function useTone(tone: Look['tone']) {
-	const t = useTheme();
-	switch (tone) {
-		// Состояние покоя: цвета нет вообще. Таких файлов большинство, и раскрасить
-		// их значит зашумить весь список.
-		case 'muted':
-			return t.palette.text.disabled;
-		case 'secondary':
-			return t.palette.text.secondary;
-		// Тоже покой, но приятно видеть — приглушаем сильно.
-		case 'success':
-			return alpha(t.palette.success.main, 0.6);
-		// Требует действия — здесь цвет оправдан.
-		case 'warning':
-			return alpha(t.palette.warning.main, 0.8);
-		case 'error':
-			return alpha(t.palette.error.main, 0.8);
-	}
-}
+const TONE: Record<Look['tone'], string> = {
+	// Состояние покоя: цвета нет вообще. Таких файлов большинство, и раскрасить
+	// их значит зашумить весь список.
+	muted: 'text-ws-4',
+	secondary: 'text-muted-foreground',
+	// Тоже покой, но приятно видеть — приглушаем сильно.
+	success: 'text-success/60',
+	// Требует действия — здесь цвет оправдан.
+	warning: 'text-warning/80',
+	error: 'text-destructive/80',
+};
 
 interface Props {
 	state?: FileState | null;
@@ -102,7 +95,7 @@ interface Props {
 
 export function StorageBadge({ state, aggregate, pinned, progress, error, onAction, actionHint }: Props) {
 	const look = state ? FILE_LOOK[state] : aggregate ? FOLDER_LOOK[aggregate] : null;
-	const color = useTone(look?.tone ?? 'muted');
+	const color = TONE[look?.tone ?? 'muted'];
 
 	if (!look) return null;
 
@@ -126,7 +119,7 @@ export function StorageBadge({ state, aggregate, pinned, progress, error, onActi
 	// из них не давала никакого эффекта, если строка рендерилась через другую. Теперь
 	// стиль один, а разница между режимами только в размере и позиции.
 	const pinStyle: CSSProperties = pinOnly
-		? { rotate: '35deg', fill: 'green' }
+		? { rotate: '35deg', fill: 'hsl(var(--success))' }
 		: {
 				position: 'absolute',
 				bottom: -1,
@@ -135,7 +128,7 @@ export function StorageBadge({ state, aggregate, pinned, progress, error, onActi
 				// Контур цветом фона: накладка читается поверх линий значка, а не
 				// сливается с ними.
 				paintOrder: 'stroke',
-				stroke: 'rgba(0,0,0,0.55)',
+				stroke: 'hsl(var(--ws-well) / 0.55)',
 				strokeWidth: 3,
 			};
 
@@ -151,50 +144,44 @@ export function StorageBadge({ state, aggregate, pinned, progress, error, onActi
 	const подсказка = onAction && actionHint ? `${состояние} · ${actionHint}` : состояние;
 
 	return (
-		<Tooltip title={подсказка} placement='left' arrow>
-			<Box
-				onClick={
-					onAction
-						? (e) => {
-								// Строка под значком — кнопка выбора и перехода в папку.
-								// Без этого клик по облачку заодно уводил бы вглубь.
-								e.stopPropagation();
-								e.preventDefault();
-								onAction();
-							}
-						: undefined
-				}
-				// Двойной клик по строке файла открывает его во внешней программе, и
-				// это событие идёт мимо `onClick`: без гашения быстрый двойной тык по
-				// облачку заодно открывал бы файл.
-				onDoubleClick={onAction ? (e) => e.stopPropagation() : undefined}
-				sx={{
-					display: 'inline-flex',
-					alignItems: 'center',
-					gap: '3px',
-					position: 'relative',
-					flexShrink: 0,
-					color,
-					// Статичные стили: анимации и тени на строках списка перекрашивают
-					// весь слой и дают мерцание при наведении.
-					transition: 'none',
-					...(onAction && {
-						cursor: 'pointer',
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<span
+					onClick={
+						onAction
+							? (e) => {
+									// Строка под значком — кнопка выбора и перехода в папку.
+									// Без этого клик по облачку заодно уводил бы вглубь.
+									e.stopPropagation();
+									e.preventDefault();
+									onAction();
+								}
+							: undefined
+					}
+					// Двойной клик по строке файла открывает его во внешней программе, и
+					// это событие идёт мимо `onClick`: без гашения быстрый двойной тык по
+					// облачку заодно открывал бы файл.
+					onDoubleClick={onAction ? (e) => e.stopPropagation() : undefined}
+					className={cn(
+						'relative inline-flex shrink-0 items-center gap-[3px]',
+						color,
+						// Статичные стили: анимации и тени на строках списка перекрашивают
+						// весь слой и дают мерцание при наведении.
+						'transition-none',
 						// Подсветку даём цветом, а не тенью и не масштабом: тень на строке
 						// React-Flow-подобного списка перекрашивает весь слой и мерцает.
-						'&:hover': { color: 'primary.main' },
-					}),
-				}}
-			>
-				{/* Пин заменяет значок состояния — значит второй иконки в этой ветке нет. */}
-				{!pinOnly && <Icon size={SIZE} strokeWidth={STROKE} />}
-				{pct !== null && (
-					<Box component='span' sx={{ fontSize: 10, lineHeight: 1, userSelect: 'none', fontVariantNumeric: 'tabular-nums' }}>
-						{pct}%
-					</Box>
-				)}
-				{pinned && pinNode}
-			</Box>
+						onAction && 'cursor-pointer hover:text-primary',
+					)}
+				>
+					{/* Пин заменяет значок состояния — значит второй иконки в этой ветке нет. */}
+					{!pinOnly && <Icon size={SIZE} strokeWidth={STROKE} />}
+					{pct !== null && <span className='select-none text-[0.625rem] leading-none tabular-nums'>{pct}%</span>}
+					{pinned && pinNode}
+				</span>
+			</TooltipTrigger>
+			<TooltipContent side='left' className='text-xs'>
+				{подсказка}
+			</TooltipContent>
 		</Tooltip>
 	);
 }

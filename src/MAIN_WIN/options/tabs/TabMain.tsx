@@ -1,14 +1,19 @@
 import { useEffect, useMemo, useState } from 'react';
 import { commands, unwrap } from '@/Utils/specta';
-import { Autocomplete, Box, Button, Checkbox, IconButton, MenuItem, Select, TextField, Typography } from '@mui/material';
-import { AlertTriangle, CheckCircle, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { Button } from '@kit/ui/button';
+import { Checkbox } from '@kit/ui/checkbox';
+import { cn } from '@kit/ui/cn';
+import { Command, CommandInput, CommandItem, CommandList } from '@kit/ui/command';
+import { Popover, PopoverContent, PopoverTrigger } from '@kit/ui/popover';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@kit/ui/select';
+import { Slider } from '@kit/ui/slider';
+import { ChevronDown, RotateCcw, Search, Trash2 } from 'lucide-react';
 import { appSettings_client } from '@/Store/Settings/appSettings_client';
 import { pathPattern_store, typeOfNodes_store } from '@/Store/MainWin/pathPattern_store';
-import { cyanColor, greyColor } from '@/Store/Color/grayColor';
 import { usePostingAvailable } from '@/PROCESSING/autoPost/usePostingAvailable';
 import { useWorkerAvailable } from '@/PROCESSING/remoteWorker/useWorkerAvailable';
-import MySettingRow from './settings/MySettingRow';
-import MyTooltip from '@/MAIN_WIN/Universal/MyTooltip';
+import { readUiScale, UI_SCALE_DEFAULT, UI_SCALE_LIMITS, writeUiScale, type UiScale } from '@/Utils/uiScale';
+import MySettingRow, { SettingHint } from './settings/MySettingRow';
 import MyAutocomplete from '@/MAIN_WIN/Universal/MyAutocomplete';
 import { filePathNamePattern } from '@/NODE_WIN/utils/searchTypes';
 import { COLOR_TYPE_EXCLUDED, COLOR_TYPE_REQUIRES_EXECUTABLE, RESOURCE_POOL_DEFAULT_LIMITS } from '@/types/appSettings';
@@ -175,21 +180,149 @@ function mergePatch(prev: AppSettings, p: AppSettingsPatch): AppSettings {
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
 	return (
-		<Box sx={{ mb: 2, pb: 1.5, borderBottom: `1px solid ${greyColor(22)}` }}>
-			<Typography
-				sx={{
-					color: cyanColor(80),
-					fontSize: '0.95rem',
-					fontWeight: 600,
-					mb: 0.8,
-					textTransform: 'uppercase',
-					letterSpacing: '0.5px',
-				}}
-			>
-				{title}
-			</Typography>
-			<Box sx={{ display: 'flex', flexDirection: 'column' }}>{children}</Box>
-		</Box>
+		<div className='mb-4 border-b border-border/60 pb-3'>
+			<div className='mb-1.5 text-[0.95rem] font-semibold uppercase tracking-[0.5px] text-primary'>{title}</div>
+			<div className='flex flex-col'>{children}</div>
+		</div>
+	);
+}
+
+// Выбор часового пояса: поле со значением, по клику — список с поиском
+// (по городу, по-русски и латиницей, и по смещению — filterTz).
+function TzPicker({
+	options,
+	value,
+	onChange,
+	width,
+}: {
+	options: TzOption[];
+	value: TzOption;
+	onChange: (v: TzOption | null) => void;
+	width: number;
+}) {
+	const [open, setOpen] = useState(false);
+	const [query, setQuery] = useState('');
+	const filtered = useMemo(() => filterTz(options, query), [options, query]);
+
+	return (
+		<Popover
+			open={open}
+			onOpenChange={(next) => {
+				setOpen(next);
+				if (!next) setQuery('');
+			}}
+		>
+			<PopoverTrigger asChild>
+				<button
+					type='button'
+					className='flex h-6 min-w-0 items-center gap-1 border-b border-input text-left text-sm text-ws-2 outline-none hover:border-ws-3 focus-visible:border-ring'
+					style={{ width }}
+				>
+					<Search size={14} className='shrink-0 opacity-50' />
+					<span className='min-w-0 flex-1 truncate'>{value.label}</span>
+					<ChevronDown size={14} className='shrink-0 opacity-50' />
+				</button>
+			</PopoverTrigger>
+			<PopoverContent align='end' className='w-auto min-w-[var(--radix-popover-trigger-width)] max-w-[22rem] p-0'>
+				<Command shouldFilter={false} loop defaultValue={value.zone || MACHINE_TZ}>
+					<CommandInput value={query} onValueChange={setQuery} placeholder='город или +3' className='h-9' />
+					<CommandList className='max-h-72'>
+						{filtered.length === 0 ? (
+							<div className='px-3 py-2 text-sm text-muted-foreground'>не найдено</div>
+						) : (
+							filtered.map((o) => (
+								<CommandItem
+									key={o.zone || MACHINE_TZ}
+									value={o.zone || MACHINE_TZ}
+									onSelect={() => {
+										onChange(o);
+										setOpen(false);
+										setQuery('');
+									}}
+									className={cn(
+										"data-[selected='true']:bg-ws-select/35 data-[selected=true]:text-foreground",
+										o.zone === value.zone && 'bg-ws-select/15',
+									)}
+								>
+									<span className='min-w-0 flex-1 truncate'>{o.label}</span>
+									{o.offset && <span className='ml-2 shrink-0 text-[0.8rem] text-ws-4'>UTC{o.offset === '0' ? '' : o.offset}</span>}
+								</CommandItem>
+							))
+						)}
+					</CommandList>
+				</Command>
+			</PopoverContent>
+		</Popover>
+	);
+}
+
+// ============ ВИД ============
+// Размер шрифта, скругления и отступы (openspec/changes/move-program-ui-to-tailwind, design §2).
+// Мимо черновика настроек: значения живут в localStorage (src/Utils/uiScale.ts), а не в
+// settings.json, — применяются сразу при каждом движении ползунка, кнопка «Сохранить» их не касается.
+// Остальные окна программы получают правку событием `storage`.
+const UI_SCALE_ROWS: Array<{ key: keyof UiScale; label: string; tooltip: string }> = [
+	{
+		key: 'font',
+		label: 'Размер шрифта',
+		tooltip: 'Весь текст во всех окнах программы. Вместе с текстом растут размеры, заданные от него. Если что-то перестало помещаться — уменьшите шрифт или нажмите «Сбросить».',
+	},
+	{ key: 'radius', label: 'Скругления', tooltip: 'Скругление углов у кнопок, полей и панелей. 0% — прямые углы.' },
+	{ key: 'space', label: 'Отступы', tooltip: 'Внутренние отступы и промежутки между элементами.' },
+];
+
+const UI_SCALE_KEYS = Object.keys(UI_SCALE_DEFAULT) as Array<keyof UiScale>;
+
+function ViewSection() {
+	const [scale, setScale] = useState<UiScale>(readUiScale);
+
+	const apply = (next: UiScale) => {
+		setScale(next);
+		writeUiScale(next);
+	};
+
+	const isDefault = UI_SCALE_KEYS.every((key) => scale[key] === UI_SCALE_DEFAULT[key]);
+
+	return (
+		<Section title='Вид'>
+			{UI_SCALE_ROWS.map(({ key, label, tooltip }) => {
+				const { min, max, step } = UI_SCALE_LIMITS[key];
+				return (
+					<MySettingRow
+						key={key}
+						label={label}
+						tooltip={tooltip}
+						type='custom'
+						valueWidth={230}
+						unit={`${Math.round(scale[key] * 100)}%`}
+						node={
+							<Slider
+								aria-label={label}
+								value={[scale[key]]}
+								min={min}
+								max={max}
+								step={step}
+								onValueChange={([v]) => apply({ ...scale, [key]: v })}
+								className='py-1'
+							/>
+						}
+					/>
+				);
+			})}
+			<div className='mt-2 flex items-center gap-3'>
+				<Button
+					variant='outline'
+					size='sm'
+					disabled={isDefault}
+					onClick={() => apply({ ...UI_SCALE_DEFAULT })}
+					className='h-7 gap-1.5 px-2.5 text-[0.8125rem] [&_svg]:size-3.5'
+				>
+					<RotateCcw />
+					Сбросить
+				</Button>
+				<span className='text-xs text-ws-4'>Меняется сразу во всех открытых окнах и сохраняется между запусками.</span>
+			</div>
+		</Section>
 	);
 }
 
@@ -407,7 +540,7 @@ export default function TabMain({ draft, setDraft }: TabMainProps) {
 	);
 
 	return (
-		<Box>
+		<div>
 			{/* ============ ОСНОВНЫЕ ============ */}
 			<Section title='Основные'>
 				<MySettingRow
@@ -443,35 +576,11 @@ export default function TabMain({ draft, setDraft }: TabMainProps) {
 					unit={tzPreview}
 					unitWidth={120}
 					node={
-						<Autocomplete
-							size='small'
+						<TzPicker
 							options={tzOptions}
 							value={tzValue}
-							onChange={(_, v) => patch({ time: { zone: v?.zone ?? '' } })}
-							getOptionLabel={(o) => o.label}
-							isOptionEqualToValue={(a, b) => a.zone === b.zone}
-							filterOptions={(opts, { inputValue }) => filterTz(opts, inputValue)}
-							disableClearable
-							openOnFocus
-							noOptionsText='не найдено'
-							sx={{ width: 230 }}
-							renderOption={(props, o) => (
-								<li {...props} key={o.zone || MACHINE_TZ}>
-									<Box sx={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>{o.label}</Box>
-									{o.offset && <Box sx={{ color: greyColor(55), fontSize: '0.8rem', ml: 1 }}>UTC{o.offset === '0' ? '' : o.offset}</Box>}
-								</li>
-							)}
-							renderInput={(params) => (
-								<TextField
-									{...params}
-									variant='standard'
-									placeholder='город или +3'
-									InputProps={{
-										...params.InputProps,
-										startAdornment: <Search size={14} style={{ marginRight: 4, opacity: 0.5, flexShrink: 0 }} />,
-									}}
-								/>
-							)}
+							onChange={(v) => patch({ time: { zone: v?.zone ?? '' } })}
+							width={230}
 						/>
 					}
 				/>
@@ -494,20 +603,23 @@ export default function TabMain({ draft, setDraft }: TabMainProps) {
 				/>
 			</Section>
 
+			{/* ============ ВИД ============ */}
+			<ViewSection />
+
 			{/* ============ ИНТЕРФЕЙС ============ */}
 				<Section title='Интерфейс'>
-					<Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+					<div className='flex items-center gap-2'>
 						<Checkbox
-							size='small'
+							id='settings-show-hints'
 							checked={settings.ui?.showHints ?? false}
-							onChange={(e) => patch({ ui: { showHints: e.target.checked } })}
-							sx={{ p: 0.5 }}
+							onCheckedChange={(checked) => patch({ ui: { showHints: checked === true } })}
+							className='m-1'
 						/>
-						<Typography sx={{ color: greyColor(75), fontSize: '0.9rem' }}>
+						<label htmlFor='settings-show-hints' className='cursor-pointer text-[0.9rem] text-ws-2'>
 							Показывать подсказки к фильтрам
-						</Typography>
-						<MyTooltip text='Включает короткие пояснения к фильтрам/настройкам (видео и аудио). Тексты подсказок подключаются постепенно.' />
-					</Box>
+						</label>
+						<SettingHint text='Включает короткие пояснения к фильтрам/настройкам (видео и аудио). Тексты подсказок подключаются постепенно.' />
+					</div>
 				</Section>
 
 				{/* ============ РАСПИСАНИЕ СКАНИРОВАНИЯ ============ */}
@@ -572,10 +684,10 @@ export default function TabMain({ draft, setDraft }: TabMainProps) {
 
 			{/* ============ РЕСУРСНЫЕ ПУЛЫ ============ */}
 			<Section title='Ресурсные пулы'>
-				<Typography sx={{ color: greyColor(55), fontSize: '0.82rem', mb: 1 }}>
+				<p className='mb-2 text-[0.82rem] text-ws-4'>
 					Лимиты одновременных шагов по классу ресурса. Применяются при старте обработки.
 					Плагин попадает в пул по полю resourcePool в манифесте (или по дефолту своего colorType).
-				</Typography>
+				</p>
 				{Object.keys(RESOURCE_POOL_DEFAULT_LIMITS).map((pool) => (
 					<MySettingRow
 						key={pool}
@@ -591,21 +703,20 @@ export default function TabMain({ draft, setDraft }: TabMainProps) {
 
 			{/* ============ ЛОКАЛЬНЫЙ АРХИВ ============ */}
 			<Section title='Локальный архив'>
-				<Typography sx={{ color: greyColor(55), fontSize: '0.82rem', mb: 1 }}>
+				<p className='mb-2 text-[0.82rem] text-ws-4'>
 					Статистика по каждому обработанному файлу всегда пишется в сам проект —
 					options/_stats/$YYYY.$MM.jsonl, настраивать это не нужно и отключить нельзя: из этих
 					файлов статистику читает сайт. Здесь задаются ДОПОЛНИТЕЛЬНЫЕ архивы: сводки по дням,
 					месяцам, проектам и свой JSONL в отдельной папке.
-				</Typography>
+				</p>
 				{settings.storage.localArchives.map((archive, idx) => (
-					<Box key={idx} sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.5 }}>
+					<div key={idx} className='mb-3 flex items-center gap-2'>
 						<Checkbox
-							size='small'
 							checked={archive.enabled}
-							onChange={(e) => handleArchiveChange(idx, 'enabled', e.target.checked)}
-							sx={{ p: 0.5 }}
+							onCheckedChange={(checked) => handleArchiveChange(idx, 'enabled', checked === true)}
+							className='m-1'
 						/>
-						<Box sx={{ flex: 1, minWidth: 260 }}>
+						<div className='min-w-[260px] flex-1'>
 							<MyAutocomplete
 								options={archiveOptions}
 								value={archive.path}
@@ -614,32 +725,39 @@ export default function TabMain({ draft, setDraft }: TabMainProps) {
 								optionsOnly={false}
 								onChange={(v) => handleArchivePathChange(idx, v)}
 							/>
-						</Box>
+						</div>
 						<Select
-							size='small'
-							variant='standard'
 							value={templates.some((t) => t.id === archive.templateId) ? archive.templateId : ''}
-							onChange={(e) => handleArchiveChange(idx, 'templateId', e.target.value)}
-							sx={{ width: 200, fontSize: '0.9rem' }}
+							onValueChange={(v) => handleArchiveChange(idx, 'templateId', v)}
 						>
-							{templates.map((t) => (
-								<MenuItem key={t.id} value={t.id}>
-									{t.label}
-								</MenuItem>
-							))}
+							<SelectTrigger className='h-8 w-[200px] text-[0.9rem]'>
+								<SelectValue />
+							</SelectTrigger>
+							<SelectContent>
+								{templates.map((t) => (
+									<SelectItem key={t.id} value={t.id}>
+										{t.label}
+									</SelectItem>
+								))}
+							</SelectContent>
 						</Select>
-						<IconButton size='small' onClick={() => handleRemoveArchive(idx)}>
+						<Button
+							variant='ghost'
+							size='icon'
+							onClick={() => handleRemoveArchive(idx)}
+							className='h-7 w-7 text-ws-3 hover:bg-ws-hover hover:text-ws-1'
+						>
 							<Trash2 size={16} />
-						</IconButton>
-					</Box>
+						</Button>
+					</div>
 				))}
-				<Box sx={{ display: 'flex', flexDirection: 'row' }}>
-					<Button size='small' variant='outlined' onClick={handleAddArchive} sx={{ mt: 1, textTransform: 'none', flexGrow: 1 }}>
+				<div className='flex flex-row items-center'>
+					<Button variant='outline' size='sm' onClick={handleAddArchive} className='mt-2 h-7 flex-grow text-[0.8125rem]'>
 						+ Добавить архив
 					</Button>
-					<MyTooltip text='Динамический список локальных архивов. Каждый архив имеет чекбокс (включить/выключить), маску пути и шаблон сохранения. Нажмите «+ Добавить архив» для новой записи.' />
-				</Box>
+					<SettingHint text='Динамический список локальных архивов. Каждый архив имеет чекбокс (включить/выключить), маску пути и шаблон сохранения. Нажмите «+ Добавить архив» для новой записи.' />
+				</div>
 			</Section>
-		</Box>
+		</div>
 	);
 }

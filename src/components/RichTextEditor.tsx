@@ -1,7 +1,12 @@
+// Редактор комментария ноды (contentEditable + execCommand). Tailwind-версия
+// src/components/RichTextEditor.tsx (openspec/changes/move-node-win-to-tailwind, задача 6.1):
+// логика та же, панель и окно цвета — на kit/ui.
 import { useRef, useState, useCallback, useEffect } from 'react';
-import { Box, IconButton, Popover, Button, Stack } from '@mui/material';
-import { greyColor } from '@/Store/Color/grayColor';
+import { Button } from '@kit/ui/button';
+import { cn } from '@kit/ui/cn';
+import { AnchoredPopover } from '@/components/AnchoredPopover';
 
+// Цвета текста комментария — значения, которые пишутся в HTML (`foreColor`), а не оформление окна.
 const PRESET_COLORS = [
 	'#ffffff',
 	'#cdd6f4',
@@ -26,6 +31,9 @@ interface RichTextEditorProps {
 	minHeight?: number;
 }
 
+/** Кнопка панели: 26×26, без собственного отступа. */
+const TOOL = 'h-[26px] w-[26px] shrink-0 rounded-sm p-0 text-ws-2 hover:bg-ws-1/10 hover:text-ws-2 active:scale-100';
+
 export function RichTextEditor({ value, onChange, minHeight = 140 }: RichTextEditorProps) {
 	const editorRef = useRef<HTMLDivElement>(null);
 	const savedRangeRef = useRef<Range | null>(null);
@@ -33,11 +41,6 @@ export function RichTextEditor({ value, onChange, minHeight = 140 }: RichTextEdi
 	const colorInputRef = useRef<HTMLInputElement>(null);
 	const [activeColor, setActiveColor] = useState('#89b4fa');
 	const [colorAnchor, setColorAnchor] = useState<HTMLElement | null>(null);
-
-	const gray15 = greyColor(15);
-	const gray20 = greyColor(20);
-	const gray40 = greyColor(40);
-	const gray60 = greyColor(60);
 
 	useEffect(() => {
 		if (editorRef.current) editorRef.current.innerHTML = value || '';
@@ -111,223 +114,166 @@ export function RichTextEditor({ value, onChange, minHeight = 140 }: RichTextEdi
 		[exec],
 	);
 
-	const Divider = () => <Box sx={{ width: '1px', bgcolor: gray40, mx: 0.5, alignSelf: 'stretch', flexShrink: 0 }} />;
-
-	const toolSx = {
-		width: 26,
-		height: 26,
-		borderRadius: 0.5,
-		color: '#cdd6f4',
-		flexShrink: 0,
-		'&:hover': { bgcolor: 'rgba(255,255,255,0.1)' },
-	};
+	const divider = <div className='mx-1 w-px shrink-0 self-stretch bg-border' />;
 
 	return (
-		<Box>
+		<div>
 			{/* ── Toolbar — single row ── */}
-			<Stack
-				direction='row'
-				alignItems='center'
-				gap={0.25}
-				sx={{
-					px: 0.75,
-					py: 0.4,
-					bgcolor: gray20,
-					border: `1px solid ${gray40}`,
-					borderBottom: 'none',
-					borderRadius: '6px 6px 0 0',
-					overflow: 'hidden',
-				}}
-			>
-				<IconButton
-					size='small'
+			<div className='flex items-center gap-0.5 overflow-hidden rounded-t-md border border-b-0 border-border bg-ws-raised px-1.5 py-[3px]'>
+				<Button
+					type='button'
+					variant='ghost'
 					onMouseDown={(e) => {
 						e.preventDefault();
 						exec('bold');
 					}}
 					title='Bold (Ctrl+B)'
-					sx={toolSx}
+					className={TOOL}
 				>
-					<span style={{ fontWeight: 800, fontSize: 13, lineHeight: 1 }}>B</span>
-				</IconButton>
-				<IconButton
-					size='small'
+					<span className='text-[0.8125rem] font-extrabold leading-none'>B</span>
+				</Button>
+				<Button
+					type='button'
+					variant='ghost'
 					onMouseDown={(e) => {
 						e.preventDefault();
 						exec('italic');
 					}}
 					title='Italic (Ctrl+I)'
-					sx={toolSx}
+					className={TOOL}
 				>
-					<span style={{ fontStyle: 'italic', fontSize: 13, lineHeight: 1 }}>I</span>
-				</IconButton>
-				<IconButton
-					size='small'
+					<span className='text-[0.8125rem] italic leading-none'>I</span>
+				</Button>
+				<Button
+					type='button'
+					variant='ghost'
 					onMouseDown={(e) => {
 						e.preventDefault();
 						exec('underline');
 					}}
 					title='Underline (Ctrl+U)'
-					sx={toolSx}
+					className={TOOL}
 				>
-					<span style={{ textDecoration: 'underline', fontSize: 13, lineHeight: 1 }}>U</span>
-				</IconButton>
+					<span className='text-[0.8125rem] underline leading-none'>U</span>
+				</Button>
 
-				<Divider />
+				{divider}
 
-				<IconButton
-					size='small'
+				<Button
+					type='button'
+					variant='ghost'
 					onMouseDown={(e) => {
 						e.preventDefault();
 						exec('insertUnorderedList');
 					}}
 					title='Bullet list'
-					sx={toolSx}
+					className={TOOL}
 				>
-					<span style={{ fontSize: 12, lineHeight: 1 }}>•—</span>
-				</IconButton>
-				<IconButton
-					size='small'
+					<span className='text-xs leading-none'>•—</span>
+				</Button>
+				<Button
+					type='button'
+					variant='ghost'
 					onMouseDown={(e) => {
 						e.preventDefault();
 						exec('insertOrderedList');
 					}}
 					title='Numbered list'
-					sx={toolSx}
+					className={TOOL}
 				>
-					<span style={{ fontSize: 12, lineHeight: 1 }}>1.</span>
-				</IconButton>
+					<span className='text-xs leading-none'>1.</span>
+				</Button>
 
-				<Divider />
+				{divider}
 
 				{/* Color button — save selection first, then open popover */}
-				<IconButton
-					size='small'
+				<Button
+					type='button'
+					variant='ghost'
 					onMouseDown={(e) => {
 						e.preventDefault();
 						saveSelection();
 					}}
 					onClick={(e) => setColorAnchor(e.currentTarget)}
 					title='Text color'
-					sx={toolSx}
+					className={TOOL}
 				>
-					<span style={{ fontSize: 14, lineHeight: 1, borderBottom: `3px solid ${activeColor}`, paddingBottom: 1 }}>A</span>
-				</IconButton>
+					{/* Полоска — выбранный цвет текста (значение из палитры, не токен темы) */}
+					<span className='border-b-[3px] pb-px text-sm leading-none' style={{ borderBottomColor: activeColor }}>
+						A
+					</span>
+				</Button>
 
-				<Box sx={{ flex: 1 }} />
+				<div className='flex-1' />
 
-				<IconButton
-					size='small'
+				<Button
+					type='button'
+					variant='ghost'
 					onMouseDown={(e) => {
 						e.preventDefault();
 						exec('removeFormat');
 					}}
 					title='Remove formatting'
-					sx={{ ...toolSx, opacity: 0.5, fontSize: 11 }}
+					className={cn(TOOL, 'w-auto px-1 text-[0.6875rem] opacity-50')}
 				>
-					<span style={{ fontSize: 11 }}>✕fmt</span>
-				</IconButton>
-			</Stack>
+					<span className='text-[0.6875rem]'>✕fmt</span>
+				</Button>
+			</div>
 
 			{/* ── Editable area ── */}
-			<Box
+			{/* Сброс Tailwind снимает маркеры списков — возвращаем их здесь. */}
+			<div
 				ref={editorRef}
 				contentEditable
 				suppressContentEditableWarning
 				onInput={handleInput}
 				onKeyDown={handleKeyDown}
-				sx={{
-					border: `1px solid ${gray40}`,
-					borderRadius: '0 0 6px 6px',
-					p: 1.5,
-					minHeight,
-					maxHeight: 320,
-					overflowY: 'auto',
-					bgcolor: gray15,
-					fontSize: 13,
-					lineHeight: 1.7,
-					color: '#cdd6f4',
-					outline: 'none',
-					cursor: 'text',
-					'& b, & strong': { fontWeight: 700 },
-					'& i, & em': { fontStyle: 'italic' },
-					'& u': { textDecoration: 'underline' },
-					'& ul': { paddingLeft: '1.2em', margin: '2px 0' },
-					'& ol': { paddingLeft: '1.2em', margin: '2px 0' },
-					'& li': { marginBottom: 1 },
-					'& div': { minHeight: '1.4em' },
-				}}
+				className={cn(
+					'max-h-[320px] cursor-text overflow-y-auto rounded-b-md border border-border bg-ws-panel p-3 text-[0.8125rem] leading-[1.7] text-ws-2 outline-none',
+					'[&_b]:font-bold [&_strong]:font-bold [&_i]:italic [&_em]:italic [&_u]:underline',
+					'[&_ul]:my-0.5 [&_ul]:list-disc [&_ul]:pl-[1.2em] [&_ol]:my-0.5 [&_ol]:list-decimal [&_ol]:pl-[1.2em]',
+					'[&_li]:mb-px [&_div]:min-h-[1.4em]',
+				)}
+				style={{ minHeight }}
 			/>
 
 			{/* ── Color popover ── */}
-			<Popover
-				open={Boolean(colorAnchor)}
-				anchorEl={colorAnchor}
-				onClose={() => setColorAnchor(null)}
-				anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
-				slotProps={{
-					paper: {
-						sx: {
-							bgcolor: gray15,
-							border: `1px solid ${gray40}`,
-							borderRadius: 1.5,
-							p: 1.5,
-						},
-					},
-				}}
-			>
+			<AnchoredPopover anchor={colorAnchor} onClose={() => setColorAnchor(null)} className='rounded-md bg-ws-panel p-3'>
 				{/* Preset swatches */}
-				<Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mb: 1, maxWidth: 200 }}>
+				<div className='mb-2 flex max-w-[200px] flex-wrap gap-1'>
 					{PRESET_COLORS.map((c) => (
-						<Box
+						<div
 							key={c}
 							onMouseDown={(e) => e.preventDefault()} // don't lose editor focus via pointer
 							onClick={() => applyColor(c)}
-							sx={{
-								width: 22,
-								height: 22,
-								borderRadius: 0.5,
-								bgcolor: c,
-								cursor: 'pointer',
-								border: `2px solid ${activeColor === c ? '#fff' : gray40}`,
-								transition: 'transform 0.1s',
-								'&:hover': { transform: 'scale(1.2)' },
-							}}
+							className={cn(
+								'h-[22px] w-[22px] cursor-pointer rounded-sm border-2 transition-transform duration-100 hover:scale-[1.2]',
+								activeColor === c ? 'border-ws-1' : 'border-border',
+							)}
+							style={{ backgroundColor: c }}
 						/>
 					))}
-				</Box>
+				</div>
 
 				{/* Custom color — use ref to avoid re-render lag */}
-				<Stack direction='row' alignItems='center' gap={0.75}>
-					<Box component='span' sx={{ fontSize: 11, color: gray60, whiteSpace: 'nowrap' }}>
-						Свой:
-					</Box>
-					<input
-						ref={colorInputRef}
-						type='color'
-						defaultValue={activeColor}
-						style={{
-							width: 32,
-							height: 24,
-							border: 'none',
-							background: 'transparent',
-							cursor: 'pointer',
-							padding: 0,
-						}}
-					/>
+				<div className='flex items-center gap-1.5'>
+					<span className='whitespace-nowrap text-[0.6875rem] text-ws-3'>Свой:</span>
+					<input ref={colorInputRef} type='color' defaultValue={activeColor} className='h-6 w-8 cursor-pointer border-none bg-transparent p-0' />
 					<Button
-						size='small'
+						type='button'
+						size='sm'
+						variant='ghost'
 						onMouseDown={(e) => e.preventDefault()}
 						onClick={() => {
 							const c = colorInputRef.current?.value ?? activeColor;
 							applyColor(c);
 						}}
-						sx={{ fontSize: 10, py: 0.25, px: 0.75, minWidth: 0 }}
+						className='h-auto min-w-0 px-1.5 py-0.5 text-[0.625rem] text-primary'
 					>
 						OK
 					</Button>
-				</Stack>
-			</Popover>
-		</Box>
+				</div>
+			</AnchoredPopover>
+		</div>
 	);
 }

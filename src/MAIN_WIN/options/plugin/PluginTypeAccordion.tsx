@@ -6,15 +6,15 @@
 // имя типа капсом и счётчик справа.
 
 import React from 'react';
-import { Box, Collapse, Stack, Typography } from '@mui/material';
-import { alpha } from '@mui/material/styles';
+import { Collapsible, CollapsibleContent } from '@kit/ui/collapsible';
 import { ChevronDown, ChevronRight } from 'lucide-react';
+import { withAlpha } from '@/Utils/color';
 
 /** Полупрозрачная плашка от цвета типа. Цвета в typeOfNodes_store хранятся как
  *  `#rrggbbaa` или `rgb(...)` — простая склейка с '33' на них не работает. */
 const tint = (color: string, value: number): string => {
 	try {
-		return alpha(color, value);
+		return withAlpha(color, value);
 	} catch {
 		return 'transparent';
 	}
@@ -31,38 +31,31 @@ interface Props {
 }
 
 export const PluginTypeAccordion: React.FC<Props> = ({ nodeType, color, count, open, onToggle, children }) => (
-	<Box>
-		{/* Заголовок типа */}
-		<Stack
-			direction='row'
-			alignItems='center'
-			gap={0.5}
-			px={1}
-			py={0.5}
-			sx={{
-				cursor: 'pointer',
-				borderRadius: '4px',
-				backgroundColor: tint(color, 0.2),
-				borderLeft: `3px solid ${color}`,
-				userSelect: 'none',
-				'&:hover': { backgroundColor: tint(color, 0.33) },
-			}}
+	<div>
+		{/* Заголовок типа. Цвет типа — из словаря, фон и наведение — его прозрачные оттенки. */}
+		<div
+			className='flex cursor-pointer select-none flex-row items-center gap-1 rounded px-2 py-1 [background-color:var(--type-bg)] hover:[background-color:var(--type-hover)]'
+			style={
+				{
+					'--type-bg': tint(color, 0.2),
+					'--type-hover': tint(color, 0.33),
+					borderLeft: `3px solid ${color}`,
+				} as React.CSSProperties
+			}
 			onClick={onToggle}
 		>
 			{open ? <ChevronDown size={16} color={color} /> : <ChevronRight size={16} color={color} />}
-			<Typography fontSize={12} fontWeight={600} color={color} textTransform='uppercase'>
+			<span className='text-xs font-semibold uppercase' style={{ color }}>
 				{nodeType}
-			</Typography>
-			<Typography fontSize={11} sx={{ opacity: 0.5, ml: 'auto' }}>
-				{count}
-			</Typography>
-		</Stack>
+			</span>
+			<span className='ml-auto text-[0.6875rem] opacity-50'>{count}</span>
+		</div>
 
 		{/* Плагины типа */}
-		<Collapse in={open} timeout='auto'>
-			<Stack direction='column' gap={0.1} pt={0.5} pb={0.5} pl={0.5}>
-				{children}
-			</Stack>
-		</Collapse>
-	</Box>
+		<Collapsible open={open}>
+			<CollapsibleContent>
+				<div className='flex flex-col gap-px py-1 pl-1'>{children}</div>
+			</CollapsibleContent>
+		</Collapsible>
+	</div>
 );

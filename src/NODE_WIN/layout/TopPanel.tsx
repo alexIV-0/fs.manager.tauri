@@ -1,11 +1,13 @@
-import { greyColor } from '@/Store/Color/grayColor';
 import { commands } from '@/Utils/specta';
 import { usePathStore } from '@/Store/Node/usePathStore';
 import { isScanningStore } from '@/Store/MainWin/isScaning_store';
 import { runProcessingForSingleFolder } from '@/PROCESSING/runProcessingForSingleFolder';
 import { abortNow } from '@/PROCESSING/utils/processingAbort';
 import { RUN_PROCESSING } from '@/PROCESSING/runLanes';
-import { Box, Button, Divider, IconButton, Stack, Tooltip, Typography } from '@mui/material';
+import { Button } from '@kit/ui/button';
+import { Separator } from '@kit/ui/separator';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
+import { cn } from '@kit/ui/cn';
 import { useReactFlow } from '@xyflow/react';
 import { FileText, Play, Square } from 'lucide-react';
 import { memo, useCallback, useState } from 'react';
@@ -59,92 +61,78 @@ function TopPanel({ title }: TopPanelProps) {
 
 	return (
 		<>
-			<Stack
-				direction='row'
-				height='40px'
-				alignItems='center'
-				position='fixed'
-				top={0}
-				left={0}
-				right={0}
-				zIndex={1300}
-				sx={{ backgroundColor: greyColor(15), borderBottom: `1px solid ${greyColor(40)}` }}
-			>
+			{/* z-40: под окнами kit/ui (z-50), над холстом. */}
+			<div className='fixed left-0 right-0 top-0 z-40 flex h-10 flex-row items-center border-b border-border bg-ws-panel'>
 				{/* Левая часть — название папки */}
-				<Typography variant='body2' px={2} sx={{ opacity: 0.6 }}>
-					{folderName}
-				</Typography>
-				<Divider orientation='vertical' flexItem />
+				<span className='px-4 text-sm opacity-60'>{folderName}</span>
+				<Separator orientation='vertical' />
 
 				{/* Описание проекта — размер и толщина как у иконок главного окна */}
-				<Tooltip title='Описание проекта' arrow>
-					<span>
-						<IconButton
-							size='small'
-							disabled={!path}
-							onClick={() => setDescOpen(true)}
-							sx={{ p: 0, mx: '12px', color: greyColor(65), '&:hover': { color: greyColor(90) } }}
-						>
-							<FileText strokeWidth={1} />
-						</IconButton>
-					</span>
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<span className='inline-flex'>
+							<Button
+								variant='ghost'
+								size='icon'
+								disabled={!path}
+								onClick={() => setDescOpen(true)}
+								className='mx-3 h-auto w-auto rounded-full p-0 text-ws-3 hover:bg-transparent hover:text-ws-1 [&_svg]:size-6'
+							>
+								<FileText strokeWidth={1} />
+							</Button>
+						</span>
+					</TooltipTrigger>
+					<TooltipContent className='text-xs'>Описание проекта</TooltipContent>
 				</Tooltip>
 
 				{/* Центр — кнопки запуска/остановки */}
-				<Box
-					sx={{
-						position: 'absolute',
-						left: '50%',
-						transform: 'translateX(-50%)',
-						display: 'flex',
-						alignItems: 'center',
-						gap: 2,
-					}}
-				>
-					<IconButton
-						size='small'
+				<div className='absolute left-1/2 flex -translate-x-1/2 items-center gap-4'>
+					<Button
+						variant='ghost'
+						size='icon'
 						onClick={handleStart}
 						disabled={isScanningProcess}
-						sx={{ color: isScanningProcess ? greyColor(40) : '#4caf50' }}
+						className={cn(
+							'h-[35px] w-[35px] rounded-full hover:bg-ws-1/10 [&_svg]:size-[25px]',
+							isScanningProcess ? 'text-ws-5' : 'text-success hover:text-success',
+						)}
 					>
 						<Play size={25} strokeWidth={2} />
-					</IconButton>
+					</Button>
 
-					<IconButton
-						size='small'
+					<Button
+						variant='ghost'
+						size='icon'
 						onClick={handleStop}
 						disabled={!isScanningProcess}
-						sx={{ color: !isScanningProcess ? greyColor(40) : '#f44336' }}
+						className={cn(
+							'h-[35px] w-[35px] rounded-full hover:bg-ws-1/10 [&_svg]:size-[25px]',
+							!isScanningProcess ? 'text-ws-5' : 'text-destructive hover:text-destructive',
+						)}
 					>
 						<Square size={25} strokeWidth={2} />
-					</IconButton>
-				</Box>
+					</Button>
+				</div>
 
 				{/* Правая часть — прибита к правому краю */}
-				<Box
-					sx={{
-						marginLeft: 'auto',
-						display: 'flex',
-						alignItems: 'center',
-						height: '100%',
-						px: 1,
-						gap: 0.5,
-					}}
-				>
-					<Divider orientation='vertical' flexItem />
+				<div className='ml-auto flex h-full items-center gap-1 px-2'>
+					<Separator orientation='vertical' />
 					<Button
-						size='small'
-						variant='text'
-						sx={{ minWidth: 0, px: 1, py: 0, fontSize: 12, height: 22 }}
+						variant='ghost'
+						className='h-[22px] min-w-0 px-2 py-0 text-xs uppercase text-primary hover:bg-primary/10 hover:text-primary'
 						onClick={() => setPresetsOpen(true)}
 					>
 						Presets
 					</Button>
-					<Button size='small' variant='text' sx={{ minWidth: 0, px: 1, py: 0, fontSize: 12, height: 22 }} onClick={() => setDocOpen(true)}>
+					<Button
+						variant='ghost'
+						className='h-[22px] min-w-0 px-2 py-0 text-xs uppercase text-primary hover:bg-primary/10 hover:text-primary'
+						onClick={() => setDocOpen(true)}
+					>
 						Doc
 					</Button>
-				</Box>
-			</Stack>
+				</div>
+			</div>
 
 			{/* Modal: Presets */}
 			<PresetsModal open={presetsOpen} onClose={() => setPresetsOpen(false)} />

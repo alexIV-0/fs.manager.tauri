@@ -1,16 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import {
-	Accordion,
-	AccordionDetails,
-	AccordionSummary,
-	Box,
-	Chip,
-	CircularProgress,
-	Tooltip,
-	Typography,
-} from '@mui/material';
-import { AlertCircle, CheckCircle, ChevronDown, Download, RefreshCw } from 'lucide-react';
-import { cyanColor, greyColor } from '@/Store/Color/grayColor';
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@kit/ui/accordion';
+import { Badge } from '@kit/ui/badge';
+import { cn } from '@kit/ui/cn';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
+import { AlertCircle, CheckCircle, Download, Loader2, RefreshCw } from 'lucide-react';
 import { loadPlugin } from '@/PluginAPI/loader';
 // updater — не нода, ctx ему передать некому: подставляем host-сервисы сами.
 import { hostServices } from '@/PluginAPI/host';
@@ -51,6 +44,36 @@ interface UpdaterMod {
 const OWNER = 'alexIV-0';
 const REPO = 'fs.manager.releases';
 const PLUGIN_VERSION = '1.0.0';
+
+// Значение единственного пункта аккордеона (Radix Accordion различает пункты по value).
+const ITEM = 'app-updates';
+// Маленькая метка у релиза: pre / current / new.
+const RELEASE_BADGE = 'h-4 border-transparent px-1.5 py-0 text-[0.6rem] font-normal';
+
+/** Круговой ход установки с процентом в середине. */
+function RingProgress({ value }: { value: number }) {
+	const r = 8;
+	const length = 2 * Math.PI * r;
+	return (
+		<span className='relative inline-flex h-5 w-5'>
+			<svg viewBox='0 0 20 20' className='h-5 w-5 -rotate-90'>
+				<circle cx='10' cy='10' r={r} fill='none' strokeWidth='2' className='stroke-secondary' />
+				<circle
+					cx='10'
+					cy='10'
+					r={r}
+					fill='none'
+					strokeWidth='2'
+					strokeLinecap='round'
+					className='stroke-primary transition-[stroke-dashoffset]'
+					strokeDasharray={length}
+					strokeDashoffset={length * (1 - value / 100)}
+				/>
+			</svg>
+			<span className='absolute inset-0 flex items-center justify-center text-[0.55rem] text-ws-3'>{value}</span>
+		</span>
+	);
+}
 
 export const AppUpdaterAccordion: React.FC = () => {
 	const [expanded, setExpanded] = useState(false);
@@ -115,7 +138,7 @@ export const AppUpdaterAccordion: React.FC = () => {
 		}
 	}, []);
 
-	const handleExpand = (_: React.SyntheticEvent, isExpanded: boolean) => {
+	const handleExpand = (isExpanded: boolean) => {
 		setExpanded(isExpanded);
 		if (isExpanded && releases.length === 0 && !loading) {
 			loadReleases();
@@ -200,228 +223,161 @@ export const AppUpdaterAccordion: React.FC = () => {
 
 	return (
 		<Accordion
-			expanded={expanded}
-			onChange={handleExpand}
-			disableGutters
-			sx={{
-				bgcolor: greyColor(14),
-				border: '1px solid',
-				borderColor: 'divider',
-				borderRadius: '4px !important',
-				mb: 1,
-				'&:before': { display: 'none' },
-				flexShrink: 0,
-			}}
+			type='single'
+			collapsible
+			value={expanded ? ITEM : ''}
+			onValueChange={(value) => handleExpand(value === ITEM)}
+			className='mb-2 shrink-0'
 		>
-			<AccordionSummary
-				expandIcon={<ChevronDown size={16} color={greyColor(55)} />}
-				sx={{
-					minHeight: 40,
-					px: 2,
-					'& .MuiAccordionSummary-content': { my: 0, alignItems: 'center', gap: 1.5 },
-				}}
-			>
-				<RefreshCw size={14} color={cyanColor(60)} />
-				<Typography sx={{ fontSize: '0.8rem', color: greyColor(75), fontWeight: 500 }}>
-					App Updates
-				</Typography>
-				{currentVersion && (
-					<Chip
-						label={
-							hasUpdate ? (
-								<Box component='span' sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5 }}>
-									<Box component='span'>{`v${currentVersion}`}</Box>
-									<Box component='span' sx={{ color: greyColor(40) }}>/</Box>
-									<Box component='span' sx={{ color: '#66bb6a', fontWeight: 600 }}>{`v${latestTag}`}</Box>
-								</Box>
-							) : (
-								`v${currentVersion}`
-							)
-						}
-						size='small'
-						sx={{
-							height: 18,
-							fontSize: '0.65rem',
-							bgcolor: greyColor(22),
-							color: greyColor(55),
-							border: 'none',
-							'& .MuiChip-label': { px: 0.75 },
-						}}
-					/>
-				)}
-			</AccordionSummary>
+			<AccordionItem value={ITEM} className='rounded border border-border bg-ws-panel'>
+				<AccordionTrigger className='min-h-10 px-4 py-0 hover:no-underline [&>svg]:text-ws-4'>
+					{/* Обёртка: поворот при раскрытии касается только стрелки аккордеона, а не иконки слева. */}
+					<span className='flex flex-1 items-center gap-3'>
+						<RefreshCw size={14} className='text-primary' />
+						<span className='text-[0.8rem] font-medium text-ws-2'>App Updates</span>
+						{currentVersion && (
+							<Badge variant='outline' className='h-[1.125rem] border-none bg-ws-raised px-1.5 py-0 text-[0.65rem] font-normal text-ws-4'>
+								{hasUpdate ? (
+									<span className='inline-flex items-center gap-1'>
+										<span>{`v${currentVersion}`}</span>
+										<span className='text-ws-5'>/</span>
+										<span className='font-semibold text-success'>{`v${latestTag}`}</span>
+									</span>
+								) : (
+									`v${currentVersion}`
+								)}
+							</Badge>
+						)}
+					</span>
+				</AccordionTrigger>
 
-			<AccordionDetails sx={{ p: 0, borderTop: '1px solid', borderColor: 'divider' }}>
-				{/* Toolbar */}
-				<Box
-					sx={{
-						px: 2,
-						py: 0.75,
-						display: 'flex',
-						alignItems: 'center',
-						justifyContent: 'space-between',
-						borderBottom: '1px solid',
-						borderColor: 'divider',
-					}}
-				>
-					<Typography sx={{ fontSize: '0.72rem', color: greyColor(45) }}>
-						{loading ? 'Loading releases...' : `${releases.length} releases`}
-					</Typography>
-					<Tooltip title='Refresh'>
-						<Box
-							component='span'
-							onClick={loadReleases}
-							sx={{
-								cursor: 'pointer',
-								color: loading ? greyColor(35) : greyColor(55),
-								display: 'flex',
-								'&:hover': { color: cyanColor(70) },
-								pointerEvents: loading ? 'none' : 'auto',
-							}}
-						>
-							<RefreshCw size={13} />
-						</Box>
-					</Tooltip>
-				</Box>
-
-				{/* Error */}
-				{error && (
-					<Box sx={{ px: 2, py: 1, display: 'flex', gap: 1, alignItems: 'center' }}>
-						<AlertCircle size={13} color='#f44336' />
-						<Typography sx={{ fontSize: '0.72rem', color: '#f44336' }}>{error}</Typography>
-					</Box>
-				)}
-
-				{/* Release list */}
-				<Box sx={{ maxHeight: 260, overflowY: 'auto' }}>
-					{loading && releases.length === 0 ? (
-						<Box sx={{ display: 'flex', justifyContent: 'center', py: 2 }}>
-							<CircularProgress size={20} sx={{ color: cyanColor(60) }} />
-						</Box>
-					) : releases.length === 0 && !loading ? (
-						<Box sx={{ px: 2, py: 1.5 }}>
-							<Typography sx={{ fontSize: '0.72rem', color: greyColor(40) }}>
-								No releases found. Push to GitHub to publish a release.
-							</Typography>
-						</Box>
-					) : (
-						releases.map((release) => {
-							const current = isCurrent(release.tag_name);
-							const newer = isNewer(release.tag_name);
-							const isInstallingThis = installing === release.tag_name;
-							const wasInstalled = installed === release.tag_name;
-							const hasAsset = modRef.current ? Boolean(modRef.current.getPlatformAsset(release.assets)) : true;
-
-							return (
-								<Box
-									key={release.id}
-									sx={{
-										px: 2,
-										py: 0.75,
-										display: 'flex',
-										alignItems: 'center',
-										gap: 1.5,
-										borderBottom: '1px solid',
-										borderColor: 'divider',
-										bgcolor: current ? `${cyanColor(60)}10` : 'transparent',
-										'&:last-child': { borderBottom: 'none' },
-									}}
+				<AccordionContent className='border-t border-border p-0'>
+					{/* Toolbar */}
+					<div className='flex items-center justify-between border-b border-border px-4 py-1.5'>
+						<span className='text-[0.72rem] text-ws-5'>{loading ? 'Loading releases...' : `${releases.length} releases`}</span>
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<button
+									type='button'
+									onClick={loadReleases}
+									disabled={loading}
+									className='flex text-ws-4 hover:text-primary disabled:pointer-events-none disabled:text-ws-5'
 								>
-									{/* Version */}
-									<Box sx={{ minWidth: 70 }}>
-										<Typography
-											sx={{
-												fontSize: '0.78rem',
-												fontWeight: current ? 600 : 400,
-												color: current ? cyanColor(80) : greyColor(75),
-											}}
-										>
-											{release.tag_name}
-										</Typography>
-									</Box>
+									<RefreshCw size={13} />
+								</button>
+							</TooltipTrigger>
+							<TooltipContent className='text-xs'>Refresh</TooltipContent>
+						</Tooltip>
+					</div>
 
-									{/* Date */}
-									<Typography sx={{ fontSize: '0.68rem', color: greyColor(40), flex: 1 }}>
-										{new Date(release.published_at).toLocaleDateString()}
-									</Typography>
-
-									{/* Badges */}
-									{release.prerelease && (
-										<Chip label='pre' size='small' sx={{ height: 16, fontSize: '0.6rem', bgcolor: greyColor(22), color: greyColor(50) }} />
-									)}
-									{current && (
-										<Chip label='current' size='small' sx={{ height: 16, fontSize: '0.6rem', bgcolor: `${cyanColor(60)}20`, color: cyanColor(70) }} />
-									)}
-									{newer && !current && (
-										<Chip label='new' size='small' sx={{ height: 16, fontSize: '0.6rem', bgcolor: '#2e7d3220', color: '#66bb6a' }} />
-									)}
-
-									{/* Install button */}
-									{!current && (
-										<Tooltip title={!hasAsset ? 'No installer for your platform' : wasInstalled ? 'Installer opened' : 'Download & install'}>
-											<Box
-												component='span'
-												onClick={() => !isInstallingThis && !wasInstalled && hasAsset && handleInstall(release)}
-												sx={{
-													cursor: isInstallingThis || wasInstalled || !hasAsset ? 'default' : 'pointer',
-													color: wasInstalled ? '#66bb6a' : !hasAsset ? greyColor(30) : greyColor(55),
-													display: 'flex',
-													'&:hover': {
-														color: isInstallingThis || wasInstalled || !hasAsset ? undefined : cyanColor(70),
-													},
-												}}
-											>
-												{isInstallingThis ? (
-													progress !== null ? (
-														<Box sx={{ position: 'relative', display: 'inline-flex' }}>
-															<CircularProgress
-																size={20}
-																variant='determinate'
-																value={progress}
-																sx={{ color: cyanColor(60) }}
-															/>
-															<Box
-																sx={{
-																	position: 'absolute',
-																	inset: 0,
-																	display: 'flex',
-																	alignItems: 'center',
-																	justifyContent: 'center',
-																	fontSize: '0.55rem',
-																	color: greyColor(70),
-																}}
-															>
-																{progress}
-															</Box>
-														</Box>
-													) : (
-														<CircularProgress size={14} sx={{ color: cyanColor(60) }} />
-													)
-												) : wasInstalled ? (
-													<CheckCircle size={14} />
-												) : (
-													<Download size={14} />
-												)}
-											</Box>
-										</Tooltip>
-									)}
-								</Box>
-							);
-						})
+					{/* Error */}
+					{error && (
+						<div className='flex items-center gap-2 px-4 py-2 text-destructive'>
+							<AlertCircle size={13} />
+							<span className='text-[0.72rem]'>{error}</span>
+						</div>
 					)}
-				</Box>
 
-				{/* After install hint — показывается только в fallback-режиме (без latest.json).
-				    При native установке приложение релончится автоматически и эта подсказка не успеет
-				    отрисоваться. */}
-				{installed && (
-					<Box sx={{ px: 2, py: 1, borderTop: '1px solid', borderColor: 'divider' }}>
-						<Typography sx={{ fontSize: '0.7rem', color: greyColor(50) }}>
-							Installer opened. Complete installation and restart the app.
-						</Typography>
-					</Box>
-				)}
-			</AccordionDetails>
+					{/* Release list */}
+					<div className='max-h-[260px] overflow-y-auto'>
+						{loading && releases.length === 0 ? (
+							<div className='flex justify-center py-4'>
+								<Loader2 size={20} className='animate-spin text-primary' />
+							</div>
+						) : releases.length === 0 && !loading ? (
+							<div className='px-4 py-3'>
+								<span className='text-[0.72rem] text-ws-5'>No releases found. Push to GitHub to publish a release.</span>
+							</div>
+						) : (
+							releases.map((release) => {
+								const current = isCurrent(release.tag_name);
+								const newer = isNewer(release.tag_name);
+								const isInstallingThis = installing === release.tag_name;
+								const wasInstalled = installed === release.tag_name;
+								const hasAsset = modRef.current ? Boolean(modRef.current.getPlatformAsset(release.assets)) : true;
+								const idle = !isInstallingThis && !wasInstalled && hasAsset;
+
+								return (
+									<div
+										key={release.id}
+										className={cn(
+											'flex items-center gap-3 border-b border-border px-4 py-1.5 last:border-b-0',
+											current ? 'bg-primary/[0.06]' : 'bg-transparent',
+										)}
+									>
+										{/* Version */}
+										<div className='min-w-[70px]'>
+											<span className={cn('text-[0.78rem]', current ? 'font-semibold text-primary' : 'font-normal text-ws-2')}>
+												{release.tag_name}
+											</span>
+										</div>
+
+										{/* Date */}
+										<span className='flex-1 text-[0.68rem] text-ws-5'>{new Date(release.published_at).toLocaleDateString()}</span>
+
+										{/* Badges */}
+										{release.prerelease && (
+											<Badge variant='outline' className={cn(RELEASE_BADGE, 'bg-ws-raised text-ws-4')}>
+												pre
+											</Badge>
+										)}
+										{current && (
+											<Badge variant='outline' className={cn(RELEASE_BADGE, 'bg-primary/15 text-primary')}>
+												current
+											</Badge>
+										)}
+										{newer && !current && (
+											<Badge variant='outline' className={cn(RELEASE_BADGE, 'bg-success/15 text-success')}>
+												new
+											</Badge>
+										)}
+
+										{/* Install button */}
+										{!current && (
+											<Tooltip>
+												<TooltipTrigger asChild>
+													<span
+														onClick={() => !isInstallingThis && !wasInstalled && hasAsset && handleInstall(release)}
+														className={cn(
+															'flex',
+															idle ? 'cursor-pointer hover:text-primary' : 'cursor-default',
+															wasInstalled ? 'text-success' : !hasAsset ? 'text-ws-5 opacity-60' : 'text-ws-4',
+														)}
+													>
+														{isInstallingThis ? (
+															progress !== null ? (
+																<RingProgress value={progress} />
+															) : (
+																<Loader2 size={14} className='animate-spin text-primary' />
+															)
+														) : wasInstalled ? (
+															<CheckCircle size={14} />
+														) : (
+															<Download size={14} />
+														)}
+													</span>
+												</TooltipTrigger>
+												<TooltipContent className='text-xs'>
+													{!hasAsset ? 'No installer for your platform' : wasInstalled ? 'Installer opened' : 'Download & install'}
+												</TooltipContent>
+											</Tooltip>
+										)}
+									</div>
+								);
+							})
+						)}
+					</div>
+
+					{/* After install hint — показывается только в fallback-режиме (без latest.json).
+					    При native установке приложение релончится автоматически и эта подсказка не успеет
+					    отрисоваться. */}
+					{installed && (
+						<div className='border-t border-border px-4 py-2'>
+							<span className='text-[0.7rem] text-ws-4'>Installer opened. Complete installation and restart the app.</span>
+						</div>
+					)}
+				</AccordionContent>
+			</AccordionItem>
 		</Accordion>
 	);
 };

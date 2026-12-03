@@ -1,15 +1,14 @@
 // src/NODE_WIN/nodes/properties/VideoAdjustEdit/VideoAdjustModal.tsx
 
 import { useState, useRef, useCallback, useEffect } from 'react';
-import { commands, unwrap } from '@/Utils/specta';
+import { unwrap } from '@/Utils/specta';
 import { VideoAdjustSettings, defaultVideoAdjustSettings, oppositeFormat } from './types';
 import ModalShell from '../ModalShell';
 import VideoAdjustPanel from './VideoAdjustPanel';
 import VideoAdjustPreview from './VideoAdjustPreview';
-import { usePathStore } from '@/Store/Node/usePathStore';
+import { useWindowHost } from '../host';
 import { useUpstreamPreview } from '@/NODE_WIN/hooks/useUpstreamFile';
 import { toAbsolutePath, toStoredPath } from '@/Utils/projectPath';
-import { toFileUrl } from '@/Utils/mediaUtils';
 
 const SHELL_CONFIG = {
 	defaultSize: { width: 1000, height: 640 },
@@ -27,6 +26,7 @@ interface VideoAdjustModalProps {
 }
 
 export default function VideoAdjustModal({ value, onSave, onClose }: VideoAdjustModalProps) {
+	const host = useWindowHost();
 	const [settings, setSettings] = useState<VideoAdjustSettings>(() => {
 		if (value) {
 			try {
@@ -38,7 +38,7 @@ export default function VideoAdjustModal({ value, onSave, onClose }: VideoAdjust
 
 	// settings.fg/bgFilePath хранится в stored-форме (relative к проекту если внутри,
 	// иначе absolute). UI работает с absolute и только если файл существует.
-	const projectPath = usePathStore((s) => s.path);
+	const projectPath = host.useProjectPath();
 	const [effectiveFgPath, setEffectiveFgPath] = useState('');
 	const [effectiveBgPath, setEffectiveBgPath] = useState('');
 
@@ -51,8 +51,8 @@ export default function VideoAdjustModal({ value, onSave, onClose }: VideoAdjust
 	useEffect(() => {
 		const fgAbs = settings.fgFilePath ? toAbsolutePath(settings.fgFilePath, projectPath) : '';
 		const bgAbs = settings.bgFilePath ? toAbsolutePath(settings.bgFilePath, projectPath) : '';
-		if (fgAbs) commands.checkFilePath(fgAbs, null).then((r) => { if (unwrap(r) && !fgUp.upstreamWins()) setEffectiveFgPath(fgAbs); }).catch(() => {});
-		if (bgAbs) commands.checkFilePath(bgAbs, null).then((r) => { if (unwrap(r) && !bgUp.upstreamWins()) setEffectiveBgPath(bgAbs); }).catch(() => {});
+		if (fgAbs) host.files.check(fgAbs, null).then((r) => { if (unwrap(r) && !fgUp.upstreamWins()) setEffectiveFgPath(fgAbs); }).catch(() => {});
+		if (bgAbs) host.files.check(bgAbs, null).then((r) => { if (unwrap(r) && !bgUp.upstreamWins()) setEffectiveBgPath(bgAbs); }).catch(() => {});
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, []);
 
@@ -67,7 +67,7 @@ export default function VideoAdjustModal({ value, onSave, onClose }: VideoAdjust
 		setSettings((prev) => ({ ...prev, fgFilePath: toStoredPath(p, projectPath) }));
 		// В Tauri WebView не грузит file://-URL — нужен asset-протокол через convertFileSrc.
 		const v = document.createElement('video');
-		v.src = toFileUrl(p);
+		v.src = host.files.url(p);
 		v.onloadedmetadata = () => {
 			if (v.videoWidth > 0 && v.videoHeight > 0) {
 				fgVideoDimRef.current = { w: v.videoWidth, h: v.videoHeight };

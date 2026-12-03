@@ -1,10 +1,11 @@
 // src/NODE_WIN/nodes/properties/ModalShell.tsx
 
 import { ReactNode, useState, useRef, useEffect, useCallback } from 'react';
-import { createPortal } from 'react-dom';
-import { Box, IconButton, Tooltip, Typography } from '@mui/material';
 import { X, Maximize2, Minimize2, Save } from 'lucide-react';
-import { greyColor } from '@/Store/Color/grayColor';
+import { Button } from '@kit/ui/button';
+import { cn } from '@kit/ui/cn';
+import { Dialog, DialogContent, DialogTitle } from '@kit/ui/dialog';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
 import { ResizeDirection } from './TextEdit/types';
 import { ResizeHandle } from './TextEdit/ResizeHandle';
 
@@ -90,12 +91,6 @@ export default function ModalShell({
 	useEffect(() => { modalSizeRef.current = modalSize; }, [modalSize]);
 	useEffect(() => { panelWidthRef.current = panelWidth; }, [panelWidth]);
 
-	const border = greyColor(25);
-	const bg = greyColor(12);
-	const bgHeader = greyColor(18);
-	const defColor = greyColor(80);
-	const labelColor = greyColor(55);
-
 	const handleModalResizeMouseDown = useCallback((e: React.MouseEvent, dir: ResizeDirection) => {
 		e.preventDefault();
 		e.stopPropagation();
@@ -148,39 +143,30 @@ export default function ModalShell({
 		};
 	}, []);
 
+	// Размер окна — вычисляемый, поэтому в `style`; положение и рамка — классами ниже.
 	const modalStyle: React.CSSProperties = isFullscreen
-		? { position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh', zIndex: 9999 }
-		: {
-				position: 'fixed',
-				top: '50%',
-				left: '50%',
-				transform: 'translate(-50%, -50%)',
-				width: modalSize.width,
-				height: modalSize.height,
-				zIndex: 9999,
-			};
+		? { width: '100vw', height: '100vh' }
+		: { width: modalSize.width, height: modalSize.height };
 
-	return createPortal(
-		<>
-			{/* Backdrop */}
-			<div
-				onClick={onClose}
-				style={{ position: 'fixed', inset: 0, zIndex: 9998, backgroundColor: 'rgba(0,0,0,0.55)' }}
-			/>
-
-			{/* Modal window */}
-			<Box
+	return (
+		// Всегда открыт: окно монтирует вызывающий, закрытие — его `onClose`.
+		<Dialog open onOpenChange={(open) => !open && onClose()}>
+			<DialogContent
+				showClose={false}
+				aria-describedby={undefined}
+				// Esc окно не закрывает, как и раньше: внутри окон Esc отменяет правку поля
+				// (размер слоя, имя пресета), и закрытие по нему выбросило бы все настройки.
+				onEscapeKeyDown={(e) => e.preventDefault()}
+				// Фокус не прыгает в окно при открытии — как было до переезда.
+				onOpenAutoFocus={(e) => e.preventDefault()}
 				onClick={(e) => e.stopPropagation()}
-				sx={{
-					...modalStyle,
-					display: 'flex',
-					flexDirection: 'column',
-					backgroundColor: bg,
-					border: `1px solid ${border}`,
-					borderRadius: isFullscreen ? 0 : '6px',
-					overflow: 'hidden',
-					boxShadow: '0 8px 40px rgba(0,0,0,0.75)',
-				}}
+				style={modalStyle}
+				className={cn(
+					'flex max-w-none flex-col gap-0 overflow-hidden border-border bg-background p-0',
+					isFullscreen
+						? 'left-0 top-0 translate-x-0 translate-y-0 rounded-none sm:rounded-none'
+						: 'rounded-sm sm:rounded-sm',
+				)}
 			>
 				{/* Resize handles */}
 				{!isFullscreen &&
@@ -189,97 +175,78 @@ export default function ModalShell({
 					))}
 
 				{/* ── Header ─────────────────────────────────────────────── */}
-				<Box
-					sx={{
-						display: 'flex',
-						alignItems: 'center',
-						height: 40,
-						px: 1.5,
-						flexShrink: 0,
-						backgroundColor: bgHeader,
-						borderBottom: `1px solid ${border}`,
-						gap: 1,
-					}}
-				>
+				<div className='flex h-10 shrink-0 items-center gap-2 border-b border-border bg-card px-3'>
 					{headerLeft}
 
-					{headerCenter ?? (
-						<Typography fontSize={13} fontWeight={500} color={defColor} sx={{ flex: 1 }}>
+					{headerCenter ? (
+						<>
+							{/* Заголовок для читалки экрана: шапку рисует вызывающий. */}
+							<DialogTitle className='sr-only'>{title}</DialogTitle>
+							{headerCenter}
+						</>
+					) : (
+						<DialogTitle className='flex-1 text-[0.8125rem] font-medium leading-normal tracking-normal text-ws-2'>
 							{title}
-						</Typography>
+						</DialogTitle>
 					)}
 
 					{headerExtra}
 
-					<Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-						<Tooltip title={isFullscreen ? 'Restore' : 'Fullscreen'}>
-							<IconButton
-								size='small'
-								onClick={() => setIsFullscreen((p) => !p)}
-								sx={{ color: labelColor, '&:hover': { color: defColor } }}
-							>
-								{isFullscreen ? <Minimize2 size={16} strokeWidth={1.5} /> : <Maximize2 size={16} strokeWidth={1.5} />}
-							</IconButton>
+					<div className='flex items-center gap-1'>
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<Button
+									variant='ghost'
+									size='icon'
+									onClick={() => setIsFullscreen((p) => !p)}
+									className='h-7 w-7 text-ws-3 hover:bg-ws-hover hover:text-ws-2'
+								>
+									{isFullscreen ? <Minimize2 size={16} strokeWidth={1.5} /> : <Maximize2 size={16} strokeWidth={1.5} />}
+								</Button>
+							</TooltipTrigger>
+							{/* Снизу, как у MUI по умолчанию: подсказка kit/ui не в портале, а окно режет всё,
+							    что выходит за его край (overflow-hidden + transform). */}
+							<TooltipContent side='bottom'>{isFullscreen ? 'Restore' : 'Fullscreen'}</TooltipContent>
 						</Tooltip>
 
-						<Box
-							component='button'
+						<Button
+							variant='secondary'
+							size='sm'
 							onClick={onSave}
-							sx={{
-								display: 'inline-flex',
-								alignItems: 'center',
-								gap: '4px',
-								px: 1.5,
-								py: '3px',
-								borderRadius: '3px',
-								fontSize: 11,
-								cursor: 'pointer',
-								border: `1px solid ${greyColor(40)}`,
-								backgroundColor: greyColor(30),
-								color: '#fff',
-								'&:hover': { backgroundColor: greyColor(38) },
-							}}
+							className='h-6 gap-1 rounded border border-border px-3 text-[0.6875rem] font-normal text-ws-1 hover:bg-ws-bubble [&_svg]:size-[13px]'
 						>
 							<Save size={13} /> Save
-						</Box>
+						</Button>
 
-						<IconButton size='small' onClick={onClose} sx={{ color: labelColor, '&:hover': { color: defColor } }}>
+						<Button
+							variant='ghost'
+							size='icon'
+							onClick={onClose}
+							className='h-7 w-7 text-ws-3 hover:bg-ws-hover hover:text-ws-2'
+						>
 							<X size={16} strokeWidth={1.5} />
-						</IconButton>
-					</Box>
-				</Box>
+						</Button>
+					</div>
+				</div>
 
 				{/* ── Body ───────────────────────────────────────────────── */}
-				<Box sx={{ flex: 1, display: 'flex', overflow: 'hidden', position: 'relative' }}>
+				<div className='relative flex flex-1 overflow-hidden'>
 					{showCanvas ? (
 						<>
-						{/* Canvas / preview (left) */}
-					<Box sx={{ flex: 1, position: 'relative', overflow: 'hidden' }}>
-						{canvasSlot}
-					</Box>
+							{/* Canvas / preview (left) */}
+							<div className='relative flex-1 overflow-hidden'>{canvasSlot}</div>
 
-					{/* Panel resize handle */}
-					<Box
-						onMouseDown={handlePanelResizeMouseDown}
-						sx={{
-							width: 6,
-							cursor: 'ew-resize',
-							flexShrink: 0,
-							backgroundColor: 'transparent',
-							transition: 'background-color 0.15s',
-							'&:hover': { backgroundColor: greyColor(30) },
-						}}
-					/>
+							{/* Panel resize handle */}
+							<div onMouseDown={handlePanelResizeMouseDown} className='w-1.5 shrink-0 cursor-ew-resize hover:bg-ws-bubble' />
 
-					{/* Settings panel (right) */}
-					{panelSlot(panelWidth)}
+							{/* Settings panel (right) */}
+							{panelSlot(panelWidth)}
 						</>
-						) : (
-						<Box sx={{ flex: 1, display: 'flex', overflow: 'hidden' }}>{panelSlot(modalSize.width)}</Box>
-						)}
-				</Box>
-			</Box>
-		</>,
-		document.body,
+					) : (
+						<div className='flex flex-1 overflow-hidden'>{panelSlot(modalSize.width)}</div>
+					)}
+				</div>
+			</DialogContent>
+		</Dialog>
 	);
 }

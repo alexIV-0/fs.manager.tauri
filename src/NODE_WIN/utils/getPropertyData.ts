@@ -19,6 +19,13 @@ export const getPropertyValueAndType = (property: Property, sourceValue?: any) =
 			value = sourceValue || property.outputType;
 			type = 'timecode';
 		}
+		if (property.outputType === 'typeByExtension') {
+			const raw = Array.isArray(sourceValue) ? sourceValue[0] : sourceValue;
+			const own = Array.isArray(property.controlProps.value) ? property.controlProps.value[0] : property.controlProps.value;
+			value = raw || own || '';
+			const ext = (value as string).match(/\.([^./\\]+)$/)?.[1] ?? (value as string);
+			type = ext ? resolveTypeByExtension(ext).color : '';
+		}
 	}
 	if (property?.controlType === 'link') {
 		if (property.outputType === 'accepted') {
@@ -74,7 +81,12 @@ export const getPropertyValueAndType = (property: Property, sourceValue?: any) =
 		const inherited = property.controlProps?.inheritedValue;
 		const staticValue = property.controlProps?.value;
 		value = inherited || staticValue || '';
-		type = property.outputType;
+		if (property.outputType === 'typeByExtension') {
+			const ext = (value as string).match(/\.([^./\\]+)$/)?.[1] ?? (value as string);
+			type = ext ? resolveTypeByExtension(ext).color : '';
+		} else {
+			type = property.outputType;
+		}
 	}
 
 	if (property?.controlType === 'checkbox' && property.outputTypeMap) {

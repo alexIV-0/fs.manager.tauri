@@ -2,8 +2,9 @@
 // Раньше установка шла молча, ошибки уходили только в консоль — особенно непонятно
 // при установке из облачной папки, где файл сначала надо скачать синхронизатором.
 
-import { greyColor } from '@/Store/Color/grayColor';
-import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, LinearProgress, Typography } from '@mui/material';
+import { Button } from '@kit/ui/button';
+import { cn } from '@kit/ui/cn';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@kit/ui/dialog';
 import { Check, CircleAlert, Clock, CloudDownload, Loader } from 'lucide-react';
 
 export type InstallStage = 'queued' | 'downloading' | 'installing' | 'done' | 'error';
@@ -25,11 +26,11 @@ const STAGE_LABEL: Record<InstallStage, string> = {
 
 function StageIcon({ stage }: { stage: InstallStage }) {
 	const size = 16;
-	if (stage === 'done') return <Check size={size} color='#66bb6a' />;
-	if (stage === 'error') return <CircleAlert size={size} color='#f0524f' />;
-	if (stage === 'downloading') return <CloudDownload size={size} color='#4aa8ff' />;
-	if (stage === 'installing') return <Loader size={size} color='#4aa8ff' />;
-	return <Clock size={size} color={greyColor(45)} />;
+	if (stage === 'done') return <Check size={size} className='text-success' />;
+	if (stage === 'error') return <CircleAlert size={size} className='text-destructive' />;
+	if (stage === 'downloading') return <CloudDownload size={size} className='text-info' />;
+	if (stage === 'installing') return <Loader size={size} className='text-info' />;
+	return <Clock size={size} className='text-ws-5' />;
 }
 
 interface Props {
@@ -44,47 +45,53 @@ export function PluginInstallDialog({ rows, onClose }: Props) {
 	const finished = done + failed === total;
 
 	return (
-		<Dialog open={total > 0} onClose={finished ? onClose : undefined} fullWidth maxWidth='sm'>
-			<DialogTitle sx={{ fontSize: 16 }}>
-				{finished ? (failed ? 'Установка завершена с ошибками' : 'Готово') : 'Установка плагинов'}
-			</DialogTitle>
-			<DialogContent>
-				<Typography sx={{ fontSize: 13, color: greyColor(65), mb: 1 }}>
-					Выбрано: {total} · установлено: {done}
-					{failed > 0 && ` · ошибок: ${failed}`}
-				</Typography>
-				<LinearProgress
-					variant='determinate'
-					value={total ? ((done + failed) / total) * 100 : 0}
-					color={failed ? 'warning' : 'success'}
-					sx={{ mb: 2, height: 6, borderRadius: 3 }}
-				/>
-				<Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, maxHeight: '50vh', overflow: 'auto' }}>
-					{rows.map((r) => (
-						<Box key={r.path} sx={{ display: 'flex', gap: 1, alignItems: 'flex-start' }}>
-							<Box sx={{ pt: '2px', flexShrink: 0 }}>
-								<StageIcon stage={r.stage} />
-							</Box>
-							<Box sx={{ minWidth: 0 }}>
-								<Typography sx={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-									{r.path.split(/[\\/]/).pop()}
-								</Typography>
-								<Typography
-									sx={{ fontSize: 12, color: r.stage === 'error' ? '#f0524f' : greyColor(50), wordBreak: 'break-word' }}
-								>
-									{STAGE_LABEL[r.stage]}
-									{r.message ? ` — ${r.message}` : ''}
-								</Typography>
-							</Box>
-						</Box>
-					))}
-				</Box>
+		<Dialog
+			open={total > 0}
+			onOpenChange={(next) => {
+				// Закрыть (Esc, щелчок мимо) можно только после окончания установки.
+				if (!next && finished) onClose();
+			}}
+		>
+			<DialogContent showClose={false} aria-describedby={undefined} className='max-w-xl gap-0 p-0'>
+				<DialogHeader className='px-6 pb-2 pt-5'>
+					<DialogTitle className='text-base'>
+						{finished ? (failed ? 'Установка завершена с ошибками' : 'Готово') : 'Установка плагинов'}
+					</DialogTitle>
+				</DialogHeader>
+				<div className='px-6 pb-2'>
+					<p className='mb-2 text-[0.8125rem] text-ws-3'>
+						Выбрано: {total} · установлено: {done}
+						{failed > 0 && ` · ошибок: ${failed}`}
+					</p>
+					<div className='mb-4 h-1.5 w-full overflow-hidden rounded-full bg-secondary'>
+						<div
+							className={cn('h-full rounded-full transition-[width]', failed ? 'bg-warning' : 'bg-success')}
+							style={{ width: `${total ? ((done + failed) / total) * 100 : 0}%` }}
+						/>
+					</div>
+					<div className='flex max-h-[50vh] flex-col gap-2 overflow-auto'>
+						{rows.map((r) => (
+							<div key={r.path} className='flex items-start gap-2'>
+								<div className='shrink-0 pt-0.5'>
+									<StageIcon stage={r.stage} />
+								</div>
+								<div className='min-w-0'>
+									<div className='truncate text-[0.8125rem]'>{r.path.split(/[\\/]/).pop()}</div>
+									<div className={cn('break-words text-xs', r.stage === 'error' ? 'text-destructive' : 'text-ws-4')}>
+										{STAGE_LABEL[r.stage]}
+										{r.message ? ` — ${r.message}` : ''}
+									</div>
+								</div>
+							</div>
+						))}
+					</div>
+				</div>
+				<DialogFooter className='px-4 pb-3 pt-2'>
+					<Button variant='ghost' size='sm' onClick={onClose} disabled={!finished} className='h-8 text-primary hover:bg-primary/10 hover:text-primary'>
+						{finished ? 'Закрыть' : 'Идёт установка…'}
+					</Button>
+				</DialogFooter>
 			</DialogContent>
-			<DialogActions>
-				<Button onClick={onClose} disabled={!finished}>
-					{finished ? 'Закрыть' : 'Идёт установка…'}
-				</Button>
-			</DialogActions>
 		</Dialog>
 	);
 }
