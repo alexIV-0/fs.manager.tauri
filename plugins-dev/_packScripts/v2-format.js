@@ -24,7 +24,7 @@ export const OPTIONAL_FILES = ['upgrade', 'graph', 'window', 'windowCss'];
 
 export const HOSTS = ['machine', 'site'];
 export const PLATFORMS = ['mac', 'win', 'linux'];
-export const PORT_TYPES = ['image', 'video', 'audio', 'text', 'json', 'file', 'path', 'timecode'];
+export const PORT_TYPES = ['image', 'video', 'audio', 'text', 'json', 'file', 'path', 'timecode', 'title', 'folder', 'all'];
 export const FIELD_KINDS = ['text', 'textarea', 'number', 'slider', 'select', 'segmented', 'checkbox', 'color', 'font', 'tags', 'timecode', 'range', 'saveTo', 'path', 'window'];
 export const CUSTOM_INPUT_KINDS = ['link', 'text', 'number', 'range', 'checkbox', 'timecode', 'timeRange', 'jsonPath'];
 
@@ -40,7 +40,7 @@ const NODE_KEYS = ['id', 'line', 'title', 'description', 'colorType', 'isFinal',
 const PORT_KEYS = ['id', 'type', 'label', 'required', 'list', 'repeat', 'typeFrom'];
 const CUSTOM_INPUT_KEYS = ['id', 'label', 'hint', 'kinds', 'defaultType', 'sourceField'];
 const TYPE_FROM_KEYS = ['field', 'by', 'map'];
-const FIELD_KEYS = ['id', 'kind', 'label', 'hint', 'default', 'min', 'max', 'step', 'options', 'optionsFrom', 'free', 'format', 'pick', 'language', 'runnable', 'showIf', 'input', 'site'];
+const FIELD_KEYS = ['id', 'kind', 'label', 'required', 'hint', 'default', 'min', 'max', 'step', 'options', 'optionsFrom', 'free', 'format', 'pick', 'language', 'runnable', 'showIf', 'input', 'linkList', 'site'];
 const OPTION_KEYS = ['value', 'label', 'showIf'];
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -160,7 +160,12 @@ function fieldErrors(field, where) {
 	if (!isLocalText(field.label)) errs.push(`${where}: нет подписи (label)`);
 	if (field.hint !== undefined && !isLocalText(field.hint)) errs.push(`${where}: hint — строка или {ru, en}`);
 	for (const k of ['min', 'max', 'step']) if (field[k] !== undefined && typeof field[k] !== 'number') errs.push(`${where}: «${k}» — число`);
-	for (const k of ['input', 'site']) if (field[k] !== undefined && typeof field[k] !== 'boolean') errs.push(`${where}: «${k}» — true/false`);
+	for (const k of ['input', 'site', 'required']) if (field[k] !== undefined && typeof field[k] !== 'boolean') errs.push(`${where}: «${k}» — true/false`);
+	// Связь списком (папка поиска) — только у поля со входом. «Только у нод без site» — ниже, где известны hosts.
+	if (field.linkList !== undefined) {
+		if (typeof field.linkList !== 'boolean') errs.push(`${where}: «linkList» — true/false`);
+		else if (field.linkList && field.input !== true) errs.push(`${where}: «linkList» бывает только у поля со связью (input: true)`);
+	}
 	if (field.showIf !== undefined) errs.push(...conditionErrors(field.showIf, `${where}.showIf`));
 
 	const d = field.default;
@@ -281,12 +286,19 @@ export function validateNodeDescription(desc, manifest) {
 	});
 	// Путь на машине сайту не передать: такое поле — только у машинной ноды.
 	if (desc.hosts.includes('site')) {
+		for (const [key, list] of [['inputs', desc.inputs], ['outputs', desc.outputs]]) {
+			list.forEach((p, i) => {
+				const types = isObj(p) ? (Array.isArray(p.type) ? p.type : [p.type]) : [];
+				if (types.some((t) => t === 'folder' || t === 'all')) errors.push(`${key}[${i}]: folder/all — только у нод без site в hosts`);
+			});
+		}
 		desc.fields.forEach((f, i) => {
 			if (isObj(f) && f.kind === 'path') errors.push(`fields[${i}]: путь на машине (path) — только у нод без site в hosts`);
 			// Списки из настроек программы (учётки, каналы, модели) у сайта нет.
 			if (isObj(f) && f.optionsFrom !== undefined && !SITE_OPTIONS_FROM.includes(f.optionsFrom)) {
 				errors.push(`fields[${i}]: словарь «${f.optionsFrom}» есть только у машины — нода без site в hosts`);
 			}
+			if (isObj(f) && f.linkList === true) errors.push(`fields[${i}]: связь списком («linkList») — только у нод без site в hosts`);
 		});
 		customInputs.forEach((g, i) => errors.push(`customInputs[${i}]: свойства с именами человека — только у нод без site в hosts`));
 		desc.outputs.forEach((p, i) => {
@@ -333,8 +345,8 @@ export function validateNodeDescription(desc, manifest) {
 			continue;
 		}
 		if (tf.by === 'extension') {
-			if (!field || !['path', 'select', 'segmented', 'text', 'textarea'].includes(field.kind)) {
-				errors.push(`${where}: тип по расширению берётся из path/select/segmented/text/textarea`);
+			if (!field || !['path', 'select', 'segmented', 'text', 'textarea', 'window'].includes(field.kind)) {
+				errors.push(`${where}: тип по расширению берётся из строкового поля или window.outputExtension`);
 			}
 		} else if (tf.map !== undefined) {
 			if (field?.kind !== 'checkbox') errors.push(`${where}: map бывает у галочки (checkbox)`);

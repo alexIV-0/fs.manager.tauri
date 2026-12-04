@@ -2,11 +2,10 @@
 // Сборщик выполняет этот файл при сборке и пишет node.json; upgrade уходит в node.js.
 // id и линия — из plugin.json.
 //
-// Свойство `pathNavigator` у 0.1 было сразу и связью, и выбором пути: со связи приходили
-// ВСЕ пути и шли вместо выбранного. В v2 поле со связью (`input`) берёт со связи одно
-// значение, поэтому связь и выбор разведены: вход `pathNavigator` (тот же id — связи графа
-// остаются) и поле `filePath` вида `path` (выбор пути на машине; относительный путь хозяин
-// разворачивает от папки проекта, как 0.1).
+// Выбор пути — ОДНА строка ноды `pathNavigator`, как у 0.1: и выбор файла/папки, и вход, куда
+// приходит путь от предыдущей ноды (файл, папка `folders`, путь). Поле объявлено `input` +
+// `linkList`: пути со связью идут списком в `inputs.pathNavigator`, выбор — в `params.pathNavigator`;
+// связь приоритетнее выбора (run.ts), как у 0.1. Прежний id сохранён — связь старого графа на месте.
 
 import type { RunParams } from '../../kit/plugin/contract';
 import { defineNode } from '../../kit/plugin/define';
@@ -22,12 +21,15 @@ export default defineNode({
 		en: 'Full path to the chosen file or folder, synced locally. A linked path wins over the chosen one.',
 	},
 	colorType: 'helpers',
-	inputs: [{ id: 'pathNavigator', type: ['file', 'path', 'text'], label: { ru: 'Путь со связи', en: 'Input Path' } }],
-	outputs: [{ id: 'files', type: 'file', label: { ru: 'Путь', en: 'Path' }, typeFrom: { field: 'filePath', by: 'extension' } }],
+	inputs: [],
+	outputs: [{ id: 'files', type: 'file', label: { ru: 'Путь', en: 'Path' }, typeFrom: { field: 'pathNavigator', by: 'extension' } }],
 	fields: [
 		{
-			id: 'filePath',
+			id: 'pathNavigator',
 			kind: 'path',
+			// Связь — списком, отдельно от собственного значения; вход принимает и папки (`folders`).
+			input: true,
+			linkList: true,
 			label: { ru: 'Файл или папка', en: 'Select File' },
 			hint: {
 				ru: 'Указываем на конкретный файл или папку — в папке с проектом или вне её.<br>Всё указанное будет скачано из облака до запуска следующей ноды.',
@@ -39,12 +41,12 @@ export default defineNode({
 });
 
 /**
- * Перевод настроек с линии 0.1: выбранный путь (свойство `pathNavigator`) → поле `filePath`.
- * `pathNavigator` теперь вход — связь остаётся по тому же id.
+ * Перевод настроек с линии 0.1: выбранный путь лежит в `pathNavigator` — тот же id остался
+ * и у поля 0.2. В промежуточной сборке 0.2 выбор был в `filePath` — переносим и его.
  */
 export function upgrade(params: RunParams, fromLine: string): RunParams {
 	if (fromLine !== '0.1') return params;
-	const { pathNavigator, ...rest } = params;
-	const prev = rest.filePath ?? (Array.isArray(pathNavigator) ? pathNavigator[0] : pathNavigator);
-	return { ...rest, filePath: typeof prev === 'string' ? prev : '' };
+	const { pathNavigator, filePath, ...rest } = params;
+	const own = typeof filePath === 'string' && filePath !== '' ? filePath : Array.isArray(pathNavigator) ? pathNavigator[0] : pathNavigator;
+	return { ...rest, pathNavigator: typeof own === 'string' ? own : '' };
 }

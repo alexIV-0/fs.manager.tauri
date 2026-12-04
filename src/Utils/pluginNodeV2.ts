@@ -56,7 +56,14 @@ export function programTypesOf(type: PortType | PortType[]): string[] {
 			case 'audio':
 			case 'path':
 			case 'timecode':
+			case 'title':
 				out.add(t);
+				break;
+			case 'folder':
+				out.add('folders');
+				break;
+			case 'all':
+				out.add('all');
 				break;
 			// Текст и JSON на сайте — значения, а не файлы; у программы это `string`.
 			case 'text':
@@ -78,10 +85,11 @@ export function programOutputType(type: PortType | PortType[]): string {
 	const first = Array.isArray(type) ? type[0] : type;
 	if (first === 'text' || first === 'json') return 'string';
 	if (first === 'file') return 'files';
+	if (first === 'folder') return 'folders';
 	return first ?? 'string';
 }
 
-const FILE_LIKE: ReadonlySet<PortType> = new Set(['image', 'video', 'audio', 'file', 'path']);
+const FILE_LIKE: ReadonlySet<PortType> = new Set(['image', 'video', 'audio', 'file', 'path', 'title', 'folder', 'all']);
 /** Порты-файлы: от такого входа выход может брать его тип (`accepted`). */
 const MEDIA_FILE: ReadonlySet<PortType> = new Set(['image', 'video', 'audio', 'file']);
 
@@ -200,7 +208,13 @@ function fieldAcceptedTypes(field: NodeField): string[] {
 			return ['valueRange', 'string', ...(field.format === 'timecode' ? ['timecode'] : [])];
 		case 'saveTo':
 			return ['path'];
+		case 'tags':
+			// Папка поиска: связь — папка (`folders`) или путь, как `inputFolder` у v1.
+			return field.linkList ? ['path', 'folders', 'string'] : ['string'];
 		case 'path':
+			// `linkList` (selectFile): выбор и вход — одна строка, как `pathNavigator` у v1;
+			// на вход приходит и папка от предыдущей ноды (`folders`), и файлы, и путь.
+			if (field.linkList) return ['path', 'folders', 'string', ...programTypesOf('file')];
 			return field.pick === 'folder' ? ['path', 'folders', 'string'] : ['path', 'string', ...programTypesOf('file')];
 		default:
 			return ['string'];
@@ -215,7 +229,7 @@ function fieldProperty(field: NodeField, windowMeta: { pluginId: string; pluginV
 		// (add-portable-plugins, решение 5); в ноде он становится прежней пометкой.
 		...(field.site ? { exposedToSite: true } : {}),
 		...(field.input ? { isInput: true, acceptedTypes: fieldAcceptedTypes(field) } : {}),
-		required: false,
+		required: field.required === true,
 	};
 	const common = {
 		label: localText(field.label, LABEL_LANG),
@@ -313,6 +327,8 @@ function fieldProperty(field: NodeField, windowMeta: { pluginId: string; pluginV
 				outputType: 'string',
 			};
 		case 'tags':
+			// `linkList` (папка поиска): тот же `autocomplete`, что и `inputFolder` у v1 — связь
+			// пишется каскадом в `inheritedValue` рядом с собственным `value`, его не затирая.
 			return {
 				...base,
 				controlType: 'autocomplete',
@@ -461,7 +477,8 @@ export function uiNodeFromDescription(desc: NodeDescription, opts: { colorType?:
 				const port = desc.inputs.find((p) => p.id === source.id);
 				const portTypes = port ? (Array.isArray(port.type) ? port.type : [port.type]) : [];
 				const fileInput = portTypes.length > 0 && portTypes.every((t) => MEDIA_FILE.has(t));
-				const fromInput = fileInput && source.isInput === true && source.controlType === 'link' && (outTypes.length > 1 || outTypes.includes('file'));
+				const passThrough = outTypes.includes('all') && source.isInput === true && source.controlType === 'link';
+				const fromInput = passThrough || (fileInput && source.isInput === true && source.controlType === 'link' && (outTypes.length > 1 || outTypes.includes('file')));
 				if (!fromInput) source.outputType = programOutputType(output.type);
 			}
 			outputConfig ??= { sourceProperty: source.id };

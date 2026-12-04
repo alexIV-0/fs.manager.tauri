@@ -8,16 +8,20 @@ import { Settings2 } from 'lucide-react';
 import { Button } from '@kit/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@kit/ui/dialog';
 import type { PluginWindowHost, PortType, WindowInput, WindowProps } from '@kit/plugin/contract';
+import type { PatternElement } from '@/Store/MainWin/pathPattern_store';
 import type { CustomNodeData, PluginWindowProperty, Property } from '@/NODE_WIN/definitions/types';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { useUpdateFlow } from '@/NODE_WIN/hooks/useUpdateFlow';
 import { useProcessingStatus_store } from '@/Store/Node/useProcessingStatus_store';
 import { loadPluginWindow } from '@/PluginAPI/loader';
 import { mediaInfoFromHost } from '@/PluginAPI/machineContext';
+import { commands } from '@/Utils/specta';
+import { ensureHwCaps } from '@/Utils/hwCapsLoad';
 import { isEdgeActive } from '@/NODE_WIN/utils/edgeActive';
 import { resolveSpySourceId } from '@/NODE_WIN/utils/previewNode';
 import ModalPropertyHeader from './ModalPropertyHeader';
 import { nodeWinHost } from './host';
+import { createMachineWindowHost } from './pluginWindowHost';
 
 const MEDIA_EXT = new Set(['mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', 'mpg', 'mpeg', 'wmv', 'png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'tif', 'tiff']);
 
@@ -74,17 +78,28 @@ function useWindowInputs(nodeId: string): { inputs: WindowInput[]; paths: Record
 }
 
 /** Договор окна поверх общего host.tsx; отсутствие файла/возможности → null. */
-function usePluginWindowHost(pluginId: string, paths: Record<string, string>): PluginWindowHost {
+function usePluginWindowHost(
+	pluginId: string,
+	paths: Record<string, string>,
+	open: boolean,
+	projectPath: string,
+	fileTypes: PatternElement[],
+): PluginWindowHost | null {
 	const pathsRef = useRef(paths);
+	const projectPathRef = useRef(projectPath);
+	const fileTypesRef = useRef(fileTypes);
 	pathsRef.current = paths;
-	const pathKey = JSON.stringify(paths);
-	return useMemo(
+	projectPathRef.current = projectPath;
+	fileTypesRef.current = fileTypes;
+
+	const base = useMemo<Pick<PluginWindowHost, 'frame' | 'inputUrl' | 'probe'>>(
 		() => ({
 			frame: async (spec) => {
 				try {
 					const inputs = [];
 					for (const input of spec.inputs) {
-						const path = pathsRef.current[input.port];
+						// Явный path — файл ручного превью (media.pick/resolve); иначе подключённый порт.
+						const path = input.path ?? (input.port !== undefined ? pathsRef.current[input.port] : undefined);
 						if (!path) return null;
 						inputs.push({ path: await nodeWinHost.files.ensureLocal(path), seek: input.seek });
 					}
@@ -123,17 +138,35 @@ function usePluginWindowHost(pluginId: string, paths: Record<string, string>): P
 					return null;
 				}
 			},
-			fonts: async () => {
-				try {
-					const result = await nodeWinHost.fonts.systemList();
-					return result.status === 'ok' ? result.data.map((font) => ({ family: font.name })) : [];
-				} catch {
-					return [];
-				}
-			},
 		}),
-		[pluginId, pathKey],
+		[pluginId],
 	);
+
+	// Отдельный экземпляр на каждое открытие: dispose при закрытии/размонтировании
+	// не может удалить temp следующего открытия. Хуки здесь не вызываются — только refs.
+	const instance = useMemo(
+		() =>
+			open
+				? createMachineWindowHost({
+						node: nodeWinHost,
+						getProjectPath: () => projectPathRef.current,
+						getFileTypes: () => fileTypesRef.current,
+						getInputPath: (port) => pathsRef.current[port] ?? null,
+						loadHardware: ensureHwCaps,
+						pickDirectory: (options) => commands.selectFolders(options),
+					})
+				: null,
+		[open, pluginId],
+	);
+
+	useEffect(() => {
+		if (!instance) return;
+		return () => {
+			void instance.dispose();
+		};
+	}, [instance]);
+
+	return useMemo(() => (instance ? { ...base, ...instance.host } : null), [base, instance]);
 }
 
 function PluginWindowPropertyComponent({ property }: { property: PluginWindowProperty }) {
@@ -144,7 +177,10 @@ function PluginWindowPropertyComponent({ property }: { property: PluginWindowPro
 	const [error, setError] = useState('');
 	const { pluginId, pluginVersion } = property.controlProps;
 	const { inputs, paths } = useWindowInputs(nodeId);
-	const host = usePluginWindowHost(pluginId, paths);
+	// Единственные хуки внутреннего host вызываются синхронно в React-компоненте.
+	const projectPath = nodeWinHost.useProjectPath();
+	const fileTypes = nodeWinHost.useFileTypes();
+	const host = usePluginWindowHost(pluginId, paths, open, projectPath, fileTypes);
 
 	useEffect(() => {
 		if (!open || Window) return;
@@ -190,7 +226,7 @@ function PluginWindowPropertyComponent({ property }: { property: PluginWindowPro
 						<div className='ffw-window min-h-0 flex-1 overflow-auto bg-background font-sans text-foreground'>
 							{error ? (
 								<div className='p-4 text-sm text-destructive'>Окно плагина не открылось: {error}</div>
-							) : Window ? (
+							) : Window && host ? (
 								<Window value={value} onChange={onChange} inputs={inputs} host={host} lang='en' />
 							) : (
 								<div className='p-4 text-sm text-muted-foreground'>Загрузка окна…</div>

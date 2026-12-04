@@ -228,6 +228,8 @@ export interface CallArgsV2 {
 	params: RunParams;
 	/** Пути, пришедшие связью в поля `saveTo`: id поля → пути (для `ctx.output`). */
 	saveToLinks: Record<string, string[]>;
+	/** Пути, пришедшие связью в поля `linkList` (папка поиска): id поля → пути. */
+	inputLinks: Record<string, string[]>;
 }
 
 /** Входы и параметры для `run` — отдельно, чтобы их было видно в журнале и проверке. */
@@ -259,6 +261,8 @@ export function callArgsV2(execObj: Record<string, any>, node: NodeDescription, 
 
 	const raw: Record<string, FieldValue> = {};
 	const saveToLinks: Record<string, string[]> = {};
+	// Связь в поле `linkList` плагин читает как `inputs.<id>` — тот же ключ, что у порта.
+	const inputLinks: Record<string, string[]> = {};
 	for (const field of node.fields) {
 		const connected = field.input ? rawList(imported[field.id]) : [];
 		let value: FieldValue | undefined;
@@ -267,6 +271,12 @@ export function callArgsV2(execObj: Record<string, any>, node: NodeDescription, 
 			// у v1), а не замена самих частей: их по-прежнему берут из графа.
 			const links = inputList(connected);
 			if (links.length) saveToLinks[field.id] = links;
+			value = fromGraph(field, execObj[field.id], description);
+		} else if (field.linkList) {
+			// Связь списком — отдельно от собственного значения (как `import.<id>` у v1):
+			// папка поиска приходит в `inputs.<id>`, части поля остаются в `params.<id>`.
+			const links = inputList(connected);
+			if (links.length) inputLinks[field.id] = links;
 			value = fromGraph(field, execObj[field.id], description);
 		} else {
 			const linked = connected.length > 0 ? fromConnection(field, connected) : undefined;
@@ -283,7 +293,9 @@ export function callArgsV2(execObj: Record<string, any>, node: NodeDescription, 
 			if (param !== undefined) raw[key] = param;
 		}
 	}
-	return { inputs, params: effectiveParams(node.fields, raw), saveToLinks };
+	// Поля `linkList` отдают связь под своим id — как порты; порт с тем же id запрещён описанием.
+	Object.assign(inputs, inputLinks);
+	return { inputs, params: effectiveParams(node.fields, raw), saveToLinks, inputLinks };
 }
 
 /** Выход ноды из `RunOutputs`: у программы выход один — первый объявленный. */

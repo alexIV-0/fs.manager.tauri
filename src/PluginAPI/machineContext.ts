@@ -89,6 +89,8 @@ export function outputPath(opts: {
 	vars?: Record<string, string>;
 	/** Список однотипных результатов для `$index` (например, имена файлов ответа сервера). */
 	fromList?: string[];
+	/** `source` — префикс связи/папки from до нормализации, как у splitFile 0.1. */
+	prefix?: 'source';
 }): string {
 	const { description: baseDescription, suffix } = opts;
 	const withList = opts.fromList ? { ...baseDescription, finalFile: opts.fromList } : baseDescription;
@@ -100,17 +102,24 @@ export function outputPath(opts: {
 	const segs = opts.parts.filter((s) => typeof s === 'string' && s !== '');
 	if (segs.length === 0) segs.push(fallback);
 
-	const resolved = (s: string) => formatNameByPattern({ string: s, description });
-	const last = resolved(segs[segs.length - 1]);
-	if (isAbsolute(last) || RELATIVE.test(last)) segs.push(fallback);
-
-	const first = resolved(segs[0]);
 	const links = (opts.links ?? []).filter((s) => typeof s === 'string' && s !== '');
 	let full: string[];
-	if (isAbsolute(first)) full = segs;
-	else if (RELATIVE.test(first)) full = ['$projectPathGD', ...segs];
-	else if (links.length) full = [...links, ...segs];
-	else full = [...WORK_FOLDER, ...segs];
+	if (opts.prefix === 'source') {
+		// Точный порядок splitFile 0.1: префикс ставится до нормализации, даже если
+		// следующая часть абсолютная или ./ ../; fallback к последней папке не дописывается.
+		if (!links.length && !from) throw new Error("ctx.output: prefix 'source' требует from при отсутствии связи");
+		full = links.length ? [...links, ...segs] : [dirname(from), ...segs];
+	} else {
+		const resolved = (s: string) => formatNameByPattern({ string: s, description });
+		const last = resolved(segs[segs.length - 1]);
+		if (isAbsolute(last) || RELATIVE.test(last)) segs.push(fallback);
+
+		const first = resolved(segs[0]);
+		if (isAbsolute(first)) full = segs;
+		else if (RELATIVE.test(first)) full = ['$projectPathGD', ...segs];
+		else if (links.length) full = [...links, ...segs];
+		else full = [...WORK_FOLDER, ...segs];
+	}
 
 	const withExt = createPathForFileByPattern(full, description as any, from);
 	// Движок дописал расширение `from` — оно и снимается (а не «всё после точки»: точка
@@ -185,7 +194,7 @@ export function createMachineContext(pluginCtx: PluginContext, tmpDir: string, s
 				return (await fs.stat(filePath)).isDir ? 'dir' : 'file';
 			},
 		},
-		output: async ({ ext, from, suffix, field, vars, fromList }) => {
+		output: async ({ ext, from, suffix, field, vars, fromList, prefix }) => {
 			const saveTo = field ? node.fields.find((f) => f.id === field) : node.fields.find((f) => f.kind === 'saveTo');
 			if (field && saveTo?.kind !== 'saveTo') {
 				throw new Error(`ctx.output: у ноды ${node.id}@${node.line} нет поля «${field}» вида saveTo`);
@@ -200,6 +209,7 @@ export function createMachineContext(pluginCtx: PluginContext, tmpDir: string, s
 				suffix,
 				vars,
 				fromList,
+				prefix,
 			});
 			await fs.mkdir(dirname(target));
 			return target;

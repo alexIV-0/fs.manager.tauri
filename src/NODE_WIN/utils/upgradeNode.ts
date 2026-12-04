@@ -69,16 +69,52 @@ function fitShape(value: unknown, defaultValue: unknown): unknown {
 }
 
 /**
+ * Служебные флаги КОНТРОЛА, которые не являются значением плагина: в `upgrade(params)` они не
+ * попадают, а без них контрол работает иначе.
+ *   • `isFolder` (`pathNavigator`) — выбранный путь обозначает папку: от него зависит тип
+ *     выхода ноды (`folders`, а не тип по расширению файла).
+ */
+const CARRIED_CONTROL_FLAGS = ['isFolder'] as const;
+
+/**
+ * Старое свойство, из которого новому переходит значение (и вместе с ним — служебные флаги
+ * контрола): то же id и тот же вид контрола. Если id в новой линии сменился (у `selectFile` 0.1
+ * выбор пути был `pathNavigator`, в 0.2 — `filePath` того же вида) — единственное старое
+ * свойство этого вида. «Вход или нет» здесь не важно: у 0.1 одно свойство могло быть сразу
+ * выбором и входом.
+ */
+function sourcePropertyOf(next: Property, oldProps: readonly Property[]): Property | undefined {
+	const sameId = oldProps.find((o) => o.id === next.id && o.controlType === next.controlType);
+	if (sameId) return sameId;
+	const ofKind = oldProps.filter((o) => o.controlType === next.controlType);
+	return ofKind.length === 1 ? ofKind[0] : undefined;
+}
+
+/**
  * Свойства новой ноды со значениями из результата `upgrade`. Ключи, которых в новой
  * ноде нет, отбрасываются; `undefined` / `null` оставляют умолчание описания.
+ *
+ * Служебные флаги контрола (`CARRIED_CONTROL_FLAGS`) переезжают вместе со значением из
+ * старого свойства (`oldProps`, см. `sourcePropertyOf`): иначе после «Обновить» выбранная
+ * папка теряла признак папки, выход ноды оставался без типа `folders`, и следующая нода
+ * (`Get File From Folder`) связь не принимала.
  */
-export function applyParams(properties: readonly Property[], params: Record<string, unknown>): Property[] {
+export function applyParams(properties: readonly Property[], params: Record<string, unknown>, oldProps: readonly Property[] = []): Property[] {
 	return properties.map((p) => {
-		if (!isSetting(p) || !Object.prototype.hasOwnProperty.call(params, p.id)) return p;
+		const oldFlags = (sourcePropertyOf(p, oldProps)?.controlProps ?? {}) as Record<string, unknown>;
+		const carried: Record<string, unknown> = {};
+		for (const flag of CARRIED_CONTROL_FLAGS) {
+			if (oldFlags[flag] !== undefined) carried[flag] = oldFlags[flag];
+		}
+		if (!isSetting(p) || !Object.prototype.hasOwnProperty.call(params, p.id)) {
+			return Object.keys(carried).length ? ({ ...p, controlProps: { ...p.controlProps, ...carried } } as Property) : p;
+		}
 		const value = params[p.id];
-		if (value === undefined || value === null) return p;
+		if (value === undefined || value === null) {
+			return Object.keys(carried).length ? ({ ...p, controlProps: { ...p.controlProps, ...carried } } as Property) : p;
+		}
 		const controlProps = p.controlProps as Record<string, unknown>;
-		return { ...p, controlProps: { ...controlProps, value: fitShape(value, controlProps.value) } } as Property;
+		return { ...p, controlProps: { ...controlProps, ...carried, value: fitShape(value, controlProps.value) } } as Property;
 	});
 }
 
@@ -164,7 +200,7 @@ export function buildUpgradedNode(
 
 	const data: CustomNodeData = {
 		...(defData as unknown as CustomNodeData),
-		properties: carryLinkCopies(oldData.properties ?? [], applyParams(defData.properties ?? [], params)),
+		properties: carryLinkCopies(oldData.properties ?? [], applyParams(defData.properties ?? [], params, oldData.properties ?? [])),
 		id: old.id,
 		label: renamed ? oldData.label : defLabel || oldData.label,
 		comment: oldData.comment ?? (defData.comment as string | undefined) ?? '',

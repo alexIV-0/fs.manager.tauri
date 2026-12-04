@@ -1,14 +1,11 @@
 {
 	"id": "addTitle",
 	"name": "add Title",
-	"version": "0.1",
-	"apiVersion": 1,
-	"type": ["nodeui", "processing"],
+	"version": "0.2",
+	"apiVersion": 2,
 	"description": "Накладываем титры на видео.",
-	"main": "addTitle.js",
-	"ui": "ui.json",
-	"copyAssets": [],
-	"external": [],
+	"colorType": "ffmpeg",
+	"window": { "width": 1000, "height": 700 },
 	"cost": "0",
 	"costUnit": "run"
 }

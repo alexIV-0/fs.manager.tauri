@@ -39,6 +39,38 @@ export default async function machineHostCase(t) {
 	const adapter = await loadTs('src/Utils/pluginNodeV2.ts', 'machine-host-pluginNodeV2');
 	const description = harness.machineDescription();
 
+	// ── 0. Совместимость прежних портов и required ─────────────────────────────
+	expectEqual(`${where}: типы title/folder/all`, [
+		adapter.programTypesOf('title'), adapter.programTypesOf('folder'), adapter.programTypesOf('all'), adapter.programOutputType('folder'),
+	], [['title'], ['folders'], ['all'], 'folders']);
+	const passNode = {
+		...NODE,
+		inputs: [{ id: 'inputFolder', type: 'all', label: 'Folder' }],
+		outputs: [{ id: 'out', type: 'all', label: 'Pass through' }],
+		fields: [{ id: 'requirements', kind: 'window', label: 'Requirements', required: true, default: {} }],
+	};
+	const passUi = adapter.uiNodeFromDescription(passNode);
+	const passProps = new Map(passUi.data.properties.map((p) => [p.id, p]));
+	expectEqual(`${where}: all → accepted и required`, [
+		passUi.data.output?.sourceProperty,
+		passProps.get('inputFolder')?.acceptedTypes,
+		passProps.get('inputFolder')?.outputType,
+		passProps.get('requirements')?.required,
+	], ['inputFolder', ['all'], 'accepted', true]);
+	const { transferEdges } = await loadTs('src/NODE_WIN/utils/upgradeNode.ts', 'machine-host-upgradeNode');
+	const oldPass = { id: 'n1', data: { ...passUi.data, output: { sourceProperty: 'inputFolder' } } };
+	const nextPass = { id: 'n1', data: { ...passUi.data, output: { sourceProperty: 'inputFolder' } } };
+	const folderEdge = { id: 'folder-edge', source: 'source', target: 'n1', targetHandle: 'inputFolder' };
+	const moved = transferEdges(oldPass, nextPass, [folderEdge], () => 'folders');
+	expectEqual(`${where}: связь folders переживает upgrade`, [moved.edges.length, moved.dropped.length], [1, 0]);
+	const { windowOutputExtension } = await loadTs('src/NODE_WIN/utils/windowOutputExtension.ts', 'machine-host-windowOutputExtension');
+	expectEqual(`${where}: расширение объекта окна`, [
+		windowOutputExtension({ outputExtension: 'mp3' }),
+		windowOutputExtension('{"outputExtension":"png"}'),
+		windowOutputExtension('{bad'),
+		windowOutputExtension({}),
+	], ['mp3', 'png', '', '']);
+
 	// ── 1. Значения полей: из графа и со связи, к виду поля ─────────────────────
 	{
 		const { params, saveToLinks } = host.callArgsV2(
@@ -209,6 +241,29 @@ export default async function machineHostCase(t) {
 		]);
 		const r3 = await harness.machineRun(t, { node: NODE, run: outputs([{ ext: '.mp4', from }]), execObj: { target: ['../renders', '$clearName'], import: {} } });
 		expectEqual(`${where}: output от папки проекта`, r3.output, ['/gd/Main/renders/clip.mp4']);
+
+		const sourceCases = [
+			[[], [], '/gd/Main/Proj/IN/clip (split ***).mp4'],
+			[['out', '$clearName'], [], '/gd/Main/Proj/IN/out/clip.mp4'],
+			[['out', '$clearName'], ['/links/dir'], '/links/dir/out/clip.mp4'],
+			[['/abs/dir'], [], '/gd/Main/Proj/IN/abs/dir.mp4'],
+			[['./sub', '$clearName'], [], '/gd/Main/Proj/IN/sub/clip.mp4'],
+			[['../renders', '$clearName'], [], '/gd/Main/Proj/renders/clip.mp4'],
+		];
+		for (const [parts, links, expected] of sourceCases) {
+			const r = await harness.machineRun(t, {
+				node: NODE,
+				run: outputs([{ ext: '.mp4', from, suffix: 'split', prefix: 'source' }]),
+				execObj: { target: parts, import: links.length ? { target: links } : {} },
+			});
+			expectEqual(`${where}: source-prefix ${JSON.stringify({ parts, links })}`, [r.error, (r.output ?? []).map((p) => harness.maskRandom(p))], [null, [expected]]);
+		}
+		const noFrom = await harness.machineRun(t, {
+			node: NODE,
+			run: outputs([{ ext: '.mp4', suffix: 'split', prefix: 'source' }]),
+			execObj: { import: {} },
+		});
+		expectEqual(`${where}: source-prefix без from`, noFrom.error, "ctx.output: prefix 'source' требует from при отсутствии связи");
 
 		// Локальные алиасы результата: существующие pathAliases сохраняются, vars поверх них,
 		// description не мутируется, неизвестная маска по-прежнему ошибка.

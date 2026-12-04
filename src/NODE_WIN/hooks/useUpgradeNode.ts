@@ -14,6 +14,16 @@
 // Правка идёт через `setNodes` / `setEdges` → `onNodesChange` / `onEdgesChange` (useFlowActions),
 // поэтому Ctrl+Z откатывает перевод одним шагом, как обычную правку. Граф НЕ сохраняется:
 // переведённые настройки человек смотрит и сохраняет сам.
+//
+// ГОНКА С ОЧЕРЕДЬЮ REACT FLOW. `reactFlow.setNodes` не пишет в стор сразу: правка ложится в
+// очередь (`batchContext.nodeQueue`) и разбирается при следующем рендере. Каскад же читает ноду
+// через `getNode` и записывает её обратно (`properties`, `isValid`, `computedOutput`). В
+// синхронных обработчиках (правка поля, drag stop) рендер успевает пройти за `setTimeout(0)`,
+// поэтому там хватает `afterFlowCommit`. Этот хук — async: между чтением ноды и записью стоит
+// `await loadPluginUpgrade`, и таймер срабатывает РАНЬШЕ рендера. Тогда каскад читает СТАРУЮ
+// ноду и откатывает перевод: нода получает новый тип и выход, но прежние свойства — без полей,
+// с погасшим выходом. Поэтому после записи ждём ФАКТИЧЕСКОГО применения новой ноды, а не
+// фиксированной задержки.
 
 import { useCallback } from 'react';
 import { type Edge, useReactFlow, useUpdateNodeInternals } from '@xyflow/react';
@@ -22,12 +32,28 @@ import { loadPluginUpgrade } from '@/PluginAPI/loader';
 import { useNodeWarning_store } from '@/Store/Node/useNodeWarning_store';
 import { getNewerLineDefinition, getNodeDefinitions, getUpgradeLines } from '../definitions';
 import type { CustomNode } from '../definitions/types';
-import { afterFlowCommit } from '../utils/afterFlowCommit';
 import { buildUpgradedNode, describeDroppedEdges, paramsOfNode, transferEdges, type UpgradeTargetDefinition } from '../utils/upgradeNode';
 import { useCascadeValidation } from './useCascadeValidation';
 
 function errorText(e: unknown): string {
 	return e instanceof Error ? e.message : String(e);
+}
+
+/** Сколько макрозадач даём React Flow на применение записи, прежде чем признать, что она не осела. */
+const COMMIT_ATTEMPTS = 200;
+
+/**
+ * Дождаться, когда хранилище React Flow реально содержит записанную ноду: `setNodes` только
+ * ставит правку в очередь, которая разбирается при рендере. Условие — нода в сторе та же, что
+ * записали (сравнение по объекту `data`: новая нода всегда с новым объектом). Возвращает false,
+ * если за `COMMIT_ATTEMPTS` макрозадач очередь так и не разобралась.
+ */
+async function waitForNodeCommit(reactFlow: ReturnType<typeof useReactFlow>, nodeId: string, data: unknown): Promise<boolean> {
+	for (let attempt = 0; attempt < COMMIT_ATTEMPTS; attempt++) {
+		if ((reactFlow.getNode(nodeId) as CustomNode | undefined)?.data === data) return true;
+		await new Promise<void>((resolve) => setTimeout(resolve, 0));
+	}
+	return false;
 }
 
 export function useUpgradeNode() {
@@ -108,11 +134,23 @@ export function useUpgradeNode() {
 			//    (handleEdgeRemoval у нод ниже), саму ноду и всё ниже пересчитывает каскад.
 			reactFlow.setNodes((nodes) => nodes.map((n) => (n.id === nodeId ? next : n)));
 			reactFlow.setEdges(edges);
-			afterFlowCommit(() => {
-				// Набор хендлов сменился — без этого рёбра рисуются к старым позициям.
-				updateNodeInternals(nodeId);
-				cascadeValidation(nodeId);
-			});
+
+			// Сначала убеждаемся, что новая нода действительно в сторе, — иначе каскад
+			// прочитает старую и запишет её поверх новой (см. шапку файла).
+			const committed = await waitForNodeCommit(reactFlow, nodeId, next.data);
+			if (!committed) {
+				warn(
+					`Нода «${label}» переведена на версию ${toLine}, но редактор не применил новую ноду — пересчёт не запускался, проверки связей ниже могут быть неактуальны.\nСохраните граф и откройте окно нод заново.`,
+					'Нода переведена без пересчёта',
+				);
+				return;
+			}
+			// Ноду могли удалить или перевести повторно, пока ждали коммита.
+			const current = reactFlow.getNode(nodeId) as CustomNode | undefined;
+			if (current?.data !== next.data) return;
+			// Набор хендлов сменился — без этого рёбра рисуются к старым позициям.
+			updateNodeInternals(nodeId);
+			cascadeValidation(nodeId);
 
 			if (dropped.length) {
 				warn(

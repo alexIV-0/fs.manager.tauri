@@ -311,6 +311,7 @@ try {
 				field({ id: 'kind', kind: 'select', options: [{ value: 'video' }], default: 'video' }),
 				field({ id: 'flag', kind: 'checkbox', default: false }),
 				field({ id: 'workflow', kind: 'path' }),
+				field({ id: 'settings', kind: 'window', default: { outputExtension: 'mp4' } }),
 			],
 			customInputs: [{ id: 'add', label: 'Add', kinds: ['link', 'text'], defaultType: 'video' }],
 			outputs: [{ id: 'out', type: 'video', label: 'Out', typeFrom: 'add' }],
@@ -320,7 +321,7 @@ try {
 			[{ ...customBase, customInputs: [{ id: 'add', label: 'Add', kinds: ['jsonPath', 'link'] }] }, 'отдельная группа'],
 			[{ ...customBase, customInputs: [{ id: 'add', label: 'Add', kinds: ['jsonPath'], sourceField: 'kind' }] }, 'должно быть полем path'],
 			[{ ...customBase, outputs: [{ id: 'out', type: 'text', label: 'Out', typeFrom: 'missing' }] }, 'поля или группы «missing» нет'],
-			[{ ...customBase, outputs: [{ id: 'out', type: 'file', label: 'Out', typeFrom: { field: 'flag', by: 'extension' } }] }, 'из path/select/segmented/text/textarea'],
+			[{ ...customBase, outputs: [{ id: 'out', type: 'file', label: 'Out', typeFrom: { field: 'flag', by: 'extension' } }] }, 'из строкового поля'],
 			[{ ...customBase, outputs: [{ id: 'out', type: 'text', label: 'Out', typeFrom: { field: 'flag', map: { true: 'text' } } }] }, 'true и false'],
 		];
 		for (const [descBad, w] of customBad) {
@@ -335,6 +336,7 @@ try {
 				...customBase.outputs,
 				{ id: 'mapped', type: 'text', label: 'Mapped', typeFrom: { field: 'flag', map: { true: 'text', false: 'string' } } },
 				{ id: 'ext', type: 'file', label: 'Ext', typeFrom: { field: 'workflow', by: 'extension' } },
+				{ id: 'windowExt', type: 'video', label: 'Window Ext', typeFrom: { field: 'settings', by: 'extension' } },
 			],
 		};
 		const { errors: customGoodErrs } = validateNodeDescription(customGood);

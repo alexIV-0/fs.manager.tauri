@@ -6,6 +6,9 @@
 // ошибка, листинги (`folders` / `filesByExt` с аргументами), журнал и строка статуса.
 // Отличия 0.2 (шапка run.ts) — явно: абсолютная папка без связи, расширения из ctx.fileKinds.
 
+import fs from 'fs/promises';
+import path from 'path';
+
 const ID = 'getFileFromFolder';
 const where = 'getFileFromFolder 0.2 ↔ 0.1';
 const P = '/gd/Main/Proj';
@@ -104,7 +107,7 @@ function listing(rec) {
 }
 
 export default async function getFileFromFolderCase(t) {
-	const { expectEqual, harness, notes, fail, loadTs } = t;
+	const { expectEqual, harness, notes, fail, loadTs, root } = t;
 	const v2 = await harness.loadV2(t, ID, '0.2');
 	if (!v2) return fail(where, `нет сборки ${ID}@0.2 — npm run plug:build ${ID}`);
 
@@ -114,10 +117,10 @@ export default async function getFileFromFolderCase(t) {
 		expectEqual(
 			`${where}: upgrade`,
 			v2.upgrade({ inputFolder: ['footage'], searchType: ['video'], searchInRandomFolder: true, recursiveSearch: false, oneRandomeFile: false, countRange: [1, 3] }, '0.1'),
-			{ folderMask: ['footage'], searchType: 'video', searchInRandomFolder: true, recursiveSearch: false, oneRandomeFile: false, countRange: [1, 3] },
+			{ inputFolder: ['footage'], searchType: 'video', searchInRandomFolder: true, recursiveSearch: false, oneRandomeFile: false, countRange: [1, 3] },
 		);
 		expectEqual(`${where}: upgrade пустых настроек`, v2.upgrade({ inputFolder: [], searchType: [] }, '0.1'), {
-			folderMask: [],
+			inputFolder: [],
 			searchType: 'files',
 			searchInRandomFolder: false,
 			recursiveSearch: false,
@@ -125,25 +128,34 @@ export default async function getFileFromFolderCase(t) {
 			countRange: [0, 0],
 		});
 		expectEqual(`${where}: upgrade строк и битого диапазона`, v2.upgrade({ inputFolder: '/abs', searchType: 'folders', countRange: ['2', 'x'] }, '0.1').countRange, [0, 0]);
-		expectEqual(`${where}: upgrade уже новых`, v2.upgrade({ folderMask: ['x'], searchType: 'all' }, '0.2'), { folderMask: ['x'], searchType: 'all' });
+		expectEqual(`${where}: upgrade уже новых`, v2.upgrade({ inputFolder: ['x'], searchType: 'all' }, '0.2'), { inputFolder: ['x'], searchType: 'all' });
+		// Промежуточная сборка 0.2 держала папку в folderMask — она тоже переносится.
+		expectEqual(`${where}: upgrade папки из folderMask`, v2.upgrade({ inputFolder: '', folderMask: ['y'], searchType: ['all'] }, '0.1'), { inputFolder: ['y'], searchType: 'all', searchInRandomFolder: false, recursiveSearch: false, oneRandomeFile: false, countRange: [0, 0] });
 	}
 
 	// ── Нода в NODE_WIN: связи 0.1 на месте ────────────────────────────────────
 	const adapter = await loadTs('src/Utils/pluginNodeV2.ts', `${ID}-case-adapter`);
 	const ui = adapter.uiNodeFromDescription(v2.node);
 	const props = new Map(ui.data.properties.map((p) => [p.id, p]));
-	expectEqual(`${where}: вход inputFolder на месте`, props.get('inputFolder')?.isInput === true, true);
+	// Папка — одна строка ноды, как `inputFolder` у 0.1: и выбор, и вход. Отдельной строки-входа нет.
+	expectEqual(`${where}: папка — одна строка с входом`, [props.get('inputFolder')?.controlType, props.get('inputFolder')?.isInput, props.size, ui.data.properties.filter((p) => p.isInput).length], ['autocomplete', true, 6, 2]);
+	expectEqual(`${where}: отдельных входов-портов нет`, v2.node.inputs.length, 0);
 	// Выход, как у 0.1, — от `searchType`: тип = выбранный вид через typeFrom.
 	expectEqual(`${where}: выход 0.2 — выбранный вид`, [ui.data.output?.sourceProperty, ui.data.output?.typeFromProperty], ['searchType', 'searchType']);
 	const { selectedTypeOf } = await loadTs('src/NODE_WIN/utils/selectedTypeOf.ts', `${ID}-selectedType`);
 	const changed = ui.data.properties.map((p) => p.id === 'searchType' ? { ...p, controlProps: { ...p.controlProps, value: ['audio'] } } : p);
 	expectEqual(`${where}: тип выхода меняется с «Что искать»`, [selectedTypeOf(ui.data.properties, 'searchType'), selectedTypeOf(changed, 'searchType')], ['files', 'audio']);
 	notes.push(`${where}: тип выхода в NODE_WIN — выбранный вид, как у 0.1`);
-	expectEqual(
-		`${where}: типы inputFolder, которых нет у 0.2`,
-		['path', 'folders'].filter((x) => !props.get('inputFolder')?.acceptedTypes?.includes(x)),
-		['folders'],
-	);
+	// Вход принимает и путь, и папку — как 0.1 (дефект первой сборки 0.2: `folders` был потерян).
+	expectEqual(`${where}: вход inputFolder принимает типы 0.1`, ['path', 'folders'].filter((x) => !props.get('inputFolder')?.acceptedTypes?.includes(x)), []);
+	// Связь старого графа `folders → Input Folder` переживает «Обновить».
+	const { transferEdges } = await loadTs('src/NODE_WIN/utils/upgradeNode.ts', `${ID}-case-upgradeNode`);
+	// Старая нода — как в сохранённом графе: данные из ui.json линии 0.1.
+	const v1Ui = JSON.parse(await fs.readFile(path.join(root, 'distr-plugins', `${ID}@0.1`, 'ui.json'), 'utf8'));
+	const oldNode = { id: 'n1', type: v1Ui.type, data: { ...structuredClone(v1Ui.data), output: { sourceProperty: 'searchType' } } };
+	const nextNode = { id: 'n1', type: ui.type, data: { ...ui.data, output: { sourceProperty: 'searchType' } } };
+	const moved = transferEdges(oldNode, nextNode, [{ id: 'e1', source: 'sync', target: 'n1', targetHandle: 'inputFolder', sourceHandle: 'files' }], () => 'folders');
+	expectEqual(`${where}: связь folders переживает «Обновить»`, [moved.edges.length, moved.dropped.length], [1, 0]);
 
 	// ── 0.2 против 0.1 на одних входах ─────────────────────────────────────────
 	const v1 = await harness.loadV1(t, `${ID}@0.1`, `${ID}.js`, 'getFileFromFolder');
@@ -172,7 +184,7 @@ export default async function getFileFromFolderCase(t) {
 		);
 		const rec2 = [];
 		const { inputFolder, searchType, ...rest } = settings;
-		const execObj = { ...rest, inputFolder: '', folderMask: inputFolder ?? [], searchType: [searchType], import: imports };
+		const execObj = { ...rest, inputFolder: inputFolder ?? [], searchType: [searchType], import: imports };
 		const r = await quiet(() =>
 			withRandom(seed, () =>
 				harness.machineRun(t, { node: v2.node, run: v2.run, execObj, description, fs: listing(rec2), machine: { masks: pluginMasks(description) } }),

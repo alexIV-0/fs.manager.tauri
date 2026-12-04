@@ -6,6 +6,7 @@ import { Position, useEdges, useNodesData, useReactFlow } from '@xyflow/react';
 import { memo, useEffect, useState } from 'react';
 import CustomHandle from './CustomHandle';
 import { selectedTypeOf } from '@/NODE_WIN/utils/selectedTypeOf';
+import { windowOutputExtension } from '@/NODE_WIN/utils/windowOutputExtension';
 
 function OutputHandle() {
 	const nodeId = useNodeContext();
@@ -194,6 +195,16 @@ function OutputHandle() {
 				setColor(outputProperty.outputType);
 				return;
 			}
+		}
+
+		// Окно плагина v2: расширение живёт внутри его объекта настроек.
+		if (outputProperty.controlType === 'pluginWindow' && outputProperty.outputType === 'typeByExtension') {
+			const ext = windowOutputExtension(outputProperty.controlProps.value);
+			if (!ext) return resetHandle();
+			const { label, color } = resolveTypeByExtension(ext);
+			setLabel(label);
+			setColor(color);
+			return;
 		}
 
 		// convertSettings — тип определяется по выбранному расширению финального файла

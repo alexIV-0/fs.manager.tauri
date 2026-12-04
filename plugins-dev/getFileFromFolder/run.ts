@@ -1,9 +1,11 @@
 // getFileFromFolder 0.2 — исполнение (формат v2, только машина).
 //
 // Как у 0.1:
-//   1. папка — части поля `folderMask` через `/`; перед ними путь со входа `inputFolder`, без
-//      него — `$projectPathGD` (кроме абсолютной папки — см. отличия); маски раскрывает движок
-//      программы (`ctx.machine.masks`, не строго), затем нормализация (`..` — против настоящего пути);
+//   1. папка — ОДНА строка ноды `inputFolder` (поле с `input` + `linkList`): собственные
+//      части — в `params.inputFolder`, папка от предыдущей ноды — списком в
+//      `inputs.inputFolder`; связь идёт ПЕРЕД частями, без неё — `$projectPathGD` (кроме
+//      абсолютной папки — см. отличия); маски раскрывает движок программы
+//      (`ctx.machine.masks`, не строго), затем нормализация (`..` — против настоящего пути);
 //   2. «случайная подпапка» — заходим в случайную подпапку (если есть);
 //   3. что искать: `folders` — подпапки, `files` — любые файлы, `all` — и то и другое, иначе —
 //      файлы вида из словаря (`ctx.fileKinds`); имена — в полные пути;
@@ -13,8 +15,6 @@
 // зеркала. Тип выхода в NODE_WIN — выбранный вид («Что искать») через `typeFrom`, как у 0.1.
 //
 // Отличия от 0.1 (сверяет scripts/plugin-cases/getFileFromFolder.mjs):
-//   - связь и папка — разные строки ноды: вход `inputFolder` и поле `folderMask` (у 0.1 — одно
-//     свойство); вход принимает путь (`path`), но не тип `folders` (у портов v2 его нет);
 //   - ИСПРАВЛЕНО: абсолютная папка без связи (Custom Folder..., алиас-путь) — как есть. У 0.1 перед
 //     ней вставал `$projectPathGD`, и `/a/b` превращалась в `<папка проекта>/a/b` — несуществующую;
 //   - нет ветки «подпапка по тегу из имени элемента» (`searchInFolder`): у 0.1 свойства с таким
@@ -40,7 +40,8 @@ function countRangeOf(value: unknown): [number, number] {
 export default defineRun<typeof node>(async ({ inputs, params }, ctx) => {
 	const { fs, masks } = ctx.machine;
 
-	const own = strings(params.folderMask);
+	// Папка — одна строка ноды: собственные части и путь со связи (списком) под одним id.
+	const own = strings(params.inputFolder);
 	const linked = inputs.inputFolder ?? [];
 	let cur: string[];
 	if (linked.length > 0) cur = [...linked, ...own];

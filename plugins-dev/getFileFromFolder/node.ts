@@ -2,14 +2,14 @@
 // Сборщик выполняет этот файл при сборке и пишет node.json; upgrade уходит в node.js.
 // id и линия — из plugin.json.
 //
-// Свойство `inputFolder` у 0.1 было сразу и связью, и папкой: путь со связи вставал ПЕРЕД
-// выбранной папкой. В v2 у поля со связью (`input`) связь значение заменяет, поэтому они
-// разведены: вход `inputFolder` (тот же id — связи графа остаются) и поле `folderMask`.
+// Папка — ОДНА строка ноды, как `inputFolder` у 0.1: и выбор папки, и вход, куда приходит
+// папка от предыдущей ноды (`selectFile` с типом `folders`). Путь со связи идёт ПЕРЕД
+// выбранной папкой, поэтому поле объявлено `input` + `linkList`: связь приходит списком
+// в `inputs.inputFolder`, собственные части — в `params.inputFolder`.
 //
 // Папка — источник, а не путь результата, поэтому не `saveTo` (его разбирает хозяин в
-// `ctx.output`, а связь в него до `run` не доходит). И не `path`: в папке бывают маски
-// (алиасы путей), а относительную папку при связи надо дописать к пути со связи, а не к
-// папке проекта. Ближайший вид — метки (`tags`) со своим вводом; варианты — служебные слова
+// `ctx.output`, и связь в `run` не доходит). И не `path`: в папке бывают маски (алиасы
+// путей). Ближайший вид — метки (`tags`) со своим вводом; варианты — служебные слова
 // автокомплита NODE_WIN, как у 0.1 (папки проекта, своя папка). Нода только машинная.
 
 import type { RunParams } from '../../kit/plugin/contract';
@@ -27,24 +27,29 @@ export default defineNode({
 		en: 'Finds files of a kind or subfolders in a folder; can pick random ones.',
 	},
 	colorType: 'helpers',
-	inputs: [{ id: 'inputFolder', type: 'path', label: { ru: 'Папка со связи', en: 'Input Folder' } }],
+	inputs: [],
 	outputs: [{ id: 'files', type: 'file', label: { ru: 'Найденное', en: 'Files' }, typeFrom: 'searchType' }],
 	fields: [
 		{
-			id: 'folderMask',
+			// Прежний id свойства 0.1 — связь `folders → Input Folder` остаётся на месте.
+			id: 'inputFolder',
 			kind: 'tags',
-			label: { ru: 'Папка', en: 'Folder' },
+			label: { ru: 'Input Folder', en: 'Input Folder' },
 			hint: {
 				ru:
 					'Путь до папки с файлами или футажами. Это может быть путь до папка внутри папки IN, или если не указан - выбрать любую папку на диске. ' +
 					'Поддерживается относительная навигация от папки проекта: ../ — на уровень выше, ../../ — на два и т.д. (Tab — зайти в папку, Enter — зафиксировать). ' +
 					'Пришёл путь на вход «Input Folder» — папка считается от него, без него — от папки проекта.',
-				en: 'Folder to search in, relative to the project (or to the linked Input Folder), or any folder on disk.',
+				en: 'Folder to search in, relative to the project (or to the linked folder), or any folder on disk.',
 			},
 			default: [],
 			// Служебные слова автокомплита NODE_WIN, как у 0.1.
 			options: [{ value: '#folders' }, { value: 'Custom Folder...' }],
 			free: true,
+			// Папка от предыдущей ноды — списком, перед собственными частями.
+			input: true,
+			linkList: true,
+			required: true,
 		},
 		{
 			id: 'searchType',
@@ -114,6 +119,11 @@ function strings(value: unknown): string[] | undefined {
 	return undefined;
 }
 
+/** Непустой список: пустое значение одного поля не должно перекрывать значение другого. */
+function firstNonEmpty(...lists: (string[] | undefined)[]): string[] {
+	return lists.find((list) => list && list.length > 0) ?? [];
+}
+
 function range(value: unknown): [number, number] | undefined {
 	if (!Array.isArray(value) || value.length !== 2) return undefined;
 	const [a, b] = value.map((v) => (typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN));
@@ -122,18 +132,19 @@ function range(value: unknown): [number, number] | undefined {
 
 /**
  * Перевод настроек с линии 0.1:
- *   - значение свойства `inputFolder` (выбранная папка) → поле `folderMask`; `inputFolder`
- *     теперь вход — связь остаётся по тому же id;
+ *   - `inputFolder` — по-прежнему выбор папки (тот же id; связь графа тоже на нём);
+ *     у промежуточной сборки 0.2 папка была в `folderMask` — переносим и её;
  *   - `searchType` — одно значение вместо списка из одного; пусто — «files»;
  *   - галочки — true/false, `countRange` — пара чисел, иначе [0, 0].
  */
 export function upgrade(params: RunParams, fromLine: string): RunParams {
 	if (fromLine !== '0.1') return params;
-	const { inputFolder, searchType, searchInRandomFolder, recursiveSearch, oneRandomeFile, countRange, ...rest } = params;
+	const { inputFolder, folderMask, searchType, searchInRandomFolder, recursiveSearch, oneRandomeFile, countRange, ...rest } = params;
 	const kind = Array.isArray(searchType) ? searchType[0] : searchType;
 	return {
 		...rest,
-		folderMask: strings(rest.folderMask ?? inputFolder) ?? [],
+		// Папка 0.1 лежала в `inputFolder`; в промежуточной сборке 0.2 — в `folderMask`.
+		inputFolder: firstNonEmpty(strings(inputFolder), strings(folderMask)),
 		searchType: typeof kind === 'string' && kind.trim() !== '' ? kind.trim() : DEFAULT_SEARCH,
 		searchInRandomFolder: Boolean(searchInRandomFolder),
 		recursiveSearch: Boolean(recursiveSearch),

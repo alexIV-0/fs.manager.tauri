@@ -45,6 +45,8 @@
    - Волна 2, ffmpeg без окон: `getPicFromFileByTime`, `music2signal`, `speech2signal`, `merge2files`, `join`,
      `retimeVA`, `maskFFmpeg`.
    - Волна 3, файлы на машине: `copyFile`, `createPath`, `getFileFromFolder`, `selectFile`.
+   - Волна 6, оставшиеся окна: `addTitle`, `convertFile_v2`, `keyingFFmpeg`, `ffSwitch`, `splitFile`, `checkFolder`
+     (владелец взял в работу 2026-12-04, задачи группы 11).
 6. **Инструкция.**
    - `plugins-dev/CLAUDE.md`: v2 — основной путь, v1 — «старый формат».
    - `plugins-dev/_template/` — заготовка v2.
@@ -88,8 +90,7 @@ MAIN_WIN, LOG_WIN и PREVIEW_WIN не задевает. Rust — только е
 
 ## Не входит
 
-- Окна внутри плагинов и плагины с окнами: `addTitle`, `convertFile_v2`, `keyingFFmpeg`, `overlayAndOffset`, `ffSwitch`,
-  `splitFile`, `checkFolder`. Это этап 2 `add-portable-plugins`, пилот — `overlayAndOffset`.
+- Пилот окна `overlayAndOffset` выполнен в `add-portable-plugins`, этап 2; в это изменение его реализация не входит.
 - ~~`AEprocess`, `mohoProject`, `mohoRender`, нейросети, автопостинг и Telegram, `saveFileOnGD`, `jsCode`,
   `convertFile_v1`~~ — 2026-12-03 владелец взял их в работу: волна 5, задачи 9–10. Для них договор получает словари
   программы в `optionsFrom`, входы с именами от человека и тип выхода из значения поля.

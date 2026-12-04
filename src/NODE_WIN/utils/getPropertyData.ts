@@ -1,5 +1,6 @@
 import { Property } from '../definitions/types';
 import { resolveTypeByExtension } from './resolveTypeByExtension';
+import { windowOutputExtension } from './windowOutputExtension';
 
 export const getPropertyValueAndType = (property: Property, sourceValue?: any) => {
 	let value: string | string[] = '';
@@ -93,6 +94,12 @@ export const getPropertyValueAndType = (property: Property, sourceValue?: any) =
 		const boolVal = Boolean(property.controlProps.value);
 		type = property.outputTypeMap[String(boolVal)] ?? '';
 		value = type;
+	}
+
+	if (property?.controlType === 'pluginWindow' && property.outputType === 'typeByExtension') {
+		value = '';
+		const ext = windowOutputExtension(property.controlProps.value);
+		type = ext ? resolveTypeByExtension(ext).color : '';
 	}
 
 	if (property?.controlType === 'convertSettings') {

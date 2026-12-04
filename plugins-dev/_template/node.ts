@@ -21,6 +21,7 @@ export default defineNode({
 	},
 	// Группа ноды — цвет шапки (ffmpeg, helpers, ai…).
 	colorType: 'ffmpeg',
+	// Порты совместимости title/folder/all — только для точного перевода старых графов, не для новых нод.
 	inputs: [{ id: 'inputFile', type: 'video', label: { ru: 'Видео', en: 'Input File' }, required: true }],
 	// Программа ведёт один выход на ноду — первый.
 	outputs: [{ id: 'image', type: 'image', label: { ru: 'Кадр', en: 'Frame' } }],
@@ -29,6 +30,7 @@ export default defineNode({
 			id: 'time',
 			kind: 'timecode',
 			label: { ru: 'Момент', en: 'Time' },
+			// Видимое обязательное поле можно пометить required: true — как required у свойства v1.
 			hint: { ru: 'Когда взять кадр. Момент за концом видео — последний кадр.', en: 'When to take the frame.' },
 			default: 0,
 			min: 0,

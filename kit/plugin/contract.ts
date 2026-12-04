@@ -77,13 +77,13 @@ export type PluginManifestV2 = {
  * `timecode` (секунды или таймкод строкой; связывается с полями вида `timecode`).
  * На сайте `path` и `timecode` — текст.
  */
-export type PortType = 'image' | 'video' | 'audio' | 'text' | 'json' | 'file' | 'path' | 'timecode';
+export type PortType = 'image' | 'video' | 'audio' | 'text' | 'json' | 'file' | 'path' | 'timecode' | 'title' | 'folder' | 'all';
 
 export type OutputTypeFrom =
 	| string
 	| {
 			field: string;
-			/** Тип по расширению/пути строкового поля; без него — само значение выбора. */
+			/** Тип по расширению/пути строкового поля; у `window` — по его `outputExtension`. */
 			by?: 'extension';
 			/** Тип по значению галочки, например `{ true: 'text', false: 'string' }`. */
 			map?: Record<string, string>;
@@ -186,6 +186,8 @@ export type NodeField = {
 	id: string;
 	kind: FieldKind;
 	label: LocalText;
+	/** Видимое поле обязательно для запуска: прежняя проверка required у свойств NODE_WIN. */
+	required?: boolean;
 	hint?: LocalText;
 	default?: FieldValue;
 	min?: number;
@@ -210,6 +212,14 @@ export type NodeField = {
 	showIf?: FieldCondition;
 	/** Значение может прийти связью (вход `param:<id>`). */
 	input?: boolean;
+	/**
+	 * Только с `input`: связь приходит СПИСКОМ и идёт ОТДЕЛЬНО от собственного значения
+	 * поля, а не заменяет его (как `import.<id>` у v1). Для полей-частей пути: папка
+	 * поиска, «Куда сохранить». В `run` пути со связи приходят в `inputs.<id>`
+	 * (`string[]`), а собственное значение поля остаётся в `params.<id>` как есть.
+	 * Хозяин пути не склеивает: это делает плагин — связь перед частями поля.
+	 */
+	linkList?: boolean;
 	/** Показывать в «Настройках» папки на сайте (замена `exposedToSite`). */
 	site?: boolean;
 };
@@ -325,8 +335,11 @@ export type SiteContext = {
 	 * `vars` — дополнительные алиасы масок только для этого пути (`ISO`, `language`), поверх
 	 * `description.pathAliases` машины. `fromList` — список однотипных результатов для `$index`.
 	 * Сайт принимает эти поля в типе, но машинные маски не раскрывает.
+	 * `prefix: 'source'` — режим совместимости прежней нарезки: на машине связь либо
+	 * папка `from` ставится перед частями пути до нормализации, как у splitFile 0.1.
+	 * Без него действуют обычные absolute/project/work-правила. Сайт всегда пишет в `tmp`.
 	 */
-	output: (opts: { ext: string; from?: string; suffix?: string; field?: string; vars?: Record<string, string>; fromList?: string[] }) => Promise<string>;
+	output: (opts: { ext: string; from?: string; suffix?: string; field?: string; vars?: Record<string, string>; fromList?: string[]; prefix?: 'source' }) => Promise<string>;
 };
 
 /** Точка входа `run.js`. */
@@ -349,13 +362,20 @@ export type WindowInput = { port: string; type: PortType; name?: string; media?:
 
 /** Кадр превью: граф ffmpeg по входам-портам, хозяин сам знает, где файлы. */
 export type FrameSpec = {
-	inputs: { port: string; seek: number }[];
+	/** Порт подключённого входа или явный файл ручного превью (path имеет приоритет). */
+	inputs: ({ seek: number } & ({ port: string; path?: never } | { path: string; port?: never }))[];
 	filterGraph: string;
 	complex: boolean;
 	outLabel?: string;
 	time: number;
 	maxDim?: number | null;
 };
+
+export type WindowMedia = { path: string; name: string; url: string | null; /** Путь для сохранения в настройках: относительный внутри проекта. */
+	storedPath?: string;
+};
+export type WindowFont = { family: string; name: string; path?: string };
+export type WindowHardware = { encoders: { id: string; codec: string; backend: string; quality_mode?: string }[] };
 
 /** Что окно просит у хозяина. Нет возможности у хозяина — метод отдаёт null. */
 export type PluginWindowHost = {
@@ -364,7 +384,35 @@ export type PluginWindowHost = {
 	/** Ссылка на файл входа для <img>/<video> или null. */
 	inputUrl: (port: string) => Promise<string | null>;
 	probe: (port: string) => Promise<MediaInfo | null>;
-	fonts: () => Promise<{ family: string }[]>;
+	fonts: () => Promise<WindowFont[]>;
+	media: {
+		pick(opts: { multiple?: boolean; directory?: boolean; extensions?: string[] }): Promise<WindowMedia[]>;
+		/** Подключённый вход: исходный медиафайл и URL, а не только постер. */
+		input(port: string): Promise<WindowMedia | null>;
+		/** Абсолютный или project-relative путь; хозяин сам скачивает локальную копию. */
+		resolve(path: string): Promise<WindowMedia | null>;
+		url(path: string): Promise<string | null>;
+		audio(opts: { path: string; start: number; duration: number; filter?: string }): Promise<string | null>;
+	};
+	fileKinds(): Promise<Record<string, string[]>>;
+	hardware(): Promise<WindowHardware | null>;
+	fontFiles: {
+		load(path: string): Promise<{ family: string; url: string } | null>;
+		ensureInProject(name: string): Promise<WindowFont | null>;
+		stashInProject(names: string[]): Promise<boolean>;
+	};
+	/** Только файлы, созданные этим экземпляром окна; закрытие очищает остатки. */
+	temp: {
+		writeText(name: string, content: string): Promise<string | null>;
+		remove(path: string): Promise<void>;
+	};
+	/** Только titlePresets/textPresets; `index` обозначает прежний index.json. */
+	presets: {
+		list(kind: string): Promise<unknown[]>;
+		read(kind: string, id: string): Promise<string | null>;
+		write(kind: string, id: string, content: string): Promise<boolean>;
+		remove(kind: string, id: string): Promise<boolean>;
+	};
 };
 
 export type WindowProps<P extends Record<string, unknown> = Record<string, unknown>> = {
