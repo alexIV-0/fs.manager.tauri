@@ -353,6 +353,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             plugin_manager_delete,
             plugin_manager_destroy,
             plugin_build,
+            plugin_node_source,
             vk_auth_capture,
         ])
 }

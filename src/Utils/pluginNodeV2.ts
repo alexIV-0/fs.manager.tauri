@@ -203,7 +203,8 @@ function fieldAcceptedTypes(field: NodeField): string[] {
 		case 'checkbox':
 			return ['boolean', 'string'];
 		case 'timecode':
-			return ['timecode', 'string'];
+			// Видео и звук — их длительность (runPluginV2, openspec/changes/timecode-field-from-media).
+			return ['timecode', 'string', 'video', 'audio'];
 		case 'range':
 			return ['valueRange', 'string', ...(field.format === 'timecode' ? ['timecode'] : [])];
 		case 'saveTo':

@@ -1,4 +1,7 @@
-// Билдер плагинов — модалка главного окна (только dev). Вкладки: plugin.json, поля (ui.json), код.
+// Билдер плагинов — модалка главного окна (только dev). Два режима по формату плагина:
+//   v1 — вкладки plugin.json, поля (ui.json), код;
+//   v2 (`apiVersion: 2`) — plugin.json, «Нода» (описание из node.ts), «Код» (run.ts); состояние
+//   и сохранение — v2/useV2Builder.ts, node.ts правит node-скрипт точечно (add-v2-plugin-builder).
 // Плагин читается из plugins-dev, сохраняется туда же, «Build & Load» собирает его и загружает
 // в программу. Компонент остаётся смонтированным между открытиями, поэтому правки не теряются.
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -12,13 +15,22 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@kit/ui/tabs';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
 import { joinPath } from '@/Utils/joinPath';
 import { commands, unwrap } from '@/Utils/specta';
+import { clearPluginCache } from '@/PluginAPI/loader';
 import { Tab1PluginJson } from './Tab1PluginJson';
 import { Tab2UiBuilder } from './Tab2UiBuilder';
 import { Tab3ScriptPreview } from './Tab3ScriptPreview';
 import { LoadPluginDialog } from './LoadPluginDialog';
 import type { PluginJsonData, UiJsonData } from './types';
 import { DEFAULT_PLUGIN_JSON, makeDefaultUiJson, generateScriptTemplate, normalizeUiJson } from './types';
+import { useV2Builder } from './v2/useV2Builder';
+import type { V2Plugin } from './v2/model';
+import { TabPluginJsonV2 } from './v2/TabPluginJsonV2';
+import { TabNodeV2 } from './v2/TabNodeV2';
+import { TabCodeV2 } from './v2/TabCodeV2';
+import { NewPluginDialog } from './v2/NewPluginDialog';
+import { FormatWarning } from './v2/FormatWarning';
 
+// В режиме v2 те же значения: 'plugin' — plugin.json, 'ui' — «Нода», 'script' — «Код» (run.ts).
 type BuilderTab = 'plugin' | 'ui' | 'script';
 
 interface PluginBuilderProps {
@@ -60,6 +72,10 @@ export default function PluginBuilder({ open, onClose }: PluginBuilderProps) {
 	const [saving, setSaving] = useState(false);
 	const [building, setBuilding] = useState(false);
 	const [status, setStatus] = useState<{ type: 'success' | 'error'; msg: string; fullPath?: string } | null>(null);
+	/** Формат открытого плагина. */
+	const [mode, setMode] = useState<'v1' | 'v2'>('v1');
+	const v2 = useV2Builder();
+	const [newDialogOpen, setNewDialogOpen] = useState(false);
 
 	// Состояния для отслеживания изменений
 	const [pluginJsonChanged, setPluginJsonChanged] = useState(false);
@@ -85,6 +101,7 @@ export default function PluginBuilder({ open, onClose }: PluginBuilderProps) {
 	}, [open]);
 
 	const handleLoad = (data: { pluginJson: PluginJsonData; uiJson: UiJsonData; scriptContent: string | null; folderPath: string }) => {
+		setMode('v1');
 		setPluginJson(data.pluginJson);
 		const normalized = normalizeUiJson(data.uiJson);
 		setUiJson(normalized);
@@ -164,6 +181,16 @@ export default function PluginBuilder({ open, onClose }: PluginBuilderProps) {
 		setTab('plugin');
 	}, []);
 
+	const v2Load = v2.load;
+	const handleLoadV2 = useCallback(
+		(data: V2Plugin) => {
+			v2Load(data);
+			setMode('v2');
+			setStatus(null);
+		},
+		[v2Load],
+	);
+
 	const getTargetFolder = async (): Promise<string> => {
 		if (loadedPath) {
 			// If id was changed after loading/saving, follow the new id
@@ -217,8 +244,27 @@ export default function PluginBuilder({ open, onClose }: PluginBuilderProps) {
 		}
 	};
 
+	/** v2: сохранить; отказ — в строку статуса, сборка тогда не идёт. */
+	const saveV2 = async (): Promise<boolean> => {
+		setSaving(true);
+		setStatus(null);
+		try {
+			const res = await v2.save();
+			setStatus({ type: res.ok ? 'success' : 'error', msg: res.msg, fullPath: res.detail });
+			return res.ok;
+		} finally {
+			setSaving(false);
+		}
+	};
+
 	const handleBuild = async () => {
-		await handleSave();
+		// Сборка общая (plugin_build собирает и v2); id и линия — из plugin.json открытого режима.
+		const target = mode === 'v2' && v2.manifest ? { id: v2.manifest.id, version: v2.manifest.version } : { id: pluginJson.id, version: pluginJson.version };
+		if (mode === 'v2') {
+			if (!(await saveV2())) return;
+		} else {
+			await handleSave();
+		}
 		setBuilding(true);
 		setStatus(null);
 		try {
@@ -227,24 +273,27 @@ export default function PluginBuilder({ open, onClose }: PluginBuilderProps) {
 				stdout?: string;
 				stderr?: string;
 				error?: string;
-			}>('plugin_build', pluginJson.id);
+			}>('plugin_build', target.id);
 			if (result.success) {
+				// Кэш загрузчика этого окна (манифест, run.js, окно v2) — иначе превью конструктора и
+				// окно плагина в нём брали бы прежнюю сборку той же линии.
+				clearPluginCache(target.id, target.version);
 				// Пере-собранную версию сначала выгружаем: load_plugin_internal при уже
 				// загруженном ключе молча выходит и не перечитывает свежий ui.json/manifest.
 				try {
-					await window.plugins.unloadPlugin(pluginJson.id, pluginJson.version);
+					await window.plugins.unloadPlugin(target.id, target.version);
 				} catch {
 					/* не был загружен — нормально */
 				}
 				try {
-					await window.plugins.loadPlugin(`${pluginJson.id}@${pluginJson.version}`);
+					await window.plugins.loadPlugin(`${target.id}@${target.version}`);
 				} catch (e: any) {
 					setStatus({ type: 'error', msg: `Собрано, но не загрузилось: ${e?.message ?? e}` });
 					return;
 				}
 				// Просим все окна перечитать список плагинов (палитра нод + список в настройках).
-				await emit('plugins-changed', { id: pluginJson.id, version: pluginJson.version });
-				setStatus({ type: 'success', msg: `Собрано и загружено: ${pluginJson.id}@${pluginJson.version}` });
+				await emit('plugins-changed', { id: target.id, version: target.version });
+				setStatus({ type: 'success', msg: `Собрано и загружено: ${target.id}@${target.version}` });
 			} else {
 				setStatus({ type: 'error', msg: result.error ?? result.stderr ?? 'Build failed' });
 			}
@@ -256,6 +305,7 @@ export default function PluginBuilder({ open, onClose }: PluginBuilderProps) {
 	};
 
 	const isBusy = saving || building;
+	const isV2 = mode === 'v2' && !!v2.manifest && !!v2.node && !!v2.plugin;
 
 	return (
 		<Dialog open={open} onOpenChange={(next) => !next && onClose()}>
@@ -287,7 +337,7 @@ export default function PluginBuilder({ open, onClose }: PluginBuilderProps) {
 
 					<Separator orientation='vertical' className='mx-1 h-5' />
 
-					<Button variant='outline' className={toolbarButton} onClick={handleNew} disabled={isBusy}>
+					<Button variant='outline' className={toolbarButton} onClick={() => setNewDialogOpen(true)} disabled={isBusy}>
 						<FilePlus />
 						Новый
 					</Button>
@@ -299,17 +349,34 @@ export default function PluginBuilder({ open, onClose }: PluginBuilderProps) {
 
 					<Separator orientation='vertical' className='mx-1 h-5' />
 
-					<TabsList className='h-8 bg-ws-control p-0.5'>
-						<TabsTrigger value='plugin' className='h-7 px-3 text-xs'>
-							<TabLabel text='plugin.json' changed={pluginJsonChanged} />
-						</TabsTrigger>
-						<TabsTrigger value='ui' className='h-7 px-3 text-xs'>
-							<TabLabel text='ui.json' changed={uiJsonChanged} />
-						</TabsTrigger>
-						<TabsTrigger value='script' className='h-7 px-3 text-xs'>
-							<TabLabel text='script' changed={scriptChanged} />
-						</TabsTrigger>
-					</TabsList>
+					{isV2 ? (
+						<TabsList className='h-8 bg-ws-control p-0.5'>
+							<TabsTrigger value='plugin' className='h-7 px-3 text-xs'>
+								<TabLabel text='plugin.json' changed={v2.manifestChanged} />
+							</TabsTrigger>
+							<TabsTrigger value='ui' className='h-7 px-3 text-xs'>
+								<TabLabel text='Нода' changed={v2.nodeChanged} />
+							</TabsTrigger>
+							<TabsTrigger value='script' className='h-7 px-3 text-xs'>
+								<TabLabel text='Код' changed={v2.runChanged} />
+							</TabsTrigger>
+						</TabsList>
+					) : (
+						<TabsList className='h-8 bg-ws-control p-0.5'>
+							<TabsTrigger value='plugin' className='h-7 px-3 text-xs'>
+								<TabLabel text='plugin.json' changed={pluginJsonChanged} />
+							</TabsTrigger>
+							<TabsTrigger value='ui' className='h-7 px-3 text-xs'>
+								<TabLabel text='ui.json' changed={uiJsonChanged} />
+							</TabsTrigger>
+							<TabsTrigger value='script' className='h-7 px-3 text-xs'>
+								<TabLabel text='script' changed={scriptChanged} />
+							</TabsTrigger>
+						</TabsList>
+					)}
+					<span className='font-mono text-[0.625rem] text-ws-4' title='Формат открытого плагина'>
+						{isV2 ? 'v2' : 'v1'}
+					</span>
 
 					<div className='min-w-0 flex-1' />
 
@@ -340,13 +407,37 @@ export default function PluginBuilder({ open, onClose }: PluginBuilderProps) {
 						{building ? 'Сборка...' : 'Build & Load'}
 					</Button>
 
-					<Button className={toolbarButton} onClick={handleSave} disabled={isBusy}>
+					<Button className={toolbarButton} onClick={isV2 ? () => void saveV2() : handleSave} disabled={isBusy}>
 						<Save />
 						{saving ? 'Сохранение...' : 'Сохранить'}
 					</Button>
 				</div>
 
+				{/* ── v2: предупреждение о формате сохранённых настроек — над вкладками ── */}
+				{isV2 && <FormatWarning changes={v2.formatChanges} />}
+
 				{/* ── Содержимое вкладок (неактивная вкладка размонтируется, как раньше) ── */}
+				{isV2 && v2.manifest && v2.node && v2.plugin ? (
+					<>
+						<TabsContent value='plugin' className='mt-0 min-h-0 flex-1 overflow-auto focus-visible:ring-0 focus-visible:ring-offset-0'>
+							<TabPluginJsonV2 manifest={v2.manifest} onChange={v2.setManifest} />
+						</TabsContent>
+						<TabsContent value='ui' className='mt-0 min-h-0 flex-1 overflow-hidden focus-visible:ring-0 focus-visible:ring-offset-0'>
+							<TabNodeV2
+								key={`v2-node-${v2.loadKey}`}
+								node={v2.node}
+								onChange={v2.setNode}
+								manifest={v2.manifest}
+								locked={v2.plugin.locked}
+								hasUpgrade={v2.plugin.hasUpgrade}
+							/>
+						</TabsContent>
+						<TabsContent value='script' className='mt-0 min-h-0 flex-1 overflow-hidden focus-visible:ring-0 focus-visible:ring-offset-0'>
+							<TabCodeV2 key={`v2-code-${v2.loadKey}`} value={v2.runTs} onChange={v2.setRunTs} />
+						</TabsContent>
+					</>
+				) : (
+				<>
 				<TabsContent value='plugin' className='mt-0 min-h-0 flex-1 overflow-auto focus-visible:ring-0 focus-visible:ring-offset-0'>
 					<Tab1PluginJson data={pluginJson} onChange={handlePluginJsonChange} />
 				</TabsContent>
@@ -361,9 +452,24 @@ export default function PluginBuilder({ open, onClose }: PluginBuilderProps) {
 						onScriptChange={handleScriptChange}
 					/>
 				</TabsContent>
+				</>
+				)}
 			</Tabs>
 
-			<LoadPluginDialog open={loadDialogOpen} onClose={() => setLoadDialogOpen(false)} onLoad={handleLoad} />
+			<LoadPluginDialog open={loadDialogOpen} onClose={() => setLoadDialogOpen(false)} onLoad={handleLoad} onLoadV2={handleLoadV2} />
+			<NewPluginDialog
+				open={newDialogOpen}
+				onClose={() => setNewDialogOpen(false)}
+				onNewV1={() => {
+					handleNew();
+					setMode('v1');
+				}}
+				onCreatedV2={(data) => {
+					handleLoadV2(data);
+					setTab('ui');
+					setStatus({ type: 'success', msg: `Создан плагин v2: ${data.manifest.id}`, fullPath: data.folderPath });
+				}}
+			/>
 				</div>
 			</DialogContent>
 		</Dialog>

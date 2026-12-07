@@ -404,7 +404,7 @@ try {
 		expectEqual(`${where}: метки со своим вводом`, pick('words', ['options', 'multiSelect', 'optionsOnly', 'value']), { options: [], multiSelect: true, optionsOnly: false, value: [] });
 		expectEqual(`${where}: выбор со словарём — одно значение`, pick('pick', ['options', 'multiSelect', 'optionsOnly', 'value']), { options: ['#typeOfFile', 'all'], multiSelect: false, optionsOnly: true, value: ['video'] });
 		expectEqual(`${where}: выбор со своим вводом`, pick('lang', ['options', 'multiSelect', 'optionsOnly', 'value']), { options: ['en', 'ru'], multiSelect: false, optionsOnly: false, value: ['en'] });
-		expectEqual(`${where}: таймкод`, [cp('at').value, props.at.isInput, props.at.acceptedTypes], [90, true, ['timecode', 'string']]);
+		expectEqual(`${where}: таймкод`, [cp('at').value, props.at.isInput, props.at.acceptedTypes], [90, true, ['timecode', 'string', 'video', 'audio']]);
 		expectEqual(`${where}: диапазон-таймкод`, pick('span', ['value', 'format', 'range']), { value: [10, 20], format: 'timecode', range: [0, 600] });
 		expectEqual(`${where}: диапазон-целые`, pick('count', ['value', 'format', 'range']), { value: [1, 5], format: 'integer', range: [1, 5] });
 		expectEqual(`${where}: диапазон без формата`, pick('ratio', ['value', 'format', 'range', 'step']), { value: [0, 100], format: 'auto', range: [0, 100], step: 0.5 });

@@ -25,7 +25,8 @@
 		"audit:check": "node scripts/audit-verify.mjs",
 		"ui:check": "node scripts/node-win-check.mjs",
 		"node-win:check": "node scripts/node-win-check.mjs",
-		"plugins:check": "node scripts/plugins-check.mjs"
+		"plugins:check": "node scripts/plugins-check.mjs",
+		"plug:source:test": "node --test plugins-dev/_packScripts/node-source.test.mjs"
 	},
 	"dependencies": {
 		"@crabnebula/tauri-plugin-drag": "^2.1.0",

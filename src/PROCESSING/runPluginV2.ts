@@ -9,7 +9,8 @@
 //   params — поля описания: значение из графа, связь во вход поля его перекрывает,
 //            незаданное — умолчанием, скрытое условием — не передаётся (`effectiveParams`).
 //            Значение — к виду поля: списки (`tags`, `saveTo`, `range`) — как есть,
-//            `timecode` — секундами, `path` — полным путём (относительный — от папки проекта);
+//            `timecode` — секундами (связь-медиафайл — его длительностью), `path` — полным путём
+//            (относительный — от папки проекта);
 //   ctx    — MachineContext (machineContext.ts) с временной папкой шага; связь в поле
 //            `saveTo` уходит не в params, а в `ctx.output` (папка перед частями маски);
 //   выход  — RunOutputs → прежний выход ноды: один выход — его список.
@@ -139,6 +140,12 @@ function fromConnection(field: NodeField, list: readonly unknown[]): FieldValue 
 	}
 }
 
+/** Путь к файлу в связи поля таймкода: таймкод разделителей пути не содержит. */
+function mediaPath(list: readonly unknown[]): string | undefined {
+	const first = inputList(list)[0];
+	return first && /[\\/]/.test(first) ? first : undefined;
+}
+
 /** Ключи `execObj`, которые кладёт сборка очереди, а не свойства ноды (createProcessQueue). */
 const STEP_KEYS = new Set(['id', 'nodeType', 'import', 'isTerminal', 'output', 'functionName', 'nodeLabel', 'pluginId', 'pluginVersion', 'colorType', 'cost', 'costUnit']);
 
@@ -230,6 +237,8 @@ export interface CallArgsV2 {
 	saveToLinks: Record<string, string[]>;
 	/** Пути, пришедшие связью в поля `linkList` (папка поиска): id поля → пути. */
 	inputLinks: Record<string, string[]>;
+	/** Медиафайлы, пришедшие связью в поля `timecode`: id поля → путь; длительность подставляет runPluginV2. */
+	mediaLinks: Record<string, string>;
 }
 
 /** Входы и параметры для `run` — отдельно, чтобы их было видно в журнале и проверке. */
@@ -263,6 +272,7 @@ export function callArgsV2(execObj: Record<string, any>, node: NodeDescription, 
 	const saveToLinks: Record<string, string[]> = {};
 	// Связь в поле `linkList` плагин читает как `inputs.<id>` — тот же ключ, что у порта.
 	const inputLinks: Record<string, string[]> = {};
+	const mediaLinks: Record<string, string> = {};
 	for (const field of node.fields) {
 		const connected = field.input ? rawList(imported[field.id]) : [];
 		let value: FieldValue | undefined;
@@ -277,6 +287,11 @@ export function callArgsV2(execObj: Record<string, any>, node: NodeDescription, 
 			// папка поиска приходит в `inputs.<id>`, части поля остаются в `params.<id>`.
 			const links = inputList(connected);
 			if (links.length) inputLinks[field.id] = links;
+			value = fromGraph(field, execObj[field.id], description);
+		} else if (field.kind === 'timecode' && mediaPath(connected)) {
+			// Видео или звук в поле таймкода — его длительность. getInfo асинхронный, поэтому
+			// подставляет её runPluginV2; до того — собственное значение поля.
+			mediaLinks[field.id] = mediaPath(connected)!;
 			value = fromGraph(field, execObj[field.id], description);
 		} else {
 			const linked = connected.length > 0 ? fromConnection(field, connected) : undefined;
@@ -295,7 +310,7 @@ export function callArgsV2(execObj: Record<string, any>, node: NodeDescription, 
 	}
 	// Поля `linkList` отдают связь под своим id — как порты; порт с тем же id запрещён описанием.
 	Object.assign(inputs, inputLinks);
-	return { inputs, params: effectiveParams(node.fields, raw), saveToLinks, inputLinks };
+	return { inputs, params: effectiveParams(node.fields, raw), saveToLinks, inputLinks, mediaLinks };
 }
 
 /** Выход ноды из `RunOutputs`: у программы выход один — первый объявленный. */
@@ -311,7 +326,14 @@ export function outputOfV2(outputs: RunOutputs, node: NodeDescription): unknown[
 }
 
 export async function runPluginV2({ execObj, node, run, pluginCtx, runId, description = {} }: RunV2Args): Promise<unknown[]> {
-	const { inputs, params, saveToLinks } = callArgsV2(execObj, node, description);
+	const { inputs, params, saveToLinks, mediaLinks } = callArgsV2(execObj, node, description);
+	// Медиафайл в поле таймкода — его длительность. Поле скрыто условием — в params его нет, не трогаем.
+	for (const [id, file] of Object.entries(mediaLinks)) {
+		if (!(id in params)) continue;
+		const seconds = (await pluginCtx.ffmpeg.getInfo(file))?.durationInSeconds;
+		if (!(typeof seconds === 'number' && seconds > 0)) throw new Error(`Не удалось узнать длительность файла «${file}» для поля «${id}»`);
+		params[id] = seconds;
+	}
 
 	// Своя временная папка шага: сюда плагин кладёт выходные файлы (на сайте — то же).
 	const { fs, paths } = pluginCtx;

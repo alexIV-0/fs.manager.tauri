@@ -452,4 +452,4 @@ export async function buildPluginV2({ root, pluginDir, manifest }) {
 	}
 }
 
-export { BuildError, normalizeCopyAssets };
+export { BuildError, normalizeCopyAssets, evalNodeSource, orderNode };

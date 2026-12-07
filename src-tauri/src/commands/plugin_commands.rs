@@ -1111,18 +1111,8 @@ pub struct PluginBuildResult {
 #[tauri::command]
 #[specta::specta]
 pub fn plugin_build(plugin_id: String) -> Result<PluginBuildResult, String> {
-    // id уходит в shell-строку — пускаем только безопасные символы.
-    if plugin_id.is_empty()
-        || !plugin_id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
-    {
-        return Err(format!("Invalid plugin id: {:?}", plugin_id));
-    }
-
-    // В dev current_dir() = src-tauri/, корень репо — на уровень выше.
-    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    let repo_root = cwd.parent().map(|p| p.to_path_buf()).unwrap_or(cwd.clone());
+    check_dev_plugin_id(&plugin_id)?;
+    let repo_root = dev_repo_root()?;
     let build_script = repo_root
         .join("plugins-dev")
         .join("_packScripts")
@@ -1135,66 +1125,179 @@ pub fn plugin_build(plugin_id: String) -> Result<PluginBuildResult, String> {
         ));
     }
 
-    let output = run_plugin_build(&repo_root, &build_script, &plugin_id)?;
+    let output = run_node_script(&repo_root, &build_script, &[&plugin_id], None)?;
+    Ok(script_result(output, "build-plugin.js"))
+}
 
-    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+/// id плагина уходит в shell-строку — пускаем только безопасные символы.
+fn check_dev_plugin_id(plugin_id: &str) -> Result<(), String> {
+    if plugin_id.is_empty()
+        || !plugin_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
+    {
+        return Err(format!("Invalid plugin id: {:?}", plugin_id));
+    }
+    Ok(())
+}
+
+/// Корень репозитория в dev: current_dir() = src-tauri/, корень — на уровень выше.
+fn dev_repo_root() -> Result<PathBuf, String> {
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    Ok(cwd.parent().map(|p| p.to_path_buf()).unwrap_or(cwd))
+}
+
+/// Вывод node-скрипта → результат команды; ненулевой код — `error` с подсказкой.
+fn script_result(output: std::process::Output, script: &str) -> PluginBuildResult {
     let success = output.status.success();
-
-    Ok(PluginBuildResult {
+    PluginBuildResult {
         success,
-        stdout,
-        stderr,
+        stdout: String::from_utf8_lossy(&output.stdout).to_string(),
+        stderr: String::from_utf8_lossy(&output.stderr).to_string(),
         error: if success {
             None
         } else {
             Some(format!(
-                "build-plugin.js завершился с кодом {:?}. Проверь, что установлен node (см. stderr).",
+                "{} завершился с кодом {:?}. Проверь, что установлен node (см. stderr).",
+                script,
                 output.status.code()
             ))
         },
-    })
+    }
+}
+
+/// Действия `node-source.mjs` — точечная правка `node.ts` из конструктора плагинов v2
+/// (openspec/changes/add-v2-plugin-builder).
+const NODE_SOURCE_ACTIONS: [&str; 3] = ["read", "write", "create"];
+
+fn check_node_source_request(plugin_id: &str, action: &str) -> Result<(), String> {
+    check_dev_plugin_id(plugin_id)?;
+    if !NODE_SOURCE_ACTIONS.contains(&action) {
+        return Err(format!("Unknown node-source action: {:?}", action));
+    }
+    Ok(())
+}
+
+/// Описание ноды плагина v2 для конструктора: `read` — описание и закрытые пути, `write` —
+/// точечная правка `node.ts`, `create` — новый плагин из заготовки. Ответ скрипта — JSON
+/// в `stdout`; `payload` уходит ему в stdin. Только dev, как `plugin_build`.
+#[tauri::command]
+#[specta::specta]
+pub fn plugin_node_source(
+    plugin_id: String,
+    action: String,
+    payload: Option<String>,
+) -> Result<PluginBuildResult, String> {
+    check_node_source_request(&plugin_id, &action)?;
+    let repo_root = dev_repo_root()?;
+    let script = repo_root
+        .join("plugins-dev")
+        .join("_packScripts")
+        .join("node-source.mjs");
+    if !script.exists() {
+        return Err(format!(
+            "Script not found: {} — конструктор плагинов v2 доступен только в dev-окружении с исходниками репозитория.",
+            script.display()
+        ));
+    }
+    let output = run_node_script(&repo_root, &script, &[&action, &plugin_id], payload.as_deref())?;
+    Ok(script_result(output, "node-source.mjs"))
+}
+
+/// Запуск с вводом: `stdin` — текст или пусто (как у `Command::output`).
+fn spawn_with_stdin(
+    mut command: std::process::Command,
+    stdin: Option<&str>,
+) -> std::io::Result<std::process::Output> {
+    use std::io::Write;
+    use std::process::Stdio;
+    command
+        .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn()?;
+    if let (Some(text), Some(mut pipe)) = (stdin, child.stdin.take()) {
+        pipe.write_all(text.as_bytes())?;
+        // pipe закрывается здесь — скрипт видит конец ввода.
+    }
+    child.wait_with_output()
 }
 
 #[cfg(not(target_os = "windows"))]
-fn run_plugin_build(
+fn run_node_script(
     repo_root: &Path,
-    build_script: &Path,
-    plugin_id: &str,
+    script: &Path,
+    args: &[&str],
+    stdin: Option<&str>,
 ) -> Result<std::process::Output, String> {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
-    // cd в корень репо (build-plugin.js читает process.cwd()) + node <script> <id>.
-    let cmd = format!(
-        "cd {} && node {} {}",
+    // cd в корень репо (скрипты читают process.cwd()) + node <script> <args>.
+    let mut cmd = format!(
+        "cd {} && node {}",
         sh_single_quote(&repo_root.to_string_lossy()),
-        sh_single_quote(&build_script.to_string_lossy()),
-        sh_single_quote(plugin_id),
+        sh_single_quote(&script.to_string_lossy()),
     );
-    std::process::Command::new(&shell)
-        .arg("-lc")
-        .arg(&cmd)
-        .output()
-        .map_err(|e| format!("Не удалось запустить shell '{}': {}", shell, e))
+    for arg in args {
+        cmd.push(' ');
+        cmd.push_str(&sh_single_quote(arg));
+    }
+    let mut command = std::process::Command::new(&shell);
+    command.arg("-lc").arg(&cmd);
+    spawn_with_stdin(command, stdin).map_err(|e| format!("Не удалось запустить shell '{}': {}", shell, e))
 }
 
 #[cfg(target_os = "windows")]
-fn run_plugin_build(
+fn run_node_script(
     repo_root: &Path,
-    build_script: &Path,
-    plugin_id: &str,
+    script: &Path,
+    args: &[&str],
+    stdin: Option<&str>,
 ) -> Result<std::process::Output, String> {
-    std::process::Command::new("node")
-        .current_dir(repo_root)
-        .arg(build_script)
-        .arg(plugin_id)
-        .output()
-        .map_err(|e| format!("Не удалось запустить node: {}. Убедись, что node в PATH.", e))
+    let mut command = std::process::Command::new("node");
+    command.current_dir(repo_root).arg(script).args(args);
+    spawn_with_stdin(command, stdin).map_err(|e| format!("Не удалось запустить node: {}. Убедись, что node в PATH.", e))
 }
 
 /// Экранирование строки для помещения в одиночные кавычки POSIX-shell.
 #[cfg(not(target_os = "windows"))]
 fn sh_single_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+#[cfg(test)]
+mod node_source_tests {
+    use super::check_node_source_request;
+
+    #[test]
+    fn известные_действия_и_безопасный_id_проходят() {
+        for action in ["read", "write", "create"] {
+            assert!(check_node_source_request("cutSegment", action).is_ok(), "{action}");
+        }
+    }
+
+    /// Живой вызов настоящего скрипта (нужны node и исходники): `read`, затем `write` того же
+    /// описания через stdin — файл не меняется. `cargo test --lib -- --ignored живой_node_source`.
+    #[test]
+    #[ignore]
+    fn живой_node_source_read_и_write_без_правок() {
+        let read = super::plugin_node_source("cutSegment".into(), "read".into(), None).expect("read");
+        assert!(read.success, "{}", read.stderr);
+        let answer: serde_json::Value = serde_json::from_str(read.stdout.trim().lines().last().unwrap()).unwrap();
+        assert_eq!(answer["ok"], true, "{}", read.stdout);
+        let payload = serde_json::json!({ "node": answer["node"] }).to_string();
+        let write = super::plugin_node_source("cutSegment".into(), "write".into(), Some(payload)).expect("write");
+        assert!(write.success, "{}", write.stderr);
+        assert!(write.stdout.contains("\"changed\":false"), "{}", write.stdout);
+    }
+
+    #[test]
+    fn чужое_действие_и_опасный_id_отвергаются() {
+        assert!(check_node_source_request("cutSegment", "rm").is_err());
+        assert!(check_node_source_request("cutSegment", "").is_err());
+        for bad in ["", "a b", "a;b", "$(x)", "a'b", "../x"] {
+            assert!(check_node_source_request(bad, "read").is_err(), "должно отвергаться: {bad:?}");
+        }
+    }
 }
 
 #[cfg(test)]

@@ -2949,6 +2949,19 @@ async pluginBuild(pluginId: string) : Promise<Result<PluginBuildResult, string>>
 }
 },
 /**
+ * Описание ноды плагина v2 для конструктора: `read` — описание и закрытые пути, `write` —
+ * точечная правка `node.ts`, `create` — новый плагин из заготовки. Ответ скрипта — JSON
+ * в `stdout`; `payload` уходит ему в stdin. Только dev, как `plugin_build`.
+ */
+async pluginNodeSource(pluginId: string, action: string, payload: string | null) : Promise<Result<PluginBuildResult, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin_node_source", { pluginId, action, payload }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Вызывается init-скриптом при перехвате токена (если IPC доступен). Рассылает
  * событие в UI и закрывает окно. Внутренняя команда (не в TS-биндингах).
  */
@@ -3453,15 +3466,15 @@ export type PluginInfo = { id: string; version: string; name: string; descriptio
  * `main`, `ui`, `type`, `external` — их подставляет `normalize_manifest` при загрузке,
  * чтобы остальной код менеджера и фронта не различал форматы.
  */
-export type PluginManifest = { id: string; name: string; description?: string; version: string; apiVersion: number; type?: string[]; main?: string; ui?: JsonValue | null; external?: string[];
+export type PluginManifest = { id: string; name: string; description?: string; version: string; apiVersion: number; type?: string[]; main?: string; ui?: JsonValue | null; external?: string[]; 
 /**
  * Где сборка может выполняться: `machine`, `site`. Машина грузит только с `machine`.
  */
-hosts?: string[];
+hosts?: string[]; 
 /**
  * На каких системах: `mac`, `win`, `linux`. Нет — на любых.
  */
-platforms?: string[] | null; files?: PluginFilesV2 | null; colorType?: string | null; minApp?: string | null;
+platforms?: string[] | null; files?: PluginFilesV2 | null; colorType?: string | null; minApp?: string | null; 
 /**
  * Номер сборки и хеш содержимого — ставят сборщик и каталог (add-plugin-catalog).
  */

@@ -92,7 +92,7 @@ export default async function styledCase(t) {
 	const ui = adapter.uiNodeFromDescription(v2.node);
 	const props = new Map(ui.data.properties.map((p) => [p.id, p]));
 	expectEqual(`${where}: id как у 0.2`, ui.data.properties.map((p) => p.id), ['inputFile', 'targetPath', 'modelName', 'finalDuration']);
-	expectEqual(`${where}: длительность — со связью`, [props.get('finalDuration')?.isInput, props.get('finalDuration')?.acceptedTypes], [true, ['timecode', 'string']]);
+	expectEqual(`${where}: длительность — со связью`, [props.get('finalDuration')?.isInput, props.get('finalDuration')?.acceptedTypes], [true, ['timecode', 'string', 'video', 'audio']]);
 	expectEqual(`${where}: выход — видео, как 0.2`, [ui.data.output?.sourceProperty, props.get('inputFile')?.outputType], ['inputFile', 'video']);
 	expectEqual(`${where}: только машина`, v2.node.hosts, ['machine']);
 
