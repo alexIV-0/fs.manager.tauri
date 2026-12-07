@@ -49,7 +49,7 @@ export default defineRun<typeof node>(async ({ inputs, params }, ctx) => {
 			ext: keyingOutputExtension(settings.encode, inputFile, isImage),
 			from: inputFile,
 		});
-		const args = buildGraph({ ...params, keyingSettings: settings as unknown as Record<string, unknown> }, { inputFile, outputFile, isImage, info }, ctx.machine.hwCaps);
+		const args = buildGraph({ ...params, keyingSettings: settings as unknown as Record<string, unknown> }, { inputFile, outputFile, isImage, info }, ctx.machine.ffmpeg.caps());
 		ctx.progress(`render ${i + 1}/${inputFiles.length} → ${baseName(outputFile)}`);
 		await ctx.ffmpeg.run(args, {
 			durationSec: isImage ? 1 : info?.durationSec || 10,

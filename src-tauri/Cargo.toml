@@ -50,6 +50,8 @@ tauri-plugin-clipboard = "2.1.11"
 tauri-plugin-drag = "2.1.1"
 systemicons = "0.9.13"
 base64 = "0.22.1"
+ring = "0.17.14"
+semver = "1.0.28"
 # tauri-specta: типобезопасные TS-биндинги (export-only стадия, см. SPECTA_MIGRATION_PLAN.md)
 specta = { version = "=2.0.0-rc.22", features = ["serde_json"] }
 specta-typescript = "0.0.9"

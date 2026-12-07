@@ -4,6 +4,12 @@ on:
   push:
     branches:
       - main
+    # Правка только плагинов выпускается отдельно (.github/workflows/plugins.yml)
+    # в каталог сайта и программу не пересобирает. kit/ не исключён: его
+    # использует и ядро программы. Push, где вместе с plugins-dev/ меняется
+    # что-то ещё, по-прежнему собирает программу.
+    paths-ignore:
+      - 'plugins-dev/**'
   # Ручной запуск релиза из вкладки Actions (без push в main).
   workflow_dispatch:
 

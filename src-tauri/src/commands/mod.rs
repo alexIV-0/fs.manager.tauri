@@ -7,6 +7,7 @@ pub mod diag_log;
 pub mod watch_commands;
 pub mod processing_commands;
 pub mod plugin_commands;
+pub mod plugin_catalog;
 pub mod preview_bounds;
 pub mod dialog_commands;
 pub mod window_state;

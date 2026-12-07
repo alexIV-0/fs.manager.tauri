@@ -8,7 +8,7 @@ import { joinPath } from '@/Utils/joinPath';
 import { basename } from '@/Utils/path';
 import { commands, unwrap } from '@/Utils/specta';
 import { listFolderNames, pathInfo } from '@/Utils/storageSeam';
-import type { RunStampInfo } from '@/Utils/timeStamp';
+import type { RunStampInfo } from '@kit/utils/timeStamp';
 import { clearFileNameAndID } from './clearFileNameAndID';
 import { getDescription } from './getDescription';
 import { injectMachineLocals } from './machineLocals';

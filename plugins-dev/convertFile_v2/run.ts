@@ -26,7 +26,7 @@ export default defineRun<typeof node>(async ({ inputs, params }, ctx) => {
 		ctx.signal.throwIfAborted();
 		const fileTo = await ctx.output({ ext: `.${ext}`, from: fileFrom });
 		const info = await ctx.ffmpeg.probe(fileFrom);
-		const ffmpegArgs = buildGraph({ ...params, convertSettingsWindow: { ...settings, outputExtension: ext } }, { inputFile: fileFrom, outputFile: fileTo, info, fileKinds: ctx.fileKinds }, ctx.machine.hwCaps);
+		const ffmpegArgs = buildGraph({ ...params, convertSettingsWindow: { ...settings, outputExtension: ext } }, { inputFile: fileFrom, outputFile: fileTo, info, fileKinds: ctx.fileKinds }, ctx.machine.ffmpeg.caps());
 		await ctx.ffmpeg.run(ffmpegArgs, {
 			durationSec: info.durationSec ?? 0,
 			text: `[convert ${index + 1}/${files.length}]\n ${baseName(fileFrom)} → ${baseName(fileTo)}`,

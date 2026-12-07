@@ -27,12 +27,13 @@ import path from 'path';
 import fs from 'fs/promises';
 import os from 'os';
 import { builtinModules, createRequire } from 'module';
-import { existsSync, constants as fsConstants } from 'fs';
+import { existsSync, realpathSync, constants as fsConstants } from 'fs';
 import { pathToFileURL } from 'url';
 import postcss from 'postcss';
 import tailwindcss from 'tailwindcss';
 import autoprefixer from 'autoprefixer';
-import { MACHINE_MANIFEST_EXTRAS, PLUGIN_FILES, findImports, hasDefaultExport, validateManifestV2, validateNodeDescription } from './v2-format.js';
+import { DEFAULT_MIN_APP, MACHINE_MANIFEST_EXTRAS, PLUGIN_FILES, findImports, hasDefaultExport, validateManifestV2, validateNodeDescription } from './v2-format.js';
+import { hashPluginDirectory } from './plugin-hash.js';
 
 const require = createRequire(import.meta.url);
 const kitTailwindPreset = require('../../kit/tailwind-preset.cjs');
@@ -237,9 +238,77 @@ async function copyPluginAssets(pluginDir, stage, assets) {
 	}
 }
 
+/**
+ * Выпускная сборка (каталог, подпись) обязана давать одни и те же байты на любой
+ * машине и из любой папки: хеш содержимого — идентичность сборки, а архив уходит
+ * всем машинам. Поэтому в выпуске:
+ *   - без inline sourcemap: её `sources` esbuild пишет относительно папки вывода,
+ *     то есть с `../../../Users/<сборщик>/…` до исходников;
+ *   - комментарии-заголовки модулей (`// kit/utils/fileName.ts`) — относительно
+ *     корня репозитория (absWorkingDir), а не текущего каталога запуска;
+ *   - preserveSymlinks: node_modules, подключённый ссылкой (рабочие копии), не
+ *     раскрывается в реальный путь вне корня.
+ * dev-сборка (plug:build / plug:watch) остаётся прежней: с inline sourcemap.
+ */
+function releaseCodeOptions(ctx) {
+	if (!ctx.release) return {};
+	return { absWorkingDir: path.resolve(ctx.root), preserveSymlinks: true };
+}
+
+/** Карта исходников только в dev: protocol plugin:// .map не отдаёт, поэтому inline. */
+function devSourcemap(ctx) {
+	return ctx.release ? false : 'inline';
+}
+
+/**
+ * Страж переносимости выпуска: в файлах сборки не должно быть путей машины, на
+ * которой собирали (корень репозитория, домашняя папка, папка вывода), карт
+ * исходников и заголовков модулей за пределами корня. Срабатывание — ошибка
+ * сборки, а не предупреждение: такой архив нельзя подписывать.
+ */
+async function assertPortableRelease(stage, ctx) {
+	const markers = new Set();
+	const add = (value) => {
+		if (typeof value !== 'string' || value.length < 4 || value === path.parse(value).root) return;
+		markers.add(value);
+	};
+	for (const dir of [ctx.root, os.homedir(), stage]) {
+		add(path.resolve(dir));
+		try {
+			add(realpathSync(dir));
+		} catch {
+			// нет такой папки — нечего и искать
+		}
+	}
+	const problems = [];
+	const walk = async (dir, rel = '') => {
+		for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+			const relPath = rel ? `${rel}/${entry.name}` : entry.name;
+			const full = path.join(dir, entry.name);
+			if (entry.isDirectory()) {
+				await walk(full, relPath);
+				continue;
+			}
+			const bytes = await fs.readFile(full);
+			for (const marker of markers) {
+				if (bytes.includes(Buffer.from(marker))) problems.push(`${relPath}: содержит путь сборщика ${marker}`);
+			}
+			if (/\.(?:[cm]?js|css)$/.test(entry.name)) {
+				const text = bytes.toString('utf8');
+				if (/sourceMappingURL=/.test(text)) problems.push(`${relPath}: карта исходников в выпускной сборке`);
+				const outside = text.match(/^\/\/ (?:\.\.\/|\/).*$/m);
+				if (outside) problems.push(`${relPath}: модуль вне корня репозитория (${outside[0]})`);
+			}
+		}
+	};
+	await walk(stage);
+	if (problems.length) throw new BuildError(`Выпускная сборка зависит от места сборки:\n${[...new Set(problems)].slice(0, 12).join('\n')}`);
+}
+
 /** Общие настройки esbuild для кода v2: один ESM без импортов, годный и WebView, и Node. */
 function codeOptions(ctx) {
 	return {
+		...releaseCodeOptions(ctx),
 		bundle: true,
 		// neutral: ни браузерных, ни Node-подстановок — код должен работать у обоих хозяев.
 		platform: 'neutral',
@@ -325,13 +394,24 @@ function orderNode(n) {
  * при успехе: упавшая сборка не оставляет полуплагин, а старые лишние файлы не
  * переживают пересборку (их состав сверяет plugins:check).
  */
-export async function buildPluginV2({ root, pluginDir, manifest }) {
-	const ctx = { root, pluginDir, manifest };
+export async function buildPluginV2({ root, pluginDir, manifest, buildNumber, outputRoot, release }) {
+	if (buildNumber !== undefined && (!Number.isSafeInteger(buildNumber) || buildNumber < 1)) {
+		throw new BuildError('Назначенный каталогом номер сборки — положительное целое');
+	}
+	// Выпускной режим — всегда при назначенном номере; release:true нужен, когда хеш
+	// выпуска считается ДО назначения номера (plugin-publish.js, подготовка), иначе
+	// два прохода разошлись бы картой исходников.
+	const ctx = { root, pluginDir, manifest, release: release === true || buildNumber !== undefined };
 	const errors = [];
 	for (const k of ['id', 'name', 'version']) if (typeof manifest[k] !== 'string' || !manifest[k]) errors.push(`plugin.json: нет «${k}»`);
 	if (manifest.main || manifest.ui) errors.push('plugin.json v2: «main» и «ui» не нужны — точка входа run.ts, описание node.ts');
 	if (Array.isArray(manifest.external) && manifest.external.length) errors.push('plugin.json v2: «external» не поддерживается — сторонние пакеты собираются внутрь run.js');
 	if (!/^[A-Za-z0-9_.-]+$/.test(manifest.id ?? '') || !/^[0-9A-Za-z_.-]+$/.test(manifest.version ?? '')) errors.push('plugin.json: id и version — только буквы, цифры, «_», «-», «.»');
+	// Выпуск в каталог строже dev-сборки: id и линия попадают в ключ склада сайта
+	// и в имя папки программы, поэтому те же правила, что у сайта и Rust.
+	if (buildNumber !== undefined && (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(manifest.id ?? '') || !/^(0|[1-9]\d*)(\.(0|[1-9]\d*))*$/.test(manifest.version ?? ''))) {
+		errors.push('plugin.json: для выпуска id начинается с буквы/цифры, линия — числа через точку (0.2, 1.0.0)');
+	}
 	const src = {
 		node: path.join(pluginDir, 'node.ts'),
 		run: path.join(pluginDir, 'run.ts'),
@@ -343,9 +423,10 @@ export async function buildPluginV2({ root, pluginDir, manifest }) {
 	if (errors.length) throw new BuildError(errors.join('\n'));
 
 	const line = manifest.version;
-	const distr = path.join(root, 'distr-plugins');
-	const outDir = path.join(distr, `${manifest.id}@${line}`);
-	const stage = path.join(distr, `.build-${manifest.id}@${line}-${process.pid}`);
+	const fullVersion = buildNumber === undefined ? line : `${line}.${buildNumber}`;
+	const distr = outputRoot === undefined ? path.join(root, 'distr-plugins') : path.resolve(outputRoot);
+	const outDir = path.join(distr, `${manifest.id}@${fullVersion}`);
+	const stage = path.join(distr, `.build-${manifest.id}@${fullVersion}-${process.pid}`);
 	await fs.rm(stage, { recursive: true, force: true });
 	await fs.mkdir(stage, { recursive: true });
 
@@ -377,7 +458,8 @@ export async function buildPluginV2({ root, pluginDir, manifest }) {
 
 		// ── run.ts → run.js ─────────────────────────────────────────────────────
 		// Карта исходников — внутри файла (как у v1): protocol plugin:// .map не отдаёт.
-		await bundle(ctx, { entryPoints: [src.run], outfile: path.join(stage, PLUGIN_FILES.run), sourcemap: 'inline' });
+		// В выпуске её нет: пути в ней зависят от места сборки (releaseCodeOptions).
+		await bundle(ctx, { entryPoints: [src.run], outfile: path.join(stage, PLUGIN_FILES.run), sourcemap: devSourcemap(ctx) });
 		const runCode = await fs.readFile(path.join(stage, PLUGIN_FILES.run), 'utf8');
 		if (!hasDefaultExport(runCode)) throw new BuildError('run.ts: нет export default — нужен export default defineRun(...)');
 
@@ -392,7 +474,7 @@ export async function buildPluginV2({ root, pluginDir, manifest }) {
 			const result = await bundle(ctx, {
 				entryPoints: [src.window],
 				outfile: path.join(stage, PLUGIN_FILES.window),
-				sourcemap: 'inline',
+				sourcemap: devSourcemap(ctx),
 				jsx: 'automatic',
 				// Browser window не имеет Node process. Фиксируем production на этапе сборки:
 				// esbuild выбирает production-ветки ReactDOM/Radix и выбрасывает dev-блоки.
@@ -416,14 +498,18 @@ export async function buildPluginV2({ root, pluginDir, manifest }) {
 		}
 
 		// ── plugin.json сборки ──────────────────────────────────────────────────
+		// version — всегда ЛИНИЯ (её читают NODE_WIN, resolver программы и реестр
+		// сайта); номер сборки — отдельное поле build. minApp пишется всегда, с
+		// умолчанием: build.json подписывает то же значение, и программа сверяет их.
 		const built = {
 			id: manifest.id,
 			name: manifest.name,
 			version: line,
+			...(buildNumber === undefined ? {} : { build: buildNumber }),
 			apiVersion: 2,
 			hosts: node.hosts,
 			...(node.platforms ? { platforms: node.platforms } : {}),
-			...(manifest.minApp ? { minApp: manifest.minApp } : {}),
+			minApp: manifest.minApp ?? DEFAULT_MIN_APP,
 			...(node.colorType ? { colorType: node.colorType } : {}),
 			...(manifest.description ? { description: manifest.description } : {}),
 			files,
@@ -435,17 +521,41 @@ export async function buildPluginV2({ root, pluginDir, manifest }) {
 		const manifestErrors = validateManifestV2(built);
 		const allErrors = [...manifestErrors, ...report.errors.map((e) => `node.json: ${e}`)];
 		if (allErrors.length) throw new BuildError(allErrors.join('\n'));
-		for (const w of report.warnings) console.log(`   ⚠️  ${w}`);
+		// Предупреждения — в stderr: stdout выпускного CLI остаётся машинным JSON-отчётом.
+		for (const w of report.warnings) console.error(`   ⚠️  ${w}`);
 
 		await fs.writeFile(path.join(stage, PLUGIN_FILES.node), JSON.stringify(node, null, '\t') + '\n');
 		await fs.writeFile(path.join(stage, PLUGIN_FILES.manifest), JSON.stringify(built, null, '\t') + '\n');
 		// Ресурсы живут в той же stage: outDir подменяется одним rename только после
 		// успешного копирования всех файлов и каталогов.
 		await copyPluginAssets(pluginDir, stage, assets);
+		if (ctx.release) await assertPortableRelease(stage, ctx);
+
+		// build/hash исключаются каноническим хешем, поэтому служебный номер не
+		// создаёт рекурсию и не меняет идентичность полезного содержимого.
+		built.hash = await hashPluginDirectory(stage);
+		await fs.writeFile(path.join(stage, PLUGIN_FILES.manifest), JSON.stringify(built, null, '\t') + '\n');
+
+		let buildManifest;
+		if (buildNumber !== undefined) {
+			buildManifest = {
+				id: manifest.id,
+				line,
+				build: buildNumber,
+				version: fullVersion,
+				hash: built.hash,
+				apiVersion: built.apiVersion,
+				minApp: built.minApp,
+			};
+			// Неподписанный черновик для проверки глазами; подписанные байты пишет
+			// выпуск (plugin-publish.js) — канонические, ровно те, что уходят сайту.
+			// Передаётся отдельно от полезного архива и исключается из его хеша.
+			await fs.writeFile(path.join(stage, 'build.json'), JSON.stringify(buildManifest, null, '\t') + '\n');
+		}
 
 		await fs.rm(outDir, { recursive: true, force: true });
 		await fs.rename(stage, outDir);
-		return { outDir, files, assets };
+		return { outDir, files, assets, hash: built.hash, build: buildManifest };
 	} catch (e) {
 		await fs.rm(stage, { recursive: true, force: true });
 		throw e;

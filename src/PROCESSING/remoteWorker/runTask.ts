@@ -18,7 +18,7 @@ import { commands, unwrap } from '@/Utils/specta';
 import { basename, dirname } from '@/Utils/path';
 import { projectNamesFor } from '../utils/projectNames';
 import { joinPath } from '@/Utils/joinPath';
-import { makeRunStampInfo } from '@/Utils/timeStamp';
+import { makeRunStampInfo } from '@kit/utils/timeStamp';
 import { ensureLocal, ensureLocalStrict, flushUploads, listFolderNames, pathInfo } from '@/Utils/storageSeam';
 import { clearFileNameAndID } from '../utils/clearFileNameAndID';
 import { injectMachineLocals } from '../utils/machineLocals';
@@ -48,7 +48,7 @@ const LEASE_RENEW_MS = 5 * 60 * 1000;
 const UPLOAD_WAIT_MS = 10 * 60 * 1000;
 
 export interface TaskOutcome {
-	status: 'done' | 'error';
+	status: 'done' | 'error' | 'released';
 	outFiles: string[];
 	/**
 	 * `outFiles` с привязкой к терминальной ноде графа (`outFilesByNode` в `done`).
@@ -58,6 +58,8 @@ export interface TaskOutcome {
 	outFilesByNode: { nodeId: string; path: string }[];
 	totalCost: number;
 	error?: string;
+	/** Для `status: 'released'` — причина возврата в очередь (набор плагинов и т.п.). */
+	reason?: string;
 }
 
 type SourceIdentity = {
@@ -303,7 +305,7 @@ async function logicalOutFiles(
 }
 
 export async function runTask(
-	task: { taskId: string; projectId: string; payload: any; leaseExpiresAt?: string | null },
+	task: { taskId: string; projectId: string; payload: any; leaseExpiresAt?: string | null; pluginSet?: number | null },
 	queue: { progress: (t: string, s: string, st: any, m?: string) => Promise<void> },
 	signal: AbortSignal,
 	log: (level: 'info' | 'warn' | 'error', text: string) => void,
@@ -339,6 +341,24 @@ export async function runTask(
 	if (accountProblems.length > 0) {
 		const reason = accountProblems.map(describeProblem).join('; ');
 		return { status: 'error', outFiles: [], outFilesByNode: [], totalCost: 0, error: reason };
+	}
+
+	// 0.5 Набор плагинов задачи (use-plugin-catalog, решение 3): обеспечить ЦЕЛИКОМ до
+	//     запуска и держать до конца. Неполный или чужой номер — задача возвращается в
+	//     очередь с причиной, а НЕ выполняется на текущем/стартовом наборе.
+	if (task.pluginSet != null) {
+		const ensured = await commands.pluginEnsureSet(task.pluginSet);
+		if (ensured.status === 'error') {
+			const reason = `набор плагинов ${task.pluginSet}: ${ensured.error}`;
+			log('warn', `[worker] задача ${task.taskId} возвращена: ${reason}`);
+			return { status: 'released', outFiles: [], outFilesByNode: [], totalCost: 0, reason };
+		}
+		const held = await commands.pluginHoldSet(task.taskId, task.pluginSet);
+		if (held.status === 'error') {
+			const reason = `удержание набора ${task.pluginSet}: ${held.error}`;
+			log('warn', `[worker] задача ${task.taskId} возвращена: ${reason}`);
+			return { status: 'released', outFiles: [], outFilesByNode: [], totalCost: 0, reason };
+		}
 	}
 
 	// 1. Каталог проекта в локальном индексе. Без этого `mirror_path_for` не знает, где
@@ -526,7 +546,7 @@ export async function runTask(
 	}, LEASE_RENEW_MS);
 
 	try {
-		const result = await processItem(payload, signal, RUN_WORKER);
+		const result = await processItem(payload, signal, RUN_WORKER, undefined, { pluginSet: task.pluginSet ?? null });
 
 		if (result.status !== 'done') {
 			return {
@@ -551,5 +571,9 @@ export async function runTask(
 	} finally {
 		clearInterval(renew);
 		steps.stop();
+		// Удержание набора снимается вместе с задачей: дальше — обычные правила уборки.
+		if (task.pluginSet != null) {
+			await commands.pluginReleaseTask(task.taskId).catch(() => {});
+		}
 	}
 }

@@ -28,7 +28,7 @@
 import { useCallback } from 'react';
 import { type Edge, useReactFlow, useUpdateNodeInternals } from '@xyflow/react';
 import type { UpgradeFn } from '@kit/plugin/contract';
-import { loadPluginUpgrade } from '@/PluginAPI/loader';
+import { loadPluginUpgradeAt, resolvePluginBuild } from '@/PluginAPI/loader';
 import { useNodeWarning_store } from '@/Store/Node/useNodeWarning_store';
 import { getNewerLineDefinition, getNodeDefinitions, getUpgradeLines } from '../definitions';
 import type { CustomNode } from '../definitions/types';
@@ -75,10 +75,13 @@ export function useUpgradeNode() {
 			const label = start.data.label || start.type;
 
 			// 1. Загрузить `upgrade` всех линий цепочки — единственная асинхронная часть.
+			// Каждая линия разрешается resolver'ом (use-plugin-catalog): перевод настроек
+			// берётся из той же сборки, что будет исполнять ноду.
 			const steps: { line: string; upgrade: UpgradeFn | null }[] = [];
 			try {
 				for (const line of getUpgradeLines(pluginId, fromLine, toLine)) {
-					steps.push({ line, upgrade: await loadPluginUpgrade(pluginId, line) });
+					const resolution = await resolvePluginBuild(pluginId, line);
+					steps.push({ line, upgrade: await loadPluginUpgradeAt(resolution.protocolPath) });
 				}
 			} catch (e) {
 				warn(`Нода «${label}» осталась на версии ${fromLine}: не загрузился перевод настроек ${pluginId}@${toLine}.\n${errorText(e)}`, 'Нода не обновлена');

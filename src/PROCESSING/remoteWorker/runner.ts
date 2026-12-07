@@ -258,6 +258,12 @@ async function pollLoop(queue: any, signal: AbortSignal): Promise<void> {
 				await queue.done(task.taskId, outcome.outFiles, outcome.totalCost, outcome.outFilesByNode);
 				store().setStatus({ doneCount: store().status.doneCount + 1, lastError: null, lastAt: Math.floor(Date.now() / 1000) });
 				logWin('info', `[worker] задача ${task.taskId} готова: файлов ${outcome.outFiles.length}, цена ${outcome.totalCost}`);
+			} else if (outcome.status === 'released') {
+				// Возврат в очередь — не провал машины (use-plugin-catalog: закреплённый
+				// набор не обеспечился). Причина уходит в лог, задачу возьмёт другая
+				// машина или следующая попытка.
+				await queue.release(task.taskId).catch((re: any) => logWin('error', `[worker] и вернуть не удалось: ${re?.message ?? re}`));
+				logWin('warn', `[worker] задача ${task.taskId} возвращена в очередь: ${outcome.reason ?? ''}`);
 			} else {
 				await queue.failed(task.taskId, outcome.error ?? 'обработка не удалась');
 				store().setStatus({

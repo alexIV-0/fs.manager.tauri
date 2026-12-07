@@ -166,8 +166,22 @@ impl Provider {
         dispatch!(self, tree(project_id, prefix))
     }
 
-    pub async fn delta(&self, project_id: &str, since: i64) -> StorageResult<DeltaResponse> {
-        dispatch!(self, delta(project_id, since))
+    pub async fn delta(
+        &self,
+        project_id: &str,
+        since: i64,
+        machine: Option<&super::client::DeltaMachineParams>,
+    ) -> StorageResult<DeltaResponse> {
+        dispatch!(self, delta(project_id, since, machine))
+    }
+
+    /// Набор плагинов машины (use-plugin-catalog). У мока — фикстура из состояния.
+    pub async fn plugins_set(
+        &self,
+        app_version: &str,
+        api_versions: &[i32],
+    ) -> StorageResult<crate::commands::plugin_catalog::PluginSet> {
+        dispatch!(self, plugins_set(app_version, api_versions))
     }
 
     pub async fn presign_get(

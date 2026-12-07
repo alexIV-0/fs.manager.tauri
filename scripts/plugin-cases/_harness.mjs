@@ -8,7 +8,8 @@
 // `harness` — этот модуль:
 //   loadV2(t, id, line)              — собранная линия v2: { dir, node, run, upgrade } или null
 //   loadV1(t, dirName, file, export) — бандл v1 с полифилом path программы или null
-//   siteCtx(t, opts)                 — голый SiteContext, как его даст сервер сайта
+//   siteCtx(t, opts)                 — голый SiteContext, как его даст сервер сайта; подписи файлов
+//                                      (`ctx.files.label`) — `opts.label(path)`, по умолчанию null
 //   machineHost(opts)                — подменённый ctx программы (PluginContext v1) с памятью вызовов:
 //                                      ОДИН и тот же для v1 (`v1(execObj, description, host.pluginCtx)`)
 //                                      и для v2 (через machineRun) — так их и сверяют
@@ -95,7 +96,9 @@ let seq = 0;
  * Полный SiteContext для проверки — как его даст сервер сайта. Файлы настоящие, в своей
  * временной папке внутри `t.tmp`. Что плагин просил — в `calls`.
  *   opts.probe(path) → MediaInfo;  opts.run(args) — вместо ffmpeg (по умолчанию только запись);
- *   opts.fileKinds — словарь видов (по умолчанию TYPE_OF_FILE).
+ *   opts.fileKinds — словарь видов (по умолчанию TYPE_OF_FILE);
+ *   opts.label(path) → подпись файла или null — `ctx.files.label` (plugin-list-by-reference): на
+ *   сайте — подпись элемента; по умолчанию подписей нет, как на машине.
  */
 export async function siteCtx(t, opts = {}) {
 	const dir = path.join(t.tmp, `site-${++seq}`);
@@ -132,6 +135,7 @@ export async function siteCtx(t, opts = {}) {
 					return null;
 				}
 			},
+			label: (p) => (opts.label ? (opts.label(p) ?? null) : null),
 		},
 		output: async ({ ext, from, suffix }) => {
 			const base = from ? path.basename(from, path.extname(from)) : 'result';
@@ -281,6 +285,10 @@ export function machineHost(opts = {}) {
 		},
 		...opts.machine,
 	};
+	// Аппаратные возможности — `ctx.machine.ffmpeg.caps()` (use-plugin-catalog 1.4), как `getHwCaps()`
+	// программы. Отдаёт итоговое `hwCaps` подмены (`machine: { hwCaps }`, по умолчанию null — без
+	// аппаратного кодирования), в том числе когда случай заменил весь `ffmpeg` своим.
+	if (typeof pluginCtx.ffmpeg?.caps !== 'function') pluginCtx.ffmpeg = { ...pluginCtx.ffmpeg, caps: () => pluginCtx.hwCaps ?? null };
 	return { pluginCtx, calls, files };
 }
 
@@ -288,12 +296,28 @@ let runPluginV2Module = null;
 let runPluginV2Tmp = null;
 
 /** Шаг плагина v2 на машине целиком (описание — в шапке файла). */
+let postLogModule = null;
+let postLogTmp = null;
+
 export async function machineRun(t, opts) {
 	if (!runPluginV2Module || runPluginV2Tmp !== t.tmp) {
 		runPluginV2Module = await t.loadTs('src/PROCESSING/runPluginV2.ts', 'harness-runPluginV2');
 		runPluginV2Tmp = t.tmp;
 	}
 	const host = machineHost(opts);
+	// Журнал публикаций — `ctx.machine.postLog` (use-plugin-catalog 1.4): как в программе (host.ts),
+	// общий `kit/posting/postLog` пишет через подменённые файлы шага.
+	if (typeof host.pluginCtx.postLog !== 'function') {
+		if (!postLogModule || postLogTmp !== t.tmp) {
+			postLogModule = await t.loadTs('kit/posting/postLog.ts', 'harness-postLog');
+			postLogTmp = t.tmp;
+		}
+		const core = postLogModule;
+		host.pluginCtx.postLog = (entry) => {
+			const { projectPath, ...record } = entry;
+			return core.appendRecord(projectPath, record, core.machinePostLogIO(host.pluginCtx));
+		};
+	}
 	let output = null;
 	let error = null;
 	try {

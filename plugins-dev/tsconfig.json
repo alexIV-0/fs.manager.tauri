@@ -21,6 +21,7 @@
 		// резолвятся относительно этого tsconfig.json, как в корневом конфиге.
 		"paths": {
 			"@/*": ["../src/*"],
+			"@kit/*": ["../kit/*"],
 			"@plugin-api/fs-promises": ["../src/PluginAPI/fs-promises.ts"],
 			"@plugin-api/*": ["../src/PluginAPI/*.ts"]
 		}

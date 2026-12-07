@@ -13,6 +13,20 @@ use serde::Serialize;
 use serde_json::json;
 
 use super::types::*;
+use crate::commands::plugin_catalog::PluginSet;
+
+/// Поддерживаемые `apiVersion` плагинов — параметр `/delta` и `/plugins`
+/// (use-plugin-catalog). Точка переиспользования константы менеджера.
+pub use crate::commands::plugin_commands::SUPPORTED_API_VERSIONS as PLUGIN_API_VERSIONS;
+
+/// Параметры машины для `/delta` (use-plugin-catalog): сайт по ним вычисляет
+/// эффективный набор плагинов и его ревизию.
+#[derive(Debug, Clone, Default)]
+pub struct DeltaMachineParams {
+    pub app_version: String,
+    pub api_versions: Vec<i32>,
+    pub plugin_set: Option<u64>,
+}
 
 /// Адрес и токен. Токен — machine token (`mch_…`), непривязанный к проекту:
 /// у привязанного `scopedProjectId` проверяется РАНЬШЕ роли и не пустит даже админа.
@@ -228,12 +242,58 @@ impl StorageApi {
     }
 
     /// Одна страница журнала (до 5000 событий). Цикл до догона — уровнем выше.
-    pub async fn delta(&self, project_id: &str, since: i64) -> StorageResult<DeltaResponse> {
-        let q = [
+    ///
+    /// `machine` — параметры каталога плагинов (use-plugin-catalog): по ним сайт
+    /// считает эффективный набор (`app`/`api`) и знает, какой номер уже стоит у
+    /// машины (`pluginSet`). `None` — программа 0.3 без каталога, прежний запрос.
+    pub async fn delta(
+        &self,
+        project_id: &str,
+        since: i64,
+        machine: Option<&DeltaMachineParams>,
+    ) -> StorageResult<DeltaResponse> {
+        let mut q = vec![
             ("projectId", project_id.to_string()),
             ("since", since.to_string()),
         ];
+        if let Some(m) = machine {
+            if !m.app_version.is_empty() {
+                q.push(("app", m.app_version.clone()));
+            }
+            if !m.api_versions.is_empty() {
+                q.push((
+                    "api",
+                    m.api_versions.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(","),
+                ));
+            }
+            if let Some(n) = m.plugin_set {
+                q.push(("pluginSet", n.to_string()));
+            }
+            // Токен не привязан к компьютеру: без machineUuid сайт не найдёт строку
+            // машины — не запомнит app/pluginSet и не выдаст ей назначенный test.
+            q.push(("machineUuid", crate::machine::identity().uuid.clone()));
+        }
         self.send(Method::GET, "delta", &q, None).await
+    }
+
+    // ─── Каталог плагинов ────────────────────────────────────────────────────
+
+    /// Набор плагинов для ЭТОЙ машины (use-plugin-catalog): машинный DTO сайта
+    /// `{set, pluginsRevision, builds: [{id, buildId, line, build, hash, apiVersion,
+    /// minApp, keyId, signature, buildJson, archiveUrl}], unavailable}`. `api` — список
+    /// поддерживаемых apiVersion через запятую («1,2»); сайт его валидирует и выбирает
+    /// сборки из списка. Подпись и хеш машина сверяет сама — этот слой только возит.
+    pub async fn plugins_set(&self, app_version: &str, api_versions: &[i32]) -> StorageResult<PluginSet> {
+        let q = [
+            ("app", app_version.to_string()),
+            (
+                "api",
+                api_versions.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(","),
+            ),
+            // Как у /delta: по нему сайт находит машину и её test-набор.
+            ("machineUuid", crate::machine::identity().uuid.clone()),
+        ];
+        self.send(Method::GET, "plugins", &q, None).await
     }
 
     // ─── Общие словари ───────────────────────────────────────────────────────

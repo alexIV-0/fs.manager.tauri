@@ -7,7 +7,7 @@
 // Эмиты log-window событий идут через invoke в Rust → forward в logWindow.
 
 import { basename, dirname, join } from '@plugin-api/path';
-import { loadNodeDescription, loadPlugin, loadPluginManifest } from '@/PluginAPI/loader';
+import { loadNodeDescriptionAt, loadPluginBuild, loadPluginManifestAt, resolvePluginBuild } from '@/PluginAPI/loader';
 import { runPluginV2 } from './runPluginV2';
 // Host-API плагинов: единственная живая копия обёрток. Раньше они инлайнились в
 // каждый бандл из plugins-dev/_template/tauri.ts — см. шапку host.ts.
@@ -40,6 +40,10 @@ export interface ExecutionContext {
 	 *  при невзведённом TS-сигнале — например, Стоп нажали в другом окне. Это
 	 *  остановка, а не брак файла: исходник не уезжает в errors. */
 	hostAborted?: boolean;
+	/** Закреплённый набор плагинов задачи с сайта (use-plugin-catalog): ноды
+	 *  разрешаются в его рамках на всё время выполнения. Локальный прогон —
+	 *  без него: берётся текущий набор. */
+	pluginSet?: number | null;
 }
 
 /**
@@ -205,7 +209,13 @@ export interface TestRunHooks {
 	onNodeDone: (graphNodeId: string, output: unknown, fromCache: boolean) => void;
 }
 
-export async function processItem(item: any, signal: AbortSignal, runId: string, test?: TestRunHooks): Promise<ItemResult> {
+export async function processItem(
+	item: any,
+	signal: AbortSignal,
+	runId: string,
+	test?: TestRunHooks,
+	opts?: { pluginSet?: number | null },
+): Promise<ItemResult> {
 	const desc = item.description ?? {};
 	const itemId: string =
 		desc.dbItemId ??
@@ -357,6 +367,7 @@ export async function processItem(item: any, signal: AbortSignal, runId: string,
 		send,
 		accumulatedCost: 0,
 		runId,
+		pluginSet: opts?.pluginSet ?? null,
 	};
 
 	// Главный поиск (первый элемент queue) уже имеет output из findItemAndCreateProps
@@ -549,6 +560,12 @@ async function executeDefault(stepId: string, stepObj: any, ctx: ExecutionContex
 		return false;
 	}
 
+	// Разрешение линии в сборку (use-plugin-catalog): в графе хранится только линия,
+	// конкретный build выбирает resolver — ручная → dev → закреплённый/текущий набор →
+	// starter → остатки 0.3. Кеш разрешения гасится по `plugins-changed`, поэтому
+	// новый запуск после смены набора получает новый ключ и свежий import().
+	const resolution = await resolvePluginBuild(execObj.pluginId, execObj.pluginVersion, ctx.pluginSet ?? undefined);
+
 	// Захватываем слот ресурсного пула. Пул резолвится по pluginId (manifest.resourcePool)
 	// → дефолт по colorType → fallback. Live по pluginId, поэтому собранные флоу
 	// подхватывают текущее назначение. Если лимит исчерпан — ждём освобождения слота.
@@ -571,7 +588,7 @@ async function executeDefault(stepId: string, stepObj: any, ctx: ExecutionContex
 	}
 
 	send('node:start', { nodeId: logStepId, graphNodeId: stepId, itemId: ctx.itemId });
-	send('log', { level: 'info', text: `→ ${stepId} (${execObj.pluginId}@${execObj.pluginVersion})`, itemId: ctx.itemId, stepId: logStepId });
+	send('log', { level: 'info', text: `→ ${stepId} (${resolution.key})`, itemId: ctx.itemId, stepId: logStepId });
 
 	try {
 		// execToken = уникальный токен на каждый вызов плагина. loader.ts использует
@@ -579,10 +596,10 @@ async function executeDefault(stepId: string, stepObj: any, ctx: ExecutionContex
 		// module-instance для каждого исполнения, без чего sendToMW из параллельных
 		// вызовов одного плагина гонялись бы за общим module-local `_bound`.
 		const execToken = `${ctx.itemId}-${stepId}-${Date.now().toString(36)}`;
-		const pluginModule = await loadPlugin(execObj.pluginId, execObj.pluginVersion, execToken);
+		const pluginModule = await loadPluginBuild(resolution, execToken);
 		// Формат сборки: v2 (`run.js` + `node.json`) зовётся по договору kit/plugin/contract.ts,
 		// v1 — как раньше. Манифест загрузчик уже прочёл и держит в кэше.
-		const { apiVersion } = await loadPluginManifest(execObj.pluginId, execObj.pluginVersion);
+		const { apiVersion } = await loadPluginManifestAt(resolution.protocolPath);
 		const isV2 = apiVersion === 2;
 		const pluginFn = isV2 ? (typeof pluginModule?.default === 'function' ? pluginModule.default : null) : resolveCallable(pluginModule);
 		if (!pluginFn) {
@@ -666,7 +683,7 @@ async function executeDefault(stepId: string, stepObj: any, ctx: ExecutionContex
 		if (isV2) {
 			// Строка состояния на старте шага; дальше плагин пишет её сам (`ctx.progress`), как v1.
 			sendToMW('statusbar', { text: `${ctx.description?.infoText ?? ''}: [${execObj.nodeLabel ?? execObj.pluginId}]` });
-			const node = await loadNodeDescription(execObj.pluginId, execObj.pluginVersion);
+			const node = await loadNodeDescriptionAt(resolution.protocolPath);
 			output = await runPluginV2({ execObj, node, run: pluginFn, pluginCtx, runId: ctx.runId, description: ctx.description ?? {} });
 		} else {
 			const result = await pluginFn(execObj, ctx.description, pluginCtx);

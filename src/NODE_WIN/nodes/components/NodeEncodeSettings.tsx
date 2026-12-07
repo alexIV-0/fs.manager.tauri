@@ -13,7 +13,7 @@ import { useNodesData } from '@xyflow/react';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { useUpdateFlow } from '@/NODE_WIN/hooks/useUpdateFlow';
 import { BARE_ENCODE_CONTROL_TYPE, CustomNodeData, ENCODE_CONTROL_TYPES, Property } from '@/NODE_WIN/definitions/types';
-import { encodeProfile, parseEncodeSettings, type EncodeProfileId, type EncodeSettings } from '@/Utils/ffmpegCaps';
+import { encodeProfile, parseEncodeSettings, type EncodeProfileId, type EncodeSettings } from '@kit/media/ffmpegCaps';
 import { defaultVideoAdjustSettings } from '../properties/VideoAdjustEdit/types';
 import { defaultKeyingSettings } from '../properties/KeyingEdit/types';
 import { defaultOverlaySettings } from '../properties/OverlayEdit/types';

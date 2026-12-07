@@ -10,6 +10,7 @@ import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from '
 import InputHandle from '../components/InputHandle';
 import PropertyLabelEditor from './PropertyLabelEditor';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
+import { countLabelFor } from '@/Utils/pluginNodeV2';
 import TooltipOrDelete from './TooltipOrDelete';
 
 // Опция считается разделителем если начинается с ТРЁХ+ тире («---» = линия, «---текст» =
@@ -46,9 +47,13 @@ interface SimpleDDMProps {
 	// узел, а не строку с суффиксом: значение пункта — это то, что ляжет в свойство
 	// ноды, и дописывать в него пометку нельзя.
 	optionAdornment?: (option: string) => ReactNode;
+	// Опционально: что стоит в строке перед полем выбора (`inlineBefore` плагинов v2 — число
+	// «[ 3 ] [Random ▾]») и это число: по нему подписывается выбранный пункт (`optionCountLabels`).
+	before?: ReactNode;
+	count?: number | null;
 }
 
-function SimpleDDM({ property, onChange, onOptionDelete, isOptionDeletable, optionAdornment }: SimpleDDMProps) {
+function SimpleDDM({ property, onChange, onOptionDelete, isOptionDeletable, optionAdornment, before, count = null }: SimpleDDMProps) {
 	const { controlProps } = property;
 	// useViewport() ре-рендерит на каждый pan-tick. Подписываемся только на zoom.
 	const zoom = useStore((s) => s.transform[2]);
@@ -138,6 +143,11 @@ function SimpleDDM({ property, onChange, onOptionDelete, isOptionDeletable, opti
 
 	const showSearch = controlProps.freeInput || resolvedOptions.length > 10;
 
+	// В закрытом виде — значение, а у пункта с подписью по числу и числом перед ним — подпись
+	// («Случайный» / «Случайных»): строка читается «[ 3 ] [Random ▾]».
+	const countLabels = selectValue ? controlProps.optionCountLabels?.[selectValue] : undefined;
+	const shownValue = countLabels && count !== null ? countLabelFor(countLabels, count) : selectValue;
+
 	// Выбор пункта закрывает список; onChange — только если значение другое (как у MUI Select).
 	const choose = (val: string) => {
 		if (val !== selectValue) handleChange(val);
@@ -153,110 +163,115 @@ function SimpleDDM({ property, onChange, onOptionDelete, isOptionDeletable, opti
 				<TooltipOrDelete isDynamic={false} tooltip={controlProps.tooltip ?? ''} onDelete={() => {}} property={property} />
 			</div>
 
-			{/* Select: поле + выпадающий список (поиск, разделители, пометки, корзина у пункта) */}
-			<Popover open={open} onOpenChange={(next) => (next ? handleOpen() : handleClose())}>
-				<PopoverTrigger asChild>
-					<button
-						type='button'
-						// В закрытом виде показываем ТОЛЬКО значение.
-						//
-						// По умолчанию Select рисует детей выбранного MenuItem, а там кроме текста
-						// живут корзина и значок «откуда учётка». Корзину это не выдавало — она
-						// прозрачна до наведения, — а значок вылезал в поле и ломал его в две строки.
-						// Пометки нужны при ВЫБОРЕ, то есть в раскрытом списке, и там они остаются.
-						className='nodrag flex w-full min-w-0 items-center gap-1 border-b border-border text-left text-[1.2rem] text-ws-2 outline-none focus-visible:border-ring'
+			{/* Select: поле + выпадающий список (поиск, разделители, пометки, корзина у пункта);
+			    перед полем — встроенные свойства (`before`), в одной строке. Без них обёртка
+			    бокса не даёт (`contents`) — вид прежний. */}
+			<div className={before ? 'flex w-full min-w-0 items-center gap-2' : 'contents'}>
+				{before}
+				<Popover open={open} onOpenChange={(next) => (next ? handleOpen() : handleClose())}>
+					<PopoverTrigger asChild>
+						<button
+							type='button'
+							// В закрытом виде показываем ТОЛЬКО значение.
+							//
+							// По умолчанию Select рисует детей выбранного MenuItem, а там кроме текста
+							// живут корзина и значок «откуда учётка». Корзину это не выдавало — она
+							// прозрачна до наведения, — а значок вылезал в поле и ломал его в две строки.
+							// Пометки нужны при ВЫБОРЕ, то есть в раскрытом списке, и там они остаются.
+							className='nodrag flex w-full min-w-0 items-center gap-1 border-b border-border text-left text-[1.2rem] text-ws-2 outline-none focus-visible:border-ring'
+						>
+							<span className='min-w-0 flex-1 truncate'>{shownValue ?? ''}</span>
+							<ChevronDown className='h-4 w-4 shrink-0 opacity-50' />
+						</button>
+					</PopoverTrigger>
+					<PopoverContent
+						align='start'
+						className='nodrag w-auto min-w-[var(--radix-popover-trigger-width)] max-w-[480px] overflow-hidden p-0'
+						// Масштабируем список под текущий zoom канваса
+						style={{ transform: `scale(${zoom})`, transformOrigin: 'top left' }}
+						// Фокус — в поиск (его ставит handleOpen); без поиска — в список, чтобы работали стрелки.
+						onOpenAutoFocus={(e) => {
+							if (showSearch) return;
+							e.preventDefault();
+							listRef.current?.focus();
+						}}
 					>
-						<span className='min-w-0 flex-1 truncate'>{selectValue ?? ''}</span>
-						<ChevronDown className='h-4 w-4 shrink-0 opacity-50' />
-					</button>
-				</PopoverTrigger>
-				<PopoverContent
-					align='start'
-					className='nodrag w-auto min-w-[var(--radix-popover-trigger-width)] max-w-[480px] overflow-hidden p-0'
-					// Масштабируем список под текущий zoom канваса
-					style={{ transform: `scale(${zoom})`, transformOrigin: 'top left' }}
-					// Фокус — в поиск (его ставит handleOpen); без поиска — в список, чтобы работали стрелки.
-					onOpenAutoFocus={(e) => {
-						if (showSearch) return;
-						e.preventDefault();
-						listRef.current?.focus();
-					}}
-				>
-					<Command ref={listRef} shouldFilter={false} loop defaultValue={selectValue} tabIndex={-1} className='outline-none'>
-						{/* Поле поиска — только если freeInput или список длинный */}
-						{showSearch && (
-							<div className='bg-ws-control px-2 pb-1 pt-2' onKeyDown={(e) => e.stopPropagation()}>
-								<Input
-									ref={searchRef}
-									value={searchQuery}
-									onChange={(e) => setSearchQuery(e.target.value)}
-									placeholder='Поиск...'
-									className='h-auto px-0 pb-0.5 pt-0 text-[1.2rem] text-ws-2 md:text-[1.2rem]'
-								/>
-							</div>
-						)}
-
-						{showSearch && <div className='h-px bg-border' />}
-
-						<CommandList className='max-h-[60vh] py-1'>
-							{/* Если freeInput и есть текст поиска — показываем опцию ввода произвольного значения */}
-							{controlProps.freeInput && searchQuery && !resolvedOptions.includes(searchQuery) && (
-								<CommandItem
-									value='__free_input__'
-									onSelect={() => choose('__free_input__')}
-									className={cn(ITEM_CLASS, 'italic text-ws-4')}
-								>
-									Использовать: «{searchQuery}»
-								</CommandItem>
+						<Command ref={listRef} shouldFilter={false} loop defaultValue={selectValue} tabIndex={-1} className='outline-none'>
+							{/* Поле поиска — только если freeInput или список длинный */}
+							{showSearch && (
+								<div className='bg-ws-control px-2 pb-1 pt-2' onKeyDown={(e) => e.stopPropagation()}>
+									<Input
+										ref={searchRef}
+										value={searchQuery}
+										onChange={(e) => setSearchQuery(e.target.value)}
+										placeholder='Поиск...'
+										className='h-auto px-0 pb-0.5 pt-0 text-[1.2rem] text-ws-2 md:text-[1.2rem]'
+									/>
+								</div>
 							)}
 
-							{/* Основные опции */}
-							{hasRealOptions ? (
-								filteredOptions.map((opt, i) =>
-									isDivider(opt) ? (
-										<div key={`div-${i}`} className='pointer-events-none select-none px-3 py-0.5'>
-											<div className='my-0.5 flex items-center gap-2'>
-												<div className='h-px flex-1 bg-border' />
-												{getDividerText(opt) && (
-													<span className='text-[0.625rem] leading-none text-ws-5'>{getDividerText(opt)}</span>
-												)}
-												{getDividerText(opt) && <div className='h-px flex-1 bg-border' />}
+							{showSearch && <div className='h-px bg-border' />}
+
+							<CommandList className='max-h-[60vh] py-1'>
+								{/* Если freeInput и есть текст поиска — показываем опцию ввода произвольного значения */}
+								{controlProps.freeInput && searchQuery && !resolvedOptions.includes(searchQuery) && (
+									<CommandItem
+										value='__free_input__'
+										onSelect={() => choose('__free_input__')}
+										className={cn(ITEM_CLASS, 'italic text-ws-4')}
+									>
+										Использовать: «{searchQuery}»
+									</CommandItem>
+								)}
+
+								{/* Основные опции */}
+								{hasRealOptions ? (
+									filteredOptions.map((opt, i) =>
+										isDivider(opt) ? (
+											<div key={`div-${i}`} className='pointer-events-none select-none px-3 py-0.5'>
+												<div className='my-0.5 flex items-center gap-2'>
+													<div className='h-px flex-1 bg-border' />
+													{getDividerText(opt) && (
+														<span className='text-[0.625rem] leading-none text-ws-5'>{getDividerText(opt)}</span>
+													)}
+													{getDividerText(opt) && <div className='h-px flex-1 bg-border' />}
+												</div>
 											</div>
-										</div>
-									) : (
-										<CommandItem
-											key={opt}
-											value={opt}
-											onSelect={() => choose(opt)}
-											className={cn(ITEM_CLASS, 'group', opt === selectValue && 'bg-ws-select/15')}
-										>
-											<span className='min-w-0 flex-1 truncate'>{opt}</span>
-											{optionAdornment ? optionAdornment(opt) : <OptionHint text={controlProps.optionHints?.[opt]} />}
-											{onOptionDelete && isOptionDeletable?.(opt) && (
-												<button
-													type='button'
-													className='shrink-0 rounded-sm p-0.5 text-ws-4 opacity-0 hover:text-destructive group-hover:opacity-100'
-													onPointerDown={(e) => e.stopPropagation()}
-													onMouseDown={(e) => e.stopPropagation()}
-													onClick={(e) => {
-														e.stopPropagation();
-														e.preventDefault();
-														onOptionDelete(opt);
-													}}
-												>
-													<Trash2 size={14} />
-												</button>
-											)}
-										</CommandItem>
-									),
-								)
-							) : (
-								<div className='px-3 py-px text-[0.8125rem] text-ws-5'>Ничего не найдено</div>
-							)}
-						</CommandList>
-					</Command>
-				</PopoverContent>
-			</Popover>
+										) : (
+											<CommandItem
+												key={opt}
+												value={opt}
+												onSelect={() => choose(opt)}
+												className={cn(ITEM_CLASS, 'group', opt === selectValue && 'bg-ws-select/15')}
+											>
+												<span className='min-w-0 flex-1 truncate'>{opt}</span>
+												{optionAdornment ? optionAdornment(opt) : <OptionHint text={controlProps.optionHints?.[opt]} />}
+												{onOptionDelete && isOptionDeletable?.(opt) && (
+													<button
+														type='button'
+														className='shrink-0 rounded-sm p-0.5 text-ws-4 opacity-0 hover:text-destructive group-hover:opacity-100'
+														onPointerDown={(e) => e.stopPropagation()}
+														onMouseDown={(e) => e.stopPropagation()}
+														onClick={(e) => {
+															e.stopPropagation();
+															e.preventDefault();
+															onOptionDelete(opt);
+														}}
+													>
+														<Trash2 size={14} />
+													</button>
+												)}
+											</CommandItem>
+										),
+									)
+								) : (
+									<div className='px-3 py-px text-[0.8125rem] text-ws-5'>Ничего не найдено</div>
+								)}
+							</CommandList>
+						</Command>
+					</PopoverContent>
+				</Popover>
+			</div>
 		</div>
 	);
 }

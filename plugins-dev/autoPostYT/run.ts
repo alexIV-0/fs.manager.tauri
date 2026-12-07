@@ -12,7 +12,7 @@
 import type node from './node';
 import { defineRun, type MachineContext } from '../../kit/plugin/define';
 import { baseName } from '../../kit/utils/fileName';
-import { appendRecord, machinePostLogIO, writeCooldown, type PostRecord } from '../../kit/posting/postLog';
+import { machinePostLogIO, writeCooldown, type PostRecord } from '../../kit/posting/postLog';
 
 const PLATFORM = 'youtube';
 
@@ -99,7 +99,7 @@ export default defineRun<typeof node>(async ({ inputs, params }, ctx) => {
 			permalink: res?.url ?? '',
 			status: 'published',
 		};
-		if (projectPathGD) await appendRecord(projectPathGD, rec, machinePostLogIO(ctx.machine));
+		if (projectPathGD) await ctx.machine.postLog({ ...rec, projectPath: projectPathGD });
 		ctx.log('info', `[autoPostYT] ✅ опубликовано: ${res?.url}`);
 		return { posted: [file] };
 	} catch (e) {

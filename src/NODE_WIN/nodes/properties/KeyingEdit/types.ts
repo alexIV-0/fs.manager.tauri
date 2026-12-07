@@ -1,6 +1,6 @@
 // src/NODE_WIN/nodes/properties/KeyingEdit/types.ts
 
-import type { EncodeSettings } from '@/Utils/ffmpegCaps';
+import type { EncodeSettings } from '@kit/media/ffmpegCaps';
 
 export interface ChromakeySettings {
 	enabled: boolean;

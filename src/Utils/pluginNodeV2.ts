@@ -30,6 +30,11 @@
 //   цвет / шрифт         → `textedit` (своих контролов у NODE_WIN под v2 пока нет)
 //   окно                 → `pluginWindow` (кнопка «Настроить», window.js грузит PluginWindowProperty)
 //   `showIf`             → то же поле у свойства; прячет его `GenericProperty`
+//   `inlineBefore`       → то же поле у свойства: `GenericNode` рисует его в строке свойства-цели,
+//                          перед ним («[ 3 ] [Random ▾]»); своей строки у него нет
+//   `countLabel` варианта → `optionCountLabels` у `ddm`: подпись выбранного варианта по числу из
+//                          поля в его строке (`countLabelFor`)
+//   `fromFile` у `text`  → вход поля принимает и файлы (их имя без расширения подставляет runPluginV2)
 //   `site: true`         → `exposedToSite` (показ в «Настройках» папки на сайте)
 //   выход                → один (первый); его тип ставится свойству-источнику выхода
 //
@@ -217,15 +222,58 @@ function fieldAcceptedTypes(field: NodeField): string[] {
 			// на вход приходит и папка от предыдущей ноды (`folders`), и файлы, и путь.
 			if (field.linkList) return ['path', 'folders', 'string', ...programTypesOf('file')];
 			return field.pick === 'folder' ? ['path', 'folders', 'string'] : ['path', 'string', ...programTypesOf('file')];
+		case 'text':
+			// Файл связью — его имя без расширения (runPluginV2, openspec/changes/plugin-list-by-reference).
+			return field.fromFile === 'name' ? ['string', ...programTypesOf('file')] : ['string'];
 		default:
 			return ['string'];
 	}
+}
+
+/**
+ * Раскладка свойств ноды по строкам (`inlineBefore`): какие рисуются своей строкой, а какие — в
+ * строке другого свойства, перед ним. В чужую строку уходит только число (`slider`) без своего
+ * входа (хендл входа — у края ноды на высоте своей строки) и только перед выбором (`ddm`), который
+ * сам ни в чью строку не встроен. Остальное — своей строкой, как раньше: сломанное описание
+ * (цели нет, цепочка) не прячет поле.
+ */
+export function inlineLayout<P extends { id: string; controlType: string; isInput?: boolean; inlineBefore?: string }>(
+	properties: readonly P[],
+): { rows: P[]; inlineOf: Map<string, P[]> } {
+	const byId = new Map(properties.map((p) => [p.id, p]));
+	const inlineOf = new Map<string, P[]>();
+	const rows: P[] = [];
+	for (const p of properties) {
+		const target = p.inlineBefore ? byId.get(p.inlineBefore) : undefined;
+		const fits = target && target !== p && !target.inlineBefore && target.controlType === 'ddm' && p.controlType === 'slider' && !p.isInput;
+		if (!fits) {
+			rows.push(p);
+			continue;
+		}
+		const list = inlineOf.get(target.id) ?? [];
+		list.push(p);
+		inlineOf.set(target.id, list);
+	}
+	return { rows, inlineOf };
+}
+
+/**
+ * Подпись варианта по числу перед выбором (`FieldOption.countLabel`, поле `inlineBefore`):
+ * `one` — для 1, 21, 31… (кроме 11, 111…), `many` — для остальных: русское правило, как у сайта
+ * (`Intl.PluralRules('ru-RU')`: «one» — одна форма, остальные — другая). Подписи NODE_WIN — en,
+ * у `elementFromArray` обе формы там одинаковы («Random»).
+ */
+export function countLabelFor(labels: { one: string; many: string }, n: number): string {
+	const k = Math.abs(Math.trunc(n));
+	return k % 10 === 1 && k % 100 !== 11 ? labels.one : labels.many;
 }
 
 function fieldProperty(field: NodeField, windowMeta: { pluginId: string; pluginVersion: string }): UIProperty | null {
 	const base = {
 		id: field.id,
 		...(field.showIf ? { showIf: field.showIf } : {}),
+		// В строке другого свойства, перед ним (`GenericNode`); своей строки нет.
+		...(field.inlineBefore ? { inlineBefore: field.inlineBefore } : {}),
 		// «Показывать в настройках папки на сайте» — у v2 это признак поля в описании
 		// (add-portable-plugins, решение 5); в ноде он становится прежней пометкой.
 		...(field.site ? { exposedToSite: true } : {}),
@@ -267,9 +315,12 @@ function fieldProperty(field: NodeField, windowMeta: { pluginId: string; pluginV
 
 			const options = field.options ?? [];
 			const optionHints: Record<string, string> = {};
+			// Подпись по числу перед выбором: «1 Random» / «3 Random» (ru — «Случайный» / «Случайных»).
+			const optionCountLabels: Record<string, { one: string; many: string }> = {};
 			for (const o of options) {
 				const label = localText(o.label, LABEL_LANG);
 				if (label && label !== o.value) optionHints[o.value] = label;
+				if (o.countLabel) optionCountLabels[o.value] = { one: localText(o.countLabel.one, LABEL_LANG), many: localText(o.countLabel.many, LABEL_LANG) };
 			}
 			return {
 				...base,
@@ -278,6 +329,7 @@ function fieldProperty(field: NodeField, windowMeta: { pluginId: string; pluginV
 					...common,
 					options: options.map((o) => o.value),
 					...(Object.keys(optionHints).length ? { optionHints } : {}),
+					...(Object.keys(optionCountLabels).length ? { optionCountLabels } : {}),
 					// Условия у вариантов (options[].showIf) список в ноде пока не сужают: выбор
 					// вне доступных исправляет исполнение (`effectiveParams` — умолчанием).
 					freeInput: false,
@@ -305,6 +357,8 @@ function fieldProperty(field: NodeField, windowMeta: { pluginId: string; pluginV
 					minValue: field.min ?? 0,
 					maxValue: field.max ?? 100,
 					...(field.step !== undefined ? { step: field.step } : {}),
+					// Только целые (`format: 'integer'`) — формат числовых контролов программы.
+					...(field.format === 'integer' ? { format: 'integer' } : {}),
 					isTextInput: true,
 					// Без явных границ «число» — не ползунок: ввод за пределами 0…100 разрешён.
 					allowManualOverride: field.kind === 'number' && !hasRange,
@@ -486,8 +540,10 @@ export function uiNodeFromDescription(desc: NodeDescription, opts: { colorType?:
 		}
 	}
 
-	// Высота — по числу строк: шапка, свойства, комментарий и выход. «+» — две строки (подпись и кнопка).
-	const rows = properties.reduce((n, p) => n + (p.controlType === 'addLink' || p.controlType === 'addPathLink' ? 2 : 1), 0);
+	// Высота — по числу строк: шапка, свойства, комментарий и выход. «+» — две строки (подпись и кнопка);
+	// поле в строке другого (`inlineBefore`) своей строки не занимает.
+	const layout = inlineLayout(properties as (UIProperty & { isInput?: boolean; inlineBefore?: string })[]);
+	const rows = layout.rows.reduce((n, p) => n + (p.controlType === 'addLink' || p.controlType === 'addPathLink' ? 2 : 1), 0);
 	const height = 90 + rows * 34;
 
 	return {

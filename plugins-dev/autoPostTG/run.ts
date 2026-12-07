@@ -16,7 +16,6 @@ import { defineRun, type MachineContext } from '../../kit/plugin/define';
 import { baseName } from '../../kit/utils/fileName';
 import { resolveTgTargets } from '../../kit/posting/telegramTargets';
 import {
-	appendRecord,
 	lastPublishedAt,
 	machinePostLogIO,
 	postedFileSet,
@@ -168,7 +167,7 @@ export default defineRun<typeof node>(async ({ inputs, params }, ctx) => {
 				status: result.ok ? 'published' : 'failed',
 				error: result.error,
 			};
-			await appendRecord(projectPathGD, rec, postIO);
+			await ctx.machine.postLog({ ...rec, projectPath: projectPathGD });
 		}
 
 		const okCount = results.filter((result) => result.ok).length;

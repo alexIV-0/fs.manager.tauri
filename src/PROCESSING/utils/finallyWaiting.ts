@@ -1,7 +1,7 @@
 import { isScanningStore } from '@/Store/MainWin/isScaning_store';
 import { useStatusBar_Store } from '@/Store/Processing/useStatusBar_Store';
 import { getSignal } from './processingAbort';
-import { formatNameByPattern } from '@/Utils/formatNameByPattern';
+import { formatNameByPattern } from '@kit/utils/formatNameByPattern';
 
 function formatTime(seconds: number) {
 	const total = Math.max(0, Math.floor(seconds));

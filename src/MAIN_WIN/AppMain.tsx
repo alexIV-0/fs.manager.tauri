@@ -1,6 +1,7 @@
 import { runProcessing } from '@/PROCESSING/runProcessing';
 import { abortNow } from '@/PROCESSING/utils/processingAbort';
 import { RUN_PROCESSING } from '@/PROCESSING/runLanes';
+import { clearPluginCache } from '@/PluginAPI/loader';
 import { startPostScheduler, stopPostScheduler } from '@/PROCESSING/autoPost/scheduler';
 import { usePostingAvailable } from '@/PROCESSING/autoPost/usePostingAvailable';
 import { usePosting_store } from '@/Store/Processing/usePosting_store';
@@ -141,9 +142,12 @@ export default function AppMain() {
 	// `/delta`, отдельного поллинга нет).
 	useSettingsSync();
 
-	// Живое обновление списка плагинов после сборки/загрузки из PluginBuilder.
+	// Живое обновление списка плагинов после сборки/загрузки из PluginBuilder
+	// и после установки/смены набора каталога (use-plugin-catalog): кеш разрешений
+	// линий гасим, чтобы новый прогон взял сборку нового набора.
 	useEffect(() => {
 		const unlistenP = listen('plugins-changed', () => {
+			clearPluginCache();
 			initializePlugins().catch((err) => console.error('plugins-changed reinit failed:', err));
 		});
 		return () => {

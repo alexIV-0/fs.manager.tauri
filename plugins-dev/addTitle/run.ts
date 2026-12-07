@@ -205,7 +205,7 @@ export default defineRun<typeof node>(async ({ inputs, params }, ctx) => {
 				command: buildGraph(
 					{ ...params, titleSettings: titleSettings as unknown as Record<string, unknown> },
 					{ inputFile: fileFrom, outputFile: fileTo, assFile, fontsDir },
-					ctx.machine.hwCaps,
+					ctx.machine.ffmpeg.caps(),
 				),
 			});
 			finalFile.push(fileTo);

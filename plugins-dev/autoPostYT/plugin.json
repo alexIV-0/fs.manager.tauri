@@ -6,5 +6,6 @@
 	"description": "Нода Poster: публикует один входной файл на YouTube-канал (BYO credentials). Title/description/tags поддерживают маски и связи; выход — запощенный файл.",
 	"resourcePool": "online",
 	"cost": "0",
-	"costUnit": "run"
+	"costUnit": "run",
+	"minApp": "0.4.0"
 }

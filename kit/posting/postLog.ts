@@ -5,25 +5,8 @@
 import type { MachineContext } from '../plugin/define';
 import { joinPath } from '../utils/filePath';
 
-/** Запись журнала, общая для всех площадок. */
-export interface PostRecord {
-	ts: number;
-	publishedAt: number;
-	project?: string;
-	platform: string;
-	account: string;
-	file: string;
-	mode: string;
-	ownerId?: number;
-	videoId?: number | string;
-	postId?: number;
-	chatId?: string | number;
-	channel?: string;
-	messageId?: number;
-	permalink: string;
-	status: string;
-	error?: string;
-}
+import type { PostRecord } from '../context';
+export type { PostRecord } from '../context';
 
 /** Операции хранилища, нужные журналу; секретов и сервисов площадок здесь нет. */
 export interface PostLogIO {

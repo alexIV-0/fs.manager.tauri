@@ -19,7 +19,7 @@ import { basename } from '@/Utils/path';
 import { projectNamesFor } from '../utils/projectNames';
 import { typeOfFile_store, programPathPattern_store, folderPath_store, pathPattern_store } from '@/Store/MainWin/pathPattern_store';
 import { localFolders_stor } from '@/Store/MainWin/localFolders_store';
-import { makeRunStampInfo } from '@/Utils/timeStamp';
+import { makeRunStampInfo } from '@kit/utils/timeStamp';
 import { usePosting_store } from '@/Store/Processing/usePosting_store';
 import { clearFileNameAndID } from '../utils/clearFileNameAndID';
 import { processItem } from '../processItem';

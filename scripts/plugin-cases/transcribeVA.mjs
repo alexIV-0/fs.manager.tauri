@@ -42,7 +42,7 @@ async function loadPluginMasks(t) {
 		setup(b) {
 			b.onResolve({ filter: /Utils\/(tauri-api|storageSeam|projectFonts)$/ }, (a) => ({ path: a.path, namespace: 'host-ipc-stub' }));
 			b.onLoad({ filter: /.*/, namespace: 'host-ipc-stub' }, () => ({
-				contents: 'export const tauriAPI = {}; export const listFolder = () => {}; export const ensureProjectFont = () => {};' +
+				contents: 'export const tauriAPI = {}; export const listFolder = () => {}; export const ensureLocal = async (p) => p; export const ensureProjectFont = () => {};' +
 					' export const normalizeFontName = (s) => s; export const projectFontsDir = () => "";',
 				loader: 'js',
 			}));

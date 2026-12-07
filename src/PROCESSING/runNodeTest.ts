@@ -21,7 +21,7 @@ import { computeSignatures } from '@/NODE_WIN/utils/nodeSignature';
 import { stripPreviewNodes } from '@/NODE_WIN/utils/previewNode';
 import { dirname } from '@/Utils/path';
 import { commands, unwrap } from '@/Utils/specta';
-import { makeRunStampInfo } from '@/Utils/timeStamp';
+import { makeRunStampInfo } from '@kit/utils/timeStamp';
 import { ensureHwCaps } from '@/Utils/hwCapsLoad';
 import { findItemAndCreateProps } from './findItemAndCreateProps';
 import { processItem } from './processItem';

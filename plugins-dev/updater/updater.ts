@@ -6,7 +6,7 @@
 //   const releases = await mod.fetchReleases('alexIV-0', 'fs.manager.tauri')
 //   await mod.downloadAndOpen(asset.browser_download_url, asset.name)
 
-import type { PluginContext } from '../../src/PluginAPI/host';
+import type { PluginContext } from '@kit/context';
 
 // Это НЕ нода: плагин грузят напрямую из React (AppUpdaterAccordion) через
 // loadPlugin, минуя processItem, поэтому ctx третьим аргументом ему никто не

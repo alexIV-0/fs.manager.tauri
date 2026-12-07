@@ -8,7 +8,7 @@ import { HANDLE_SIZE, ROTATION_HANDLE_DIST } from './constants';
 import { CHECKER_COLOR_LIGHT, CHECKER_COLOR_DARK } from '@/Utils/CheckerboardBg';
 // Точный кадр, сведения о файле и ссылка на кадр — через host окна (host.tsx), не напрямую.
 import { unwrap } from '@/Utils/specta';
-import { buildOverlayGraph } from '@/Utils/ffmpegGraphs/overlayGraph';
+import { buildOverlayGraph } from '@kit/ffmpeg-graphs/overlayGraph';
 import { useWindowHost, type WindowHost } from '../host';
 import { cn } from '@kit/ui/cn';
 import PreviewStateDot from '../PreviewStateDot';

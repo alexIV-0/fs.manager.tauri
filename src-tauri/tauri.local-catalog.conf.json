@@ -1,0 +1,22 @@
+{
+	"$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+	"productName": "fsManagerLocalCatalog",
+	"identifier": "com.fsmanager.tauri.alexiv.localcatalog",
+	"build": {
+		"beforeDevCommand": "yarn vite --config vite.local-catalog.config.ts --configLoader runner",
+		"devUrl": "http://localhost:1430"
+	},
+	"app": {
+		"windows": [
+			{
+				"label": "main",
+				"title": "fsManager — локальный каталог плагинов",
+				"width": 1200,
+				"height": 800,
+				"resizable": true,
+				"visible": false,
+				"url": "index.html"
+			}
+		]
+	}
+}

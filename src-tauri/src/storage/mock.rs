@@ -66,6 +66,15 @@ pub struct MockState {
     pub multipart_aborts: usize,
     /// Части последнего `complete` — тест проверяет их номера и порядок.
     pub last_multipart_parts: Vec<MultipartPart>,
+    /// Ревизия набора плагинов (use-plugin-catalog): как её отдал бы `/delta`.
+    /// `None` — сайт о плагинах не знает, машина не должна и спрашивать набор.
+    pub plugins_revision: Option<String>,
+    /// Набор, который отдаёт `GET /plugins` (фикстура вместо HTTP).
+    pub plugins_set: Option<crate::commands::plugin_catalog::PluginSet>,
+    /// Сколько раз брали набор: тест проверяет дедупликацию ревизии.
+    pub plugins_set_calls: usize,
+    /// Последний сообщённый машиной `pluginSet` (параметр `/delta`).
+    pub last_reported_plugin_set: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -271,12 +280,18 @@ impl MockApi {
         })
     }
 
-    pub async fn delta(&self, project_id: &str, since: i64) -> StorageResult<DeltaResponse> {
+    pub async fn delta(
+        &self,
+        project_id: &str,
+        since: i64,
+        machine: Option<&super::client::DeltaMachineParams>,
+    ) -> StorageResult<DeltaResponse> {
         if let Some(e) = self.take_failure() {
             return Err(e);
         }
         self.with(|s| {
             s.delta_calls += 1;
+            s.last_reported_plugin_set = machine.and_then(|m| m.plugin_set);
 
             if since > 0 && since < s.truncate_before {
                 // Бэкенд в этом случае не отдаёт события: клиент обязан пойти в /tree.
@@ -285,6 +300,7 @@ impl MockApi {
                     cursor: since,
                     truncated: true,
                     settings_revision: Some(s.settings_revision),
+                    plugins_revision: s.plugins_revision.clone(),
                 });
             }
 
@@ -305,7 +321,26 @@ impl MockApi {
                 cursor,
                 truncated: false,
                 settings_revision: Some(s.settings_revision),
+                plugins_revision: s.plugins_revision.clone(),
             })
+        })
+    }
+
+    /// Набор плагинов машины (use-plugin-catalog). Фикстура из состояния; пустой
+    /// набор — ошибка, как «набор для этой машины не назначен».
+    pub async fn plugins_set(
+        &self,
+        _app_version: &str,
+        _api_versions: &[i32],
+    ) -> StorageResult<crate::commands::plugin_catalog::PluginSet> {
+        if let Some(e) = self.take_failure() {
+            return Err(e);
+        }
+        self.with(|s| {
+            s.plugins_set_calls += 1;
+            s.plugins_set
+                .clone()
+                .ok_or_else(|| StorageError::Other("набор плагинов для машины не назначен".into()))
         })
     }
 

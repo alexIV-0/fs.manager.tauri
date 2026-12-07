@@ -5,7 +5,11 @@
 	"apiVersion": 2,
 	"description": "Делим файл на отдельные части",
 	"colorType": "ffmpeg",
-	"window": { "width": 680, "height": 650 },
+	"window": {
+		"width": 680,
+		"height": 650
+	},
 	"cost": "0",
-	"costUnit": "run"
+	"costUnit": "run",
+	"minApp": "0.4.0"
 }

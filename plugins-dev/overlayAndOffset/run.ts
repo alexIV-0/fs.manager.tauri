@@ -52,7 +52,7 @@ export default defineRun<typeof node>(async ({ inputs, params }, ctx) => {
 		);
 		const outputFile = await ctx.output({ ext: encodeExtension(settings.encode, bgFile), from: bgFile, suffix: 'overlay' });
 		ctx.progress(`render → ${baseName(outputFile)}`);
-		const args = buildGraph({ ...params, overlaySettings: settings as unknown as Record<string, unknown> }, { bgFile, fgFile, outputFile, bgInfo, fgInfo }, ctx.machine.hwCaps);
+		const args = buildGraph({ ...params, overlaySettings: settings as unknown as Record<string, unknown> }, { bgFile, fgFile, outputFile, bgInfo, fgInfo }, ctx.machine.ffmpeg.caps());
 		await ctx.ffmpeg.run(args, { durationSec: finalDuration || 10, text: baseName(outputFile) });
 		done.push(outputFile);
 	}

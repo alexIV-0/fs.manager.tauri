@@ -814,6 +814,49 @@ impl StorageService {
         }
     }
 
+    // ─── Каталог плагинов (use-plugin-catalog) ───────────────────────────────
+
+    /// Ревизия набора плагинов из последнего `/delta`. `None` — хранилище не
+    /// подключено либо сайт о плагинах для этой машины не рассказывает.
+    pub async fn plugins_revision(&self) -> Option<String> {
+        let g = self.sync.lock().await;
+        g.as_ref().and_then(|s| s.plugins_revision.clone())
+    }
+
+    /// Запомнить номер установленного набора: уезжает параметром `pluginSet` в
+    /// каждый следующий `/delta`, чтобы сайт считал эффективный набор с учётом
+    /// того, что уже стоит на машине.
+    pub async fn note_plugin_set(&self, number: Option<u64>) {
+        let mut g = self.sync.lock().await;
+        if let Some(s) = g.as_mut() {
+            s.plugin_set = number;
+        }
+    }
+
+    /// Набор плагинов для этой машины: машинный DTO сайта — подписанные байты
+    /// `buildJson`, подписи и часовые ссылки. Подписи и хеши проверяет общий
+    /// контур установки; здесь — только то, что сайт ответил на наш запрос `api`.
+    pub async fn plugins_set(&self) -> Result<crate::commands::plugin_catalog::PluginSet, String> {
+        let p = self.require_provider()?;
+        let set = p
+            .plugins_set(env!("CARGO_PKG_VERSION"), super::client::PLUGIN_API_VERSIONS)
+            .await
+            .map_err(|e| e.to_string())?;
+        set.check_requested_api(super::client::PLUGIN_API_VERSIONS)?;
+        Ok(set)
+    }
+
+    /// Скачать архив по подписанной ссылке. Тот же api-клиент с таймаутами:
+    /// зависшая ссылка не должна останавливать демон каталога.
+    pub async fn download_bytes(&self, url: &str) -> Result<Vec<u8>, String> {
+        let resp = self.http.get(url).send().await.map_err(|e| e.to_string())?;
+        if !resp.status().is_success() {
+            return Err(format!("архив {}: HTTP {}", url, resp.status()));
+        }
+        let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
+        Ok(bytes.to_vec())
+    }
+
     pub async fn queue_ping(&self) -> Result<i64, String> {
         let p = self.require_provider()?;
         let (uuid, hostname) = self.machine();

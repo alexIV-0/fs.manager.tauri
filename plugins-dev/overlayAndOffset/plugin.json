@@ -5,7 +5,11 @@
 	"apiVersion": 2,
 	"description": "Накладываем видео или изображение поверх другого со смещением. Как логотип в угол кадра.",
 	"colorType": "ffmpeg",
-	"window": { "width": 1060, "height": 680 },
+	"window": {
+		"width": 1060,
+		"height": 680
+	},
 	"cost": "0",
-	"costUnit": "run"
+	"costUnit": "run",
+	"minApp": "0.4.0"
 }

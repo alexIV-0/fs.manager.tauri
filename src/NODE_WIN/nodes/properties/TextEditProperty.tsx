@@ -15,7 +15,7 @@ import { PRESETS, MIN_WIDTH, MIN_HEIGHT } from './TextEdit/constants';
 import { ResizeDirection } from './TextEdit/types';
 import InputHandle from '../components/InputHandle';
 import { registerMonacoClipboard } from '@/Utils/monacoClipboard';
-import { runUserCode } from '@/Utils/runUserCode';
+import { runUserCode } from '@kit/utils/runUserCode';
 import { afterFlowCommit } from '@/NODE_WIN/utils/afterFlowCommit';
 import { RunPanelState } from './TextEdit/types';
 

@@ -13,6 +13,8 @@ import * as React from 'react';
 import * as jsxRuntime from 'react/jsx-runtime';
 import type { ComponentType } from 'react';
 import { PLUGIN_FILES, WINDOW_HOST_GLOBAL, type NodeDescription, type UpgradeFn, type WindowProps } from '@kit/plugin/contract';
+import { commands } from '@/Utils/specta';
+import type { PluginResolution } from '@/bindings';
 
 /** Что из plugin.json нужно загрузчику: формат и точка входа. */
 export interface PluginManifestInfo {
@@ -34,9 +36,32 @@ const moduleCache = new Map<string, any>();
 // Окна v2: один React-компонент на сборку; Promise схлопывает одновременные открытия.
 const windowModuleCache = new Map<string, Promise<ComponentType<WindowProps>>>();
 
+// Разрешения линии в сборку (use-plugin-catalog): живёт до `plugins-changed`.
+const resolutionCache = new Map<string, PluginResolution>();
+
 function pluginUrl(relPath: string): string {
 	// relPath: "<key>/<file>" — без ведущего слэша.
 	return convertFileSrc(relPath.replace(/^\/+/, ''), 'plugin');
+}
+
+/**
+ * Разрешает линию ноды в конкретную сборку через IPC `plugin_resolve`
+ * (use-plugin-catalog): ручная → dev в dev-режиме → закреплённый/текущий набор →
+ * starter → остатки 0.3. Граф хранит только линию — полный ключ (`<id>@<линия>.<сборка>`,
+ * `.dev`, starter-путь) появляется здесь и НЕ пишется обратно в флоу.
+ *
+ * Кеш гасится вместе с остальными (`clearPluginCache`): после `plugins-changed`
+ * (смена набора, ручная установка) старое разрешение не должно доживать до новых
+ * запусков. Бросает ошибку resolver'а с названием линии и причиной.
+ */
+export async function resolvePluginBuild(pluginId: string, line: string, setNumber?: number | null): Promise<PluginResolution> {
+	const cacheKey = `${pluginId}@${line}#${setNumber ?? ''}`;
+	const cached = resolutionCache.get(cacheKey);
+	if (cached) return cached;
+	const r = await commands.pluginResolve(pluginId, line, setNumber ?? null);
+	if (r.status === 'error') throw new Error(`${pluginId}@${line}: ${r.error}`);
+	resolutionCache.set(cacheKey, r.data);
+	return r.data;
 }
 
 /**
@@ -66,14 +91,29 @@ function pluginUrl(relPath: string): string {
  * Манифест (plugin.json) кэшируется всегда — он маленький и не источник гонок.
  */
 export async function loadPlugin(pluginId: string, version: string, execToken?: string): Promise<any> {
-	const key = `${pluginId}@${version}`;
+	return importPluginModule(`${pluginId}@${version}`, `${pluginId}@${version}`, execToken);
+}
 
-	const cached = moduleCache.get(key);
+/**
+ * Загрузка по разрешению каталога (use-plugin-catalog): URL строится из
+ * `protocolPath` (для starter-сборок он с префиксом `starter/`), а кеш модуля —
+ * по полному ключу сборки. Смена набора даёт новый ключ → новый cache-bust import.
+ */
+export async function loadPluginBuild(resolution: PluginResolution, execToken?: string): Promise<any> {
+	return importPluginModule(resolution.protocolPath, resolution.key, execToken);
+}
+
+/**
+ * Общее ядро загрузки модуля плагина. `protocolPath` — путь для `plugin://`
+ * (`<id>@<ver>` или `starter/<id>@<ver>.<build>`), `cacheKey` — ключ кеша.
+ */
+async function importPluginModule(protocolPath: string, cacheKey: string, execToken?: string): Promise<any> {
+	const cached = moduleCache.get(cacheKey);
 	if (cached) return cached;
 
-	const manifestEntry = await loadPluginManifest(pluginId, version);
+	const manifestEntry = await loadPluginManifestAt(protocolPath);
 
-	const baseUrl = pluginUrl(`${key}/${manifestEntry.mainFile}`);
+	const baseUrl = pluginUrl(`${protocolPath}/${manifestEntry.mainFile}`);
 	const token = execToken ?? `${Date.now()}-${nanoid(6)}`;
 	const moduleUrl = `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}inst=${encodeURIComponent(token)}`;
 	// /* @vite-ignore */ — Vite не должен пытаться bundle'ить runtime-плагины
@@ -82,7 +122,7 @@ export async function loadPlugin(pluginId: string, version: string, execToken?: 
 	// Кэшируем только плагины без module-local состояния. Наличие `onLoad` —
 	// признак старого стиля: там состояние есть, переиспользовать нельзя.
 	if (typeof mod?.onLoad !== 'function') {
-		moduleCache.set(key, mod);
+		moduleCache.set(cacheKey, mod);
 	}
 	return mod;
 }
@@ -92,27 +132,35 @@ export async function loadPlugin(pluginId: string, version: string, execToken?: 
  * всегда `run.js` (kit/plugin/contract.ts, PLUGIN_FILES).
  */
 export async function loadPluginManifest(pluginId: string, version: string): Promise<PluginManifestInfo> {
-	const key = `${pluginId}@${version}`;
-	const cached = manifestCache.get(key);
+	return loadPluginManifestAt(`${pluginId}@${version}`, `${pluginId}.js`);
+}
+
+/** То же для пути из resolver'а (включая префикс `starter/`). */
+export async function loadPluginManifestAt(protocolPath: string, v1MainFallback = 'index.js'): Promise<PluginManifestInfo> {
+	const cached = manifestCache.get(protocolPath);
 	if (cached) return cached;
-	const manifest = JSON.parse(await fetchPluginText(`${key}/${PLUGIN_FILES.manifest}`));
+	const manifest = JSON.parse(await fetchPluginText(`${protocolPath}/${PLUGIN_FILES.manifest}`));
 	const apiVersion = Number(manifest.apiVersion) || 1;
 	const entry: PluginManifestInfo = {
 		apiVersion,
-		mainFile: apiVersion === 2 ? PLUGIN_FILES.run : manifest.main || `${pluginId}.js`,
+		mainFile: apiVersion === 2 ? PLUGIN_FILES.run : manifest.main || v1MainFallback,
 		files: manifest.files,
 	};
-	manifestCache.set(key, entry);
+	manifestCache.set(protocolPath, entry);
 	return entry;
 }
 
 /** Описание ноды сборки v2 (`node.json`). Нужно движку обработки: поля, умолчания, условия. */
 export async function loadNodeDescription(pluginId: string, version: string): Promise<NodeDescription> {
-	const key = `${pluginId}@${version}`;
-	const cached = nodeDescriptionCache.get(key);
+	return loadNodeDescriptionAt(`${pluginId}@${version}`);
+}
+
+/** То же для пути из resolver'а (включая префикс `starter/`). */
+export async function loadNodeDescriptionAt(protocolPath: string): Promise<NodeDescription> {
+	const cached = nodeDescriptionCache.get(protocolPath);
 	if (cached) return cached;
-	const desc = JSON.parse(await fetchPluginText(`${key}/${PLUGIN_FILES.node}`)) as NodeDescription;
-	nodeDescriptionCache.set(key, desc);
+	const desc = JSON.parse(await fetchPluginText(`${protocolPath}/${PLUGIN_FILES.node}`)) as NodeDescription;
+	nodeDescriptionCache.set(protocolPath, desc);
 	return desc;
 }
 
@@ -140,15 +188,23 @@ async function ensureWindowCss(key: string): Promise<void> {
  * globalThis ДО import(), CSS подключается один раз на сборку, дальше модуль кэшируется.
  */
 export async function loadPluginWindow(pluginId: string, version: string): Promise<ComponentType<WindowProps>> {
-	const key = `${pluginId}@${version}`;
+	return loadPluginWindowAt(`${pluginId}@${version}`, `${pluginId}@${version}`, `${pluginId}.js`);
+}
+
+/** Окно по разрешению каталога: URL из `protocolPath`, кеш по ключу сборки. */
+export async function loadPluginWindowBuild(resolution: PluginResolution): Promise<ComponentType<WindowProps>> {
+	return loadPluginWindowAt(resolution.protocolPath, resolution.key, 'index.js');
+}
+
+async function loadPluginWindowAt(protocolPath: string, key: string, v1MainFallback: string): Promise<ComponentType<WindowProps>> {
 	const cached = windowModuleCache.get(key);
 	if (cached) return cached;
 	const pending = (async () => {
-		const manifest = await loadPluginManifest(pluginId, version);
+		const manifest = await loadPluginManifestAt(protocolPath, v1MainFallback);
 		if (manifest.apiVersion !== 2 || manifest.files?.window !== true) throw new Error(`${key}: у сборки нет window.js`);
 		if (manifest.files.windowCss === true) await ensureWindowCss(key);
 		(globalThis as any)[WINDOW_HOST_GLOBAL] = { React, jsxRuntime };
-		const baseUrl = pluginUrl(`${key}/${PLUGIN_FILES.window}`);
+		const baseUrl = pluginUrl(`${protocolPath}/${PLUGIN_FILES.window}`);
 		const moduleUrl = `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}inst=${encodeURIComponent(`${Date.now()}-${nanoid(6)}`)}`;
 		const mod = await import(/* @vite-ignore */ moduleUrl);
 		if (!mod?.default) throw new Error(`${key}/${PLUGIN_FILES.window}: нет React-компонента export default`);
@@ -178,11 +234,15 @@ function removeWindowCss(keyPrefix?: string): void {
  *
  * Полностью выгрузить старый инстанс из module map браузера нельзя — но
  * следующий `loadPlugin` создаст новый по cache-bust URL и закэширует уже его.
+ *
+ * Разрешения каталога (`resolvePluginBuild`) чистятся вместе с остальными:
+ * после `plugins-changed` линия обязана разрешаться заново, а не из старого набора.
  */
 export function clearPluginCache(pluginId?: string, version?: string): void {
 	const caches: Map<string, unknown>[] = [manifestCache, moduleCache, nodeDescriptionCache, windowModuleCache];
 	if (!pluginId) {
 		for (const c of caches) c.clear();
+		resolutionCache.clear();
 		removeWindowCss();
 		return;
 	}
@@ -192,11 +252,17 @@ export function clearPluginCache(pluginId?: string, version?: string): void {
 				if (k.startsWith(`${pluginId}@`)) c.delete(k);
 			}
 		}
+		for (const k of Array.from(resolutionCache.keys())) {
+			if (k.startsWith(`${pluginId}@`)) resolutionCache.delete(k);
+		}
 		removeWindowCss(pluginId);
 		return;
 	}
 	const key = `${pluginId}@${version}`;
 	for (const c of caches) c.delete(key);
+	for (const k of Array.from(resolutionCache.keys())) {
+		if (k === key || k.startsWith(`${key}#`)) resolutionCache.delete(k);
+	}
 	removeWindowCss(key);
 }
 
@@ -210,7 +276,12 @@ export function clearPluginCache(pluginId?: string, version?: string): void {
  * (`plugin_build`) нужен свежий код, не копия из module map.
  */
 export async function loadPluginUpgrade(pluginId: string, version: string): Promise<UpgradeFn | null> {
-	const key = `${pluginId}@${version}`;
+	return loadPluginUpgradeAt(`${pluginId}@${version}`);
+}
+
+/** `upgrade` по пути из resolver'а (включая префикс `starter/`). */
+export async function loadPluginUpgradeAt(protocolPath: string): Promise<UpgradeFn | null> {
+	const key = protocolPath;
 	const manifest = JSON.parse(await fetchPluginText(`${key}/${PLUGIN_FILES.manifest}`));
 	if (Number(manifest.apiVersion) !== 2 || manifest.files?.upgrade !== true) return null;
 	const baseUrl = pluginUrl(`${key}/${PLUGIN_FILES.upgrade}`);

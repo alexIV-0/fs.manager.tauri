@@ -40,7 +40,7 @@ import {
 	defaultVideoFilter,
 	defaultAudioFilter,
 } from './types';
-import { alphaAvailable, pixFmtsFor, type VideoCodecId } from '@/Utils/ffmpegCaps';
+import { alphaAvailable, pixFmtsFor, type VideoCodecId } from '@kit/media/ffmpegCaps';
 import { CONVERT_THEME_FULL, type ConvertTheme } from './convertThemes';
 
 // ─────────────────────────────────────────────────────────────────────────────

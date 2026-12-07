@@ -19,7 +19,7 @@ import { Panel, useEdges, useNodes, useReactFlow } from '@xyflow/react';
 import { ChevronDown, ChevronUp, CircleAlert, TriangleAlert } from 'lucide-react';
 import { cn } from '@kit/ui/cn';
 import { usePathStore } from '@/Store/Node/usePathStore';
-import { validateFlow, type FlowIssue } from '../utils/flowValidation';
+import { refreshFlowLineResolutions, validateFlow, type FlowIssue } from '../utils/flowValidation';
 import { checkPathRefs, collectPathRefs, pathRefsSignature } from '../utils/flowPathCheck';
 import { checkServices, collectServiceRefs, serviceRefsSignature } from '../utils/flowServiceCheck';
 import { checkDirConflict } from '../utils/flowDirConflictCheck';
@@ -33,8 +33,20 @@ function FlowIssuesPanel() {
 	const [collapsed, setCollapsed] = useState(false);
 
 	useEffect(() => {
-		const t = setTimeout(() => setIssues(validateFlow(nodes as any, edges)), 300);
-		return () => clearTimeout(t);
+		// Резолв линий — асинхронный (IPC `plugin_resolve`): сначала быстрая синхронная
+		// проверка, затем, когда resolver ответил, пересчёт с причинами («обновите
+		// программу», «линия отсутствует»). Отмена — чтобы не гонять хвост очереди.
+		let cancelled = false;
+		const t = setTimeout(() => {
+			setIssues(validateFlow(nodes as any, edges));
+			refreshFlowLineResolutions(nodes as any).then(() => {
+				if (!cancelled) setIssues(validateFlow(nodes as any, edges));
+			});
+		}, 300);
+		return () => {
+			cancelled = true;
+			clearTimeout(t);
+		};
 	}, [nodes, edges]);
 
 	const projectPath = usePathStore((s) => s.path);

@@ -14,6 +14,8 @@ import NodeView from './layout/FlowNodeView';
 import './index.css';
 import { loadAllUINodes, type CollectedUINode } from '@/Utils/loadAllUINodes';
 import { buildNodeDefinitions } from './definitions';
+import { invalidateFlowLineResolutions } from './utils/flowValidation';
+import { clearPluginCache } from '@/PluginAPI/loader';
 import { useKeyboardShortcut } from '@/hooks/useKeyboardShortcut';
 import { listen } from '@tauri-apps/api/event';
 import { ensureLocalStrict } from '@/Utils/storageSeam';
@@ -74,6 +76,11 @@ function NodeApp() {
 	useEffect(() => {
 		const unlistenP = listen('plugins-changed', async () => {
 			try {
+				// Смена набора/ручная установка: линии разрешаются заново, старые
+				// кеши (модули, разрешения) гасим — иначе нода продолжит грузить
+				// сборку прошлого набора до перезапуска окна.
+				clearPluginCache();
+				invalidateFlowLineResolutions();
 				const nodes = await loadAllUINodes();
 				setPluginUINodes(nodes);
 				buildNodeDefinitions(nodes);

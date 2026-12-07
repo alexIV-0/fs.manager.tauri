@@ -35,13 +35,17 @@ export const CUSTOM_INPUT_KINDS = ['link', 'text', 'number', 'range', 'checkbox'
  */
 export const MACHINE_MANIFEST_EXTRAS = ['cost', 'costUnit', 'resourcePool'];
 
+/** minApp по умолчанию (add-plugin-catalog, решение 4): сборщик пишет его явно. */
+export const DEFAULT_MIN_APP = '0.4.0';
+
 const MANIFEST_KEYS = ['id', 'name', 'version', 'build', 'hash', 'apiVersion', 'hosts', 'platforms', 'minApp', 'colorType', 'description', 'files', 'window'];
 const NODE_KEYS = ['id', 'line', 'title', 'description', 'colorType', 'isFinal', 'hosts', 'platforms', 'inputs', 'outputs', 'fields', 'customInputs'];
-const PORT_KEYS = ['id', 'type', 'label', 'required', 'list', 'repeat', 'typeFrom'];
+const PORT_KEYS = ['id', 'type', 'label', 'required', 'list', 'repeat', 'typeFrom', 'ref'];
 const CUSTOM_INPUT_KEYS = ['id', 'label', 'hint', 'kinds', 'defaultType', 'sourceField'];
 const TYPE_FROM_KEYS = ['field', 'by', 'map'];
-const FIELD_KEYS = ['id', 'kind', 'label', 'required', 'hint', 'default', 'min', 'max', 'step', 'options', 'optionsFrom', 'free', 'format', 'pick', 'language', 'runnable', 'showIf', 'input', 'linkList', 'site'];
-const OPTION_KEYS = ['value', 'label', 'showIf'];
+const FIELD_KEYS = ['id', 'kind', 'label', 'required', 'hint', 'default', 'min', 'max', 'step', 'options', 'optionsFrom', 'free', 'format', 'pick', 'language', 'runnable', 'showIf', 'input', 'fromFile', 'inlineBefore', 'linkList', 'site'];
+const OPTION_KEYS = ['value', 'label', 'showIf', 'countLabel'];
+const COUNT_LABEL_KEYS = ['one', 'many'];
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isStr = (v) => typeof v === 'string' && v.length > 0;
@@ -92,7 +96,7 @@ function portErrors(port, where) {
 	const types = Array.isArray(port.type) ? port.type : [port.type];
 	if (types.length === 0 || !types.every((t) => PORT_TYPES.includes(t))) errs.push(`${where}: тип «${JSON.stringify(port.type)}» не из ${PORT_TYPES.join('|')}`);
 	if (!isLocalText(port.label)) errs.push(`${where}: нет подписи (label)`);
-	for (const k of ['required', 'list', 'repeat']) if (port[k] !== undefined && typeof port[k] !== 'boolean') errs.push(`${where}: «${k}» — true/false`);
+	for (const k of ['required', 'list', 'repeat', 'ref']) if (port[k] !== undefined && typeof port[k] !== 'boolean') errs.push(`${where}: «${k}» — true/false`);
 	// Копии повторяемого входа приходят в run как `<id>#1`, `<id>#2`… — «#» в id их спутал бы.
 	if (port.repeat === true && isStr(port.id) && port.id.includes('#')) errs.push(`${where}: id повторяемого входа без «#» (копии — «${port.id}#1»…)`);
 	if (port.typeFrom !== undefined) {
@@ -166,6 +170,13 @@ function fieldErrors(field, where) {
 		if (typeof field.linkList !== 'boolean') errs.push(`${where}: «linkList» — true/false`);
 		else if (field.linkList && field.input !== true) errs.push(`${where}: «linkList» бывает только у поля со связью (input: true)`);
 	}
+	// Файл связью в текстовом поле — его имя (plugin-list-by-reference): только у `text` со связью.
+	if (field.fromFile !== undefined) {
+		if (field.fromFile !== 'name') errs.push(`${where}: «fromFile» — только «name»`);
+		else if (field.kind !== 'text' || field.input !== true) errs.push(`${where}: «fromFile» бывает только у text со связью (input: true)`);
+	}
+	// Поле в строке другого поля — id цели; есть ли такое поле и нет ли цепочки, проверяет описание целиком.
+	if (field.inlineBefore !== undefined && !isStr(field.inlineBefore)) errs.push(`${where}: «inlineBefore» — id поля`);
 	if (field.showIf !== undefined) errs.push(...conditionErrors(field.showIf, `${where}.showIf`));
 
 	const d = field.default;
@@ -224,6 +235,12 @@ function fieldErrors(field, where) {
 				else seen.add(o.value);
 				if (o.label !== undefined && !isLocalText(o.label)) errs.push(`${w}: label — строка или {ru, en}`);
 				if (o.showIf !== undefined) errs.push(...conditionErrors(o.showIf, `${w}.showIf`));
+				if (o.countLabel !== undefined) {
+					const cl = o.countLabel;
+					if (!isObj(cl) || extraKeys(cl, COUNT_LABEL_KEYS).length || !isLocalText(cl.one) || !isLocalText(cl.many)) {
+						errs.push(`${w}: countLabel — { one, many } с непустыми подписями (строка или {ru, en})`);
+					}
+				}
 			});
 			// Со словарём хозяина или своим вводом умолчание может быть и не из вариантов.
 			if (!open && typeof d === 'string' && !seen.has(d)) errs.push(`${where}: умолчание «${d}» не среди вариантов`);
@@ -283,6 +300,7 @@ export function validateNodeDescription(desc, manifest) {
 	customInputs.forEach((g, i) => errors.push(...customInputErrors(g, `customInputs[${i}]`)));
 	desc.outputs.forEach((p, i) => {
 		if (isObj(p) && p.repeat !== undefined) errors.push(`outputs[${i}]: «repeat» бывает только у входа`);
+		if (isObj(p) && p.ref !== undefined) errors.push(`outputs[${i}]: «ref» (файлы по ссылке) бывает только у входа`);
 	});
 	// Путь на машине сайту не передать: такое поле — только у машинной ноды.
 	if (desc.hosts.includes('site')) {
@@ -371,6 +389,21 @@ export function validateNodeDescription(desc, manifest) {
 	const cycle = findCycle(deps);
 	if (cycle) errors.push(`условия показа по кругу: ${cycle.join(' → ')}`);
 
+	// Поле в строке другого поля: цель — существующее поле, не оно само, и сама цель ни в чью
+	// строку не встроена — без цепочек.
+	desc.fields.forEach((f, i) => {
+		if (!isObj(f) || !isStr(f.inlineBefore)) return;
+		const target = fieldById.get(f.inlineBefore);
+		if (f.inlineBefore === f.id) errors.push(`fields[${i}].inlineBefore: поле не встраивается само в себя`);
+		else if (!target) errors.push(`fields[${i}].inlineBefore: поля «${f.inlineBefore}» нет среди полей ноды`);
+		else if (target.inlineBefore !== undefined) errors.push(`fields[${i}].inlineBefore: «${f.inlineBefore}» само встроено в «${target.inlineBefore}» — цепочки не бывают`);
+	});
+	// Подпись по числу без числа перед выбором не применится — подсказка автору, не ошибка.
+	desc.fields.forEach((f) => {
+		if (!isObj(f) || !Array.isArray(f.options) || !f.options.some((o) => isObj(o) && o.countLabel !== undefined)) return;
+		if (!desc.fields.some((g) => isObj(g) && g.inlineBefore === f.id)) warnings.push(`поле «${f.id}»: countLabel у вариантов, но числа перед выбором (inlineBefore: '${f.id}') нет — подпись по числу не применится`);
+	});
+
 	if (manifest && Array.isArray(manifest.hosts) && Array.isArray(desc.hosts)) {
 		if ([...manifest.hosts].sort().join() !== [...desc.hosts].sort().join()) errors.push(`hosts plugin.json (${manifest.hosts}) ≠ hosts описания (${desc.hosts})`);
 	}
@@ -414,7 +447,8 @@ export function validateManifestV2(m) {
 	if (!Array.isArray(m.hosts) || m.hosts.length === 0 || !m.hosts.every((h) => HOSTS.includes(h))) errors.push(`plugin.json: hosts — непустой список из ${HOSTS.join('|')}`);
 	if (m.platforms !== undefined && (!Array.isArray(m.platforms) || m.platforms.length === 0 || !m.platforms.every((p) => PLATFORMS.includes(p)))) errors.push(`plugin.json: platforms из ${PLATFORMS.join('|')}`);
 	for (const k of ['minApp', 'colorType', 'description', 'hash']) if (m[k] !== undefined && typeof m[k] !== 'string') errors.push(`plugin.json: «${k}» — строка`);
-	if (m.build !== undefined && !Number.isInteger(m.build)) errors.push('plugin.json: build — целое');
+	// version — линия и у выпущенной сборки; номер назначенной каталогом сборки — build.
+	if (m.build !== undefined && (!Number.isSafeInteger(m.build) || m.build < 1)) errors.push('plugin.json: build — положительное целое');
 	if (!isObj(m.files)) errors.push('plugin.json: нет files');
 	else {
 		const ex = extraKeys(m.files, OPTIONAL_FILES);

@@ -152,6 +152,13 @@ pub fn start(app: tauri::AppHandle) {
                 }
             }
 
+            // Каталог плагинов (use-plugin-catalog): ревизия приезжает попутно с
+            // дельтами, поэтому виток дешёвый — пока ревизия та же, это один
+            // мьютекс и сравнение строк.
+            if let Err(e) = plugins_round(&app).await {
+                eprintln!("[storage] каталог плагинов: {e}");
+            }
+
             // «Я на связи» — независимо от режима воркера. Иначе сайт слышит машину
             // только когда та спрашивает задачу, и состояние «программа запущена,
             // воркер выключен» неотличимо от «машину выключили».
@@ -342,6 +349,119 @@ async fn projects_round(svc: &StorageService) -> Result<(), String> {
         println!("[storage] список проектов изменился");
         svc.emit_projects_changed();
     }
+    Ok(())
+}
+
+/// Виток каталога плагинов (use-plugin-catalog, задачи 4.1–4.2): новая ревизия
+/// из `/delta` → `GET /plugins` → докачка недостающего по подписанным ссылкам →
+/// установка тем же проверенным контуром (`install_set_with`: подпись каждого
+/// `build.json` ДО скачивания, sha256 содержимого, атомарное появление папки) →
+/// перезагрузка списков, `plugins-changed`, уборка.
+///
+/// Dev-программа каталог не трогает: правки едут из `distr-plugins`, resolver даёт
+/// dev-сборке приоритет. Исключение — живой локальный прогон: только debug-сборка и
+/// только по явной переменной `FFWS_PLUGIN_CATALOG_LIVE=1`
+/// (`plugin_catalog::catalog_sync_enabled`); в release переменная не читается.
+///
+/// Скачивание идёт БЕЗ мьютекса каталога: сначала выясняем, чего не хватает,
+/// отпускаем замок, качаем, ставим. Второй алгоритм проверки не заводится —
+/// HTTP-загрузчик это просто источник байтов для `install_set_with`.
+async fn plugins_round(app: &tauri::AppHandle) -> Result<(), String> {
+    use crate::commands::plugin_catalog::PluginCatalogState;
+    use crate::commands::plugin_commands::PluginManagerState;
+
+    let is_dev = {
+        let plugins = app.state::<std::sync::Mutex<PluginManagerState>>();
+        let x = plugins.lock().map_err(|e| e.to_string())?.is_dev;
+        x
+    };
+    if !crate::commands::plugin_catalog::catalog_sync_enabled(
+        is_dev,
+        crate::commands::plugin_catalog::dev_catalog_live(),
+    ) {
+        return Ok(());
+    }
+
+    let svc: tauri::State<'_, StorageService> = app.state();
+    let Some(revision) = svc.plugins_revision().await else {
+        return Ok(());
+    };
+    let now = std::time::Instant::now();
+    {
+        let catalog = app.state::<std::sync::Mutex<PluginCatalogState>>();
+        let guard = catalog.lock().map_err(|e| e.to_string())?;
+        if !guard.should_sync_revision(&revision, now) {
+            return Ok(());
+        }
+    }
+
+    let set = svc.plugins_set().await?;
+
+    // Чего не хватает — качаем вне замка.
+    let missing: Vec<(String, String)> = {
+        let catalog = app.state::<std::sync::Mutex<PluginCatalogState>>();
+        let mut guard = catalog.lock().map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for build in &set.builds {
+            if guard.is_build_ready(build)? {
+                continue;
+            }
+            let url = build
+                .url
+                .clone()
+                .ok_or_else(|| format!("{}: в наборе нет ссылки на архив", build.key()))?;
+            out.push((build.key(), url));
+        }
+        out
+    };
+    let mut archives: std::collections::HashMap<String, Vec<u8>> = std::collections::HashMap::new();
+    for (key, url) in &missing {
+        archives.insert(key.clone(), svc.download_bytes(url).await?);
+    }
+
+    let report = {
+        let catalog = app.state::<std::sync::Mutex<PluginCatalogState>>();
+        let mut guard = catalog.lock().map_err(|e| e.to_string())?;
+        let outcome = guard
+            .install_set_with(set, true, |build| {
+                archives
+                    .get(&build.key())
+                    .cloned()
+                    .ok_or_else(|| format!("{}: архив не скачан", build.key()))
+            })
+            .and_then(|report| guard.cleanup().map_err(|e| format!("уборка: {e}")).map(|_| report));
+        match outcome {
+            Ok(report) => {
+                guard.note_sync_success(&revision);
+                report
+            }
+            Err(e) => {
+                guard.note_sync_failure(&revision, now);
+                return Err(e);
+            }
+        }
+    };
+
+    // Активированный набор обязан стать видимым без перезапуска окон.
+    {
+        let plugins = app.state::<std::sync::Mutex<PluginManagerState>>();
+        let mut guard = plugins.lock().map_err(|e| e.to_string())?;
+        let plugins_path = guard.plugins_path.clone();
+        let api_versions = guard.api_versions;
+        crate::commands::plugin_commands::load_all_plugins(&mut guard, &plugins_path, api_versions)?;
+    }
+    svc.note_plugin_set(Some(report.set_number)).await;
+    {
+        use tauri::Emitter;
+        let _ = app.emit(
+            "plugins-changed",
+            serde_json::json!({ "source": "set", "setNumber": report.set_number }),
+        );
+    }
+    println!(
+        "[storage] набор плагинов {}: установлено {}, переиспользовано {}",
+        report.set_number, report.installed, report.reused
+    );
     Ok(())
 }
 

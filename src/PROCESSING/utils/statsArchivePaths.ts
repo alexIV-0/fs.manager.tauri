@@ -1,8 +1,8 @@
 import path from 'path';
 
 import { getAppSettings } from '@/Store/Settings/appSettings_client';
-import { formatNameByPattern } from '@/Utils/formatNameByPattern';
-import type { Description } from '@/Utils/formatNameByPattern';
+import { formatNameByPattern } from '@kit/utils/formatNameByPattern';
+import type { Description } from '@kit/utils/formatNameByPattern';
 
 /**
  * Пути архивов статистики — считаются ЗДЕСЬ и уезжают в Rust готовыми строками.

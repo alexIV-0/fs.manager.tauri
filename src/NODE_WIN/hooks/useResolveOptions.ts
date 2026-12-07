@@ -3,7 +3,7 @@ import { commands, unwrap } from '@/Utils/specta';
 import { listFolder } from '@/Utils/storageSeam';
 import { usePathStore } from '@/Store/Node/usePathStore';
 import { userInputHistory_store } from '@/Store/Node/userInputHistory_store';
-import { pathPatternTokens } from '@/Utils/masks';
+import { pathPatternTokens } from '@kit/utils/masks';
 import { useCallback } from 'react';
 import { useNodeId, useReactFlow } from '@xyflow/react';
 import { joinPath } from '@/Utils/joinPath';

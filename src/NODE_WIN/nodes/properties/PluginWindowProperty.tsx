@@ -13,7 +13,7 @@ import type { CustomNodeData, PluginWindowProperty, Property } from '@/NODE_WIN/
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { useUpdateFlow } from '@/NODE_WIN/hooks/useUpdateFlow';
 import { useProcessingStatus_store } from '@/Store/Node/useProcessingStatus_store';
-import { loadPluginWindow } from '@/PluginAPI/loader';
+import { loadPluginWindowBuild, resolvePluginBuild } from '@/PluginAPI/loader';
 import { mediaInfoFromHost } from '@/PluginAPI/machineContext';
 import { commands } from '@/Utils/specta';
 import { ensureHwCaps } from '@/Utils/hwCapsLoad';
@@ -186,7 +186,10 @@ function PluginWindowPropertyComponent({ property }: { property: PluginWindowPro
 		if (!open || Window) return;
 		let alive = true;
 		setError('');
-		loadPluginWindow(pluginId, pluginVersion)
+		// Линия ноды разрешается в сборку resolver'ом (use-plugin-catalog): окно
+		// открывается из той же папки, что и исполнение, включая starter-набор.
+		resolvePluginBuild(pluginId, pluginVersion)
+			.then((resolution) => loadPluginWindowBuild(resolution))
 			.then((component) => {
 				if (alive) setWindow(() => component);
 			})

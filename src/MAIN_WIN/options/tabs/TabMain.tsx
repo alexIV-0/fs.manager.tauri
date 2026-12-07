@@ -26,7 +26,7 @@ const POOL_HINTS: Record<string, string> = {
 	helpers: 'Лёгкое внутреннее: поиск, копирование, spy и т.п.',
 };
 import type { AppSettings, AppSettingsPatch } from '@/types/appSettings';
-import { FIND_TIME_PATTERN, formatStamp, makeRunStamp } from '@/Utils/timeStamp';
+import { FIND_TIME_PATTERN, formatStamp, makeRunStamp } from '@kit/utils/timeStamp';
 
 const CUSTOM_FOLDER = 'Custom Folder...';
 

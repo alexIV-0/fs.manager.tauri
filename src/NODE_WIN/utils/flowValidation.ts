@@ -26,6 +26,7 @@ import type { CustomNodeData, Property } from '../definitions/types';
 import { getNodeDefinitions, isNodeDefinitionsInitialized } from '../definitions';
 import { isEdgeActive } from './edgeActive';
 import { validateNodeSettings } from './flowNodeRules';
+import { commands } from '@/Utils/specta';
 
 export type FlowIssueLevel = 'error' | 'warning';
 
@@ -67,6 +68,41 @@ const MAIN_SEARCH_TYPE = 'mainSearch';
 const DESCRIPTION_TYPE = 'description';
 
 type FlowNode = Node<CustomNodeData>;
+
+// ── Линии нод через resolver каталога (use-plugin-catalog, задача 3.3) ─────────
+//
+// Определения нод знают только папки в корне установки; resolver — все источники
+// (ручная → dev → набор → starter → 0.3) и ПРИЧИНУ отказа: «линия отсутствует» или
+// «обновите программу» (apiVersion/minApp). `validateFlow` остаётся синхронной:
+// асинхронный `refreshFlowLineResolutions` наполняет кеш, плашка перерисовывается
+// по его завершению, а до того работает прежнее определение-based правило.
+const lineResolutions = new Map<string, { ok: boolean; reason?: string }>();
+
+/** Сброс кеша разрешений: после `plugins-changed` линии решаются заново. */
+export function invalidateFlowLineResolutions(): void {
+	lineResolutions.clear();
+}
+
+/** Спрашивает resolver про каждую уникальную (pluginId, линия) графа. Ошибки IPC не бросает. */
+export async function refreshFlowLineResolutions(nodes: FlowNode[]): Promise<void> {
+	const wanted = new Map<string, { pluginId: string; line: string }>();
+	for (const n of nodes) {
+		const pluginId = n.data?.pluginId ?? (n.type === MAIN_SEARCH_TYPE || n.type === DESCRIPTION_TYPE ? undefined : n.type);
+		const line = n.data?.pluginVersion;
+		if (!pluginId || !line) continue;
+		wanted.set(`${pluginId}@${line}`, { pluginId, line });
+	}
+	await Promise.all(
+		[...wanted.values()].map(async ({ pluginId, line }) => {
+			const key = `${pluginId}@${line}`;
+			const r = await commands.pluginResolve(pluginId, line, null);
+			lineResolutions.set(
+				key,
+				r.status === 'ok' ? { ok: true } : { ok: false, reason: r.error },
+			);
+		}),
+	);
+}
 
 const props = (n: FlowNode): Property[] => (Array.isArray(n.data?.properties) ? n.data.properties : []);
 const isEnabled = (n: FlowNode) => n.data?.disabled !== true;
@@ -184,12 +220,20 @@ export function validateFlow(allNodes: FlowNode[], allEdges: Edge[]): FlowIssue[
 					message: `${labelOf(n)}: плагин «${n.type}» не установлен — нода не исполнится.`,
 				});
 			} else if (n.data?.pluginVersion && !ids.has(`${n.type}@${n.data.pluginVersion}`)) {
+				// Линия есть не в каждой папке установки: resolver смотрит шире
+				// (ручная/dev/набор/starter/0.3) и называет причину. Номер build
+				// здесь не участвует: в графе — линия, сборку выбирает resolver.
+				const pluginId = n.data.pluginId ?? n.type;
+				const resolution = lineResolutions.get(`${pluginId}@${n.data.pluginVersion}`);
+				if (resolution?.ok) continue;
 				issues.push({
 					key: `plugin-version-missing:${n.id}`,
 					code: 'plugin-version-missing',
 					level: 'warning',
 					nodeId: n.id,
-					message: `${labelOf(n)}: версии ${n.data.pluginVersion} плагина «${n.type}» нет, установлена другая.`,
+					message: resolution?.reason
+						? `${labelOf(n)}: линия ${pluginId}@${n.data.pluginVersion} недоступна — ${resolution.reason}.`
+						: `${labelOf(n)}: версии ${n.data.pluginVersion} плагина «${n.type}» нет, установлена другая.`,
 				});
 			}
 		}

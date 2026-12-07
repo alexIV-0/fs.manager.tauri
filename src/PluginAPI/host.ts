@@ -25,8 +25,10 @@
 import { tauriAPI } from '../Utils/tauri-api';
 import { listFolder } from '../Utils/storageSeam';
 import { ensureProjectFont, normalizeFontName, projectFontsDir } from '../Utils/projectFonts';
-import { formatNameByPattern, type Description } from '../Utils/formatNameByPattern';
-import type { HwCaps } from '../Utils/hwaccel';
+import { formatNameByPattern, type Description } from '@kit/utils/formatNameByPattern';
+import type * as ContextTypes from '@kit/context';
+import { getHwCaps } from '../Utils/hwaccel';
+import { appendRecord as appendPostRecord } from '../PROCESSING/autoPost/postLog';
 
 // ─── Низкоуровневый invoke ───────────────────────────────────────────────────
 
@@ -40,177 +42,22 @@ export function invokeHost(cmd: string, ...args: any[]): Promise<any> {
 
 // ─── Типы ────────────────────────────────────────────────────────────────────
 
-export interface Stat {
-	size: number;
-	mtimeMs: number;
-	atimeMs: number;
-	ctimeMs: number;
-	birthtimeMs: number;
-	isFile: boolean;
-	isDir: boolean;
-	isSymlink: boolean;
-}
-
-export interface FileInfo {
-	path: string;
-	name: string;
-	size: number;
-	isDir: boolean;
-	isFile: boolean;
-	modified?: number;
-	created?: number;
-	extension: string;
-}
-
-export interface CopyMoveOptions {
-	overwrite?: boolean;
-	// useHashCheck убран: Rust его принимал, но не читал — API обещал проверку
-	// целостности, которой не было. Целостность теперь обеспечивает шов хранилища
-	// (`hydrate`/`copyFromCloud`), а не пост-проверка хешей.
-}
-
-export interface SearchPattern {
-	type: 'files' | 'folders';
-	ext: string[];
-}
-
-export interface HttpResponse {
-	status: number;
-	ok: boolean;
-	body: string;
-}
-
-export interface UploadFile {
-	field: string;
-	path: string;
-	mime?: string;
-	filename?: string;
-}
-
-export interface UploadField {
-	field: string;
-	value: string;
-}
-
-export interface FfprobeStream {
-	codec_type: 'video' | 'audio' | 'subtitle' | string;
-	codec_name?: string;
-	profile?: string;
-	level?: number;
-	pix_fmt?: string;
-	width?: number;
-	height?: number;
-	r_frame_rate?: string;
-	avg_frame_rate?: string;
-	time_base?: string;
-	duration?: string;
-	duration_ts?: number;
-	sample_aspect_ratio?: string;
-	display_aspect_ratio?: string;
-	color_range?: string;
-	color_space?: string;
-	color_primaries?: string;
-	color_transfer?: string;
-	sample_rate?: string;
-	channels?: number;
-	channel_layout?: string;
-	bit_rate?: string;
-	[k: string]: any;
-}
-
-export interface FfmpegExecOptions {
-	durationSec?: number;
-	nodeId?: string;
-	statusText?: string;
-	/** Служебное: полосу подставляет движок обработки, плагин её не задаёт. */
-	runLane?: string;
-}
-
-export interface FfmpegExecResult {
-	exit_code: number;
-	stdout: string;
-	stderr: string;
-	killed: boolean;
-}
-
-/** Полный info-объект о медиафайле — совместим со старым getFullInfoFromVideoFile. */
-export interface VideoFileInfo {
-	durationInSeconds: number;
-	durationInTimcode: string;
-	fps: number;
-	avg_frame_rate?: string;
-	r_frame_rate?: string;
-	time_base?: string;
-	/** Стороны ПОТОКА, как они записаны в файле (без учёта поворота). */
-	width: number;
-	height: number;
-	/** Поворот из матрицы отображения в градусах: 0, ±90, 180, ±270. */
-	rotation: number;
-	/** Стороны КАДРА, который увидят фильтры `-vf`: ffmpeg разворачивает видео сам,
-	 *  ДО фильтров, поэтому у снятого вертикально ролика width/height потока
-	 *  горизонтальные, а фильтр получает вертикальный кадр. Для всего, что зависит
-	 *  от геометрии кадра (титры, оверлеи, crop), брать именно эти. */
-	displayWidth: number;
-	displayHeight: number;
-	codec_name: string;
-	profile?: string;
-	level?: number;
-	pix_fmt?: string;
-	color_range?: string;
-	color_space?: string;
-	color_primaries?: string;
-	color_transfer?: string;
-	sar?: string;
-	dar?: string;
-	hasAudio: boolean;
-	hasVideo: boolean;
-	audioCodec?: string;
-	audioSampleRate?: number;
-	audioChannels?: number;
-	audioChannelLayout?: string;
-	audioBitrate?: number;
-}
-
-export interface ExecOptions {
-	cwd?: string;
-	env?: Record<string, string>;
-	/** ID ноды — если передан, Rust стримит stdout/stderr процесса в лог-окно. */
-	nodeId?: string;
-}
-
-export interface ExecResult {
-	stdout: string;
-	stderr: string;
-	exit_code: number;
-	killed: boolean;
-}
-
-export interface AEResult {
-	success: boolean;
-	data?: any;
-	error?: string;
-	/** Путь к сохранённому временному скрипту (с подставленными параметрами). */
-	temp_script_path?: string;
-}
-
-export interface RunScriptInAEArgs {
-	aePath: string;
-	scriptPath: string;
-	inObj: Record<string, any>;
-	tempDir?: string;
-	keepTempFiles?: boolean;
-	timeoutSec?: number;
-	/** Убивать предыдущий AfterFX.exe перед запуском (Windows). По умолчанию true. */
-	killPreviousInstance?: boolean;
-	/** Служебное: полосу подставляет движок обработки, плагин её не задаёт. */
-	runLane?: string;
-}
-
-export interface SystemFont {
-	name: string;
-	path: string;
-	loadable: boolean;
-}
+export type Stat = ContextTypes.Stat;
+export type FileInfo = ContextTypes.FileInfo;
+export type CopyMoveOptions = ContextTypes.CopyMoveOptions;
+export type SearchPattern = ContextTypes.SearchPattern;
+export type HttpResponse = ContextTypes.HttpResponse;
+export type UploadFile = ContextTypes.UploadFile;
+export type UploadField = ContextTypes.UploadField;
+export type FfprobeStream = ContextTypes.FfprobeStream;
+export type FfmpegExecOptions = ContextTypes.FfmpegExecOptions;
+export type FfmpegExecResult = ContextTypes.FfmpegExecResult;
+export type VideoFileInfo = ContextTypes.VideoFileInfo;
+export type ExecOptions = ContextTypes.ExecOptions;
+export type ExecResult = ContextTypes.ExecResult;
+export type AEResult = ContextTypes.AEResult;
+export type RunScriptInAEArgs = ContextTypes.RunScriptInAEArgs;
+export type SystemFont = ContextTypes.SystemFont;
 
 // ─── Шов облачного хранилища ─────────────────────────────────────────────────
 //
@@ -917,6 +764,11 @@ function makeFfmpeg(runLane: string | undefined) {
 			return invokeHost('ffprobe_get_path');
 		},
 
+		/** Аппаратные возможности этой программы без импорта состояния ядра. */
+		caps() {
+			return getHwCaps();
+		},
+
 		/** Детект границ сцен (адаптивный, в духе PySceneDetect AdaptiveDetector).
 		 *  `select='gte(scene,0)'` печатает scene-score КАЖДОГО кадра — нужно, чтобы
 		 *  считать локальное среднее по соседям.
@@ -1135,17 +987,7 @@ export const fonts = {
 
 /** Сервисы, которые плагин получает третьим аргументом. */
 /** Один аккаунт площадки БЕЗ токена: то, что отдаёт каталог. */
-export interface AccountInfo {
-	name: string;
-	/** Telegram: каналы/чаты бота с темами форум-групп. У других площадок нет. */
-	channels?: Array<{
-		id?: number | string;
-		username?: string;
-		title?: string;
-		topics?: Array<{ name?: string; threadId?: number }>;
-	}>;
-	[key: string]: any;
-}
+export type AccountInfo = ContextTypes.AccountInfo;
 
 /**
  * Аккаунты площадок (VK, Telegram, YouTube…): каталог и токены.
@@ -1174,36 +1016,7 @@ export const accounts = {
  * `bindings.ts`: этот файл импортируют плагины, и тянуть в них артефакт specta со
  * всеми командами ядра незачем (как и у `AccountInfo` выше).
  */
-export interface VaultAccountMeta {
-	slug: string;
-	label: string;
-	/** `local` — заведена на этой машине; `site` — копия выданного сайтом ключа. */
-	source: string;
-	/** `••••4f21` — узнать ключ глазами, не доставая его. */
-	hint: string;
-	secretVersion: number;
-	/** Unix-секунды. `null` — бессрочно (только у локальных). */
-	expiresAt: number | null;
-	updatedAt: number;
-	/** Срок копии вышел: секрет запрашивать заново, работать по нему нельзя. */
-	expired: boolean;
-	/**
-	 * Адрес ЭТОЙ установки. Пусто — адрес знает сам плагин.
-	 *
-	 * У вендора с одним публичным API совпадает с сервисным и обычно пуст; у своих
-	 * серверов различается: два своих ComfyUI — это один слаг (значит одна нода) и
-	 * две учётки с разными адресами.
-	 */
-	baseUrl: string;
-	/** `platform` — наша учётка, `client` — клиента. У локальных пусто. */
-	owner: string;
-	/**
-	 * Есть ли у учётки ключ. `false` — законное состояние, а не сбой: свой сервер
-	 * рядом может не требовать авторизации, у него есть только адрес. Плагин обязан
-	 * это различать, иначе примет отсутствие ключа за поломку выдачи.
-	 */
-	hasSecret: boolean;
-}
+export type VaultAccountMeta = ContextTypes.VaultAccountMeta;
 
 /**
  * Учётки внешних сервисов (ключи вендоров): каталог и секреты.
@@ -1316,19 +1129,7 @@ export const telegram = {
 	},
 };
 
-export interface PluginHostServices {
-	fs: typeof fs;
-	http: typeof http;
-	ffmpeg: typeof ffmpeg;
-	exec: typeof exec;
-	ae: typeof ae;
-	paths: typeof paths;
-	system: typeof system;
-	fonts: typeof fonts;
-	accounts: typeof accounts;
-	vault: typeof vault;
-	telegram: typeof telegram;
-}
+export type PluginHostServices = ContextTypes.PluginHostServices;
 
 /**
  * Один и тот же объект для всех вызовов: состояния внутри нет, поэтому делить
@@ -1346,9 +1147,13 @@ export const hostServices: PluginHostServices = {
 	accounts,
 	vault,
 	telegram,
+	postLog: (entry) => {
+		const { projectPath, ...record } = entry;
+		return appendPostRecord(projectPath, record);
+	},
 };
 
-export type SendFn = (type: string, payload: any) => void;
+export type SendFn = ContextTypes.SendFn;
 
 /**
  * Маски программы (`$projectName`, `$findTime`, `$random(3)`, алиасы путей…) для плагина —
@@ -1360,13 +1165,7 @@ export type SendFn = (type: string, payload: any) => void;
  * плагине разошлась бы с ним молча. Плагину v1 сервис тоже приходит (`ctx.masks`), v2 —
  * `ctx.machine.masks`.
  */
-export interface PluginMasks {
-	/**
-	 * Строка с масками → текст. `file` — файл для масок файла (`$fileName`, `$index`);
-	 * `strict` — бросать на нераскрытой маске (там, где строка становится путём к записи).
-	 */
-	format(opts: { string: string; file?: string; strict?: boolean }): string;
-}
+export type PluginMasks = ContextTypes.PluginMasks;
 
 /** Сервис масок с `description` шага (`processItem`); вне обработки — пустой. */
 export function pluginMasks(description: Partial<Description> | undefined): PluginMasks {
@@ -1391,48 +1190,4 @@ export function pluginMasks(description: Partial<Description> | undefined): Plug
  * Живёт здесь, а не в processItem.ts, чтобы плагин не тянул типы из ядра
  * обработки (и чтобы не возникло кольцевого импорта).
  */
-export interface PluginContext extends PluginHostServices {
-	itemId: string;
-	stepId?: string;
-	signal: AbortSignal;
-	pluginId: string;
-	pluginVersion: string;
-	pluginPath?: string;
-	log: (level: 'info' | 'warn' | 'error' | 'debug', text: string, meta?: any) => void;
-	send: SendFn;
-	sendToMW: SendFn;
-
-	/**
-	 * Что эта машина умеет кодировать аппаратно, или `null` — железа нет либо проба не
-	 * прошла. Передаётся в `buildEncodeArgs(enc, ctx.hwCaps)`.
-	 *
-	 * Именно полем контекста, а не импортом из `hwaccel.ts`: плагин бандлится esbuild'ом
-	 * вместе со своей копией того модуля, и модульное состояние приложения до него не
-	 * доходит — аппаратный путь тихо не включался бы вовсе.
-	 */
-	hwCaps: HwCaps | null;
-
-	/** Маски программы с `description` этого шага — см. `PluginMasks`. */
-	masks: PluginMasks;
-
-	/**
-	 * Узаконенный шов для команд СВОЕЙ площадки: `vk_groups_get`,
-	 * `youtube_upload_video` и подобных, у которых Rust-сторона существует ровно для
-	 * этого плагина.
-	 *
-	 * Почему они не стали сервисами host'а: его дело — общие возможности (файлы,
-	 * процессы, сеть, ffmpeg), а не знание про YouTube. Класть площадки в generic-хост
-	 * значит делать его свалкой.
-	 *
-	 * Почему не `(window as any).tauriAPI`, как было до 2026-08-11 в пяти плагинах:
-	 * своё обращение к глобалу обходит единственную точку IPC — теряются понятная
-	 * ошибка при отсутствии `invoke` и возможность что-либо поменять централизованно.
-	 *
-	 * Имя команды остаётся строкой, но не бесконтрольной: тест
-	 * `сырые_invoke_из_ts_существуют_в_рантайме` сканирует и `plugins-dev`, поэтому
-	 * переименование команды в Rust уронит `cargo test`, а не прод.
-	 *
-	 * Для общих возможностей это НЕ дорога: там заводится сервис.
-	 */
-	invoke: (command: string, args?: Record<string, unknown>) => Promise<any>;
-}
+export type PluginContext = ContextTypes.PluginContext;

@@ -21,7 +21,7 @@
 // Мок остался для отладки без сети: в него можно вписать задачу руками и прогнать весь
 // путь, не трогая живую очередь и не мешая другим машинам.
 
-import type { PluginContext } from '../../src/PluginAPI/host';
+import type { PluginContext } from '@kit/context';
 
 // ─── Контракт ────────────────────────────────────────────────────────────────
 
@@ -34,6 +34,11 @@ export type WorkerTask = {
 	projectName?: string;
 	/** До какого момента задача считается нашей. Дальше её заберёт другая машина. */
 	leaseExpiresAt?: string | null;
+	/**
+	 * Набор плагинов, на котором сайт собрал задачу (use-plugin-catalog): все ноды
+	 * задачи разрешаются в его рамках. `null` — задача без плагинов каталога.
+	 */
+	pluginSet?: number | null;
 	/**
 	 * Объект обработки, собранный сайтом: `processingQueue`, шаги по id, `description`,
 	 * `mainSearch.output` с идентичностью файла (или папки).
@@ -107,6 +112,7 @@ function siteQueue(_cfg: QueueConfig, { invoke }: QueueServices): Queue {
 				projectId: task.projectId,
 				projectName: task.projectName,
 				leaseExpiresAt: task.leaseExpiresAt ?? null,
+				pluginSet: task.pluginSet ?? null,
 				payload: task.payload,
 			};
 		},

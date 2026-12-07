@@ -1,0 +1,18 @@
+{
+  "set": 19,
+  "status": "current",
+  "builds": [
+    {
+      "id": "fileInfo",
+      "line": "0.2",
+      "build": 1,
+      "hash": "a0d9d2dce35d33032c66d17011c0d241edd83aff0334a87c0e1dcb270e09830d",
+      "apiVersion": 1,
+      "minApp": "99.0.0",
+      "keyId": "22d357d6f39caa36dc0a8516bbc979d46fc8f5363ac493de5283d4e3c3343062",
+      "signature": "8Zi8lp2yMHJD/vUdf0Hw+uiHq1Qa6smJc3nfKE5auIWT6LVis/Tq5R94nNNhrOJtGDMSe5c8g2uzenkqJl3+Dw==",
+      "buildJson": "{\"apiVersion\":1,\"build\":1,\"hash\":\"a0d9d2dce35d33032c66d17011c0d241edd83aff0334a87c0e1dcb270e09830d\",\"id\":\"fileInfo\",\"line\":\"0.2\",\"minApp\":\"99.0.0\",\"version\":\"0.2.1\"}",
+      "archive": "archives/fileInfo@0.2.1.zip"
+    }
+  ]
+}

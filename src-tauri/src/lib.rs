@@ -354,6 +354,14 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             plugin_manager_destroy,
             plugin_build,
             plugin_node_source,
+            // Каталог плагинов (use-plugin-catalog): разрешение линии в сборку,
+            // локальная установка подписанного набора (fixtures / dev-проверка),
+            // обеспечение и удержание набора задачей с сайта.
+            commands::plugin_catalog::plugin_resolve,
+            commands::plugin_catalog::plugin_install_local_set,
+            commands::plugin_catalog::plugin_ensure_set,
+            commands::plugin_catalog::plugin_hold_set,
+            commands::plugin_catalog::plugin_release_task,
             vk_auth_capture,
         ])
 }
@@ -448,6 +456,44 @@ pub fn run() {
             }
 
             app.manage(Mutex::new(plugin_state));
+
+            // Каталог плагинов (use-plugin-catalog): подписанные наборы, resolver
+            // и удержание builds задачами. Корни те же, что у менеджера плагинов:
+            // dev — distr-plugins, prod — app_data/plugins; starter — из ресурсов.
+            // Ключи: в debug — локальный fixture (группы 1–3 без сети) или файл из
+            // FFWS_PLUGIN_TRUSTED_KEYS, в prod — пустой список (безопасно отклоняет
+            // любой набор) до выпуска с боевым ключом. Сетевой виток каталога в dev
+            // выключен, кроме живого локального прогона FFWS_PLUGIN_CATALOG_LIVE=1
+            // (только debug; release обе переменные не читает).
+            {
+                let (plugins_path, is_dev) = {
+                    let state = app.state::<Mutex<PluginManagerState>>();
+                    let guard = state.lock().expect("plugin state poisoned");
+                    (guard.plugins_path.clone(), guard.is_dev)
+                };
+                let resource_root = app
+                    .path()
+                    .resource_dir()
+                    .map(|dir| dir.join("plugins"))
+                    .unwrap_or_else(|_| std::path::PathBuf::from("resources/plugins"));
+                let mut catalog = commands::plugin_catalog::PluginCatalogState::new(plugins_path, resource_root)
+                    .with_trusted_keys(if is_dev {
+                        commands::plugin_catalog::dev_trusted_keys()
+                    } else {
+                        commands::plugin_catalog::default_trusted_keys()
+                    });
+                // Повреждённый current (файл есть, набор не читается) не должен
+                // валить старт: логируем и работаем без набора, starter останется.
+                if let Err(e) = catalog.restore_current() {
+                    eprintln!("[PluginCatalog] current не восстановлен: {}", e);
+                    catalog.current = None;
+                }
+                if is_dev {
+                    // Сразу в журнал запуска: включён ли живой каталог.
+                    let _ = commands::plugin_catalog::dev_catalog_live();
+                }
+                app.manage(Mutex::new(catalog));
+            }
 
             // ExecState хранит только реестр запущенных процессов. Флаги прерывания
             // живут в ProcessingState по ПОЛОСАМ (processing/posting) и берутся в

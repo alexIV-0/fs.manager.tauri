@@ -15,7 +15,7 @@ import { defineRun, type MachineContext } from '../../kit/plugin/define';
 import { baseName } from '../../kit/utils/fileName';
 import { joinPath } from '../../kit/utils/filePath';
 import { isAbsolutePath, resolveAfterPost } from '../../kit/posting/afterPost';
-import { appendRecord, machinePostLogIO, writeCooldown, type PostRecord } from '../../kit/posting/postLog';
+import { machinePostLogIO, writeCooldown, type PostRecord } from '../../kit/posting/postLog';
 import { videoCheck } from './_videoCheck';
 import { publishVideo, VkApiError } from './_publisher';
 
@@ -174,8 +174,7 @@ export default defineRun<typeof node>(async ({ inputs, params }, ctx) => {
 			permalink: res.permalink,
 			status: 'published',
 		};
-		const postIO = machinePostLogIO(ctx.machine);
-		if (projectPathGD) await appendRecord(projectPathGD, rec, postIO);
+		if (projectPathGD) await ctx.machine.postLog({ ...rec, projectPath: projectPathGD });
 		ctx.log('info', `[autoPostVK] ✅ опубликовано: ${res.permalink}`);
 		return { posted: await applyAfterPost(file, params.afterPost, ctx) };
 	} catch (e) {

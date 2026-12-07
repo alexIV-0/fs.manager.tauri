@@ -12,7 +12,7 @@
  *   import type node from './node';
  *   export default defineRun<typeof node>(async ({ inputs, params }, ctx) => { … });
  */
-import type { PluginContext } from '../../src/PluginAPI/host';
+import type { PluginContext } from '../context';
 import type { NodeDescription, PluginHost, RunFn, SiteContext, UpgradeFn } from './contract';
 
 /** Контекст машины: всё, что есть на сайте, плюс возможности программы (v1 ctx). */

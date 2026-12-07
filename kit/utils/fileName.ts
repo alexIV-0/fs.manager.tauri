@@ -8,6 +8,19 @@
  * же самое — поэтому результат совпадает на любой системе и на сервере сайта.
  */
 
+/** Очищенное имя без расширения — то же правило, что у прежнего Utils/clearFileName. */
+export function clearFileName(fileName: string): string {
+	const name = baseName(fileName, extName(fileName));
+	return name.replace(/[^\p{L}\p{N}\s\[\]()._\-]/gu, '').replace(/\s+/g, ' ').trim();
+}
+
+/** Первые квадратные скобки — id; остаток имени — очищенное имя. */
+export function getIDandNameFile(fileName: string): { id: string; clearName: string } {
+	const firstBracketMatch = fileName.match(/^\[(.*?)\]/);
+	const withoutId = fileName.replace(/^\[.*?\]/, '');
+	return { id: firstBracketMatch?.[1] ?? '', clearName: clearFileName(withoutId) };
+}
+
 /** Последняя часть пути. С `ext` — без этого окончания (без учёта регистра, как в программе). */
 export function baseName(p: string, ext?: string): string {
 	const parts = p.split(/[\\/]/);

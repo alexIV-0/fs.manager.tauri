@@ -5,7 +5,11 @@
 	"apiVersion": 2,
 	"description": "Накладываем титры на видео.",
 	"colorType": "ffmpeg",
-	"window": { "width": 1000, "height": 700 },
+	"window": {
+		"width": 1000,
+		"height": 700
+	},
 	"cost": "0",
-	"costUnit": "run"
+	"costUnit": "run",
+	"minApp": "0.4.0"
 }

@@ -10,7 +10,10 @@
 //            незаданное — умолчанием, скрытое условием — не передаётся (`effectiveParams`).
 //            Значение — к виду поля: списки (`tags`, `saveTo`, `range`) — как есть,
 //            `timecode` — секундами (связь-медиафайл — его длительностью), `path` — полным путём
-//            (относительный — от папки проекта);
+//            (относительный — от папки проекта), `text` с `fromFile: 'name'` — связь-файл его
+//            именем без расширения, текст — как есть (`nameFromLinks`);
+//   ref    — вход по ссылке (`NodePort.ref`): на машине пути и так идут как есть, облачные файлы
+//            зеркала скачиваются только при чтении — особой ветки нет (plugin-list-by-reference);
 //   ctx    — MachineContext (machineContext.ts) с временной папкой шага; связь в поле
 //            `saveTo` уходит не в params, а в `ctx.output` (папка перед частями маски);
 //   выход  — RunOutputs → прежний выход ноды: один выход — его список.
@@ -21,6 +24,7 @@
 import type { FieldValue, NodeDescription, NodeField, RunFn, RunInputs, RunOutputs, RunParams } from '@kit/plugin/contract';
 import type { MachineContext } from '@kit/plugin/define';
 import { effectiveParams } from '@kit/plugin/fields';
+import { baseName, extName } from '@kit/utils/fileName';
 import { convertTimecodeToSeconds } from '@kit/utils/timecode';
 import { isAbsolute, join } from '@plugin-api/path';
 import type { PluginContext } from '@/PluginAPI/host';
@@ -138,6 +142,20 @@ function fromConnection(field: NodeField, list: readonly unknown[]): FieldValue 
 		default:
 			return strings[0];
 	}
+}
+
+/**
+ * Связь в текстовое поле с `fromFile: 'name'` (plugin-list-by-reference): файл — его имя без
+ * расширения, текст — как есть. Файл — значение-путь: абсолютный путь машины (`/…`, `C:\…`,
+ * `\\UNC`) одной строкой; выходы нод — такие пути. Проверка без fs: файл облачного зеркала
+ * может быть ещё не скачан, а имя у него и так есть. Несколько значений (список файлов со
+ * связи, как у входа 0.2) — через «, »: плагин режет текст по запятой, любое слово подходит.
+ */
+export function nameFromLinks(list: readonly unknown[]): string {
+	return inputList(list)
+		.map((v) => (isAbsolute(v) && !/[\r\n]/.test(v) ? baseName(v, extName(v)) : v))
+		.filter((v) => v.trim() !== '')
+		.join(', ');
 }
 
 /** Путь к файлу в связи поля таймкода: таймкод разделителей пути не содержит. */
@@ -288,6 +306,9 @@ export function callArgsV2(execObj: Record<string, any>, node: NodeDescription, 
 			const links = inputList(connected);
 			if (links.length) inputLinks[field.id] = links;
 			value = fromGraph(field, execObj[field.id], description);
+		} else if (field.kind === 'text' && field.fromFile === 'name' && connected.length > 0) {
+			// Файл в текстовом поле — его имя без расширения; текст — как есть.
+			value = nameFromLinks(connected);
 		} else if (field.kind === 'timecode' && mediaPath(connected)) {
 			// Видео или звук в поле таймкода — его длительность. getInfo асинхронный, поэтому
 			// подставляет её runPluginV2; до того — собственное значение поля.

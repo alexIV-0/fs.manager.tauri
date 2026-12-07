@@ -17,7 +17,7 @@ import TooltipOrDelete from './TooltipOrDelete';
 import PropertyLabelEditor from './PropertyLabelEditor';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { useReactFlow } from '@xyflow/react';
-import { MaskHint, maskHintOf } from '@/Utils/masks';
+import { MaskHint, maskHintOf } from '@kit/utils/masks';
 import { pathPattern_store } from '@/Store/MainWin/pathPattern_store';
 
 const WORD_SPLIT_REGEX = /[\s\[\]\{\}\(\)"'`.,\-_/\\:;!?]+/;

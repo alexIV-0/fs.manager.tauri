@@ -294,6 +294,21 @@ fn check_manifest(manifest: &PluginManifest, api_versions: &[i32], platform: &st
             manifest.api_version, api_versions
         ));
     }
+    if let Some(min_app) = manifest.min_app.as_deref() {
+        let required = semver::Version::parse(min_app)
+            .map_err(|e| format!("некорректный minApp {:?}: {}", min_app, e))?;
+        let current = semver::Version::parse(env!("CARGO_PKG_VERSION"))
+            .map_err(|e| format!("некорректная версия программы: {}", e))?;
+        if current < required {
+            return Err(format!(
+                "сборка {}@{} требует программу minApp={}, установлена {} — обновите программу",
+                manifest.id,
+                manifest.version,
+                min_app,
+                env!("CARGO_PKG_VERSION")
+            ));
+        }
+    }
     if manifest.api_version >= 2 && !manifest.hosts.iter().any(|h| h == "machine") {
         return Err(format!(
             "сборка {}@{} выполняется только на {:?} — не на машине",
@@ -385,7 +400,7 @@ fn load_plugin_internal(
 /// существующая папка с `@` в имени. То есть подтверждённой уязвимости здесь нет.
 /// Но непроверенная склейка пути, ведущая в рекурсивное удаление, — плохая ставка:
 /// инвариант очевиден, а проверка стоит пять строк.
-fn validate_path_component(value: &str, what: &str) -> Result<(), String> {
+pub(crate) fn validate_path_component(value: &str, what: &str) -> Result<(), String> {
     if value.is_empty() {
         return Err(format!("{} пустой", what));
     }
@@ -842,6 +857,7 @@ pub fn plugin_manager_call(
 pub fn plugin_manager_install(
     file_path: String,
     state: tauri::State<'_, std::sync::Mutex<PluginManagerState>>,
+    app: tauri::AppHandle,
 ) -> Result<PluginInfo, String> {
     println!("[PluginManager] Installing plugin from: {}", file_path);
 
@@ -850,63 +866,26 @@ pub fn plugin_manager_install(
         return Err(format!("Plugin file not found: {}", file_path));
     }
 
-    // Распаковываем zip
     let zip_data = fs::read(path).map_err(|e| e.to_string())?;
-    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip_data))
-        .map_err(|e| e.to_string())?;
 
-    // Ищем plugin.json
-    let mut manifest_name = None;
-    for i in 0..archive.len() {
-        let file = archive.by_index(i).map_err(|e| e.to_string())?;
-        if file.name().ends_with("plugin.json") {
-            manifest_name = Some(file.name().to_string());
-            break;
-        }
-    }
-
-    let manifest_name = manifest_name
-        .ok_or_else(|| "Invalid plugin file: plugin.json not found".to_string())?;
-
-    // Читаем манифест
-    let manifest_str = {
-        let mut manifest_file = archive.by_name(&manifest_name).map_err(|e| e.to_string())?;
-        let mut s = String::new();
-        std::io::Read::read_to_string(&mut manifest_file, &mut s).map_err(|e| e.to_string())?;
-        s
-    };
-    
     // Версия формата, хозяева и система — те же правила, что при загрузке с диска.
     let state_ref = state.lock().map_err(|e| e.to_string())?;
     let api_versions = state_ref.api_versions;
+    let plugins_path = state_ref.plugins_path.clone();
     drop(state_ref);
 
-    let manifest = parse_manifest(&manifest_str, api_versions)?;
-
-    let folder_name = format!("{}@{}", manifest.id, manifest.version);
-    
-    let state_ref = state.lock().map_err(|e| e.to_string())?;
-    let dest_path = state_ref.plugins_path.join(&folder_name);
-    drop(state_ref);
-
-    // Если уже установлен - удаляем старую версию
-    if dest_path.exists() {
-        fs::remove_dir_all(&dest_path).map_err(|e| e.to_string())?;
-    }
-
-    fs::create_dir_all(&dest_path).map_err(|e| e.to_string())?;
-
-    // Определяем префикс (корневая папка в архиве)
-    let prefix = manifest_name.replace("plugin.json", "");
-
-    // Распаковка вынесена отдельной функцией ровно ради строки ниже: любой отказ
-    // внутри (traversal, бомба, ошибка записи) обязан убрать НЕДОраспакованную
-    // папку. Иначе прерванная установка оставляет полуплагин, который менеджер
-    // при следующем запуске увидит как установленный.
-    if let Err(e) = extract_plugin_archive(&mut archive, &dest_path, &prefix, &ArchiveLimits::DEFAULT) {
-        let _ = fs::remove_dir_all(&dest_path);
-        return Err(e);
-    }
+    // Ручная установка — отдельный override `<id>@<линия>.dev` с пометкой «вручную»
+    // (use-plugin-catalog, задача 5.4): перекрывает сборку набора той же линии до
+    // явного снятия и не удаляется автоуборкой. Внутри — та же атомарная распаковка,
+    // что у каталожной установки (задача 2.4): прерванная установка не оставляет
+    // полусобранной папки.
+    let (manifest, dest_path) =
+        super::plugin_catalog::install_manual_archive(&zip_data, &plugins_path, api_versions)?;
+    let folder_name = dest_path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string();
 
     println!("[PluginManager] Extracted to: {:?}", dest_path);
 
@@ -915,9 +894,21 @@ pub fn plugin_manager_install(
     load_plugin_internal(&mut state_ref, &dest_path, &folder_name, api_versions)?;
     drop(state_ref);
 
-    // Возвращаем инфо
-    let info = plugin_manager_get_plugin(manifest.id, Some(manifest.version), state.clone())?;
-    info.ok_or_else(|| format!("PluginInfo not found after install: {}", folder_name))
+    // Возвращаем инфо. В карте плагинов ключ — имя папки (`.dev`), в манифесте — линия.
+    let lookup_version = format!("{}.dev", manifest.version);
+    let info = plugin_manager_get_plugin(manifest.id, Some(lookup_version), state.clone())?;
+    let info = info.ok_or_else(|| format!("PluginInfo not found after install: {}", folder_name))?;
+    // Успешная ручная установка — сигнал всем окнам обновить списки без
+    // перезапуска (use-plugin-catalog, спека plugin-install). Частичных ручных
+    // установок не бывает: ошибка выше прерывает функцию до эмита.
+    {
+        use tauri::Emitter;
+        let _ = app.emit(
+            "plugins-changed",
+            serde_json::json!({ "source": "manual", "id": info.id, "version": info.version }),
+        );
+    }
+    Ok(info)
 }
 
 
@@ -945,7 +936,7 @@ impl ArchiveLimits {
 
 /// Распаковывает архив плагина в `dest_path`, проверяя каждое имя и держа потолок
 /// на объём. Вызывающий обязан снести `dest_path` при ошибке.
-fn extract_plugin_archive(
+pub(crate) fn extract_plugin_archive(
     archive: &mut zip::ZipArchive<std::io::Cursor<Vec<u8>>>,
     dest_path: &Path,
     prefix: &str,
@@ -1051,6 +1042,7 @@ pub fn plugin_manager_delete(
     plugin_id: String,
     version: String,
     state: tauri::State<'_, std::sync::Mutex<PluginManagerState>>,
+    app: tauri::AppHandle,
 ) -> Result<(), String> {
     // Проверяем ДО склейки: дальше по коду стоит fs::remove_dir_all.
     validate_path_component(&plugin_id, "plugin_id")?;
@@ -1072,6 +1064,16 @@ pub fn plugin_manager_delete(
         println!("[PluginManager] Deleted plugin from disk: {:?}", plugin_path);
     }
 
+    // Снятие ручной сборки (override) — то же событие, что установка и смена
+    // набора: окна обновляют списки и выбранные builds без перезапуска
+    // (use-plugin-catalog, спека plugin-install).
+    {
+        use tauri::Emitter;
+        let _ = app.emit(
+            "plugins-changed",
+            serde_json::json!({ "source": "removed", "id": plugin_id, "version": version }),
+        );
+    }
     Ok(())
 }
 
@@ -1478,6 +1480,14 @@ mod manifest_tests {
         let m = разобрать(&V2.replace(r#"["machine", "site"]"#, r#"["site"]"#));
         let e = check_manifest(&m, SUPPORTED_API_VERSIONS, "mac").unwrap_err();
         assert!(e.contains("не на машине"), "{e}");
+    }
+
+    #[test]
+    fn более_новая_min_app_отклоняется() {
+        let m = разобрать(&V2.replace(r#""colorType""#, r#""minApp": "99.0.0", "colorType""#));
+        let e = check_manifest(&m, SUPPORTED_API_VERSIONS, "mac").unwrap_err();
+        assert!(e.contains("minApp=99.0.0"), "{e}");
+        assert!(e.contains("обновите программу"), "{e}");
     }
 
     #[test]

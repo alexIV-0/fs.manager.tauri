@@ -116,6 +116,12 @@ export interface PropertyBase<CT extends string, CP> {
 	 */
 	showIf?: FieldCondition;
 	/**
+	 * Свойство рисуется не своей строкой, а в строке свойства с этим id, перед его контролом:
+	 * «[ 3 ] [Random ▾]» (`NodeField.inlineBefore` плагинов v2, plugin-list-by-reference).
+	 * Рисует `GenericNode`; цели нет — своей строкой, как обычно.
+	 */
+	inlineBefore?: string;
+	/**
 	 * Свойство добавлено пользователем на ноде через «+» (а не пришло из ui.json
 	 * плагина): у него редактируется имя, оно удаляется корзиной и ему можно
 	 * написать свой tooltip. См. `isDynamicProperty`.
@@ -375,6 +381,11 @@ export interface DDMPropertyControlProps {
 	placeholder?: string;
 	/** Мини-описание пункта справа серым: `{ "First": "только первый" }`. */
 	optionHints?: Record<string, string>;
+	/**
+	 * Подпись выбранного пункта по числу из свойства в строке перед ним (`inlineBefore`):
+	 * `{ "Random": { one: "Случайный", many: "Случайных" } }` (`FieldOption.countLabel` v2).
+	 */
+	optionCountLabels?: Record<string, { one: string; many: string }>;
 }
 
 export interface TitleSettingsPropertyControlProps {

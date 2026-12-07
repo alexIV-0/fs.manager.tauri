@@ -2,7 +2,7 @@
 // Types & Constants for PluginBuilder
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { MASK_TOKENS, buildMasksTooltipHtml } from '@/Utils/masks';
+import { MASK_TOKENS, buildMasksTooltipHtml } from '@kit/utils/masks';
 
 // ── Cost ─────────────────────────────────────────────────────────────────────
 
@@ -501,7 +501,7 @@ export function generateScriptTemplate(funcName: string): string {
 	return `
 import path from 'path';
 import type { PluginContext } from '../../src/PluginAPI/host';
-import { createPathForFileByPattern } from '../../src/Utils/createPathForFileByPattern';
+import { createPathForFileByPattern } from '@kit/utils/createPathForFileByPattern';
 
 export async function ${funcName}(_item: any, _description: any, ctx: PluginContext) {
 \t// Доступно из ctx: fs, http, ffmpeg, exec, ae, paths, system, fonts, sendToMW, log, signal.

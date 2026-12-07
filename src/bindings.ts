@@ -2962,6 +2962,70 @@ async pluginNodeSource(pluginId: string, action: string, payload: string | null)
 }
 },
 /**
+ * Ключ сборки для ноды графа: ручная → dev в dev-режиме → закреплённый или
+ * текущий набор → starter → остатки 0.3. В графе остаётся только линия —
+ * полный номер сборки живёт в разрешении, не в сохранённом флоу.
+ */
+async pluginResolve(id: string, line: string, setNumber: number | null) : Promise<Result<PluginResolution, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin_resolve", { id, line, setNumber }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Локальная установка набора из set.json (fixtures, dev-проверка). Сеть не
+ * участвует: архивы читаются с диска рядом с set.json. При успешной активации
+ * перезагружает списки плагинов и рассылает `plugins-changed` всем окнам.
+ */
+async pluginInstallLocalSet(setPath: string, activate: boolean) : Promise<Result<SetInstallReport, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin_install_local_set", { setPath, activate }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Обеспечить набор задачи (use-plugin-catalog, решение 3): набор есть среди
+ * скачанных или это starter — проверить целиком; нет — скачать как обычный виток,
+ * НО без смены текущего: локальные графы продолжают на своём наборе. Набор с
+ * другим номером или неполный — ошибка: задача уходит в `release` с причиной,
+ * а не выполняется на текущем/стартовом.
+ */
+async pluginEnsureSet(number: number) : Promise<Result<SetInstallReport, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin_ensure_set", { number }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Задача держит сборки своего набора от запуска до завершения (задача 4.4):
+ * смена current посреди выполнения не освобождает их для уборки.
+ */
+async pluginHoldSet(taskId: string, number: number) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin_hold_set", { taskId, number }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Снять удержание задачи: дальше работают обычные правила уборки.
+ */
+async pluginReleaseTask(taskId: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin_release_task", { taskId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Вызывается init-скриптом при перехвате токена (если IPC доступен). Рассылает
  * событие в UI и закрывает окно. Внутренняя команда (не в TS-биндингах).
  */
@@ -3479,6 +3543,15 @@ platforms?: string[] | null; files?: PluginFilesV2 | null; colorType?: string | 
  * Номер сборки и хеш содержимого — ставят сборщик и каталог (add-plugin-catalog).
  */
 build?: number | null; hash?: string | null; cost?: string; costUnit?: string; resourcePool?: string | null }
+export type PluginResolution = { 
+/**
+ * Ключ модуля и кеша: `<id>@<линия>.<сборка>` (или `.dev` у ручной).
+ */
+key: string; 
+/**
+ * Относительный путь для plugin://, включая `starter/`/`system/` ресурса.
+ */
+protocolPath: string; line: string; build: string; source: string; setNumber: number | null; path: string; heldByTask: boolean }
 export type PluginUINode = { id: string; type: string; position: JsonValue; width: number; height: number; plugin_id?: string | null; plugin_version?: string | null; plugin_path?: string | null; plugin_name?: string | null; ui_type?: string | null; data: JsonValue }
 export type PreviewAudioResult = { 
 /**
@@ -3641,7 +3714,12 @@ export type QueueTask = { id: string; projectId: string; projectName?: string; o
 /**
  * Собранный сайтом объект обработки: `processingQueue`, шаги, `description`.
  */
-payload: JsonValue; attempts?: number; maxAttempts?: number; 
+payload: JsonValue; 
+/**
+ * Набор плагинов, на котором сайт собрал задачу (use-plugin-catalog): все ноды
+ * задачи разрешаются в его рамках; `None` — задача без плагинов каталога.
+ */
+pluginSet?: number | null; attempts?: number; maxAttempts?: number; 
 /**
  * До какого момента задача числится за этой машиной.
  */
@@ -3785,6 +3863,7 @@ kill_previous_instance: boolean | null }
 export type SearchEntry = { type?: string; ext?: string[] }
 export type SelectFilesOptions = { multiSelect?: boolean; filters?: DialogFilter[] | null }
 export type SelectFoldersOptions = { multiSelect?: boolean }
+export type SetInstallReport = { setNumber: number; installed: number; reused: number; activated: boolean }
 /**
  * Документ словарей целиком. Домен — массив, а не объект: порядок значим
  * (`getFileTypeByExt` возвращает ПЕРВОЕ совпадение).

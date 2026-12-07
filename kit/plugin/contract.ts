@@ -108,6 +108,16 @@ export type NodePort = {
 	 * `{ field, by: 'extension' }` для пути, либо `{ field, map }` для галочки.
 	 */
 	typeFrom?: OutputTypeFrom;
+	/**
+	 * Только вход: файлы ПО ССЫЛКЕ (openspec/changes/plugin-list-by-reference). Хозяин их
+	 * не скачивает. В `inputs.<id>` — пути, из которых берут имя и расширение (`baseName`,
+	 * `extName`), подпись — `ctx.files.label(path)`. Читать содержимое (`files.readText`,
+	 * `ffmpeg`, `probe`) нельзя: на сайте это ошибка. Путь со входа `ref`, возвращённый
+	 * на выход как есть, хозяин передаёт дальше ТЕМ ЖЕ файлом: без копии, с подписью и
+	 * связью с библиотекой. На машине пути — настоящие; облачные файлы зеркала и так
+	 * скачиваются только при чтении. Для нод, которые выбирают, сортируют и собирают списки.
+	 */
+	ref?: boolean;
 };
 
 /**
@@ -155,7 +165,16 @@ export type FieldKind =
 	| 'path'
 	| 'window';
 
-export type FieldOption = { value: string; label?: LocalText; showIf?: FieldCondition };
+export type FieldOption = {
+	value: string;
+	label?: LocalText;
+	showIf?: FieldCondition;
+	/**
+	 * Подпись по числу из поля, стоящего перед выбором (`inlineBefore`): «1 Случайный»,
+	 * «3 Случайных». `one` — для 1, 21, 31…; `many` — для остальных. Без числа — `label`.
+	 */
+	countLabel?: { one: LocalText; many: LocalText };
+};
 
 /**
  * Словари хозяина для вариантов поля (`optionsFrom`). Значение поля — выбранный элемент
@@ -215,6 +234,17 @@ export type NodeField = {
 	showIf?: FieldCondition;
 	/** Значение может прийти связью (вход `param:<id>`). */
 	input?: boolean;
+	/**
+	 * Только `text` с `input`: связью можно подать и файл — хозяин подставит его имя без
+	 * расширения (машина — из пути, сайт — имя элемента). Текст связью — как есть.
+	 * (openspec/changes/plugin-list-by-reference)
+	 */
+	fromFile?: 'name';
+	/**
+	 * Поле рисуется не своей строкой, а в строке поля с этим id, перед ним: число перед
+	 * выбором — «[ 3 ] [Случайных ▾]». Обычно вместе с `showIf`. Обе стороны.
+	 */
+	inlineBefore?: string;
 	/**
 	 * Только с `input`: связь приходит СПИСКОМ и идёт ОТДЕЛЬНО от собственного значения
 	 * поля, а не заменяет его (как `import.<id>` у v1). Для полей-частей пути: папка
@@ -328,6 +358,11 @@ export type SiteContext = {
 		writeText: (filePath: string, text: string) => Promise<void>;
 		/** Файл, папка или `null` — нет такого. */
 		kind: (filePath: string) => Promise<'file' | 'dir' | null>;
+		/**
+		 * Подпись файла у хозяина, если она есть: на сайте — подпись элемента (картинка
+		 * карточки, метка входа), на машине — `null`. Имя файла сюда не входит.
+		 */
+		label: (filePath: string) => string | null;
 	};
 	/**
 	 * Путь для файла-результата; папки создаёт хозяин.

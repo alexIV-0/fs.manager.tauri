@@ -337,6 +337,11 @@ pub struct DeltaResponse {
     /// и так дёргает `/delta` каждые 3 секунды.
     #[serde(default)]
     pub settings_revision: Option<i64>,
+    /// Ревизия набора плагинов для ЭТОЙ машины (use-plugin-catalog): sha1 номера
+    /// эффективного набора и выбранных сборок. Меняется — машина берёт набор
+    /// `GET /plugins`. Едет попутно, по тому же приёму, что и словари.
+    #[serde(default)]
+    pub plugins_revision: Option<String>,
 }
 
 // ─── Общие словари (settings) ────────────────────────────────────────────────
@@ -403,6 +408,10 @@ pub struct QueueTask {
     pub owner_email: String,
     /// Собранный сайтом объект обработки: `processingQueue`, шаги, `description`.
     pub payload: serde_json::Value,
+    /// Набор плагинов, на котором сайт собрал задачу (use-plugin-catalog): все ноды
+    /// задачи разрешаются в его рамках; `None` — задача без плагинов каталога.
+    #[serde(default)]
+    pub plugin_set: Option<u64>,
     #[serde(default)]
     pub attempts: i64,
     #[serde(default)]

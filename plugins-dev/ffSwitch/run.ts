@@ -7,7 +7,7 @@
 //   - выбор Min/Max переехал из ddm в durationMode, потому что ddm остаётся timecode-входом;
 //   - путь даёт ctx.output с прежним suffix switch; папку создаёт хозяин, абсолютные и ./ ../
 //     части используются как путь; container=original получает расширение в нижнем регистре;
-//   - hwCaps берётся из ctx.machine.hwCaps, кодирование идёт через kit/media/ffmpegCaps;
+//   - hwCaps берётся из ctx.machine.ffmpeg.caps(), кодирование идёт через kit/media/ffmpegCaps;
 //   - статус получает общий префикс хозяина «<infoText>: [ffSwitch]».
 
 import type node from './node';
@@ -66,7 +66,7 @@ export default defineRun<typeof node>(async ({ inputs, params }, ctx) => {
 	const args = buildGraph(
 		{ ...params, videoAdjustSettings: settings as unknown as Record<string, unknown> },
 		{ fgFiles: fgSlots, bgFile, outputFile: outFile, fgInfos, bgInfo, duration, audioSlotIndex },
-		ctx.machine.hwCaps,
+		ctx.machine.ffmpeg.caps(),
 	);
 	await ctx.ffmpeg.run(args, { durationSec: duration, text: baseName(fgSlots[0]) });
 	ctx.log('info', `Result:\n${outFile}`);

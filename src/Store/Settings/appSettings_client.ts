@@ -7,7 +7,7 @@ import {
 	DEFAULT_COLOR_TYPES,
 } from '@/types/appSettings';
 import { commands, unwrap } from '@/Utils/specta';
-import { setReferenceTz } from '@/Utils/timeStamp';
+import { setReferenceTz } from '@kit/utils/timeStamp';
 
 // Клиентский доступ к AppSettings и ColorTypes через IPC.
 // Кэшируем в Zustand, чтобы не дергать main на каждый чих.

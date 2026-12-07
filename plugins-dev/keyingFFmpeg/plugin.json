@@ -5,7 +5,11 @@
 	"apiVersion": 2,
 	"description": "Кеинг видео или изображения через chromakey, colorkey, lumakey, despill и обработку краёв.",
 	"colorType": "ffmpeg",
-	"window": { "width": 1060, "height": 680 },
+	"window": {
+		"width": 1060,
+		"height": 680
+	},
 	"cost": "0",
-	"costUnit": "run"
+	"costUnit": "run",
+	"minApp": "0.4.0"
 }

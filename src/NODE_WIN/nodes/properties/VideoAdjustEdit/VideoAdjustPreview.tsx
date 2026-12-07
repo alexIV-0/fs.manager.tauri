@@ -18,7 +18,7 @@ import { VideoAdjustSettings, FgShadowSettings, defaultFgShadow } from './types'
 import type { PreviewRenderSpec } from '@/bindings';
 import { applyBoxBlur, applyFfmpegEq, makeShadowLayer } from '@/Utils/canvasFilters';
 import { checkerboardStyle } from '@/Utils/CheckerboardBg';
-import { buildFfSwitchGraph, bgBlurRadius, shadowGeometry } from '@/Utils/ffmpegGraphs/ffSwitchGraph';
+import { buildFfSwitchGraph, bgBlurRadius, shadowGeometry } from '@kit/ffmpeg-graphs/ffSwitchGraph';
 import PreviewToolbar, { type PreviewToolbarHandle } from '../PreviewToolbar';
 import PreviewTimeline, { type PreviewTimelineHandle } from '../PreviewTimeline';
 import PreviewStateDot from '../PreviewStateDot';

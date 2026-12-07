@@ -17,7 +17,7 @@ import {
 	videoCodecsForContainer,
 	pixFmtsFor,
 	type VideoCodecId,
-} from '@/Utils/ffmpegCaps';
+} from '@kit/media/ffmpegCaps';
 import { pickHwEncoder, HW_DEFAULT_BITRATE_MBPS, type HwCaps } from '@/Utils/hwaccel';
 import { ensureHwCaps } from '@/Utils/hwCapsLoad';
 import { CheckRow, GearHint, LabeledRow, NumBox, gearSelClass } from './GearPopover';

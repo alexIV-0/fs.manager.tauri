@@ -12,7 +12,7 @@
 
 import type { Edge, Node } from '@xyflow/react';
 import type { CustomNodeData, Property } from '../definitions/types';
-import { findUnknownTokens } from '@/Utils/formatNameByPattern';
+import { findUnknownTokens } from '@kit/utils/formatNameByPattern';
 import { readMachineLocals } from '@/PROCESSING/utils/machineLocals';
 import { isEdgeActive } from './edgeActive';
 import { isValueValid } from './validation';

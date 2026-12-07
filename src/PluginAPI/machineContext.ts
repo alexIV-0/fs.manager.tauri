@@ -17,8 +17,8 @@
 import type { LogLevel, MediaInfo, NodeDescription, RunParams } from '@kit/plugin/contract';
 import type { MachineContext } from '@kit/plugin/define';
 import { DEFAULT_FILE_KINDS } from '@kit/utils/fileName';
-import { createPathForFileByPattern } from '@/Utils/createPathForFileByPattern';
-import { formatNameByPattern } from '@/Utils/formatNameByPattern';
+import { createPathForFileByPattern } from '@kit/utils/createPathForFileByPattern';
+import { formatNameByPattern } from '@kit/utils/formatNameByPattern';
 import { dirname, extname, isAbsolute, join } from './path';
 import type { PluginContext, VideoFileInfo } from './host';
 
@@ -193,6 +193,8 @@ export function createMachineContext(pluginCtx: PluginContext, tmpDir: string, s
 				if (!(await fs.exists(filePath))) return null;
 				return (await fs.stat(filePath)).isDir ? 'dir' : 'file';
 			},
+			// Подписей у файлов машины нет (plugin-list-by-reference).
+			label: () => null,
 		},
 		output: async ({ ext, from, suffix, field, vars, fromList, prefix }) => {
 			const saveTo = field ? node.fields.find((f) => f.id === field) : node.fields.find((f) => f.kind === 'saveTo');

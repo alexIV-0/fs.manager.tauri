@@ -66,7 +66,7 @@ export default defineRun<typeof node>(async ({ inputs, params }, ctx) => {
 		for (const [index, span] of spans.entries()) {
 			ctx.signal.throwIfAborted();
 			const outputFile = `${dir}${fileName}-${index + 1}${ext}`;
-			const args = buildGraph({ ...params, encode: encode as unknown as Record<string, unknown> }, { inputFile: fileFrom, outputFile, span }, ctx.machine.hwCaps);
+			const args = buildGraph({ ...params, encode: encode as unknown as Record<string, unknown> }, { inputFile: fileFrom, outputFile, span }, ctx.machine.ffmpeg.caps());
 			await ctx.ffmpeg.run(args, {
 				durationSec: span.sceneDuration,
 				text: `${baseName(fileFrom)} → ${baseName(outputFile)} (${index + 1}/${spans.length})`,
