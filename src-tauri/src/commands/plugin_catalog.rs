@@ -255,6 +255,8 @@ pub struct PluginResolution {
     pub protocol_path: String,
     pub line: String,
     pub build: String,
+    /// Откуда сборка: `manual`, `dev`, `system`, `pinned`, `current`, `starter`,
+    /// `previous` (сохранённая сборка прошлого набора), `0.3`.
     pub source: String,
     pub set_number: Option<u64>,
     pub path: String,
@@ -370,7 +372,14 @@ pub struct PluginCatalogState {
     starter_cache: std::sync::OnceLock<Result<Option<PluginSet>, String>>,
     /// Что видел и чем кончился последний виток каталога — для окна настроек.
     pub sync: CatalogSyncState,
+    /// Сборки сохранённых наборов `.sets/<N>.json` по линиям — для шага «прошлый набор»
+    /// resolver'а. Читается при первом обращении, сбрасывается записью набора.
+    saved_builds: Option<SavedBuildIndex>,
 }
+
+/// (id, линия) → ключ сборки → (наибольший номер сохранённого набора с ней, сборка).
+/// Подписи здесь ещё не проверены: их проверяет `previous_build` у выбранной сборки.
+type SavedBuildIndex = BTreeMap<(String, String), BTreeMap<String, (u64, CatalogBuild)>>;
 
 /// Итог последнего обращения к каталогу (фоновый виток или «Проверить сейчас»).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
@@ -423,6 +432,7 @@ impl PluginCatalogState {
             retry_at: None,
             starter_cache: std::sync::OnceLock::new(),
             sync: CatalogSyncState::default(),
+            saved_builds: None,
         }
     }
 
@@ -562,6 +572,7 @@ impl PluginCatalogState {
         fs::create_dir_all(self.sets_dir()).map_err(|e| e.to_string())?;
         let json = serde_json::to_vec_pretty(&set).map_err(|e| e.to_string())?;
         super::fs_commands::write_atomic(&self.sets_dir().join(format!("{}.json", set.number)), &json)?;
+        self.saved_builds = None;
         if activate {
             super::fs_commands::write_atomic(&self.current_pointer(), set.number.to_string().as_bytes())?;
             self.current = Some(set.clone());
@@ -708,6 +719,15 @@ impl PluginCatalogState {
             Err(e) => reasons.push(format!("starter: {}", e)),
         }
 
+        // Линию сняли с набора (или её сборки current/starter нет на диске), а локальные
+        // графы сайту не видны: нода работает на последней сборке линии, которую каталог
+        // уже проверил и установил (spec «Старые линии остаются разрешимыми»). Ниже
+        // starter — тот назначен выпуском программы; выше папки 0.3.
+        if let Some((build, number, path)) = self.previous_build(id, line, &mut reasons) {
+            let protocol_path = build.key();
+            return Ok(self.resolution(&build, path, protocol_path, "previous", Some(number)));
+        }
+
         let legacy = self.install_root.join(format!("{}@{}", id, line));
         if let Some(resolution) = legacy_resolution(&legacy, id, line, "0.3", "", &self.held_by_task)? {
             return Ok(resolution);
@@ -716,6 +736,42 @@ impl PluginCatalogState {
             reasons.push(format!("линия {}@{} отсутствует во всех разрешённых источниках", id, line));
         }
         Err(reasons.join("; "))
+    }
+
+    /// Сборка прошлого набора: последняя (наибольший номер сборки) сборка линии в папке
+    /// установки, записанная в сохранённом наборе, с верной подписью build.json,
+    /// совместимая с программой и с тем же content-hash. Папка вида
+    /// `<id>@<линия>.<сборка>` без записи в наборе не берётся. Причины отказа по
+    /// сборкам, которые лежат на диске, уходят в `reasons`.
+    fn previous_build(&mut self, id: &str, line: &str, reasons: &mut Vec<String>) -> Option<(CatalogBuild, u64, PathBuf)> {
+        let sets_dir = self.sets_dir();
+        let mut candidates: Vec<(u64, CatalogBuild)> = self
+            .saved_builds
+            .get_or_insert_with(|| read_saved_build_index(&sets_dir))
+            .get(&(id.to_string(), line.to_string()))
+            .map(|builds| builds.values().cloned().collect())
+            .unwrap_or_default();
+        candidates.sort_by(|a, b| b.1.build.cmp(&a.1.build));
+        for (number, build) in candidates {
+            let path = self.install_root.join(build.key());
+            if !path.is_dir() {
+                // Убрана уборкой или не скачивалась на эту машину.
+                continue;
+            }
+            let checked = compatibility_error(&build, super::plugin_commands::SUPPORTED_API_VERSIONS, env!("CARGO_PKG_VERSION"))
+                .map_err(|e| format!("{}: {}", build.key(), e))
+                .and_then(|()| verify_build_signature(&build, &self.trusted_keys));
+            if let Err(e) = checked {
+                reasons.push(format!("прошлый набор {}: {}", number, e));
+                continue;
+            }
+            match self.verify_existing(&path, &build) {
+                Ok(true) => return Some((build, number, path)),
+                Ok(false) => reasons.push(format!("прошлый набор {}: {} не прошёл проверку содержимого", number, build.key())),
+                Err(e) => reasons.push(format!("прошлый набор {}: {}: {}", number, build.key(), e)),
+            }
+        }
+        None
     }
 
     fn resolution(
@@ -984,55 +1040,44 @@ impl PluginCatalogState {
         Ok(self.find_verified(build)?.is_some())
     }
 
-    /// Удаляются только свободные catalog builds, причём последний build линии
-    /// сохраняется всегда. Ручные `.dev`, 0.3, starter и системные сюда не входят.
+    /// Удаляются только свободные сборки каталога в папке установки: не из current и
+    /// не удержанные задачей. Линия целиком не удаляется никогда: если сборки current
+    /// этой линии здесь нет (линию сняли с набора или current берёт её из starter),
+    /// остаётся одна свободная — та, что resolver берёт как сборку прошлого набора
+    /// (а без такой — с наибольшим номером). На ней работают локальные графы, которых
+    /// сайт не видит. Ручные `.dev`, 0.3, starter и системные сюда не входят.
     pub fn cleanup(&mut self) -> Result<Vec<String>, String> {
         let current_keys: HashSet<String> = self.current.as_ref()
             .map(|s| s.builds.iter().map(CatalogBuild::key).collect())
             .unwrap_or_default();
         let held = self.held_keys();
-        let mut by_line: BTreeMap<String, Vec<(String, PathBuf)>> = BTreeMap::new();
-        if !self.install_root.exists() {
-            return Ok(Vec::new());
-        }
-        for entry in fs::read_dir(&self.install_root).map_err(|e| e.to_string())? {
-            let path = entry.map_err(|e| e.to_string())?.path();
-            if !path.is_dir() {
+        let mut by_line: BTreeMap<(String, String), Vec<(u32, String, PathBuf)>> = BTreeMap::new();
+        for (name, path) in plugin_dirs(&self.install_root) {
+            if !is_catalog_build_dir(&path, &name) {
                 continue;
             }
-            let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
-            if current_keys.contains(&name) || held.contains(&name) || !is_catalog_build_dir(&path, &name) {
-                continue;
-            }
-            if let Some((id, line)) = catalog_line(&name) {
-                by_line.entry(format!("{}@{}", id, line)).or_default().push((name, path));
-            }
-        }
-        // Builds, нужные current/задачам, тоже учитываем в числе сохранённой линии.
-        for protected in current_keys.iter().chain(held.iter()) {
-            if let Some((id, line)) = catalog_line(protected) {
-                by_line.entry(format!("{}@{}", id, line)).or_default();
-            }
-        }
-        let protected_total: HashSet<String> = current_keys.into_iter().chain(held).collect();
-        let mut all_line_counts: HashMap<String, usize> = HashMap::new();
-        for entry in fs::read_dir(&self.install_root).map_err(|e| e.to_string())? {
-            let path = entry.map_err(|e| e.to_string())?.path();
-            let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
-            if path.is_dir() && is_catalog_build_dir(&path, &name) {
-                if let Some((id, line)) = catalog_line(&name) {
-                    *all_line_counts.entry(format!("{}@{}", id, line)).or_insert(0) += 1;
-                }
+            if let Some((id, line, build)) = catalog_key_parts(&name) {
+                by_line.entry((id, line)).or_default().push((build, name, path));
             }
         }
         let mut removed = Vec::new();
-        for (line, candidates) in by_line {
-            let total = all_line_counts.get(&line).copied().unwrap_or(0);
-            let protected_here = protected_total.iter().filter(|key| catalog_line(key).is_some_and(|(id, l)| format!("{}@{}", id, l) == line)).count();
-            let can_remove = total.saturating_sub(protected_here);
-            // Никогда не удаляем последний build линии: остаётся минимум один.
-            let allowance = can_remove.saturating_sub(if protected_here == 0 { 1 } else { 0 });
-            for (name, path) in candidates.into_iter().take(allowance) {
+        for ((id, line), builds) in by_line {
+            let current_here = builds.iter().any(|(_, name, _)| current_keys.contains(name));
+            let keep = if current_here {
+                None
+            } else {
+                self.previous_build(&id, &line, &mut Vec::new()).map(|(build, _, _)| build.key()).or_else(|| {
+                    builds
+                        .iter()
+                        .filter(|(_, name, _)| !held.contains(name))
+                        .max_by_key(|(build, _, _)| *build)
+                        .map(|(_, name, _)| name.clone())
+                })
+            };
+            for (_, name, path) in builds {
+                if current_keys.contains(&name) || held.contains(&name) || keep.as_ref() == Some(&name) {
+                    continue;
+                }
                 fs::remove_dir_all(&path).map_err(|e| format!("удаление {}: {}", path.display(), e))?;
                 self.verified.remove(&path);
                 removed.push(name);
@@ -1044,9 +1089,10 @@ impl PluginCatalogState {
 
 // ==================== IPC ====================
 
-/// Ключ сборки для ноды графа: ручная → dev в dev-режиме → закреплённый или
-/// текущий набор → starter → остатки 0.3. В графе остаётся только линия —
-/// полный номер сборки живёт в разрешении, не в сохранённом флоу.
+/// Ключ сборки для ноды графа: ручная → dev в dev-режиме → системная → закреплённый
+/// или текущий набор → starter → сохранённая сборка прошлого набора → остатки 0.3.
+/// В графе остаётся только линия — полный номер сборки живёт в разрешении, не в
+/// сохранённом флоу.
 #[tauri::command]
 #[specta::specta]
 pub fn plugin_resolve(
@@ -1174,13 +1220,58 @@ pub fn plugin_release_task(
     Ok(())
 }
 
-fn catalog_line(key: &str) -> Option<(String, String)> {
+/// `(id, линия, сборка)` из ключа сборки каталога `<id>@<линия>.<сборка>`; ручные
+/// `.dev` и папки 0.3 `<id>@<линия>` — `None`.
+fn catalog_key_parts(key: &str) -> Option<(String, String, u32)> {
     let (id, version) = key.split_once('@')?;
     let (line, build) = version.rsplit_once('.')?;
-    if !line.contains('.') || build.parse::<u32>().is_err() {
+    let build = build.parse::<u32>().ok()?;
+    if !line.contains('.') {
         return None;
     }
-    Some((id.to_string(), line.to_string()))
+    Some((id.to_string(), line.to_string(), build))
+}
+
+/// Сборки сохранённых наборов по линиям. `.sets/<N>.json` пишет только полная
+/// установка набора (`install_set_with`) — запись в нём и есть след того, что сборку
+/// проверил и поставил каталог. Битый файл или файл с чужим номером пропускается.
+fn read_saved_build_index(sets_dir: &Path) -> SavedBuildIndex {
+    let mut index = SavedBuildIndex::new();
+    let entries = fs::read_dir(sets_dir).into_iter().flatten().filter_map(|e| e.ok());
+    for entry in entries {
+        let path = entry.path();
+        let number = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_suffix(".json"))
+            .and_then(|stem| stem.parse::<u64>().ok());
+        let Some(number) = number else { continue };
+        let set = fs::read_to_string(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|raw| serde_json::from_str::<PluginSet>(&raw).map_err(|e| e.to_string()));
+        let set = match set {
+            Ok(set) if set.number == number => set,
+            Ok(set) => {
+                eprintln!("[PluginCatalog] {} содержит набор {}, пропущен", path.display(), set.number);
+                continue;
+            }
+            Err(e) => {
+                eprintln!("[PluginCatalog] сохранённый набор {} не прочитан: {}", path.display(), e);
+                continue;
+            }
+        };
+        for build in set.builds {
+            let slot = index
+                .entry((build.id.clone(), build.line.clone()))
+                .or_default()
+                .entry(build.key())
+                .or_insert_with(|| (number, build.clone()));
+            if number > slot.0 {
+                *slot = (number, build);
+            }
+        }
+    }
+    index
 }
 
 /// Подпапки плагинов `<id>@<версия>` (без скрытых, временных `.installing-` и `.sets`).
@@ -1205,7 +1296,7 @@ fn manifest_id_version(path: &Path) -> Option<(String, String)> {
 }
 
 pub(crate) fn is_catalog_build_dir(path: &Path, name: &str) -> bool {
-    if catalog_line(name).is_none() {
+    if catalog_key_parts(name).is_none() {
         return false;
     }
     let Ok(raw) = fs::read_to_string(path.join("plugin.json")) else { return false };
@@ -3171,5 +3262,167 @@ mod tests {
             .collect();
         seen_by_03.sort();
         assert_eq!(seen_by_03, vec!["copyFile@0.1", "fileInfo@0.1", "updater@1.0.0"], "0.3 после отката видит ровно свои плагины");
+    }
+
+    // ── Старые линии остаются разрешимыми: сборка прошлого набора ───────────────
+    //
+    // spec plugin-resolution, «Старые линии остаются разрешимыми»: линию сняли с
+    // набора, а локальный граф (сайту не виден) на ней остался. Нода работает на
+    // последней сохранённой сборке линии — проверенной и установленной каталогом
+    // (запись в `.sets/<N>.json`, подпись build.json, content-hash), а не на любой
+    // папке вида `<id>@<линия>.<сборка>`.
+
+    #[test]
+    fn линия_снятая_с_набора_разрешается_в_сохранённую_сборку() {
+        let signer = TestSigner::new();
+        let (install, resource, mut catalog) = signed_state("previous-line", &signer);
+        let file_info_2 = signer.build("fileInfo", "0.1", 2, "fileInfo 2");
+        let file_info_3 = signer.build("fileInfo", "0.1", 3, "fileInfo 3");
+        let overlay_1 = signer.build("overlayAndOffset", "0.2", 1, "overlay 1");
+        let overlay_2 = signer.build("overlayAndOffset", "0.2", 2, "overlay 2");
+        let all = [&file_info_2, &file_info_3, &overlay_1, &overlay_2];
+        catalog.install_set_with(signed_set(10, &[&file_info_2, &overlay_1]), true, archive_source(&all)).unwrap();
+        catalog.install_set_with(signed_set(11, &[&file_info_3, &overlay_1]), true, archive_source(&all)).unwrap();
+        // Админ снял линию fileInfo@0.1 с набора.
+        catalog.install_set_with(signed_set(12, &[&overlay_2]), true, archive_source(&all)).unwrap();
+
+        let r = catalog.resolve("fileInfo", "0.1", None, false, install.path()).unwrap();
+        assert_eq!((r.source.as_str(), r.key.as_str(), r.set_number), ("previous", "fileInfo@0.1.3", Some(11)));
+        assert_eq!(r.protocol_path, "fileInfo@0.1.3");
+
+        // Папка того же вида (build и hash в plugin.json), но без записи в сохранённых
+        // наборах, не берётся, даже с большим номером сборки.
+        clone_build_as(install.path(), "fileInfo@0.1.3", "fileInfo@0.1.9");
+        let r = catalog.resolve("fileInfo", "0.1", None, false, install.path()).unwrap();
+        assert_eq!(r.key, "fileInfo@0.1.3", "произвольная папка не подменяет проверенную сборку");
+
+        // Уборка оставляет ровно ту сборку линии, которую выбирает resolver.
+        let removed = catalog.cleanup().unwrap();
+        assert!(install.path().join("fileInfo@0.1.3").is_dir(), "сборка снятой линии остаётся: {removed:?}");
+        assert!(!install.path().join("fileInfo@0.1.2").exists(), "свободная старая сборка линии убрана: {removed:?}");
+        assert!(!install.path().join("fileInfo@0.1.9").exists(), "папка без записи убрана: {removed:?}");
+        assert!(!install.path().join("overlayAndOffset@0.2.1").exists(), "у линии в current старые сборки убираются: {removed:?}");
+        assert!(install.path().join("overlayAndOffset@0.2.2").is_dir());
+
+        // Список плагинов и окно настроек видят ту же сборку: «прошлый набор», действует.
+        let lines: Vec<(String, String)> = catalog.effective_plugins(false, install.path()).into_iter().map(|r| (r.key, r.source)).collect();
+        assert!(lines.contains(&("fileInfo@0.1.3".to_string(), "previous".to_string())), "{lines:?}");
+        let status = catalog.status(false, install.path(), true, true);
+        let kept = status.builds.iter().find(|b| b.key == "fileInfo@0.1.3").expect("нет fileInfo@0.1.3 в состоянии");
+        assert_eq!(kept.source, PluginBuildSource::Set);
+        assert!(kept.active && !kept.in_current, "{kept:?}");
+
+        // После перезапуска (новое состояние, тот же диск, без сети) — то же разрешение.
+        let mut restarted = PluginCatalogState::new(install.path().to_path_buf(), resource.path().to_path_buf())
+            .with_trusted_keys(vec![signer.key.clone()]);
+        restarted.restore_current().unwrap();
+        let r = restarted.resolve("fileInfo", "0.1", None, false, install.path()).unwrap();
+        assert_eq!((r.source.as_str(), r.key.as_str()), ("previous", "fileInfo@0.1.3"));
+
+        // Изменённое содержимое проверку не проходит: линия не разрешается, причина названа.
+        fs::write(install.path().join("fileInfo@0.1.3").join("run.js"), "export default 'подмена';\n").unwrap();
+        let mut tampered = PluginCatalogState::new(install.path().to_path_buf(), resource.path().to_path_buf())
+            .with_trusted_keys(vec![signer.key.clone()]);
+        tampered.restore_current().unwrap();
+        let err = tampered.resolve("fileInfo", "0.1", None, false, install.path()).unwrap_err();
+        assert!(err.contains("fileInfo@0.1.3"), "{err}");
+    }
+
+    #[test]
+    fn прошлый_набор_не_перекрывает_current_и_starter() {
+        let signer = TestSigner::new();
+        let (install, resource, mut catalog) = signed_state("previous-order", &signer);
+        let file_info_4 = signer.build("fileInfo", "0.1", 4, "4");
+        let file_info_5 = signer.build("fileInfo", "0.1", 5, "5");
+        let overlay_1 = signer.build("overlayAndOffset", "0.2", 1, "o1");
+        let overlay_3 = signer.build("overlayAndOffset", "0.2", 3, "o3");
+        let all = [&file_info_4, &file_info_5, &overlay_1, &overlay_3];
+        put_starter(resource.path(), &signed_set(5, &[&overlay_1]), &[&overlay_1]);
+
+        // Набор 6 принёс fileInfo 0.1.5 и overlay 0.2.3; затем админ откатил fileInfo на
+        // 0.1.4 и снял overlay (набор 7). До уборки на диске всё.
+        catalog.install_set_with(signed_set(6, &[&file_info_5, &overlay_3]), true, archive_source(&all)).unwrap();
+        catalog.install_set_with(signed_set(7, &[&file_info_4]), true, archive_source(&all)).unwrap();
+        assert!(install.path().join("fileInfo@0.1.5").is_dir() && install.path().join("overlayAndOffset@0.2.3").is_dir());
+
+        // Линия в current: берётся current, даже если в прошлом наборе номер сборки больше.
+        let r = catalog.resolve("fileInfo", "0.1", None, false, install.path()).unwrap();
+        assert_eq!((r.source.as_str(), r.key.as_str(), r.set_number), ("current", "fileInfo@0.1.4", Some(7)));
+        // Линии нет в current, но она есть в starter: starter выше прошлого набора.
+        let r = catalog.resolve("overlayAndOffset", "0.2", None, false, install.path()).unwrap();
+        assert_eq!((r.source.as_str(), r.key.as_str()), ("starter", "overlayAndOffset@0.2.1"));
+        // Закреплённый набор задачи прошлым набором не подменяется.
+        let r = catalog.resolve("fileInfo", "0.1", Some(6), false, install.path()).unwrap();
+        assert_eq!((r.source.as_str(), r.key.as_str()), ("pinned", "fileInfo@0.1.5"));
+
+        // Уборка: у линии в current свободные сборки уходят; снятая линия, которую даёт
+        // starter, всё равно сохраняет одну свою сборку в папке установки.
+        let removed = catalog.cleanup().unwrap();
+        assert!(!install.path().join("fileInfo@0.1.5").exists(), "{removed:?}");
+        assert!(install.path().join("overlayAndOffset@0.2.3").is_dir(), "{removed:?}");
+    }
+
+    #[test]
+    fn ручная_и_dev_сборки_главнее_прошлого_набора_а_папка_0_3_ниже() {
+        let signer = TestSigner::new();
+        let (install, _resource, mut catalog) = signed_state("previous-manual", &signer);
+        let file_info_3 = signer.build("fileInfo", "0.1", 3, "3");
+        let overlay_1 = signer.build("overlayAndOffset", "0.2", 1, "o1");
+        let all = [&file_info_3, &overlay_1];
+        catalog.install_set_with(signed_set(1, &[&file_info_3, &overlay_1]), true, archive_source(&all)).unwrap();
+        catalog.install_set_with(signed_set(2, &[&overlay_1]), true, archive_source(&all)).unwrap();
+        // Папка 0.3 той же линии: прошлый набор выше неё.
+        legacy_folder(install.path(), "fileInfo@0.1", "fileInfo", "0.1");
+        let r = catalog.resolve("fileInfo", "0.1", None, false, install.path()).unwrap();
+        assert_eq!((r.source.as_str(), r.key.as_str()), ("previous", "fileInfo@0.1.3"));
+
+        // Ручная .dev — первая всегда.
+        legacy_folder(install.path(), "fileInfo@0.1.dev", "fileInfo", "0.1");
+        let r = catalog.resolve("fileInfo", "0.1", None, false, install.path()).unwrap();
+        assert_eq!((r.source.as_str(), r.key.as_str()), ("manual", "fileInfo@0.1.dev"));
+        fs::remove_dir_all(install.path().join("fileInfo@0.1.dev")).unwrap();
+
+        // dev-сборка в dev-режиме — тоже выше.
+        let dev_root = TempDirGuard::new("previous-dev-root");
+        legacy_folder(dev_root.path(), "fileInfo@0.1", "fileInfo", "0.1");
+        let r = catalog.resolve("fileInfo", "0.1", None, true, dev_root.path()).unwrap();
+        assert_eq!(r.source, "dev");
+
+        let r = catalog.resolve("fileInfo", "0.1", None, false, install.path()).unwrap();
+        assert_eq!(r.source, "previous", "override сняли — снова прошлый набор");
+    }
+
+    /// Удержание задачей работает как раньше (её build цел до снятия), и при этом
+    /// уборка не удаляет сборку, на которой работают локальные графы снятой линии.
+    #[test]
+    fn уборка_хранит_сборку_снятой_линии_и_удержанную_задачей() {
+        let signer = TestSigner::new();
+        let (install, _resource, mut catalog) = signed_state("previous-hold", &signer);
+        let file_info_2 = signer.build("fileInfo", "0.1", 2, "2");
+        let file_info_3 = signer.build("fileInfo", "0.1", 3, "3");
+        let file_info_4 = signer.build("fileInfo", "0.1", 4, "4");
+        let overlay_1 = signer.build("overlayAndOffset", "0.2", 1, "o1");
+        let all = [&file_info_2, &file_info_3, &file_info_4, &overlay_1];
+        catalog.install_set_with(signed_set(1, &[&file_info_2, &overlay_1]), true, archive_source(&all)).unwrap();
+        catalog.install_set_with(signed_set(2, &[&file_info_3, &overlay_1]), true, archive_source(&all)).unwrap();
+        catalog.install_set_with(signed_set(3, &[&file_info_4, &overlay_1]), true, archive_source(&all)).unwrap();
+        catalog.hold_set("task-1", 1).unwrap();
+        catalog.install_set_with(signed_set(4, &[&overlay_1]), true, archive_source(&all)).unwrap();
+
+        let removed = catalog.cleanup().unwrap();
+        assert!(install.path().join("fileInfo@0.1.2").is_dir(), "задача держит свой build: {removed:?}");
+        assert!(install.path().join("fileInfo@0.1.4").is_dir(), "сборка, на которой работают локальные графы: {removed:?}");
+        assert!(!install.path().join("fileInfo@0.1.3").exists(), "свободная сборка внутри линии убрана: {removed:?}");
+        let r = catalog.resolve("fileInfo", "0.1", None, false, install.path()).unwrap();
+        assert_eq!((r.source.as_str(), r.key.as_str()), ("previous", "fileInfo@0.1.4"));
+        let r = catalog.resolve("fileInfo", "0.1", Some(1), false, install.path()).unwrap();
+        assert_eq!((r.source.as_str(), r.key.as_str()), ("pinned", "fileInfo@0.1.2"));
+
+        catalog.release_task("task-1");
+        let removed = catalog.cleanup().unwrap();
+        assert!(!install.path().join("fileInfo@0.1.2").exists(), "задача закончилась — build свободен: {removed:?}");
+        assert!(install.path().join("fileInfo@0.1.4").is_dir(), "линия не удаляется целиком: {removed:?}");
+        let r = catalog.resolve("fileInfo", "0.1", None, false, install.path()).unwrap();
+        assert_eq!(r.key, "fileInfo@0.1.4");
     }
 }

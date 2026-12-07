@@ -25,7 +25,7 @@ export function buildSourceText(build: PluginBuildStatus, sets: { currentSet?: n
 		case 'set':
 			if (build.inCurrent) return sets.currentSet != null ? `набор ${sets.currentSet}` : 'из набора';
 			// Сборка набора, которой нет в текущем: её оставила уборка (последняя сборка
-			// линии) или держит незавершённая задача.
+			// линии — на ней работают ноды линии, снятой с набора) или держит незавершённая задача.
 			return 'прошлый набор';
 		case 'starter':
 			return sets.starterSet != null ? `стартовый набор ${sets.starterSet}` : BUILD_SOURCE_LABEL.starter;

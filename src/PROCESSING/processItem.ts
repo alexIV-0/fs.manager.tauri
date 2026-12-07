@@ -562,7 +562,7 @@ async function executeDefault(stepId: string, stepObj: any, ctx: ExecutionContex
 
 	// Разрешение линии в сборку (use-plugin-catalog): в графе хранится только линия,
 	// конкретный build выбирает resolver — ручная → dev → закреплённый/текущий набор →
-	// starter → остатки 0.3. Кеш разрешения гасится по `plugins-changed`, поэтому
+	// starter → сборка прошлого набора → остатки 0.3. Кеш разрешения гасится по `plugins-changed`, поэтому
 	// новый запуск после смены набора получает новый ключ и свежий import().
 	const resolution = await resolvePluginBuild(execObj.pluginId, execObj.pluginVersion, ctx.pluginSet ?? undefined);
 

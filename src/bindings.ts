@@ -2962,9 +2962,10 @@ async pluginNodeSource(pluginId: string, action: string, payload: string | null)
 }
 },
 /**
- * Ключ сборки для ноды графа: ручная → dev в dev-режиме → закреплённый или
- * текущий набор → starter → остатки 0.3. В графе остаётся только линия —
- * полный номер сборки живёт в разрешении, не в сохранённом флоу.
+ * Ключ сборки для ноды графа: ручная → dev в dev-режиме → системная → закреплённый
+ * или текущий набор → starter → сохранённая сборка прошлого набора → остатки 0.3.
+ * В графе остаётся только линия — полный номер сборки живёт в разрешении, не в
+ * сохранённом флоу.
  */
 async pluginResolve(id: string, line: string, setNumber: number | null) : Promise<Result<PluginResolution, string>> {
     try {
@@ -3701,7 +3702,12 @@ key: string;
 /**
  * Относительный путь для plugin://, включая `starter/`/`system/` ресурса.
  */
-protocolPath: string; line: string; build: string; source: string; setNumber: number | null; path: string; heldByTask: boolean }
+protocolPath: string; line: string; build: string; 
+/**
+ * Откуда сборка: `manual`, `dev`, `system`, `pinned`, `current`, `starter`,
+ * `previous` (сохранённая сборка прошлого набора), `0.3`.
+ */
+source: string; setNumber: number | null; path: string; heldByTask: boolean }
 export type PluginUINode = { id: string; type: string; position: JsonValue; width: number; height: number; plugin_id?: string | null; plugin_version?: string | null; plugin_path?: string | null; plugin_name?: string | null; ui_type?: string | null; data: JsonValue }
 export type PreviewAudioResult = { 
 /**
