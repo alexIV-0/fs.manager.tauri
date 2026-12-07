@@ -362,6 +362,9 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::plugin_catalog::plugin_ensure_set,
             commands::plugin_catalog::plugin_hold_set,
             commands::plugin_catalog::plugin_release_task,
+            // Состояние каталога и «Проверить сейчас» (окно «Настройки → Plugins», 5.5).
+            commands::plugin_catalog_sync::plugin_catalog_status,
+            commands::plugin_catalog_sync::plugin_catalog_check_now,
             vk_auth_capture,
         ])
 }
@@ -403,7 +406,8 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard::init())
         .plugin(tauri_plugin_drag::init())
         // Кастомный `plugin://` протокол для динамической загрузки плагинов через import().
-        // Resolver: distr-plugins (dev, приоритет) → app_data/plugins → resource/plugins.
+        // Папки установки: distr-plugins (dev, приоритет) → app_data/plugins; `system/` и
+        // `starter/` — только ресурсы бандла (resource/plugins).
         // На лету переписывает Node-импорты в плагинах на наши @plugin-api/* полифилы.
         .register_uri_scheme_protocol("plugin", |ctx, request| {
             let app = ctx.app_handle().clone();
@@ -438,62 +442,58 @@ pub fn run() {
 
             let mut plugin_state = PluginManagerState::new(cfg!(debug_assertions), app_data_dir);
 
+            // Каталог плагинов (use-plugin-catalog): подписанные наборы, resolver
+            // и удержание builds задачами. Корни те же, что у менеджера плагинов:
+            // dev — distr-plugins, prod — app_data/plugins; ресурсы бандла —
+            // `resource/plugins/system` (updater, remoteWorker) и
+            // `resource/plugins/starter` (стартовый набор установщика).
+            // Ключи: release — только боевой ключ каталога (`plugin-trusted-keys.json`);
+            // debug — локальный fixture или файл из FFWS_PLUGIN_TRUSTED_KEYS. Сетевой
+            // виток каталога в dev выключен, кроме живого локального прогона
+            // FFWS_PLUGIN_CATALOG_LIVE=1 (только debug; release обе переменные не читает).
+            let resource_root = app
+                .path()
+                .resource_dir()
+                .map(|dir| dir.join("plugins"))
+                .unwrap_or_else(|_| std::path::PathBuf::from("resources/plugins"));
+            let is_dev = plugin_state.is_dev;
+            let mut catalog = commands::plugin_catalog::PluginCatalogState::new(
+                plugin_state.plugins_path.clone(),
+                resource_root,
+            )
+            .with_trusted_keys(if is_dev {
+                commands::plugin_catalog::dev_trusted_keys()
+            } else {
+                commands::plugin_catalog::default_trusted_keys()
+            });
+            // Повреждённый current (файл есть, набор не читается) не должен
+            // валить старт: логируем и работаем без набора, starter останется.
+            if let Err(e) = catalog.restore_current() {
+                eprintln!("[PluginCatalog] current не восстановлен: {}", e);
+                catalog.current = None;
+            }
+            if let Err(e) = catalog.starter_set() {
+                eprintln!("[PluginCatalog] стартовый набор не прошёл проверку и не используется: {}", e);
+            }
+            if is_dev {
+                // Сразу в журнал запуска: включён ли живой каталог.
+                let _ = commands::plugin_catalog::dev_catalog_live();
+            }
+
             // Грузим все плагины ОДИН РАЗ на старте процесса.
             // Раньше каждое окно (main/nodeWin/previewWin/logWindow) дёргало
             // plugin_manager_init из JS и плагины перечитывались 4 раза.
             // Теперь JS-вызов идемпотентен (см. plugin_manager_init), а реальная
-            // загрузка происходит здесь до открытия любого окна.
-            let plugins_path = plugin_state.plugins_path.clone();
-            let api_versions = plugin_state.api_versions;
-            if let Err(e) = commands::plugin_commands::load_all_plugins(
-                &mut plugin_state,
-                &plugins_path,
-                api_versions,
-            ) {
+            // загрузка происходит здесь до открытия любого окна. Список строится
+            // resolver'ом каталога: системные и стартовые плагины из ресурсов — в нём же.
+            if let Err(e) = commands::plugin_commands::reload_plugins(&mut plugin_state, &mut catalog) {
                 eprintln!("[PluginManager] startup load failed: {}", e);
             } else {
                 println!("[PluginManager] Loaded {} plugins on startup", plugin_state.plugins.len());
             }
 
             app.manage(Mutex::new(plugin_state));
-
-            // Каталог плагинов (use-plugin-catalog): подписанные наборы, resolver
-            // и удержание builds задачами. Корни те же, что у менеджера плагинов:
-            // dev — distr-plugins, prod — app_data/plugins; starter — из ресурсов.
-            // Ключи: в debug — локальный fixture (группы 1–3 без сети) или файл из
-            // FFWS_PLUGIN_TRUSTED_KEYS, в prod — пустой список (безопасно отклоняет
-            // любой набор) до выпуска с боевым ключом. Сетевой виток каталога в dev
-            // выключен, кроме живого локального прогона FFWS_PLUGIN_CATALOG_LIVE=1
-            // (только debug; release обе переменные не читает).
-            {
-                let (plugins_path, is_dev) = {
-                    let state = app.state::<Mutex<PluginManagerState>>();
-                    let guard = state.lock().expect("plugin state poisoned");
-                    (guard.plugins_path.clone(), guard.is_dev)
-                };
-                let resource_root = app
-                    .path()
-                    .resource_dir()
-                    .map(|dir| dir.join("plugins"))
-                    .unwrap_or_else(|_| std::path::PathBuf::from("resources/plugins"));
-                let mut catalog = commands::plugin_catalog::PluginCatalogState::new(plugins_path, resource_root)
-                    .with_trusted_keys(if is_dev {
-                        commands::plugin_catalog::dev_trusted_keys()
-                    } else {
-                        commands::plugin_catalog::default_trusted_keys()
-                    });
-                // Повреждённый current (файл есть, набор не читается) не должен
-                // валить старт: логируем и работаем без набора, starter останется.
-                if let Err(e) = catalog.restore_current() {
-                    eprintln!("[PluginCatalog] current не восстановлен: {}", e);
-                    catalog.current = None;
-                }
-                if is_dev {
-                    // Сразу в журнал запуска: включён ли живой каталог.
-                    let _ = commands::plugin_catalog::dev_catalog_live();
-                }
-                app.manage(Mutex::new(catalog));
-            }
+            app.manage(Mutex::new(catalog));
 
             // ExecState хранит только реестр запущенных процессов. Флаги прерывания
             // живут в ProcessingState по ПОЛОСАМ (processing/posting) и берутся в

@@ -1,3 +1,26 @@
+# Выпуск программы: версия → ресурсы плагинов → сборка под три платформы → публичный релиз.
+#
+# Секреты репозитория, которые нужны этому workflow:
+#   RELEASES_PAT                         токен публикации в alexIV-0/fs.manager.releases
+#   TAURI_SIGNING_PRIVATE_KEY            ключ подписи обновлений программы (minisign)
+#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+#   FFWS_PLUGIN_CATALOG_URL              базовый URL боевого каталога плагинов (без учётных
+#                                        данных) — тот же секрет, что у plugins.yml
+#   FFWS_PLUGIN_READ_TOKEN               токен каталога ТОЛЬКО НА ЧТЕНИЕ (область read,
+#                                        выпускается в админке сайта «Токены CI»): им
+#                                        берётся GET /api/plugins/release-set. Токен
+#                                        публикации сюда не подходит, и наоборот.
+#
+# Ресурсы плагинов (use-plugin-catalog, решения 6 и 7) готовятся ОДИН раз в задаче
+# plugin-resources и едут во все сборки одним архивом — у трёх платформ один и тот же
+# стартовый набор, даже если админ сменит current посреди выпуска:
+#   • system/  — updater и remoteWorker из plugins-dev (build-system-plugins.mjs);
+#   • starter/ — текущий набор каталога: подпись каждого build.json сверяется боевым
+#     ключом из src-tauri/plugin-trusted-keys.json (не из ответа сайта), архивы — по
+#     sha256 содержимого (starter-set.mjs). Нет секретов, каталог недоступен, набор
+#     неполон или не проходит проверку — выпуск останавливается: --allow-empty здесь
+#     не используется. Задачи сборки перепроверяют полученное без сети (--verify-only).
+
 name: Release
 
 on:
@@ -87,9 +110,48 @@ jobs:
           git commit -m "chore: bump version to $NEW_VERSION [skip ci]" || echo "Nothing to commit"
           git push
 
+  # ── Plugin resources: system plugins + starter set ─────────────────────────
+  plugin-resources:
+    needs: bump-version
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: yarn
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Системные плагины (updater, remoteWorker) → resources/plugins/system
+        run: node plugins-dev/_packScripts/build-system-plugins.mjs
+
+      - name: Стартовый набор из каталога → resources/plugins/starter
+        env:
+          FFWS_PLUGIN_CATALOG_URL: ${{ secrets.FFWS_PLUGIN_CATALOG_URL }}
+          FFWS_PLUGIN_READ_TOKEN: ${{ secrets.FFWS_PLUGIN_READ_TOKEN }}
+        run: node plugins-dev/_packScripts/starter-set.mjs --app "${{ needs.bump-version.outputs.version }}"
+
+      # tar, а не папка в artifact: сохраняются имена и права файлов как есть.
+      - name: Pack plugin resources
+        run: tar -czf plugin-resources.tgz -C src-tauri/resources/plugins system starter
+
+      - name: Upload plugin resources
+        uses: actions/upload-artifact@v4
+        with:
+          name: plugin-resources
+          path: plugin-resources.tgz
+          retention-days: 1
+
   # ── Build for all platforms ────────────────────────────────────────────────
   build:
-    needs: bump-version
+    needs: [bump-version, plugin-resources]
     strategy:
       fail-fast: false
       matrix:
@@ -139,6 +201,21 @@ jobs:
       - name: Install frontend dependencies
         run: yarn install --frozen-lockfile
 
+      # Ресурсы плагинов кладутся ДО tauri-action: tauri.conf.json → bundle.resources
+      # забирает src-tauri/resources/plugins/ в установщик.
+      - name: Download plugin resources
+        uses: actions/download-artifact@v4
+        with:
+          name: plugin-resources
+
+      - name: Unpack and verify plugin resources
+        shell: bash
+        run: |
+          tar -xzf plugin-resources.tgz -C src-tauri/resources/plugins
+          rm plugin-resources.tgz
+          node plugins-dev/_packScripts/build-system-plugins.mjs --check
+          node plugins-dev/_packScripts/starter-set.mjs --verify-only --app "${{ needs.bump-version.outputs.version }}"
+
       - name: Build Tauri app
         uses: tauri-apps/tauri-action@v0
         env:
@@ -186,9 +263,11 @@ jobs:
     needs: [bump-version, build]
     runs-on: ubuntu-latest
     steps:
+      # Только установщики (release-*): архив ресурсов плагинов в публичный релиз не идёт.
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: release-*
           path: artifacts
           merge-multiple: true
 

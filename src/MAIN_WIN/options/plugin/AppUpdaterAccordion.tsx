@@ -4,7 +4,7 @@ import { Badge } from '@kit/ui/badge';
 import { cn } from '@kit/ui/cn';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
 import { AlertCircle, CheckCircle, Download, Loader2, RefreshCw } from 'lucide-react';
-import { loadPlugin } from '@/PluginAPI/loader';
+import { loadSystemPlugin } from '@/PluginAPI/loader';
 // updater — не нода, ctx ему передать некому: подставляем host-сервисы сами.
 import { hostServices } from '@/PluginAPI/host';
 import { getVersion } from '@tauri-apps/api/app';
@@ -99,7 +99,7 @@ export const AppUpdaterAccordion: React.FC = () => {
 		(async () => {
 			try {
 				if (!modRef.current) {
-					modRef.current = await loadPlugin('updater', PLUGIN_VERSION);
+					modRef.current = await loadSystemPlugin('updater', PLUGIN_VERSION);
 				}
 				const data = await modRef.current!.fetchReleases(OWNER, REPO, hostServices.http);
 				if (!cancelled) setReleases((prev) => (prev.length === 0 ? data : prev));
@@ -126,7 +126,7 @@ export const AppUpdaterAccordion: React.FC = () => {
 		setError(null);
 		try {
 			if (!modRef.current) {
-				modRef.current = await loadPlugin('updater', PLUGIN_VERSION);
+				modRef.current = await loadSystemPlugin('updater', PLUGIN_VERSION);
 			}
 			const mod = modRef.current!;
 			const data = await mod.fetchReleases(OWNER, REPO, hostServices.http);

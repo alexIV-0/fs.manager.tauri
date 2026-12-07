@@ -19,10 +19,57 @@ pub struct TrustedPublicKey {
     pub public_key: String,
 }
 
-/// Боевой ключ поставляется отдельным выпуском программы. Пустой список безопасно
-/// отклоняет любой набор; тесты и локальные fixtures передают свой ключ явно.
+/// Открытые ключи подписи боевого каталога — ОДИН файл на программу и CI релиза:
+/// `src-tauri/plugin-trusted-keys.json` вшивается сюда при сборке, его же читает
+/// подготовка стартового набора (`plugins-dev/_packScripts/starter-set.mjs`). Ключ
+/// берётся только отсюда, никогда из ответа сайта. Смена ключа — новая запись в
+/// файле и выпуск программы (старую убирают выпуском позже).
+const RELEASE_TRUSTED_KEYS_JSON: &str = include_str!("../../plugin-trusted-keys.json");
+
+/// Ключи release-программы: только боевой ключ каталога. Файл проверяется тестом
+/// `боевой_ключ_вшит_и_его_id_выведен_из_ключа`; если он однажды не разберётся,
+/// список пуст и любой набор отклоняется (fail-closed), а не принимается без проверки.
 pub fn default_trusted_keys() -> Vec<TrustedPublicKey> {
-    Vec::new()
+    parse_trusted_keys(RELEASE_TRUSTED_KEYS_JSON).unwrap_or_else(|e| {
+        eprintln!("[PluginCatalog] вшитые ключи не разобраны: {e} — любой набор будет отклонён");
+        Vec::new()
+    })
+}
+
+/// Список `[{id, publicKey}]`: непустой, у каждого непустой `id` и открытый ключ
+/// ed25519 — ровно 32 байта в base64. Общий разбор вшитого файла и
+/// `FFWS_PLUGIN_TRUSTED_KEYS`.
+fn parse_trusted_keys(raw: &str) -> Result<Vec<TrustedPublicKey>, String> {
+    let keys: Vec<TrustedPublicKey> =
+        serde_json::from_str(raw).map_err(|e| format!("не список {{id, publicKey}}: {}", e))?;
+    if keys.is_empty() {
+        return Err("пустой список ключей".into());
+    }
+    for key in &keys {
+        let bytes = BASE64.decode(key.public_key.trim().as_bytes()).map_err(|e| format!("ключ {:?}: {}", key.id, e))?;
+        if key.id.trim().is_empty() || bytes.len() != 32 {
+            return Err(format!("ключ {:?}: нужен непустой id и 32 байта ed25519 в base64", key.id));
+        }
+        // id — не произвольная метка: CI и сайт выводят его из ключа. Несовпадение —
+        // опечатка в файле, с которой ни одна подпись не сошлась бы.
+        if key_id_of(&key.public_key)? != key.id {
+            return Err(format!("ключ {:?}: id не равен sha256 SPKI открытого ключа", key.id));
+        }
+    }
+    Ok(keys)
+}
+
+/// keyId ключа так, как его считают CI и сайт (`pluginKeyId` в plugin-signature.js):
+/// sha256 от DER SubjectPublicKeyInfo ed25519 (фиксированный префикс + 32 байта).
+pub fn key_id_of(public_key_base64: &str) -> Result<String, String> {
+    const SPKI_ED25519_PREFIX: [u8; 12] = [0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00];
+    let raw = BASE64.decode(public_key_base64.trim().as_bytes()).map_err(|e| e.to_string())?;
+    if raw.len() != 32 {
+        return Err(format!("ключ ed25519 — 32 байта, получено {}", raw.len()));
+    }
+    let mut der = SPKI_ED25519_PREFIX.to_vec();
+    der.extend_from_slice(&raw);
+    Ok(hex_sha256(&der))
 }
 
 /// Живой локальный прогон каталога в dev-программе: `1` — виток каталога работает и в
@@ -37,7 +84,7 @@ pub const DEV_TRUSTED_KEYS_ENV: &str = "FFWS_PLUGIN_TRUSTED_KEYS";
 /// Ключ локального fixture-набора для dev-программы (группы 1–3 работают без
 /// сети против src-tauri/fixtures/plugin-catalog), либо — при заданной
 /// `FFWS_PLUGIN_TRUSTED_KEYS` — ключи из указанного файла ВМЕСТО fixture. Только
-/// debug-сборка: prod остаётся на пустом списке до отдельного выпуска с боевым ключом.
+/// debug-сборка: release берёт только боевой ключ (`default_trusted_keys`).
 pub fn dev_trusted_keys() -> Vec<TrustedPublicKey> {
     #[cfg(debug_assertions)]
     {
@@ -90,18 +137,7 @@ pub(crate) fn dev_trusted_keys_from(override_path: Option<&Path>) -> Vec<Trusted
 #[cfg_attr(not(debug_assertions), allow(dead_code))]
 fn read_trusted_keys_file(path: &Path) -> Result<Vec<TrustedPublicKey>, String> {
     let raw = fs::read_to_string(path).map_err(|e| format!("{}: {}", path.display(), e))?;
-    let keys: Vec<TrustedPublicKey> =
-        serde_json::from_str(&raw).map_err(|e| format!("{}: не список {{id, publicKey}}: {}", path.display(), e))?;
-    if keys.is_empty() {
-        return Err(format!("{}: пустой список ключей", path.display()));
-    }
-    for key in &keys {
-        let bytes = BASE64.decode(key.public_key.trim().as_bytes()).map_err(|e| format!("ключ {:?}: {}", key.id, e))?;
-        if key.id.trim().is_empty() || bytes.len() != 32 {
-            return Err(format!("ключ {:?}: нужен непустой id и 32 байта ed25519 в base64", key.id));
-        }
-    }
-    Ok(keys)
+    parse_trusted_keys(&raw).map_err(|e| format!("{}: {}", path.display(), e))
 }
 
 /// Включён ли живой каталог в dev-программе (`FFWS_PLUGIN_CATALOG_LIVE=1`). Значение
@@ -234,6 +270,86 @@ pub struct SetInstallReport {
     pub activated: bool,
 }
 
+/// Откуда сборка (для окна): набор с сайта, стартовый набор установщика, ручная
+/// `.fsmplug` (`.dev`), dev-папка разработчика, папка от 0.3, системный плагин бандла.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PluginBuildSource {
+    Set,
+    Starter,
+    Manual,
+    Dev,
+    Legacy,
+    System,
+}
+
+/// Какой набор действует для локальных графов: полученный с сайта, стартовый из
+/// установщика или никакой (только ручные/0.3/dev).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ActiveSetSource {
+    Current,
+    Starter,
+    None,
+}
+
+/// Одна сборка на диске или в ресурсах.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginBuildStatus {
+    pub id: String,
+    /// Линия — то, что хранит граф (`0.2`, у системных — `1.0.0`).
+    pub line: String,
+    /// Версия из имени папки: `0.2.1` (набор/starter), `0.2.dev` (вручную),
+    /// `0.2` (0.3 или dev), `1.0.0` (системный).
+    pub version: String,
+    /// Имя папки `<id>@<version>`. Для снятия ручной сборки:
+    /// `plugin_manager_delete(id, version)` с этим `version` (`0.2.dev`).
+    pub key: String,
+    pub source: PluginBuildSource,
+    /// Resolver выбирает именно её для новых локальных запусков этой линии.
+    pub active: bool,
+    /// Входит в текущий набор с сайта.
+    pub in_current: bool,
+    /// Лежит в стартовом наборе установщика (ресурсы, только чтение).
+    pub in_starter: bool,
+    /// Незаконченные задачи, которые её держат («держит задача»).
+    pub held_by_tasks: Vec<String>,
+    /// Путь для `plugin://` (с `starter/`/`system/` у ресурсов бандла).
+    pub protocol_path: String,
+    pub path: String,
+}
+
+/// Состояние каталога для «Настройки → Plugins» (`plugin_catalog_status`).
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginCatalogStatus {
+    /// Номер текущего набора с сайта; `None` — ещё ни разу не получали.
+    pub current_set: Option<u64>,
+    /// Номер стартового набора установщика; `None` — его нет в этой сборке программы.
+    pub starter_set: Option<u64>,
+    /// Стартовый набор есть, но не прошёл проверку подписи (тогда он не используется).
+    pub starter_error: Option<String>,
+    pub active_set: ActiveSetSource,
+    /// Ходит ли программа в каталог: release — да; dev — только с `FFWS_PLUGIN_CATALOG_LIVE=1`.
+    pub sync_enabled: bool,
+    pub is_dev: bool,
+    /// Хранилище подключено (иначе спрашивать сайт не с чем).
+    pub connected: bool,
+    /// Виток идёт прямо сейчас.
+    pub checking: bool,
+    /// Время последней проверки и последнего успеха, мс Unix.
+    pub last_check_at: Option<u64>,
+    pub last_success_at: Option<u64>,
+    pub last_result: Option<CatalogCheckResult>,
+    pub last_error: Option<String>,
+    /// Номер, который сайт назначил машине при последнем ответе.
+    pub site_set: Option<u64>,
+    /// Ревизия последнего успешно обработанного набора.
+    pub plugins_revision: Option<String>,
+    pub builds: Vec<PluginBuildStatus>,
+}
+
 #[derive(Debug)]
 pub struct PluginCatalogState {
     pub install_root: PathBuf,
@@ -249,6 +365,48 @@ pub struct PluginCatalogState {
     pub retry_revision: Option<String>,
     /// Когда повторить неудачную ревизию (пауза «через минуту», решение 2).
     pub retry_at: Option<std::time::Instant>,
+    /// Стартовый набор из ресурсов: файлы бандла неизменны, пока программа запущена,
+    /// поэтому set.json читается и проверяется подписью один раз, а не на каждый resolve.
+    starter_cache: std::sync::OnceLock<Result<Option<PluginSet>, String>>,
+    /// Что видел и чем кончился последний виток каталога — для окна настроек.
+    pub sync: CatalogSyncState,
+}
+
+/// Итог последнего обращения к каталогу (фоновый виток или «Проверить сейчас»).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum CatalogCheckResult {
+    /// Набор с сайта скачан, проверен и стал текущим.
+    Installed,
+    /// Сайт назначил тот же набор, что уже стоит: ничего не скачивалось.
+    Unchanged,
+    /// Сайт ответил, что набора для этой машины нет (404): работают current/starter.
+    NoSet,
+    /// Сеть, подпись, хеш или установка не удались: current не изменился.
+    Failed,
+    /// Каталог не синхронизируется: dev-программа без `FFWS_PLUGIN_CATALOG_LIVE=1`.
+    Disabled,
+    /// Хранилище не подключено: спросить сайт не с чем.
+    NotConnected,
+}
+
+/// Состояние витков каталога. Время — миллисекунды Unix (для окна).
+#[derive(Debug, Clone, Default)]
+pub struct CatalogSyncState {
+    pub checking: bool,
+    pub last_check_at: Option<u64>,
+    pub last_success_at: Option<u64>,
+    pub last_result: Option<CatalogCheckResult>,
+    pub last_error: Option<String>,
+    /// Номер набора, который сайт назначил машине при последнем ответе.
+    pub site_set: Option<u64>,
+}
+
+pub fn unix_ms_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 impl PluginCatalogState {
@@ -263,6 +421,8 @@ impl PluginCatalogState {
             last_plugins_revision: None,
             retry_revision: None,
             retry_at: None,
+            starter_cache: std::sync::OnceLock::new(),
+            sync: CatalogSyncState::default(),
         }
     }
 
@@ -283,6 +443,12 @@ impl PluginCatalogState {
         self.resource_root.join("starter")
     }
 
+    /// Системные плагины бандла (`updater`, `remoteWorker`): каталог их не раздаёт и
+    /// не заменяет, они обновляются вместе с программой (design, решение 6).
+    pub fn system_dir(&self) -> PathBuf {
+        self.resource_root.join("system")
+    }
+
     pub fn read_set(&self, path: &Path) -> Result<PluginSet, String> {
         let raw = fs::read_to_string(path)
             .map_err(|e| format!("не прочитан set.json {}: {}", path.display(), e))?;
@@ -292,12 +458,19 @@ impl PluginCatalogState {
         Ok(set)
     }
 
+    /// Стартовый набор установщика (`resource/plugins/starter/set.json`): те же
+    /// проверки подписи, что у скачанного набора. Нет файла — `None` (сборка без
+    /// секретов каталога или dev). Читается один раз за процесс.
     pub fn starter_set(&self) -> Result<Option<PluginSet>, String> {
-        let path = self.starter_dir().join("set.json");
-        if !path.exists() {
-            return Ok(None);
-        }
-        self.read_set(&path).map(Some)
+        self.starter_cache
+            .get_or_init(|| {
+                let path = self.starter_dir().join("set.json");
+                if !path.exists() {
+                    return Ok(None);
+                }
+                self.read_set(&path).map(Some)
+            })
+            .clone()
     }
 
     pub fn restore_current(&mut self) -> Result<(), String> {
@@ -327,10 +500,10 @@ impl PluginCatalogState {
         if saved.exists() {
             return self.read_set(&saved);
         }
-        if let Some(starter) = self.starter_set()? {
-            if starter.number == number {
-                return Ok(starter);
-            }
+        match self.starter_set() {
+            Ok(Some(starter)) if starter.number == number => return Ok(starter),
+            Ok(_) => {}
+            Err(e) => return Err(format!("набор {} не установлен; starter не прошёл проверку: {}", number, e)),
         }
         Err(format!("набор {} не установлен и не является starter", number))
     }
@@ -472,15 +645,24 @@ impl PluginCatalogState {
         // Явная ручная сборка — всегда первый источник, в том числе над dev и pinned set.
         let manual_version = format!("{}.dev", line);
         let manual = self.install_root.join(format!("{}@{}", id, manual_version));
-        if let Some(resolution) = legacy_resolution(&manual, id, &manual_version, "manual", None, &self.held_by_task)? {
+        if let Some(resolution) = legacy_resolution(&manual, id, &manual_version, "manual", "", &self.held_by_task)? {
             return Ok(resolution);
         }
 
         if is_dev {
             let dev = dev_root.join(format!("{}@{}", id, line));
-            if let Some(resolution) = legacy_resolution(&dev, id, line, "dev", None, &self.held_by_task)? {
+            if let Some(resolution) = legacy_resolution(&dev, id, line, "dev", "", &self.held_by_task)? {
                 return Ok(resolution);
             }
+        }
+
+        // Системный плагин бандла (`resource/plugins/system/<id>@<версия>`): выше набора
+        // и выше папки, оставшейся от 0.3. Каталог системные id не публикует, а если бы
+        // и опубликовал — сюда он не дотягивается: системные обновляются только вместе с
+        // программой. Ручная `.dev` и dev-сборка остаются выше — для проверки до выпуска.
+        let system = self.system_dir().join(format!("{}@{}", id, line));
+        if let Some(resolution) = legacy_resolution(&system, id, line, "system", "system/", &self.held_by_task)? {
+            return Ok(resolution);
         }
 
         if let Some(number) = set_number {
@@ -507,19 +689,27 @@ impl PluginCatalogState {
             }
         }
 
-        if let Some(starter) = self.starter_set()? {
-            match select_compatible_build(&starter.builds, id, line, super::plugin_commands::SUPPORTED_API_VERSIONS, env!("CARGO_PKG_VERSION")) {
-                Ok(build) => {
-                    if let Some((path, protocol_path)) = self.find_verified(build)? {
-                        return Ok(self.resolution(build, path, protocol_path, "starter", Some(starter.number)));
-                    }
+        // Сломанный starter (подпись не сошлась) не роняет разрешение остальных
+        // линий: причина уходит в текст ошибки, дальше — папки 0.3.
+        match self.starter_set() {
+            Ok(Some(starter)) if starter.builds.iter().any(|b| b.id == id && b.line == line) => {
+                match select_compatible_build(&starter.builds, id, line, super::plugin_commands::SUPPORTED_API_VERSIONS, env!("CARGO_PKG_VERSION")) {
+                    Ok(build) => match self.find_verified(build)? {
+                        Some((path, protocol_path)) => {
+                            return Ok(self.resolution(build, path, protocol_path, "starter", Some(starter.number)));
+                        }
+                        None => reasons.push(format!("starter {}: {} не прошёл проверку содержимого", starter.number, build.key())),
+                    },
+                    Err(e) => reasons.push(format!("starter {}: {}", starter.number, e)),
                 }
-                Err(e) => reasons.push(format!("starter {}: {}", starter.number, e)),
             }
+            Ok(Some(_)) => {}
+            Ok(None) => {}
+            Err(e) => reasons.push(format!("starter: {}", e)),
         }
 
         let legacy = self.install_root.join(format!("{}@{}", id, line));
-        if let Some(resolution) = legacy_resolution(&legacy, id, line, "0.3", None, &self.held_by_task)? {
+        if let Some(resolution) = legacy_resolution(&legacy, id, line, "0.3", "", &self.held_by_task)? {
             return Ok(resolution);
         }
         if reasons.is_empty() {
@@ -573,6 +763,155 @@ impl PluginCatalogState {
         self.held_by_task.values().flat_map(|m| m.keys().cloned()).collect()
     }
 
+    // ── Что действует сейчас: список плагинов и состояние для окна ─────────────
+
+    /// Все пары (id, линия), о которых знает программа: папки установки и dev-папка
+    /// (по их plugin.json), системные плагины бандла, current и starter. По ним
+    /// строится список плагинов — ровно тем же resolver'ом, что выбирает сборку для
+    /// запуска, поэтому окна видят ту сборку, на которой нода и выполнится.
+    pub fn known_lines(&self, is_dev: bool, dev_root: &Path) -> std::collections::BTreeSet<(String, String)> {
+        let mut lines = std::collections::BTreeSet::new();
+        let mut roots = vec![self.install_root.clone(), self.system_dir()];
+        if is_dev && dev_root != self.install_root {
+            roots.push(dev_root.to_path_buf());
+        }
+        for root in roots {
+            for (_, path) in plugin_dirs(&root) {
+                if let Some((id, version)) = manifest_id_version(&path) {
+                    lines.insert((id, version));
+                }
+            }
+        }
+        if let Some(set) = &self.current {
+            lines.extend(set.builds.iter().map(|b| (b.id.clone(), b.line.clone())));
+        }
+        if let Ok(Some(starter)) = self.starter_set() {
+            lines.extend(starter.builds.iter().map(|b| (b.id.clone(), b.line.clone())));
+        }
+        lines
+    }
+
+    /// Разрешение каждой известной линии для локальных графов (без закреплённого
+    /// набора). Линия, которую resolver не может дать, в список не попадает — причина
+    /// в журнал.
+    pub fn effective_plugins(&mut self, is_dev: bool, dev_root: &Path) -> Vec<PluginResolution> {
+        let mut out = Vec::new();
+        for (id, line) in self.known_lines(is_dev, dev_root) {
+            match self.resolve(&id, &line, None, is_dev, dev_root) {
+                Ok(resolution) => out.push(resolution),
+                Err(e) => eprintln!("[PluginCatalog] {}@{} не разрешается: {}", id, line, e),
+            }
+        }
+        out
+    }
+
+    /// Все сборки на диске и в ресурсах с источником и пометками — для окна
+    /// «Настройки → Plugins» (задача 5.5). `active` — сборку выбирает resolver
+    /// для локальных графов прямо сейчас.
+    pub fn build_statuses(&mut self, is_dev: bool, dev_root: &Path) -> Vec<PluginBuildStatus> {
+        let active: HashSet<PathBuf> = self
+            .effective_plugins(is_dev, dev_root)
+            .into_iter()
+            .map(|r| PathBuf::from(r.path))
+            .collect();
+        let current_keys: HashSet<String> =
+            self.current.as_ref().map(|s| s.builds.iter().map(CatalogBuild::key).collect()).unwrap_or_default();
+        let starter = self.starter_set().ok().flatten();
+        let starter_keys: HashSet<String> =
+            starter.as_ref().map(|s| s.builds.iter().map(CatalogBuild::key).collect()).unwrap_or_default();
+
+        let mut found: Vec<(PluginBuildSource, String, PathBuf, String)> = Vec::new();
+        let mut install_roots = vec![self.install_root.clone()];
+        if is_dev && dev_root != self.install_root {
+            install_roots.push(dev_root.to_path_buf());
+        }
+        for root in install_roots {
+            for (name, path) in plugin_dirs(&root) {
+                let source = if name.ends_with(".dev") {
+                    PluginBuildSource::Manual
+                } else if is_catalog_build_dir(&path, &name) {
+                    PluginBuildSource::Set
+                } else if is_dev {
+                    PluginBuildSource::Dev
+                } else {
+                    PluginBuildSource::Legacy
+                };
+                found.push((source, name.clone(), path, name));
+            }
+        }
+        for (name, path) in plugin_dirs(&self.starter_dir()) {
+            // В ресурсах — ровно сборки set.json; посторонняя папка — не сборка набора.
+            if starter_keys.contains(&name) {
+                found.push((PluginBuildSource::Starter, name.clone(), path, format!("starter/{}", name)));
+            }
+        }
+        for (name, path) in plugin_dirs(&self.system_dir()) {
+            found.push((PluginBuildSource::System, name.clone(), path, format!("system/{}", name)));
+        }
+
+        let mut out = Vec::new();
+        for (source, key, path, protocol_path) in found {
+            let Some((id, line)) = manifest_id_version(&path) else { continue };
+            let version = key.split_once('@').map(|(_, v)| v.to_string()).unwrap_or_default();
+            let mut held_by_tasks: Vec<String> = self
+                .held_by_task
+                .iter()
+                .filter(|(_, builds)| builds.contains_key(&key))
+                .map(|(task, _)| task.clone())
+                .collect();
+            held_by_tasks.sort();
+            out.push(PluginBuildStatus {
+                active: active.contains(&path),
+                in_current: current_keys.contains(&key) && matches!(source, PluginBuildSource::Set | PluginBuildSource::Starter),
+                in_starter: source == PluginBuildSource::Starter,
+                id,
+                line,
+                version,
+                key,
+                source,
+                held_by_tasks,
+                protocol_path,
+                path: path.to_string_lossy().to_string(),
+            });
+        }
+        out.sort_by(|a, b| (&a.id, &a.line, &a.version, a.source as u8).cmp(&(&b.id, &b.line, &b.version, b.source as u8)));
+        out
+    }
+
+    /// Снимок для окна: номера наборов, итог последней проверки и все сборки.
+    pub fn status(&mut self, is_dev: bool, dev_root: &Path, sync_enabled: bool, connected: bool) -> PluginCatalogStatus {
+        let (starter_set, starter_error) = match self.starter_set() {
+            Ok(set) => (set.map(|s| s.number), None),
+            Err(e) => (None, Some(e)),
+        };
+        let current_set = self.current.as_ref().map(|s| s.number);
+        let active_set = if current_set.is_some() {
+            ActiveSetSource::Current
+        } else if starter_set.is_some() {
+            ActiveSetSource::Starter
+        } else {
+            ActiveSetSource::None
+        };
+        let builds = self.build_statuses(is_dev, dev_root);
+        PluginCatalogStatus {
+            current_set,
+            starter_set,
+            starter_error,
+            active_set,
+            sync_enabled,
+            is_dev,
+            connected,
+            checking: self.sync.checking,
+            last_check_at: self.sync.last_check_at,
+            last_success_at: self.sync.last_success_at,
+            last_result: self.sync.last_result,
+            last_error: self.sync.last_error.clone(),
+            site_set: self.sync.site_set,
+            plugins_revision: self.last_plugins_revision.clone(),
+            builds,
+        }
+    }
+
     // ── Виток синхронизации с каталогом (группа 4) ──────────────────────────
     //
     // Решение «брать ли набор» — чистые функции: демон только доставляет сеть.
@@ -598,6 +937,39 @@ impl PluginCatalogState {
     pub fn note_sync_failure(&mut self, revision: &str, now: std::time::Instant) {
         self.retry_revision = Some(revision.to_string());
         self.retry_at = Some(now + std::time::Duration::from_secs(60));
+    }
+
+    /// Подписи всех build.json и совместимость — ДО первого скачивания: набор с
+    /// чужой подписью не стоит ни одного байта трафика. `install_set_with`
+    /// повторяет ту же проверку на входе (дёшево, правило одно).
+    pub fn precheck_set(&self, set: &PluginSet) -> Result<(), String> {
+        validate_set(set, &self.trusted_keys)?;
+        for build in &set.builds {
+            compatibility_error(build, super::plugin_commands::SUPPORTED_API_VERSIONS, env!("CARGO_PKG_VERSION"))
+                .map_err(|e| format!("{}: {}", build.key(), e))?;
+        }
+        Ok(())
+    }
+
+    /// Этот набор уже текущий и целиком на месте: тот же номер, те же сборки, и
+    /// каждая проверена (в папке установки или в starter). Тогда виток ничего не
+    /// качает. Если сборки current пропали (новая версия программы принесла другой
+    /// starter) — `false`, и виток докачает недостающее.
+    pub fn set_is_applied(&mut self, set: &PluginSet) -> Result<bool, String> {
+        let Some(current) = self.current.clone() else { return Ok(false) };
+        if current.number != set.number {
+            return Ok(false);
+        }
+        let keys = |s: &PluginSet| s.builds.iter().map(CatalogBuild::key).collect::<std::collections::BTreeSet<_>>();
+        if keys(&current) != keys(set) {
+            return Ok(false);
+        }
+        for build in &current.builds {
+            if self.find_verified(build)?.is_none() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Нужна ли докачка: сборки нет ни в установленных, ни в starter с тем же хешем.
@@ -705,9 +1077,7 @@ pub fn plugin_install_local_set(
     // оповещаем окна. Частичная загрузка сюда не доходит (install_local вернул Err).
     if report.activated {
         let mut plugins_guard = plugins.lock().map_err(|e| e.to_string())?;
-        let plugins_path = plugins_guard.plugins_path.clone();
-        let api_versions = plugins_guard.api_versions;
-        super::plugin_commands::load_all_plugins(&mut plugins_guard, &plugins_path, api_versions)?;
+        super::plugin_commands::reload_plugins(&mut plugins_guard, &mut catalog_guard)?;
         drop(plugins_guard);
         drop(catalog_guard);
         {
@@ -804,7 +1174,28 @@ fn catalog_line(key: &str) -> Option<(String, String)> {
     Some((id.to_string(), line.to_string()))
 }
 
-fn is_catalog_build_dir(path: &Path, name: &str) -> bool {
+/// Подпапки плагинов `<id>@<версия>` (без скрытых, временных `.installing-` и `.sets`).
+fn plugin_dirs(root: &Path) -> Vec<(String, PathBuf)> {
+    let Ok(entries) = fs::read_dir(root) else { return Vec::new() };
+    let mut out: Vec<(String, PathBuf)> = entries
+        .filter_map(|e| e.ok())
+        .map(|e| (e.file_name().to_string_lossy().to_string(), e.path()))
+        .filter(|(name, path)| !name.starts_with('.') && name.contains('@') && path.is_dir())
+        .collect();
+    out.sort();
+    out
+}
+
+/// `(id, version)` из plugin.json папки; битый или чужой манифест — `None`.
+fn manifest_id_version(path: &Path) -> Option<(String, String)> {
+    let raw = fs::read_to_string(path.join("plugin.json")).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    let id = value.get("id")?.as_str()?.to_string();
+    let version = value.get("version")?.as_str()?.to_string();
+    (!id.is_empty() && !version.is_empty()).then_some((id, version))
+}
+
+pub(crate) fn is_catalog_build_dir(path: &Path, name: &str) -> bool {
     if catalog_line(name).is_none() {
         return false;
     }
@@ -813,12 +1204,15 @@ fn is_catalog_build_dir(path: &Path, name: &str) -> bool {
     value.get("build").and_then(|v| v.as_u64()).is_some() && value.get("hash").and_then(|v| v.as_str()).is_some()
 }
 
+/// Разрешение по папке без подписи (ручная, dev, системная, 0.3): папка
+/// `<id>@<version>` с plugin.json этой линии. `protocol_prefix` — подпапка корня
+/// `plugin://` (`system/` для ресурсов бандла, пусто для папки установки).
 fn legacy_resolution(
     path: &Path,
     id: &str,
     version: &str,
     source: &str,
-    set_number: Option<u64>,
+    protocol_prefix: &str,
     holds: &HashMap<String, HashMap<String, usize>>,
 ) -> Result<Option<PluginResolution>, String> {
     if !path.is_dir() {
@@ -837,11 +1231,11 @@ fn legacy_resolution(
         return Ok(None);
     }
     Ok(Some(PluginResolution {
-        protocol_path: key.clone(),
+        protocol_path: format!("{}{}", protocol_prefix, key),
         line: manifest.version.clone(),
         build: version.to_string(),
         source: source.to_string(),
-        set_number,
+        set_number: None,
         path: path.to_string_lossy().to_string(),
         held_by_task: holds.values().any(|builds| builds.contains_key(&key)),
         key,
@@ -1351,9 +1745,44 @@ mod tests {
     #[test]
     fn пустой_список_ключей_отклоняет_любой_набор() {
         let (_install, _resource, mut catalog) = state("no-keys");
-        catalog.trusted_keys = default_trusted_keys();
+        catalog.trusted_keys = Vec::new();
         let err = catalog.read_set(&set_path("set.json")).unwrap_err();
         assert!(err.contains("неизвестный ключ подписи"), "{err}");
+    }
+
+    /// Release принимает только боевой ключ каталога: ни fixture-подписи, ни
+    /// подписи локального сайта ему не годятся.
+    #[test]
+    fn release_принимает_только_боевой_ключ() {
+        let (_install, _resource, mut catalog) = state("release-keys");
+        catalog.trusted_keys = default_trusted_keys();
+        let err = catalog.read_set(&set_path("set.json")).unwrap_err();
+        assert!(err.contains("неизвестный ключ подписи"), "fixture-набор: {err}");
+        let site: PluginSet = serde_json::from_str(&site_delivery("delivery-api-1-2.json")).unwrap();
+        let err = validate_set(&site, &catalog.trusted_keys).unwrap_err();
+        assert!(err.contains("неизвестный ключ подписи"), "набор локального сайта: {err}");
+        // Состояние каталога по умолчанию — те же боевые ключи (так стартует release).
+        let fresh = PluginCatalogState::new(PathBuf::from("/nonexistent"), PathBuf::from("/nonexistent"));
+        assert_eq!(fresh.trusted_keys, default_trusted_keys());
+    }
+
+    /// Вшитый файл — ровно боевой ключ, и его id выведен из самого ключа тем же
+    /// правилом, что у CI и сайта (sha256 SPKI): опечатка в id или ключе ловится здесь,
+    /// а не отказом каждого набора на машинах.
+    #[test]
+    fn боевой_ключ_вшит_и_его_id_выведен_из_ключа() {
+        let keys = default_trusted_keys();
+        assert_eq!(
+            keys,
+            vec![TrustedPublicKey {
+                id: "45c299c04cf1a5455203cf2faf8339b080bded41a1b1c3624967398c7e447a06".into(),
+                public_key: "o5ar7nwaE+9DzvWLCk+W/U22tkzg17ys3rVHCH+PcgQ=".into(),
+            }]
+        );
+        for key in keys.iter().chain(trusted_keys().iter()) {
+            assert_eq!(key_id_of(&key.public_key).unwrap(), key.id, "id ключа {:?} не выведен из ключа", key.id);
+        }
+        assert!(key_id_of("AAAA").is_err());
     }
 
     // ── 2.2: sha256 содержимого и переиспользование ──────────────────────────
@@ -1665,7 +2094,7 @@ mod tests {
 
     #[test]
     fn dev_сборка_перекрывает_каталог_только_в_dev_режиме() {
-        let (install, _resource, mut catalog) = state("dev-prio");
+        let (_install, _resource, mut catalog) = state("dev-prio");
         catalog.install_local(&set_path("set.json"), true).unwrap();
         let dev_root = TempDirGuard::new("dev-prio-root");
         legacy_folder(dev_root.path(), "fileInfo@0.2", "fileInfo", "0.2");
@@ -2031,6 +2460,7 @@ mod tests {
             ("empty.json", Some("[]")),
             ("short-key.json", Some(r#"[{"id":"k","publicKey":"AAAA"}]"#)),
             ("no-id.json", Some(r#"[{"id":"","publicKey":"zrGZY9vIxG5SdGQo67/QgXtK0AoZovmtnBvfdOXsfVs="}]"#)),
+            ("wrong-id.json", Some(r#"[{"id":"36f42416f4f56c433ee5d30d00117b3633694a314a9bdf4808bc414ec4cde67f","publicKey":"zrGZY9vIxG5SdGQo67/QgXtK0AoZovmtnBvfdOXsfVs="}]"#)),
         ];
         for (name, body) in cases {
             let path = dir.path().join(name);
@@ -2275,5 +2705,453 @@ mod tests {
         let mut value: serde_json::Value = serde_json::from_str(&site_delivery("delivery-api-1.json")).unwrap();
         value["builds"][0].as_object_mut().unwrap().remove("buildJson");
         assert!(serde_json::from_value::<PluginSet>(value).is_err());
+    }
+
+    // ── 5.1/5.3/выпуск 0.4: системные, starter, список плагинов, состояние ─────
+    //
+    // Наборы с РАЗНЫМИ сборками подписываются здесь же одноразовым ключом (ring):
+    // fixture-наборы 10/11/12 содержат одинаковые сборки, а откат и перекрытие
+    // starter нужно проверить на разном содержимом.
+
+    struct TestSigner {
+        pair: ring::signature::Ed25519KeyPair,
+        key: TrustedPublicKey,
+        staging: TempDirGuard,
+    }
+
+    impl TestSigner {
+        fn new() -> Self {
+            use ring::signature::KeyPair;
+            let rng = ring::rand::SystemRandom::new();
+            let pkcs8 = ring::signature::Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
+            let pair = ring::signature::Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap();
+            let public_key = BASE64.encode(pair.public_key().as_ref());
+            let key = TrustedPublicKey { id: key_id_of(&public_key).unwrap(), public_key };
+            Self { pair, key, staging: TempDirGuard::new("signer") }
+        }
+
+        /// Подписанная сборка v2 и её архив (как у CI: plugin.json с build/hash в корне).
+        fn build(&self, id: &str, line: &str, build: u32, body: &str) -> (CatalogBuild, Vec<u8>) {
+            let dir = self.staging.path().join(format!("{id}@{line}.{build}-{}", COUNTER.fetch_add(1, Ordering::Relaxed)));
+            fs::create_dir_all(&dir).unwrap();
+            let mut manifest = serde_json::json!({
+                "id": id, "name": id, "version": line, "apiVersion": 2,
+                "hosts": ["machine", "site"], "minApp": "0.4.0", "colorType": "helpers"
+            });
+            fs::write(dir.join("plugin.json"), serde_json::to_string_pretty(&manifest).unwrap()).unwrap();
+            fs::write(dir.join("run.js"), format!("export default {body:?};\n")).unwrap();
+            fs::write(dir.join("node.json"), "{}\n").unwrap();
+            let hash = content_hash(&dir).unwrap();
+            manifest["build"] = serde_json::json!(build);
+            manifest["hash"] = serde_json::json!(hash);
+            fs::write(dir.join("plugin.json"), serde_json::to_string_pretty(&manifest).unwrap()).unwrap();
+            assert_eq!(content_hash(&dir).unwrap(), hash, "build/hash не входят в хеш");
+
+            let signed = serde_json::json!({
+                "apiVersion": 2, "build": build, "hash": hash, "id": id, "line": line,
+                "minApp": "0.4.0", "version": format!("{line}.{build}")
+            });
+            let build_json = canonical_json(&signed).unwrap();
+            let signature = BASE64.encode(self.pair.sign(build_json.as_bytes()).as_ref());
+
+            let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+            for name in ["plugin.json", "run.js", "node.json"] {
+                zip.start_file(name, options).unwrap();
+                std::io::Write::write_all(&mut zip, &fs::read(dir.join(name)).unwrap()).unwrap();
+            }
+            let archive = zip.finish().unwrap().into_inner();
+            let catalog_build = CatalogBuild {
+                id: id.into(),
+                build_id: None,
+                line: line.into(),
+                build,
+                hash,
+                api_version: 2,
+                min_app: "0.4.0".into(),
+                key_id: self.key.id.clone(),
+                signature,
+                build_json,
+                archive: None,
+                url: None,
+            };
+            (catalog_build, archive)
+        }
+    }
+
+    fn signed_set(number: u64, builds: &[&(CatalogBuild, Vec<u8>)]) -> PluginSet {
+        PluginSet { number, status: None, revision: Some(format!("rev-{number}")), builds: builds.iter().map(|(b, _)| b.clone()).collect() }
+    }
+
+    fn archive_source<'a>(all: &'a [&'a (CatalogBuild, Vec<u8>)]) -> impl FnMut(&CatalogBuild) -> Result<Vec<u8>, String> + 'a {
+        move |build| {
+            all.iter()
+                .find(|(b, _)| b.key() == build.key())
+                .map(|(_, bytes)| bytes.clone())
+                .ok_or_else(|| format!("{}: нет архива", build.key()))
+        }
+    }
+
+    /// Стартовый набор «как из установщика»: set.json + распакованные архивы.
+    fn put_starter(resource: &Path, set: &PluginSet, archives: &[&(CatalogBuild, Vec<u8>)]) {
+        let starter = resource.join("starter");
+        fs::create_dir_all(&starter).unwrap();
+        fs::write(starter.join("set.json"), serde_json::to_vec_pretty(set).unwrap()).unwrap();
+        for (build, bytes) in archives {
+            unpack_archive_atomic(bytes, &starter.join(build.key()), super::super::plugin_commands::SUPPORTED_API_VERSIONS, Some(build)).unwrap();
+        }
+    }
+
+    /// Системный плагин бандла: v1, как собирает `build-system-plugins.mjs`.
+    fn put_system(resource: &Path, id: &str, version: &str, body: &str) {
+        let dir = resource.join("system").join(format!("{id}@{version}"));
+        fs::create_dir_all(&dir).unwrap();
+        let manifest = serde_json::json!({
+            "id": id, "name": id, "version": version, "apiVersion": 1, "type": ["system"], "main": format!("{id}.js")
+        });
+        fs::write(dir.join("plugin.json"), serde_json::to_string_pretty(&manifest).unwrap()).unwrap();
+        fs::write(dir.join(format!("{id}.js")), body).unwrap();
+    }
+
+    fn signed_state(tag: &str, signer: &TestSigner) -> (TempDirGuard, TempDirGuard, PluginCatalogState) {
+        let install = TempDirGuard::new(&format!("{tag}-install"));
+        let resource = TempDirGuard::new(&format!("{tag}-resource"));
+        let catalog = PluginCatalogState::new(install.path().to_path_buf(), resource.path().to_path_buf())
+            .with_trusted_keys(vec![signer.key.clone()]);
+        (install, resource, catalog)
+    }
+
+    fn manager(install: &Path, is_dev: bool) -> super::super::plugin_commands::PluginManagerState {
+        super::super::plugin_commands::PluginManagerState {
+            plugins: HashMap::new(),
+            plugins_path: install.to_path_buf(),
+            is_dev,
+            api_versions: super::super::plugin_commands::SUPPORTED_API_VERSIONS,
+        }
+    }
+
+    #[test]
+    fn системный_плагин_из_бандла_выше_набора_и_папки_0_3_но_ниже_ручной() {
+        let (install, resource, mut catalog) = state("system-prio");
+        put_system(resource.path(), "updater", "1.0.0", "export const v = 'bundle';\n");
+        // Ручная установка 0.3: та же версия 1.0.0 в app_data — остаётся на диске,
+        // но линию выбирает бандл (системные обновляются вместе с программой).
+        legacy_folder(install.path(), "updater@1.0.0", "updater", "1.0.0");
+
+        let r = catalog.resolve("updater", "1.0.0", None, false, install.path()).unwrap();
+        assert_eq!(r.source, "system");
+        assert_eq!(r.protocol_path, "system/updater@1.0.0", "загрузчик идёт в ресурсы бандла");
+        assert!(install.path().join("updater@1.0.0").is_dir(), "папку 0.3 никто не трогает (откат на 0.3)");
+
+        // Проверка до выпуска: ручная .dev перекрывает системный.
+        legacy_folder(install.path(), "updater@1.0.0.dev", "updater", "1.0.0");
+        let r = catalog.resolve("updater", "1.0.0", None, false, install.path()).unwrap();
+        assert_eq!((r.source.as_str(), r.key.as_str()), ("manual", "updater@1.0.0.dev"));
+        fs::remove_dir_all(install.path().join("updater@1.0.0.dev")).unwrap();
+
+        // dev-сборка из distr-plugins в dev-режиме — тоже выше бандла.
+        let dev_root = TempDirGuard::new("system-dev-root");
+        legacy_folder(dev_root.path(), "updater@1.0.0", "updater", "1.0.0");
+        let r = catalog.resolve("updater", "1.0.0", None, true, dev_root.path()).unwrap();
+        assert_eq!(r.source, "dev");
+
+        // Без бандла (сборка программы без ресурсов) — прежнее поведение: папка 0.3.
+        fs::remove_dir_all(resource.path().join("system")).unwrap();
+        let r = catalog.resolve("updater", "1.0.0", None, false, install.path()).unwrap();
+        assert_eq!(r.source, "0.3");
+    }
+
+    #[test]
+    fn набор_с_id_системного_плагина_его_не_перекрывает() {
+        let signer = TestSigner::new();
+        let (_install, resource, mut catalog) = signed_state("system-vs-set", &signer);
+        put_system(resource.path(), "remoteWorker", "1.0.0", "export const v = 'bundle';\n");
+        let fake = signer.build("remoteWorker", "1.0.0", 7, "из каталога");
+        catalog.install_set_with(signed_set(30, &[&fake]), true, archive_source(&[&fake])).unwrap();
+        let r = catalog.resolve("remoteWorker", "1.0.0", None, false, Path::new("/nonexistent")).unwrap();
+        assert_eq!((r.source.as_str(), r.protocol_path.as_str()), ("system", "system/remoteWorker@1.0.0"));
+        // Набор задачи тоже не дотягивается до системного.
+        let r = catalog.resolve("remoteWorker", "1.0.0", Some(30), false, Path::new("/nonexistent")).unwrap();
+        assert_eq!(r.source, "system");
+    }
+
+    /// 5.3 целиком на разных сборках: starter без сети → current с сайта (часть
+    /// сборок совпадает со starter и не копируется) → откат на набор с меньшим
+    /// номером → снова свой current. Starter не перекрывает назначенный набор ни
+    /// разу, а уборка его не трогает.
+    #[test]
+    fn starter_current_и_откат_на_разных_сборках() {
+        let signer = TestSigner::new();
+        let (install, resource, mut catalog) = signed_state("starter-flow", &signer);
+        let file_info_1 = signer.build("fileInfo", "0.2", 1, "fileInfo 1");
+        let overlay_1 = signer.build("overlayAndOffset", "0.2", 1, "overlay 1");
+        let file_info_2 = signer.build("fileInfo", "0.2", 2, "fileInfo 2");
+        let file_info_3 = signer.build("fileInfo", "0.2", 3, "fileInfo 3");
+        let all = [&file_info_1, &overlay_1, &file_info_2, &file_info_3];
+
+        // Установщик принёс набор 20: fileInfo 0.2.2 + overlay 0.2.1.
+        put_starter(resource.path(), &signed_set(20, &[&file_info_2, &overlay_1]), &[&file_info_2, &overlay_1]);
+
+        // 1. Чистая машина без сети: обе ноды — из starter.
+        for (id, key) in [("fileInfo", "fileInfo@0.2.2"), ("overlayAndOffset", "overlayAndOffset@0.2.1")] {
+            let r = catalog.resolve(id, "0.2", None, false, install.path()).unwrap();
+            assert_eq!((r.source.as_str(), r.key.as_str(), r.set_number), ("starter", key, Some(20)));
+            assert_eq!(r.protocol_path, format!("starter/{key}"));
+        }
+
+        // 2. Сайт назначил набор 25: fileInfo 0.2.3 (новая) + overlay 0.2.1 (как в starter).
+        let report = catalog.install_set_with(signed_set(25, &[&file_info_3, &overlay_1]), true, archive_source(&all)).unwrap();
+        assert_eq!((report.installed, report.reused), (1, 1), "совпавший со starter хеш не качается и не копируется");
+        assert!(!install.path().join("overlayAndOffset@0.2.1").exists());
+        let r = catalog.resolve("fileInfo", "0.2", None, false, install.path()).unwrap();
+        assert_eq!((r.source.as_str(), r.key.as_str(), r.set_number), ("current", "fileInfo@0.2.3", Some(25)));
+        let r = catalog.resolve("overlayAndOffset", "0.2", None, false, install.path()).unwrap();
+        assert_eq!((r.source.as_str(), r.protocol_path.as_str()), ("current", "starter/overlayAndOffset@0.2.1"));
+
+        // 3. Откат админом на набор 18 (< starter 20) с fileInfo 0.2.1 — current важнее starter.
+        let report = catalog.install_set_with(signed_set(18, &[&file_info_1, &overlay_1]), true, archive_source(&all)).unwrap();
+        assert_eq!((report.installed, report.reused, report.activated), (1, 1, true));
+        catalog.cleanup().unwrap();
+        let r = catalog.resolve("fileInfo", "0.2", None, false, install.path()).unwrap();
+        assert_eq!((r.source.as_str(), r.key.as_str(), r.set_number), ("current", "fileInfo@0.2.1", Some(18)));
+        assert!(resource.path().join("starter").join("fileInfo@0.2.2").is_dir(), "уборка не трогает starter");
+
+        // 4. После перезапуска (новое состояние, тот же диск) — тот же откат, без сети.
+        let mut restarted = PluginCatalogState::new(install.path().to_path_buf(), resource.path().to_path_buf())
+            .with_trusted_keys(vec![signer.key.clone()]);
+        restarted.restore_current().unwrap();
+        let r = restarted.resolve("fileInfo", "0.2", None, false, install.path()).unwrap();
+        assert_eq!((r.source.as_str(), r.key.as_str()), ("current", "fileInfo@0.2.1"));
+        assert!(restarted.set_is_applied(&signed_set(18, &[&file_info_1, &overlay_1])).unwrap(), "тот же набор — качать нечего");
+        assert!(!restarted.set_is_applied(&signed_set(25, &[&file_info_3, &overlay_1])).unwrap());
+    }
+
+    /// Новая версия программы принесла другой starter: сборки current, жившие в
+    /// старом starter, пропали. Набор не считается применённым (виток докачает), а
+    /// до докачки линия не падает — её даёт новый starter.
+    #[test]
+    fn current_из_прежнего_starter_докачивается_после_обновления_программы() {
+        let signer = TestSigner::new();
+        let (install, resource, mut catalog) = signed_state("starter-upgrade", &signer);
+        let old = signer.build("fileInfo", "0.2", 4, "старый starter");
+        let new = signer.build("fileInfo", "0.2", 5, "новый starter");
+        put_starter(resource.path(), &signed_set(40, &[&old]), &[&old]);
+        catalog.install_set_with(signed_set(40, &[&old]), true, archive_source(&[&old])).unwrap();
+        assert!(!install.path().join("fileInfo@0.2.4").exists(), "сборка жила только в ресурсах");
+
+        // «Обновили программу»: ресурсы заменены.
+        fs::remove_dir_all(resource.path().join("starter")).unwrap();
+        put_starter(resource.path(), &signed_set(41, &[&new]), &[&new]);
+        let mut after = PluginCatalogState::new(install.path().to_path_buf(), resource.path().to_path_buf())
+            .with_trusted_keys(vec![signer.key.clone()]);
+        after.restore_current().unwrap();
+        assert!(!after.set_is_applied(&signed_set(40, &[&old])).unwrap(), "сборки current нет на диске — качать");
+        let r = after.resolve("fileInfo", "0.2", None, false, install.path()).unwrap();
+        assert_eq!((r.source.as_str(), r.key.as_str()), ("starter", "fileInfo@0.2.5"), "до докачки работает новый starter");
+        let report = after.install_set_with(signed_set(40, &[&old]), true, archive_source(&[&old])).unwrap();
+        assert_eq!(report.installed, 1);
+        let r = after.resolve("fileInfo", "0.2", None, false, install.path()).unwrap();
+        assert_eq!((r.source.as_str(), r.key.as_str()), ("current", "fileInfo@0.2.4"));
+    }
+
+    #[test]
+    fn подпись_проверяется_до_скачивания() {
+        let signer = TestSigner::new();
+        let other = TestSigner::new();
+        let (_install, _resource, catalog) = signed_state("precheck", &signer);
+        let good = signer.build("fileInfo", "0.2", 1, "ok");
+        let foreign = other.build("overlayAndOffset", "0.2", 1, "чужой ключ");
+        catalog.precheck_set(&signed_set(1, &[&good])).unwrap();
+        let err = catalog.precheck_set(&signed_set(2, &[&good, &foreign])).unwrap_err();
+        assert!(err.contains("неизвестный ключ подписи"), "{err}");
+    }
+
+    #[test]
+    fn сломанный_starter_не_роняет_остальные_линии() {
+        let signer = TestSigner::new();
+        let other = TestSigner::new();
+        let (install, resource, mut catalog) = signed_state("starter-broken", &signer);
+        // starter подписан чужим ключом — не используется, но 0.3 и системные работают.
+        let foreign = other.build("fileInfo", "0.2", 1, "чужой");
+        put_starter(resource.path(), &signed_set(9, &[&foreign]), &[&foreign]);
+        legacy_folder(install.path(), "copyFile@0.1", "copyFile", "0.1");
+        let r = catalog.resolve("copyFile", "0.1", None, false, install.path()).unwrap();
+        assert_eq!(r.source, "0.3");
+        let err = catalog.resolve("fileInfo", "0.2", None, false, install.path()).unwrap_err();
+        assert!(err.contains("starter"), "причина называет starter: {err}");
+        let status = catalog.status(false, install.path(), true, false);
+        assert_eq!(status.starter_set, None);
+        assert!(status.starter_error.is_some());
+    }
+
+    /// Список плагинов (окна, NODE_WIN) строится тем же resolver'ом: на чистой
+    /// машине в нём системные и стартовые плагины из ресурсов, ручная сборка
+    /// перекрывает линию, после смены набора запись указывает на новую сборку.
+    #[test]
+    fn список_плагинов_совпадает_с_resolver() {
+        use super::super::plugin_commands::reload_plugins;
+        let signer = TestSigner::new();
+        let (install, resource, mut catalog) = signed_state("plugin-list", &signer);
+        let file_info_1 = signer.build("fileInfo", "0.2", 1, "1");
+        let file_info_2 = signer.build("fileInfo", "0.2", 2, "2");
+        put_starter(resource.path(), &signed_set(5, &[&file_info_1]), &[&file_info_1]);
+        put_system(resource.path(), "updater", "1.0.0", "export const v = 1;\n");
+        put_system(resource.path(), "remoteWorker", "1.0.0", "export const v = 1;\n");
+        legacy_folder(install.path(), "copyFile@0.1", "copyFile", "0.1");
+
+        let mut plugins = manager(install.path(), false);
+        reload_plugins(&mut plugins, &mut catalog).unwrap();
+        let path_of = |p: &super::super::plugin_commands::PluginManagerState, key: &str| {
+            p.plugins.get(key).map(|l| PathBuf::from(&l.path)).unwrap_or_else(|| panic!("нет {key} в списке: {:?}", p.plugins.keys().collect::<Vec<_>>()))
+        };
+        assert_eq!(path_of(&plugins, "fileInfo@0.2"), resource.path().join("starter").join("fileInfo@0.2.1"));
+        assert_eq!(path_of(&plugins, "updater@1.0.0"), resource.path().join("system").join("updater@1.0.0"));
+        assert_eq!(path_of(&plugins, "remoteWorker@1.0.0"), resource.path().join("system").join("remoteWorker@1.0.0"));
+        assert_eq!(path_of(&plugins, "copyFile@0.1"), install.path().join("copyFile@0.1"));
+
+        // Набор с сайта: запись линии переезжает на сборку набора.
+        catalog.install_set_with(signed_set(6, &[&file_info_2]), true, archive_source(&[&file_info_2])).unwrap();
+        reload_plugins(&mut plugins, &mut catalog).unwrap();
+        assert_eq!(path_of(&plugins, "fileInfo@0.2"), install.path().join("fileInfo@0.2.2"));
+
+        // Ручная .dev перекрывает линию в списке так же, как при запуске.
+        let bytes = archive_source(&[&file_info_1])(&file_info_1.0).unwrap();
+        install_manual_archive(&bytes, install.path(), super::super::plugin_commands::SUPPORTED_API_VERSIONS).unwrap();
+        reload_plugins(&mut plugins, &mut catalog).unwrap();
+        assert_eq!(path_of(&plugins, "fileInfo@0.2"), install.path().join("fileInfo@0.2.dev"));
+        fs::remove_dir_all(install.path().join("fileInfo@0.2.dev")).unwrap();
+        reload_plugins(&mut plugins, &mut catalog).unwrap();
+        assert_eq!(path_of(&plugins, "fileInfo@0.2"), install.path().join("fileInfo@0.2.2"));
+
+        // Свободная старая сборка набора (не current) в список не попадает мимо resolver.
+        clone_build_as(install.path(), "fileInfo@0.2.2", "fileInfo@0.2.9");
+        reload_plugins(&mut plugins, &mut catalog).unwrap();
+        assert_eq!(path_of(&plugins, "fileInfo@0.2"), install.path().join("fileInfo@0.2.2"));
+        assert_eq!(plugins.plugins.len(), 4);
+    }
+
+    #[test]
+    fn состояние_каталога_для_окна() {
+        let signer = TestSigner::new();
+        let (install, resource, mut catalog) = signed_state("status", &signer);
+        let file_info_1 = signer.build("fileInfo", "0.2", 1, "1");
+        let file_info_2 = signer.build("fileInfo", "0.2", 2, "2");
+        let overlay_1 = signer.build("overlayAndOffset", "0.2", 1, "o");
+        put_starter(resource.path(), &signed_set(5, &[&file_info_1, &overlay_1]), &[&file_info_1, &overlay_1]);
+        put_system(resource.path(), "updater", "1.0.0", "export const v = 1;\n");
+        legacy_folder(install.path(), "copyFile@0.1", "copyFile", "0.1");
+
+        let status = catalog.status(false, install.path(), true, true);
+        assert_eq!((status.current_set, status.starter_set, status.active_set), (None, Some(5), ActiveSetSource::Starter));
+
+        // Набор 6 с сайта, задача держит его; затем current уходит на 7 — 0.2.2 «держит задача».
+        let all = [&file_info_1, &file_info_2, &overlay_1];
+        catalog.install_set_with(signed_set(6, &[&file_info_2, &overlay_1]), true, archive_source(&all)).unwrap();
+        catalog.hold_set("task-1", 6).unwrap();
+        catalog.install_set_with(signed_set(7, &[&file_info_1, &overlay_1]), true, archive_source(&all)).unwrap();
+        legacy_folder(install.path(), "overlayAndOffset@0.2.dev", "overlayAndOffset", "0.2");
+
+        let status = catalog.status(false, install.path(), true, true);
+        assert_eq!((status.current_set, status.active_set), (Some(7), ActiveSetSource::Current));
+        let find = |key: &str, source: PluginBuildSource| {
+            status.builds.iter().find(|b| b.key == key && b.source == source).cloned().unwrap_or_else(|| panic!("нет {key} {source:?}"))
+        };
+        let held = find("fileInfo@0.2.2", PluginBuildSource::Set);
+        assert_eq!(held.held_by_tasks, vec!["task-1".to_string()]);
+        assert!(!held.active && !held.in_current);
+        // fileInfo 0.2.1 набора 7 совпадает со starter: в app_data её нет, current
+        // берёт её из ресурсов — это одна и та же запись «starter, в current, активна».
+        assert!(!status.builds.iter().any(|b| b.key == "fileInfo@0.2.1" && b.source == PluginBuildSource::Set));
+        let active = find("fileInfo@0.2.1", PluginBuildSource::Starter);
+        assert!(active.active && active.in_current && active.in_starter, "{active:?}");
+        let manual = find("overlayAndOffset@0.2.dev", PluginBuildSource::Manual);
+        assert!(manual.active && manual.version == "0.2.dev", "{manual:?}");
+        let overlay = find("overlayAndOffset@0.2.1", PluginBuildSource::Starter);
+        assert!(overlay.in_current && !overlay.active, "ручная перекрывает набор: {overlay:?}");
+        assert!(find("updater@1.0.0", PluginBuildSource::System).active);
+        let legacy = find("copyFile@0.1", PluginBuildSource::Legacy);
+        assert!(legacy.active && legacy.line == "0.1");
+    }
+
+    /// Сквозная проверка формата: стартовый набор, разложенный настоящим
+    /// `plugins-dev/_packScripts/starter-set.mjs`, читается и разрешается программой
+    /// (подпись, хеш, ключ `starter/` в plugin://). Запуск:
+    /// `FFWS_STARTER_RESOURCE=<папка, где лежит starter/> FFWS_PLUGIN_TRUSTED_KEYS=<ключи.json>
+    ///  cargo test --lib стартовый_набор_из_скрипта -- --ignored`
+    #[test]
+    #[ignore = "нужен набор, разложенный starter-set.mjs, и FFWS_STARTER_RESOURCE"]
+    fn стартовый_набор_из_скрипта_читается_программой() {
+        let resource = PathBuf::from(std::env::var_os("FFWS_STARTER_RESOURCE").expect("FFWS_STARTER_RESOURCE"));
+        let keys_path = std::env::var_os(DEV_TRUSTED_KEYS_ENV).expect("FFWS_PLUGIN_TRUSTED_KEYS");
+        let keys = dev_trusted_keys_from(Some(Path::new(&keys_path)));
+        let install = TempDirGuard::new("script-starter-install");
+        let mut catalog = PluginCatalogState::new(install.path().to_path_buf(), resource).with_trusted_keys(keys);
+        let starter = catalog.starter_set().unwrap().expect("starter/set.json");
+        assert!(!starter.builds.is_empty());
+        for build in &starter.builds {
+            let r = catalog.resolve(&build.id, &build.line, None, false, install.path()).unwrap();
+            assert_eq!((r.source.as_str(), r.key.clone()), ("starter", build.key()));
+            assert_eq!(r.protocol_path, format!("starter/{}", build.key()));
+            println!("starter {}: {} → {}", starter.number, build.key(), r.protocol_path);
+        }
+        // Первый набор с сайта = тот же starter: ничего не качается и не копируется.
+        let report = catalog.install_set_with(starter.clone(), true, |b| Err(format!("{}: качать нельзя", b.key()))).unwrap();
+        assert_eq!((report.installed, report.reused), (0, starter.builds.len()));
+    }
+
+    /// Задача 6.3 по коду: папки 0.3 (`<id>@<линия>`, ручные v1) после всех
+    /// действий 0.4 (набор, откат, уборка, ручная установка, список) остаются
+    /// байт-в-байт, 0.4 их видит, а правило загрузки 0.3 (apiVersion == 1, ключ
+    /// `id@version`, скрытые пропускаются) находит ровно свои плагины: сборки
+    /// каталога v2 и служебные `.sets` ему не видны. Сам откат установщиком — руками.
+    #[test]
+    fn миграция_0_3_папки_целы_и_0_3_видит_свои_плагины() {
+        use super::super::plugin_commands::reload_plugins;
+        let signer = TestSigner::new();
+        let (install, _resource, mut catalog) = signed_state("migration-03", &signer);
+        legacy_folder(install.path(), "copyFile@0.1", "copyFile", "0.1");
+        legacy_folder(install.path(), "fileInfo@0.1", "fileInfo", "0.1");
+        legacy_folder(install.path(), "updater@1.0.0", "updater", "1.0.0");
+        let snapshot = |root: &Path| -> BTreeMap<String, String> {
+            ["copyFile@0.1", "fileInfo@0.1", "updater@1.0.0"].iter().map(|k| (k.to_string(), content_hash(&root.join(k)).unwrap())).collect()
+        };
+        let before = snapshot(install.path());
+
+        let file_info_1 = signer.build("fileInfo", "0.2", 1, "1");
+        let file_info_2 = signer.build("fileInfo", "0.2", 2, "2");
+        let all = [&file_info_1, &file_info_2];
+        catalog.install_set_with(signed_set(1, &[&file_info_1]), true, archive_source(&all)).unwrap();
+        catalog.install_set_with(signed_set(2, &[&file_info_2]), true, archive_source(&all)).unwrap();
+        catalog.cleanup().unwrap();
+        catalog.install_set_with(signed_set(1, &[&file_info_1]), true, archive_source(&all)).unwrap();
+        catalog.cleanup().unwrap();
+        let mut plugins = manager(install.path(), false);
+        reload_plugins(&mut plugins, &mut catalog).unwrap();
+        assert_eq!(snapshot(install.path()), before, "0.4 не меняет и не удаляет папки 0.3");
+
+        // 0.4 видит линии 0.3 рядом с линией из набора.
+        for key in ["copyFile@0.1", "fileInfo@0.1", "fileInfo@0.2"] {
+            assert!(plugins.plugins.contains_key(key), "0.4 не видит {key}");
+        }
+
+        // Правило 0.3 (plugin_commands.rs на 0.3.x): папки с '@', не скрытые,
+        // apiVersion == 1, ключ id@version из plugin.json.
+        let mut seen_by_03: Vec<String> = fs::read_dir(install.path())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().is_dir())
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|name| !name.starts_with('.') && name.contains('@'))
+            .filter_map(|name| {
+                let raw = fs::read_to_string(install.path().join(&name).join("plugin.json")).ok()?;
+                let v: serde_json::Value = serde_json::from_str(&raw).ok()?;
+                if v["apiVersion"] != 1 {
+                    return None;
+                }
+                Some(format!("{}@{}", v["id"].as_str()?, v["version"].as_str()?))
+            })
+            .collect();
+        seen_by_03.sort();
+        assert_eq!(seen_by_03, vec!["copyFile@0.1", "fileInfo@0.1", "updater@1.0.0"], "0.3 после отката видит ровно свои плагины");
     }
 }

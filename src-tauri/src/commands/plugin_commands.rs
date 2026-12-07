@@ -178,6 +178,7 @@ impl PluginManagerState {
 #[allow(unused_variables)]
 pub fn plugin_manager_init(
     state: tauri::State<'_, std::sync::Mutex<PluginManagerState>>,
+    catalog: tauri::State<'_, std::sync::Mutex<super::plugin_catalog::PluginCatalogState>>,
     app: tauri::AppHandle,
 ) -> Result<bool, String> {
     // Загружаем все плагины
@@ -192,7 +193,6 @@ pub fn plugin_manager_init(
         }
 
         let plugins_path = state_guard.plugins_path.clone();
-        let api_versions = state_guard.api_versions;
         let is_dev = state_guard.is_dev;
 
         println!("[PluginManager] ========== INIT ==========");
@@ -222,9 +222,11 @@ pub fn plugin_manager_init(
             fs::create_dir_all(&plugins_path).map_err(|e| e.to_string())?;
         }
 
+        // Замки: каталог, затем менеджер — тот же порядок, что у витка каталога.
+        let mut catalog_guard = catalog.lock().map_err(|e| e.to_string())?;
         let mut state_guard = state.lock().map_err(|e| e.to_string())?;
-        println!("[PluginManager] Calling load_all_plugins...");
-        load_all_plugins(&mut state_guard, &plugins_path, api_versions)?;
+        println!("[PluginManager] Calling reload_plugins...");
+        reload_plugins(&mut state_guard, &mut catalog_guard)?;
         println!("[PluginManager] Total loaded plugins: {}", state_guard.plugins.len());
         println!("[PluginManager] ========== END INIT ==========");
     }
@@ -232,6 +234,34 @@ pub fn plugin_manager_init(
     Ok(true)
 }
 
+/// Список плагинов заново: сначала то, что выбирает resolver каталога для каждой
+/// известной линии (ручная → dev → системная → current → starter → 0.3), затем
+/// остальные папки установки как раньше. Так окна видят ровно ту сборку, на которой
+/// нода выполнится, а системные и стартовые плагины из ресурсов бандла — в общем
+/// списке рядом с установленными. Порядок замков у вызывающих: каталог, затем менеджер.
+pub(crate) fn reload_plugins(
+    state: &mut PluginManagerState,
+    catalog: &mut super::plugin_catalog::PluginCatalogState,
+) -> Result<(), String> {
+    let plugins_path = state.plugins_path.clone();
+    if !plugins_path.exists() {
+        fs::create_dir_all(&plugins_path).map_err(|e| e.to_string())?;
+    }
+    state.plugins.clear();
+    let api_versions = state.api_versions;
+    for resolution in catalog.effective_plugins(state.is_dev, &plugins_path) {
+        let path = PathBuf::from(&resolution.path);
+        let folder = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        if let Err(e) = load_plugin_internal(state, &path, &folder, api_versions) {
+            eprintln!("[PluginManager] {} ({}): {}", resolution.key, resolution.source, e);
+        }
+    }
+    load_all_plugins(state, &plugins_path, api_versions)
+}
+
+/// Остальные папки установки по старому правилу (ключ `id@version` из plugin.json,
+/// первый выигрывает). Каталожные сборки `<id>@<линия>.<сборка>` сюда не попадают:
+/// их выбирает только resolver — по подписи, хешу и текущему набору.
 pub(crate) fn load_all_plugins(state: &mut PluginManagerState, plugins_path: &PathBuf, api_versions: &[i32]) -> Result<(), String> {
     if !plugins_path.exists() {
         fs::create_dir_all(plugins_path).map_err(|e| e.to_string())?;
@@ -254,6 +284,9 @@ pub(crate) fn load_all_plugins(state: &mut PluginManagerState, plugins_path: &Pa
 
         // Пропускаем скрытые и системные файлы
         if folder_name.starts_with('.') || !folder_name.contains('@') {
+            continue;
+        }
+        if super::plugin_catalog::is_catalog_build_dir(&path, &folder_name) {
             continue;
         }
 
@@ -857,6 +890,7 @@ pub fn plugin_manager_call(
 pub fn plugin_manager_install(
     file_path: String,
     state: tauri::State<'_, std::sync::Mutex<PluginManagerState>>,
+    catalog: tauri::State<'_, std::sync::Mutex<super::plugin_catalog::PluginCatalogState>>,
     app: tauri::AppHandle,
 ) -> Result<PluginInfo, String> {
     println!("[PluginManager] Installing plugin from: {}", file_path);
@@ -889,15 +923,23 @@ pub fn plugin_manager_install(
 
     println!("[PluginManager] Extracted to: {:?}", dest_path);
 
-    // Загружаем плагин
-    let mut state_ref = state.lock().map_err(|e| e.to_string())?;
-    load_plugin_internal(&mut state_ref, &dest_path, &folder_name, api_versions)?;
-    drop(state_ref);
+    // Список заново: ручная сборка перекрывает линию (resolver ставит её первой),
+    // поэтому запись `id@линия` теперь указывает на папку `.dev`. Раньше здесь
+    // грузилась одна папка по правилу «первый выигрывает»: при уже загруженной
+    // сборке набора той же линии ручная в список не попадала, а поиск по ключу
+    // `.dev` возвращал «PluginInfo not found» при успешной установке.
+    {
+        let mut catalog_guard = catalog.lock().map_err(|e| e.to_string())?;
+        let mut state_ref = state.lock().map_err(|e| e.to_string())?;
+        reload_plugins(&mut state_ref, &mut catalog_guard)?;
+    }
 
-    // Возвращаем инфо. В карте плагинов ключ — имя папки (`.dev`), в манифесте — линия.
-    let lookup_version = format!("{}.dev", manifest.version);
-    let info = plugin_manager_get_plugin(manifest.id, Some(lookup_version), state.clone())?;
+    // Ключ в карте плагинов — `id@линия` (version в plugin.json — линия).
+    let info = plugin_manager_get_plugin(manifest.id, Some(manifest.version), state.clone())?;
     let info = info.ok_or_else(|| format!("PluginInfo not found after install: {}", folder_name))?;
+    if Path::new(&info.path) != dest_path.as_path() {
+        return Err(format!("ручная сборка {} установлена, но линию выбирает {}", folder_name, info.path));
+    }
     // Успешная ручная установка — сигнал всем окнам обновить списки без
     // перезапуска (use-plugin-catalog, спека plugin-install). Частичных ручных
     // установок не бывает: ошибка выше прерывает функцию до эмита.
@@ -1042,26 +1084,36 @@ pub fn plugin_manager_delete(
     plugin_id: String,
     version: String,
     state: tauri::State<'_, std::sync::Mutex<PluginManagerState>>,
+    catalog: tauri::State<'_, std::sync::Mutex<super::plugin_catalog::PluginCatalogState>>,
     app: tauri::AppHandle,
 ) -> Result<(), String> {
     // Проверяем ДО склейки: дальше по коду стоит fs::remove_dir_all.
     validate_path_component(&plugin_id, "plugin_id")?;
     validate_path_component(&version, "version")?;
 
+    // Папка — `<id>@<version>` в папке установки: ручная `0.2.dev`, папка 0.3
+    // `0.2`. Сборки набора `<линия>.<сборка>` удаляет только уборка каталога: их
+    // держат current и задачи, ручное удаление сломало бы набор. Ресурсы бандла
+    // (starter, системные) этим путём недостижимы — они не в папке установки.
     let key = format!("{}@{}", plugin_id, version);
-
-    // Выгружаем если загружен
-    let mut state_ref = state.lock().map_err(|e| e.to_string())?;
-    state_ref.plugins.remove(&key);
-    
-    // Удаляем папку с диска
-    let folder_name = &key;
-    let plugin_path = state_ref.plugins_path.join(folder_name);
-    drop(state_ref);
+    let plugin_path = state.lock().map_err(|e| e.to_string())?.plugins_path.join(&key);
+    if super::plugin_catalog::is_catalog_build_dir(&plugin_path, &key) {
+        return Err(format!(
+            "{} — сборка набора каталога, её убирает каталог; снять можно ручную сборку (.dev)",
+            key
+        ));
+    }
 
     if plugin_path.exists() {
         fs::remove_dir_all(&plugin_path).map_err(|e| e.to_string())?;
         println!("[PluginManager] Deleted plugin from disk: {:?}", plugin_path);
+    }
+
+    // Список заново: снятая ручная сборка уступает линию набору / starter / 0.3.
+    {
+        let mut catalog_guard = catalog.lock().map_err(|e| e.to_string())?;
+        let mut state_ref = state.lock().map_err(|e| e.to_string())?;
+        reload_plugins(&mut state_ref, &mut catalog_guard)?;
     }
 
     // Снятие ручной сборки (override) — то же событие, что установка и смена

@@ -10,8 +10,9 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { verifyPluginArchive } from './plugin-archive.js';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { parseSignedBuildBytes } from './plugin-signature.js';
+import { compareAppVersions } from './starter-set.mjs';
 
 const json = (res, status, value) => {
 	res.writeHead(status, { 'content-type': 'application/json' });
@@ -35,7 +36,9 @@ export async function createMockCatalog({ trustedKeys, publishToken = 'mock-publ
 		builds: [],
 		drafts: [],
 		test: [],
-		current: { number: 8 },
+		// current — номер и ключи сборок (id\0line\0build). Пустой список — «набор без
+		// сборок»; makeCurrent() делает текущим открытый черновик, как админ на сайте.
+		current: { number: 8, buildKeys: [] },
 		pluginsRevision: 23,
 		siteSet: 8,
 		nextDraftNumber: 1,
@@ -127,7 +130,58 @@ export async function createMockCatalog({ trustedKeys, publishToken = 'mock-publ
 			}
 			if (req.method === 'GET' && url.pathname === '/api/plugins/release-set') {
 				if (bearer(req) !== readToken) return json(res, 403, { message: 'read token required' });
-				return json(res, 200, { set: database.current });
+				// Как сайт (catalog-delivery.ts): semver app и список api обязательны,
+				// отдаётся только current, несовместимые сборки — в unavailable.
+				const app = url.searchParams.get('app');
+				const api = url.searchParams.get('api');
+				let validApp = false;
+				try {
+					compareAppVersions(app ?? '', '0.0.0');
+					validApp = true;
+				} catch {
+					validApp = false;
+				}
+				if (!validApp || !/^[1-9]\d{0,2}(,[1-9]\d{0,2}){0,7}$/.test(api ?? '')) {
+					return json(res, 400, { message: 'Valid semver app and an api list are required.', code: 'invalid-compatibility' });
+				}
+				if (!database.current) return json(res, 404, { message: 'No current plugin set exists.', code: 'no-current-set' });
+				const apiList = api.split(',');
+				const builds = [];
+				const unavailable = [];
+				for (const key of database.current.buildKeys) {
+					const stored = database.builds.find((item) => keyOf({ ...item, id: item.pluginId }) === key);
+					if (!stored) continue;
+					if (apiList.includes(stored.apiVersion) && compareAppVersions(stored.minApp, app) <= 0) builds.push(stored);
+					else unavailable.push({ pluginId: stored.pluginId, line: stored.line, minApp: stored.minApp, apiVersion: Number(stored.apiVersion) });
+				}
+				const ids = builds.map((b) => b.id).sort();
+				return json(res, 200, {
+					set: database.current.number,
+					pluginsRevision: createHash('sha1').update(`${database.current.number}:${ids.join(',')}`).digest('hex'),
+					builds: builds.map((stored) => ({
+						id: stored.pluginId,
+						buildId: stored.id,
+						line: stored.line,
+						build: stored.build,
+						hash: stored.hash,
+						apiVersion: Number(stored.apiVersion),
+						minApp: stored.minApp,
+						keyId: stored.keyId,
+						signature: stored.signature,
+						buildJson: stored.buildJson,
+						archiveUrl: `http://127.0.0.1:${server.address().port}/archives/${encodeURIComponent(stored.s3Key)}?X-Amz-Signature=mock`,
+						archiveUrlExpiresIn: 3600,
+					})),
+					unavailable,
+				});
+			}
+			// «Подписанная ссылка» склада: без токена, как presigned URL бакета.
+			if (req.method === 'GET' && url.pathname.startsWith('/archives/')) {
+				const key = decodeURIComponent(url.pathname.slice('/archives/'.length));
+				const object = storage.find((item) => item.key === key);
+				if (!object) return json(res, 404, { message: 'NoSuchKey' });
+				res.writeHead(200, { 'content-type': 'application/zip', 'content-length': object.bytes.length });
+				return res.end(object.bytes);
 			}
 			return json(res, 404, { message: 'not found' });
 		} catch (error) {
@@ -143,6 +197,14 @@ export async function createMockCatalog({ trustedKeys, publishToken = 'mock-publ
 		publishToken,
 		readToken,
 		adminToken,
+		/** Как «Сделать текущим» в админке: открытый черновик становится current. */
+		makeCurrent: () => {
+			const draft = database.drafts.find((item) => item.status === 'draft');
+			if (!draft) throw new Error('mock: нет открытого черновика');
+			draft.status = 'current';
+			database.current = { number: draft.number, buildKeys: [...draft.buildKeys] };
+			return database.current.number;
+		},
 		close: async () => {
 			await new Promise((resolve) => server.close(resolve));
 			await fs.rm(workspace, { recursive: true, force: true });

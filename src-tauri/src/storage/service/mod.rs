@@ -313,6 +313,10 @@ pub struct StorageService {
     /// (`relocate.rs`). Пересобирается каждым тиком переноса.
     dir_conflicts: StdMutex<HashMap<String, relocate::DirConflict>>,
     http: reqwest::Client,
+    /// Счётчик подключений: растёт на каждом `attach`. По нему виток каталога
+    /// плагинов видит «только что подключились» (в том числе переподключение к
+    /// другому сайту между тиками) и сразу спрашивает набор.
+    attach_generation: std::sync::atomic::AtomicU64,
 }
 
 impl Default for StorageService {
@@ -340,7 +344,13 @@ impl StorageService {
             known_settings_revision: std::sync::atomic::AtomicI64::new(-1),
             dir_conflicts: StdMutex::new(HashMap::new()),
             http: reqwest::Client::new(),
+            attach_generation: std::sync::atomic::AtomicU64::new(0),
         }
+    }
+
+    /// Номер подключения (0 — ещё не подключались ни разу).
+    pub fn attach_generation(&self) -> u64 {
+        self.attach_generation.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Отметить, что с проектом работают. Зовётся из каждой точки касания.
@@ -390,6 +400,7 @@ impl StorageService {
         // не разберётся, и первое же обращение ушло бы мимо каталога.
         Self::build_dirs_into(&self.dirs, &sync);
         *self.sync.lock().await = Some(sync);
+        self.attach_generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         // Статистика спрашивает корень зеркала глобально: ей надо знать, уедет ли
         // её файл в облако.
         paths::set_global_mirror_root(Some(mirror_root.clone()));
@@ -846,15 +857,31 @@ impl StorageService {
         Ok(set)
     }
 
-    /// Скачать архив по подписанной ссылке. Тот же api-клиент с таймаутами:
-    /// зависшая ссылка не должна останавливать демон каталога.
-    pub async fn download_bytes(&self, url: &str) -> Result<Vec<u8>, String> {
-        let resp = self.http.get(url).send().await.map_err(|e| e.to_string())?;
-        if !resp.status().is_success() {
-            return Err(format!("архив {}: HTTP {}", url, resp.status()));
+    /// То же, что `plugins_set`, но «набора нет» (404 `no-plugin-set` — каталог пуст
+    /// или сайт без каталога) — это `Ok(None)`, а не ошибка: машина просто работает на
+    /// своём current/starter. Для независимой проверки набора (без `/delta`).
+    pub async fn plugins_set_optional(&self) -> Result<Option<crate::commands::plugin_catalog::PluginSet>, String> {
+        let p = self.require_provider()?;
+        match p
+            .plugins_set(env!("CARGO_PKG_VERSION"), super::client::PLUGIN_API_VERSIONS)
+            .await
+        {
+            Ok(set) => {
+                set.check_requested_api(super::client::PLUGIN_API_VERSIONS)?;
+                Ok(Some(set))
+            }
+            Err(super::types::StorageError::NotFound(_)) => Ok(None),
+            Err(e) => Err(e.to_string()),
         }
-        let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
-        Ok(bytes.to_vec())
+    }
+
+    /// Скачать архив плагина по подписанной ссылке. Клиент передачи с таймаутами
+    /// (соединение 15 с, простой 60 с — `http_client::transfer`) плюс общий потолок
+    /// на запрос `PLUGIN_ARCHIVE_TIMEOUT`: зависшая или ползущая ссылка заканчивается
+    /// ошибкой, набор не активируется, виток повторяется позже. `self.http` (без
+    /// таймаутов, им ходят заливки и докачки зеркала) сюда намеренно не берётся.
+    pub async fn download_bytes(&self, url: &str) -> Result<Vec<u8>, String> {
+        download_archive(crate::commands::http_client::transfer(), url, PLUGIN_ARCHIVE_TIMEOUT).await
     }
 
     pub async fn queue_ping(&self) -> Result<i64, String> {
@@ -1274,7 +1301,89 @@ fn file_mtime(path: &Path) -> Option<i64> {
         .map(|d| d.as_secs() as i64)
 }
 
+/// Общий потолок на скачивание ОДНОГО архива плагина. Сборки — десятки килобайт,
+/// редкие с бинарником-хелпером — до сотен мегабайт: 15 минут хватает и на медленной
+/// линии, а ссылка, которая «отвечает по байту в минуту», всё равно кончится.
+pub const PLUGIN_ARCHIVE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+/// Скачать архив с общим таймаутом запроса (включая тело). Отдельно от сервиса —
+/// чтобы проверить потолок тестом на локальном зависшем сервере.
+pub(crate) async fn download_archive(
+    client: &reqwest::Client,
+    url: &str,
+    total: std::time::Duration,
+) -> Result<Vec<u8>, String> {
+    let resp = client
+        .get(url)
+        .timeout(total)
+        .send()
+        .await
+        // without_url: текст ошибки reqwest иначе несёт ссылку с подписью целиком.
+        .map_err(|e| format!("архив {}: {}", redact_query(url), e.without_url()))?;
+    if !resp.status().is_success() {
+        return Err(format!("архив {}: HTTP {}", redact_query(url), resp.status()));
+    }
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("архив {}: {}", redact_query(url), e.without_url()))?;
+    Ok(bytes.to_vec())
+}
+
+/// Подписанная ссылка без параметров подписи — в журнал и в статус каталога.
+fn redact_query(url: &str) -> &str {
+    url.split('?').next().unwrap_or(url)
+}
+
 // ─── Тесты ───────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod download_tests {
+    use super::*;
+
+    /// Сервер принимает соединение и молчит: без общего таймаута запрос висел бы
+    /// вечно и держал виток каталога.
+    #[tokio::test]
+    async fn зависшая_ссылка_заканчивается_ошибкой_по_таймауту() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (sock, _) = listener.accept().await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+            drop(sock);
+        });
+        let started = std::time::Instant::now();
+        let err = download_archive(
+            crate::commands::http_client::transfer(),
+            &format!("http://{addr}/a.zip?X-Amz-Signature=secret"),
+            std::time::Duration::from_millis(500),
+        )
+        .await
+        .unwrap_err();
+        assert!(started.elapsed() < std::time::Duration::from_secs(10), "таймаут не сработал: {err}");
+        assert!(!err.contains("secret"), "подпись ссылки не должна попадать в текст ошибки: {err}");
+    }
+
+    #[tokio::test]
+    async fn ответ_не_2xx_ошибка_с_кодом() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = tokio::io::AsyncReadExt::read(&mut sock, &mut buf).await;
+            let _ = tokio::io::AsyncWriteExt::write_all(
+                &mut sock,
+                b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            )
+            .await;
+        });
+        let err = download_archive(crate::commands::http_client::transfer(), &format!("http://{addr}/a.zip"), PLUGIN_ARCHIVE_TIMEOUT)
+            .await
+            .unwrap_err();
+        assert!(err.contains("403"), "{err}");
+    }
+}

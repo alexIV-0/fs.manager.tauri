@@ -3026,6 +3026,32 @@ async pluginReleaseTask(taskId: string) : Promise<Result<null, string>> {
 }
 },
 /**
+ * Состояние каталога для «Настройки → Plugins»: номера current и starter, итог и
+ * время последней проверки, все сборки с источником (набор / starter / вручную /
+ * dev / 0.3 / системный), пометками «держит задача» и тем, какую выбирает resolver.
+ */
+async pluginCatalogStatus() : Promise<Result<PluginCatalogStatus, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin_catalog_status") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * «Проверить сейчас»: тот же запрос и тот же контур, что фоновый виток
+ * (`GET /api/storage/v1/plugins` → подписи → докачка → установка). Частичный набор
+ * не активируется. Ждёт идущий фоновый виток, а не запускает второй параллельно.
+ */
+async pluginCatalogCheckNow() : Promise<Result<PluginCatalogCheck, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin_catalog_check_now") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Вызывается init-скриптом при перехвате токена (если IPC доступен). Рассылает
  * событие в UI и закрывает окно. Внутренняя команда (не в TS-биндингах).
  */
@@ -3055,6 +3081,11 @@ export type AEResult = { success: boolean; data: JsonValue | null; error: string
  * его нет), поэтому при десериализации result.json по умолчанию None.
  */
 temp_script_path?: string | null }
+/**
+ * Какой набор действует для локальных графов: полученный с сайта, стартовый из
+ * установщика или никакой (только ручные/0.3/dev).
+ */
+export type ActiveSetSource = "current" | "starter" | "none"
 export type ArchiveDay = { date: string; items: number; bytes: number }
 /**
  * Одна строка листинга по ФАЙЛОВОМУ пути — то, чем колонки рисуют зеркало.
@@ -3089,6 +3120,34 @@ archived: boolean }
  * Хардкодить флаги нельзя: они меняются его релизами, а не нашими.
  */
 export type Capabilities = { apiVersion: number; multipart: boolean; rename: boolean; copy: boolean; sharing: boolean; clients?: boolean; originMtime?: boolean; contentHash?: boolean }
+/**
+ * Итог последнего обращения к каталогу (фоновый виток или «Проверить сейчас»).
+ */
+export type CatalogCheckResult = 
+/**
+ * Набор с сайта скачан, проверен и стал текущим.
+ */
+"installed" | 
+/**
+ * Сайт назначил тот же набор, что уже стоит: ничего не скачивалось.
+ */
+"unchanged" | 
+/**
+ * Сайт ответил, что набора для этой машины нет (404): работают current/starter.
+ */
+"noSet" | 
+/**
+ * Сеть, подпись, хеш или установка не удались: current не изменился.
+ */
+"failed" | 
+/**
+ * Каталог не синхронизируется: dev-программа без `FFWS_PLUGIN_CATALOG_LIVE=1`.
+ */
+"disabled" | 
+/**
+ * Хранилище не подключено: спросить сайт не с чем.
+ */
+"notConnected"
 export type ConnectionConfig = { 
 /**
  * Адрес сайта, например `https://hub.example.com`. Путь `/api/storage/v1`
@@ -3520,6 +3579,97 @@ mtime: number | null; fileId: string | null }
  * (success/stdout/stderr/error).
  */
 export type PluginBuildResult = { success: boolean; stdout: string; stderr: string; error?: string | null }
+/**
+ * Откуда сборка (для окна): набор с сайта, стартовый набор установщика, ручная
+ * `.fsmplug` (`.dev`), dev-папка разработчика, папка от 0.3, системный плагин бандла.
+ */
+export type PluginBuildSource = "set" | "starter" | "manual" | "dev" | "legacy" | "system"
+/**
+ * Одна сборка на диске или в ресурсах.
+ */
+export type PluginBuildStatus = { id: string; 
+/**
+ * Линия — то, что хранит граф (`0.2`, у системных — `1.0.0`).
+ */
+line: string; 
+/**
+ * Версия из имени папки: `0.2.1` (набор/starter), `0.2.dev` (вручную),
+ * `0.2` (0.3 или dev), `1.0.0` (системный).
+ */
+version: string; 
+/**
+ * Имя папки `<id>@<version>`. Для снятия ручной сборки:
+ * `plugin_manager_delete(id, version)` с этим `version` (`0.2.dev`).
+ */
+key: string; source: PluginBuildSource; 
+/**
+ * Resolver выбирает именно её для новых локальных запусков этой линии.
+ */
+active: boolean; 
+/**
+ * Входит в текущий набор с сайта.
+ */
+inCurrent: boolean; 
+/**
+ * Лежит в стартовом наборе установщика (ресурсы, только чтение).
+ */
+inStarter: boolean; 
+/**
+ * Незаконченные задачи, которые её держат («держит задача»).
+ */
+heldByTasks: string[]; 
+/**
+ * Путь для `plugin://` (с `starter/`/`system/` у ресурсов бандла).
+ */
+protocolPath: string; path: string }
+/**
+ * Ответ «Проверить сейчас»: итог этой проверки и свежий снимок состояния.
+ */
+export type PluginCatalogCheck = { result: CatalogCheckResult; error: string | null; 
+/**
+ * Что установлено и переиспользовано, если набор сменился.
+ */
+report: SetInstallReport | null; status: PluginCatalogStatus }
+/**
+ * Состояние каталога для «Настройки → Plugins» (`plugin_catalog_status`).
+ */
+export type PluginCatalogStatus = { 
+/**
+ * Номер текущего набора с сайта; `None` — ещё ни разу не получали.
+ */
+currentSet: number | null; 
+/**
+ * Номер стартового набора установщика; `None` — его нет в этой сборке программы.
+ */
+starterSet: number | null; 
+/**
+ * Стартовый набор есть, но не прошёл проверку подписи (тогда он не используется).
+ */
+starterError: string | null; activeSet: ActiveSetSource; 
+/**
+ * Ходит ли программа в каталог: release — да; dev — только с `FFWS_PLUGIN_CATALOG_LIVE=1`.
+ */
+syncEnabled: boolean; isDev: boolean; 
+/**
+ * Хранилище подключено (иначе спрашивать сайт не с чем).
+ */
+connected: boolean; 
+/**
+ * Виток идёт прямо сейчас.
+ */
+checking: boolean; 
+/**
+ * Время последней проверки и последнего успеха, мс Unix.
+ */
+lastCheckAt: number | null; lastSuccessAt: number | null; lastResult: CatalogCheckResult | null; lastError: string | null; 
+/**
+ * Номер, который сайт назначил машине при последнем ответе.
+ */
+siteSet: number | null; 
+/**
+ * Ревизия последнего успешно обработанного набора.
+ */
+pluginsRevision: string | null; builds: PluginBuildStatus[] }
 /**
  * Необязательные файлы сборки v2 (`files` в plugin.json).
  */

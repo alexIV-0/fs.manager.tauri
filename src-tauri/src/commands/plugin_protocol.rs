@@ -1,9 +1,14 @@
 // Кастомный URI-протокол `plugin://` для загрузки плагинов из renderer'а через `import()`.
 //
-// Resolver ищет файл по приоритету:
-//   1. <CARGO_MANIFEST_DIR>/../distr-plugins/<rest> — dev (только debug, имеет приоритет)
-//   2. <app_data_dir>/plugins/<rest>          — user-installed плагины (prod)
-//   3. <resource_dir>/plugins/<rest>          — встроенные (prod)
+// Где ищется файл (какую сборку грузить, решает resolver каталога — `plugin_resolve`;
+// протокол только отдаёт файлы по уже выбранному пути):
+//   • `system/<id>@<версия>/…`, `starter/<id>@<линия>.<сборка>/…` — ТОЛЬКО ресурсы
+//     бандла `<resource_dir>/plugins/` (системные плагины и стартовый набор). Папка
+//     установки такие пути не обслуживает: `app_data/plugins/starter/…` не может
+//     подменить проверенную сборку из установщика.
+//   • остальное — папки установки:
+//       1. <CARGO_MANIFEST_DIR>/../distr-plugins/<rest> — dev (только debug, приоритет)
+//       2. <app_data_dir>/plugins/<rest>               — набор, ручные, остатки 0.3
 //
 // `node:*` импорты внутри плагинов резолвятся через <script type="importmap"> в HTML
 // главного документа (см. pluginApiImportmap в vite.config.ts). Здесь Rust отдаёт JS
@@ -95,6 +100,24 @@ fn file_under(base: &Path, candidate: &Path) -> bool {
     }
 }
 
+/// Корни бандла, которые обслуживает `plugin://` (подпапки `<resource_dir>/plugins`).
+pub(crate) const RESOURCE_PLUGIN_ROOTS: [&str; 2] = ["system", "starter"];
+
+/// Где искать относительный путь: базы по порядку приоритета. Чистая функция —
+/// правило проверяется тестом без AppHandle.
+fn candidate_bases(rel: &Path, dev: Option<PathBuf>, app_data: Option<PathBuf>, resource: Option<PathBuf>) -> Vec<PathBuf> {
+    let first = rel
+        .components()
+        .next()
+        .and_then(|c| c.as_os_str().to_str())
+        .unwrap_or("");
+    if RESOURCE_PLUGIN_ROOTS.contains(&first) {
+        // Ресурсы бандла — только из бандла.
+        return resource.into_iter().collect();
+    }
+    dev.into_iter().chain(app_data).collect()
+}
+
 fn resolve_plugin_path(app: &AppHandle, rel_path: &str) -> Option<PathBuf> {
     let rel = safe_relative(rel_path)?;
 
@@ -102,35 +125,20 @@ fn resolve_plugin_path(app: &AppHandle, rel_path: &str) -> Option<PathBuf> {
     // плагин с тем же id@version подтянулся бы из app_data, а не из папки проекта.
     // Это согласует резолвер с PluginManagerState, который в dev читает только distr-plugins.
     #[cfg(debug_assertions)]
-    {
-        let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("distr-plugins");
-        let p = base.join(&rel);
-        if file_under(&base, &p) {
-            return Some(p);
-        }
-    }
+    let dev = Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("distr-plugins"));
+    #[cfg(not(debug_assertions))]
+    let dev: Option<PathBuf> = None;
+    let app_data = app.path().app_data_dir().ok().map(|d| d.join("plugins"));
+    let resource = app.path().resource_dir().ok().map(|d| d.join("plugins"));
 
-    // User-installed plugins (prod)
-    if let Ok(data_dir) = app.path().app_data_dir() {
-        let base = data_dir.join("plugins");
-        let p = base.join(&rel);
-        if file_under(&base, &p) {
-            return Some(p);
-        }
-    }
-
-    // Bundled resources (prod)
-    if let Ok(res_dir) = app.path().resource_dir() {
-        let base = res_dir.join("plugins");
-        let p = base.join(&rel);
-        if file_under(&base, &p) {
-            return Some(p);
-        }
-    }
-
-    None
+    candidate_bases(&rel, dev, app_data, resource)
+        .into_iter()
+        .map(|base| {
+            let p = base.join(&rel);
+            (base, p)
+        })
+        .find(|(base, p)| file_under(base, p))
+        .map(|(_, p)| p)
 }
 
 /// Простой percent-decode без зависимостей: обрабатывает %XX-последовательности.
@@ -217,7 +225,27 @@ pub fn handle_plugin_request(
 
 #[cfg(test)]
 mod tests {
-    use super::{safe_relative, sanitize_relative};
+    use super::{candidate_bases, safe_relative, sanitize_relative};
+    use std::path::{Path, PathBuf};
+
+    /// `system/` и `starter/` — только ресурсы бандла; прочее — папки установки
+    /// (dev первой), без похода в ресурсы.
+    #[test]
+    fn корни_ресурсов_только_из_бандла() {
+        let dev = Some(PathBuf::from("/dev"));
+        let data = Some(PathBuf::from("/data"));
+        let res = Some(PathBuf::from("/res"));
+        let bases = |rel: &str| candidate_bases(Path::new(rel), dev.clone(), data.clone(), res.clone());
+        assert_eq!(bases("system/updater@1.0.0/updater.js"), vec![PathBuf::from("/res")]);
+        assert_eq!(bases("starter/fileInfo@0.2.1/run.js"), vec![PathBuf::from("/res")]);
+        assert_eq!(bases("fileInfo@0.2.1/run.js"), vec![PathBuf::from("/dev"), PathBuf::from("/data")]);
+        // Старый путь `updater@1.0.0` (ручная установка 0.3) ресурсы не задевает.
+        assert_eq!(bases("updater@1.0.0/updater.js"), vec![PathBuf::from("/dev"), PathBuf::from("/data")]);
+        // Без папки ресурсов `starter/…` не находится нигде, а не в app_data.
+        assert!(candidate_bases(Path::new("starter/x@0.1.1/run.js"), dev.clone(), data.clone(), None).is_empty());
+        // Имя, лишь начинающееся с `system`, — обычная папка установки.
+        assert_eq!(bases("systemTool@0.1/run.js").len(), 2);
+    }
 
     #[test]
     fn нормальные_пути_проходят() {

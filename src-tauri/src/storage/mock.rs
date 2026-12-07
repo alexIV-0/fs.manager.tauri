@@ -326,8 +326,8 @@ impl MockApi {
         })
     }
 
-    /// Набор плагинов машины (use-plugin-catalog). Фикстура из состояния; пустой
-    /// набор — ошибка, как «набор для этой машины не назначен».
+    /// Набор плагинов машины (use-plugin-catalog). Фикстура из состояния; нет
+    /// набора — 404, как у сайта (`no-plugin-set`: каталог ещё ничего не выдал).
     pub async fn plugins_set(
         &self,
         _app_version: &str,
@@ -340,7 +340,7 @@ impl MockApi {
             s.plugins_set_calls += 1;
             s.plugins_set
                 .clone()
-                .ok_or_else(|| StorageError::Other("набор плагинов для машины не назначен".into()))
+                .ok_or_else(|| StorageError::NotFound("No plugin set is published yet.".into()))
         })
     }
 

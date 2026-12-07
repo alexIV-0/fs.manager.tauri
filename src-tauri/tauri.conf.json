@@ -55,7 +55,8 @@
 		],
 		"resources": {
 			"icons/nodeS.icns": "icons/nodeS.icns",
-			"icons/nodeS.ico": "icons/nodeS.ico"
+			"icons/nodeS.ico": "icons/nodeS.ico",
+			"resources/plugins/": "plugins/"
 		}
 	}
 }

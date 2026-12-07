@@ -57,6 +57,27 @@ if (!pluginName) {
 	process.exit(1);
 }
 
+// Необязательные флаги сборки v1 (их использует build-system-plugins.mjs — системные
+// плагины в ресурсы установщика):
+//   --out-root <dir>  куда класть <id>@<version>/ вместо distr-plugins/
+//   --release         без inline-карты исходников: в бандл программы не должны
+//                     попадать пути машины сборщика
+const extraArgs = process.argv.slice(3);
+let outRoot = null;
+let releaseBuild = false;
+for (let i = 0; i < extraArgs.length; i++) {
+	if (extraArgs[i] === '--out-root') outRoot = extraArgs[++i];
+	else if (extraArgs[i] === '--release') releaseBuild = true;
+	else {
+		console.error(`❌ Неизвестный аргумент: ${extraArgs[i]}`);
+		process.exit(1);
+	}
+}
+if (extraArgs.includes('--out-root') && !outRoot) {
+	console.error('❌ --out-root требует папку');
+	process.exit(1);
+}
+
 if (pluginName.startsWith('_')) {
 	console.log(`⏭️  Skipping ${pluginName} (starts with _)`);
 	process.exit(0);
@@ -70,6 +91,11 @@ const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf-8'));
 
 // Формат v2 (openspec/changes/add-portable-plugins) собирается своим путём:
 // node.ts → node.json, run.ts → run.js и т. д. Ниже — v1, без изменений.
+if (manifest.apiVersion === 2 && (outRoot || releaseBuild)) {
+	console.error('❌ --out-root/--release — только для сборки v1 (системные плагины); v2 выпускает release-plugins.mjs');
+	process.exit(1);
+}
+
 if (manifest.apiVersion === 2) {
 	const { buildPluginV2, BuildError } = await import('./build-plugin-v2.js');
 	console.log(`🔨 Building plugin v2: ${manifest.id}@${manifest.version}`);
@@ -84,7 +110,7 @@ if (manifest.apiVersion === 2) {
 	}
 }
 
-const outDir = path.join(root, 'distr-plugins', `${manifest.id}@${manifest.version}`);
+const outDir = path.join(outRoot ? path.resolve(root, outRoot) : path.join(root, 'distr-plugins'), `${manifest.id}@${manifest.version}`);
 
 await fs.mkdir(outDir, { recursive: true });
 
@@ -110,7 +136,7 @@ await esbuild.build({
 	format: 'esm',
 	// 'inline' (а не true): карта вшивается в .js как data-URI, отдельный .js.map не создаётся.
 	// Иначе бандл ссылается на //# sourceMappingURL=*.js.map, а plugin://-протокол .map не отдаёт → 404.
-	sourcemap: 'inline',
+	sourcemap: releaseBuild ? false : 'inline',
 
 	treeShaking: true,
 	minify: false,

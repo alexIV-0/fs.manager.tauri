@@ -104,6 +104,17 @@ export async function loadPluginBuild(resolution: PluginResolution, execToken?: 
 }
 
 /**
+ * Системный плагин (`updater`, `remoteWorker`) по версии через тот же resolver:
+ * в установленной программе он лежит в ресурсах бандла (`system/<id>@<версия>`,
+ * обновляется вместе с программой), ручная `.dev` и dev-сборка — выше него, папка,
+ * оставшаяся от ручной установки 0.3, — ниже. Прямой `loadPlugin(id, version)` шёл бы
+ * в `app_data/plugins/<id>@<версия>` и не нашёл бы плагин бандла.
+ */
+export async function loadSystemPlugin(pluginId: string, version: string): Promise<any> {
+	return loadPluginBuild(await resolvePluginBuild(pluginId, version));
+}
+
+/**
  * Общее ядро загрузки модуля плагина. `protocolPath` — путь для `plugin://`
  * (`<id>@<ver>` или `starter/<id>@<ver>.<build>`), `cacheKey` — ключ кеша.
  */

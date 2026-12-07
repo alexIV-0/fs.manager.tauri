@@ -20,6 +20,11 @@ release
 
 # Tauri
 src-tauri/target
+# Ресурсы плагинов установщика генерируются при выпуске (release.yml):
+# system/ — build-system-plugins.mjs, starter/ — starter-set.mjs. В git только .gitkeep:
+# без самой папки tauri-build падает на `resources/plugins/` в tauri.conf.json.
+src-tauri/resources/plugins/*
+!src-tauri/resources/plugins/.gitkeep
 # Cargo.lock коммитим: это приложение, нужны воспроизводимые сборки (CI/локально)
 src-tauri/gen/schemas/
 

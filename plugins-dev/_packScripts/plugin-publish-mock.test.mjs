@@ -167,9 +167,9 @@ test('mock: токены и криптографические ошибки не
 
 	const admin = await fetch(`${catalog.baseUrl}/api/plugins/admin/transition`, { method: 'POST', headers: { authorization: `Bearer ${catalog.publishToken}` } });
 	assert.equal(admin.status, 403);
-	const readAllowed = await fetch(`${catalog.baseUrl}/api/plugins/release-set`, { headers: { authorization: `Bearer ${catalog.readToken}` } });
+	const readAllowed = await fetch(`${catalog.baseUrl}/api/plugins/release-set?app=0.4.0&api=1,2`, { headers: { authorization: `Bearer ${catalog.readToken}` } });
 	assert.equal(readAllowed.status, 200);
-	const publishCannotReadRelease = await fetch(`${catalog.baseUrl}/api/plugins/release-set`, { headers: { authorization: `Bearer ${catalog.publishToken}` } });
+	const publishCannotReadRelease = await fetch(`${catalog.baseUrl}/api/plugins/release-set?app=0.4.0&api=1,2`, { headers: { authorization: `Bearer ${catalog.publishToken}` } });
 	assert.equal(publishCannotReadRelease.status, 403);
 	assert.deepEqual(fullSnapshot(catalog), before);
 });
