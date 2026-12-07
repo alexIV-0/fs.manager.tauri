@@ -73,7 +73,7 @@ pub struct MockState {
     pub plugins_set: Option<crate::commands::plugin_catalog::PluginSet>,
     /// Сколько раз брали набор: тест проверяет дедупликацию ревизии.
     pub plugins_set_calls: usize,
-    /// Последний сообщённый машиной `pluginSet` (параметр `/delta`).
+    /// Последний сообщённый машиной `pluginSet` (параметр `/delta` и `GET /plugins`).
     pub last_reported_plugin_set: Option<u64>,
 }
 
@@ -332,12 +332,17 @@ impl MockApi {
         &self,
         _app_version: &str,
         _api_versions: &[i32],
+        plugin_set: Option<u64>,
     ) -> StorageResult<crate::commands::plugin_catalog::PluginSet> {
         if let Some(e) = self.take_failure() {
             return Err(e);
         }
         self.with(|s| {
             s.plugins_set_calls += 1;
+            // Как у сайта (COALESCE): без параметра записанное значение не трогается.
+            if plugin_set.is_some() {
+                s.last_reported_plugin_set = plugin_set;
+            }
             s.plugins_set
                 .clone()
                 .ok_or_else(|| StorageError::NotFound("No plugin set is published yet.".into()))

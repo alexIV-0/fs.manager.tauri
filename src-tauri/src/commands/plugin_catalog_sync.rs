@@ -235,7 +235,14 @@ async fn fetch_and_install(
         RoundOutcome::failed(e)
     };
 
-    let set = match svc.plugins_set_optional().await {
+    // Сайт записывает, какой набор стоит у машины (как с `/delta`): без открытых
+    // проектов `/delta` нет, и админка иначе не узнала бы. Только current, не starter.
+    let reported = {
+        let catalog = app.state::<Mutex<PluginCatalogState>>();
+        let guard = catalog.lock();
+        guard.ok().and_then(|g| g.reported_set_number())
+    };
+    let set = match svc.plugins_set_optional(reported).await {
         Ok(Some(set)) => set,
         Ok(None) => {
             // Каталог для этой машины пуст: работаем на current/starter, ничего не трогаем.

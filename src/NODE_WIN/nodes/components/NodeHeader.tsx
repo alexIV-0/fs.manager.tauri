@@ -1,7 +1,7 @@
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { useCascadeValidation } from '@/NODE_WIN/hooks/useCascadeValidation';
 import { complimentColor } from '@/NODE_WIN/utils/complimentColor';
-import { getMultiVersionPlugins } from '@/NODE_WIN/definitions';
+import { getMultiVersionPlugins, useNodeDefinitionsRevision } from '@/NODE_WIN/definitions';
 import { colorTypes_store } from '@/Store/Color/colorTypes_store';
 import { defGray } from '@/Store/Color/grayColor';
 import { Button } from '@kit/ui/button';
@@ -130,12 +130,15 @@ function NodeHeader() {
 		}
 	}, [node.data.isValid, node.data.colorType, colorTypes, defColor, isDisabled]);
 
+	// Ревизия: после `plugins-changed` линий у плагина может стать больше или меньше.
+	const definitionsRevision = useNodeDefinitionsRevision();
 	const showVersion = useMemo(() => {
 		const pid = node.data?.pluginId;
 		const pver = node.data?.pluginVersion;
 		if (!pid || !pver) return null;
 		return getMultiVersionPlugins().has(pid) ? pver : null;
-	}, [node.data?.pluginId, node.data?.pluginVersion]);
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [node.data?.pluginId, node.data?.pluginVersion, definitionsRevision]);
 
 	// Правый край шапки показывает финальность: зелёный (цвет main-нод) — результат витка,
 	// серый — тупик, чей результат нигде не учитывается, однотонная шапка — нода отдаёт дальше

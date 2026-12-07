@@ -847,10 +847,14 @@ impl StorageService {
     /// Набор плагинов для этой машины: машинный DTO сайта — подписанные байты
     /// `buildJson`, подписи и часовые ссылки. Подписи и хеши проверяет общий
     /// контур установки; здесь — только то, что сайт ответил на наш запрос `api`.
-    pub async fn plugins_set(&self) -> Result<crate::commands::plugin_catalog::PluginSet, String> {
+    /// `current_set` — номер текущего набора машины (не стартового): сайт его записывает.
+    pub async fn plugins_set(
+        &self,
+        current_set: Option<u64>,
+    ) -> Result<crate::commands::plugin_catalog::PluginSet, String> {
         let p = self.require_provider()?;
         let set = p
-            .plugins_set(env!("CARGO_PKG_VERSION"), super::client::PLUGIN_API_VERSIONS)
+            .plugins_set(env!("CARGO_PKG_VERSION"), super::client::PLUGIN_API_VERSIONS, current_set)
             .await
             .map_err(|e| e.to_string())?;
         set.check_requested_api(super::client::PLUGIN_API_VERSIONS)?;
@@ -860,10 +864,13 @@ impl StorageService {
     /// То же, что `plugins_set`, но «набора нет» (404 `no-plugin-set` — каталог пуст
     /// или сайт без каталога) — это `Ok(None)`, а не ошибка: машина просто работает на
     /// своём current/starter. Для независимой проверки набора (без `/delta`).
-    pub async fn plugins_set_optional(&self) -> Result<Option<crate::commands::plugin_catalog::PluginSet>, String> {
+    pub async fn plugins_set_optional(
+        &self,
+        current_set: Option<u64>,
+    ) -> Result<Option<crate::commands::plugin_catalog::PluginSet>, String> {
         let p = self.require_provider()?;
         match p
-            .plugins_set(env!("CARGO_PKG_VERSION"), super::client::PLUGIN_API_VERSIONS)
+            .plugins_set(env!("CARGO_PKG_VERSION"), super::client::PLUGIN_API_VERSIONS, current_set)
             .await
         {
             Ok(set) => {

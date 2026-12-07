@@ -5,6 +5,7 @@ import { spy } from './spy';
 import { preview } from './preview';
 import type { CollectedUINode } from '@/Utils/loadAllUINodes';
 import { compareLines, latestLines, linesBetween } from '../utils/pluginLines';
+import { useSyncExternalStore } from 'react';
 
 // Глобальная переменная для хранения нод
 let nodeDefinitionsCache: any[] | null = null;
@@ -64,7 +65,36 @@ export function buildNodeDefinitions(pluginNodes: CollectedUINode[] = []) {
 	multiVersionPluginsCache = null; // сбросить при перестроении
 	latestLinesCache = null;
 	addableDefinitionsCache = null;
+	bumpDefinitionsRevision();
 	return allNodes;
+}
+
+// ── Ревизия определений ───────────────────────────────────────────────────────
+//
+// Определения — модульный кеш, не стор: компоненты, которые читают его в рендере
+// (боковая панель, пометка устаревшей линии на ноде, версия в шапке), без подписки не
+// узнают, что `plugins-changed` перестроил его — сменился набор, пришла новая линия,
+// сняли ручную сборку. Ревизия растёт на каждой перестройке; компонент берёт её
+// хуком и кладёт в зависимости своих `useMemo`.
+
+let definitionsRevision = 0;
+const revisionListeners = new Set<() => void>();
+
+function bumpDefinitionsRevision() {
+	definitionsRevision += 1;
+	revisionListeners.forEach((listener) => listener());
+}
+
+function subscribeDefinitions(listener: () => void) {
+	revisionListeners.add(listener);
+	return () => {
+		revisionListeners.delete(listener);
+	};
+}
+
+/** Номер перестройки определений: компонент перерисуется, когда их перестроят. */
+export function useNodeDefinitionsRevision(): number {
+	return useSyncExternalStore(subscribeDefinitions, () => definitionsRevision);
 }
 
 // Функция для получения нод (всегда возвращает кэш)

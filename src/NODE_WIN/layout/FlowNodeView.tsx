@@ -3,7 +3,8 @@ import { ReactFlow, SelectionMode } from '@xyflow/react';
 import { useConnection, useDragAndDrop, useFlowActions } from '../hooks';
 import FlowBackground from './FlowBackground';
 
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
+import { useNodeDefinitionsRevision } from '../definitions';
 import { greyColor, steelColor } from '@/Store/Color/grayColor';
 import { useQuickAdd } from '../hooks/useQuickAdd';
 import { useCopyPaste } from '../hooks/useCopyPaste';
@@ -22,7 +23,19 @@ export default function NodeView() {
 	useCopyPaste();
 
 	// ✅ ВЫЗЫВАЕМ ПОСЛЕ ТОГО, КАК КОМПОНЕНТ ОТРЕНДЕРИЛСЯ (А ЗНАЧИТ НОДЫ УЖЕ ЗАГРУЖЕНЫ)
-	const nodeTypes = useMemo(() => getNodeTypes(), []);
+	// После `plugins-changed` (use-plugin-catalog): типы нового плагина добавляются, чтобы
+	// его ноду из палитры можно было поставить без перезапуска окна. Пропавшие типы НЕ
+	// убираются: нода снятого плагина рисуется как раньше, а об отсутствии говорит
+	// проверка графа — иначе React Flow подменил бы её пустой нодой по умолчанию.
+	const definitionsRevision = useNodeDefinitionsRevision();
+	const knownTypes = useRef<Record<string, any>>({});
+	const nodeTypes = useMemo(() => {
+		const next = getNodeTypes();
+		const added = Object.keys(next).some((type) => knownTypes.current[type] !== next[type]);
+		if (added) knownTypes.current = { ...knownTypes.current, ...next };
+		return knownTypes.current;
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [definitionsRevision]);
 
 	return (
 		<>

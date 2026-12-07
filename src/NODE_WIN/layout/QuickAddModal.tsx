@@ -6,6 +6,8 @@ import { colorTypes_store } from '@/Store/Color/colorTypes_store';
 import { Input } from '@kit/ui/input';
 import { Popover, PopoverAnchor, PopoverContent } from '@kit/ui/popover';
 import { cn } from '@kit/ui/cn';
+import { usePluginBuilds_store } from '@/Store/Node/usePluginBuilds_store';
+import { buildTitle } from '@/Utils/pluginBuildText';
 
 interface QuickAddModalProps {
 	open: boolean;
@@ -23,6 +25,9 @@ type NodeOption = {
 	colorType: string;
 	/** Не null, только когда у плагина загружено несколько версий (как в шапке ноды и в сайдбаре). */
 	version: string | null;
+	/** Плагин и линия — по ним ищется действующая сборка (номер, «вручную»). */
+	pluginId?: string;
+	line?: string;
 };
 
 function matchesQuery(label: string, terms: string[]): boolean {
@@ -53,6 +58,10 @@ function QuickAddModal({ open, position, onClose, onAddNode }: QuickAddModalProp
 	const lastUsed = useNodeQuickAdd_store((s) => s.lastUsed);
 	const usageCount = useNodeQuickAdd_store((s) => s.usageCount);
 	const colorTypes = colorTypes_store((s) => s.colorTypes);
+	// Действующие сборки линий (use-plugin-catalog, 5.6): номер — в подсказке, ручная — меткой.
+	const activeBuilds = usePluginBuilds_store((s) => s.active);
+	const currentSet = usePluginBuilds_store((s) => s.currentSet);
+	const starterSet = usePluginBuilds_store((s) => s.starterSet);
 
 	// eslint-disable-next-line react-hooks/exhaustive-deps
 	const allNodes = useMemo<NodeOption[]>(
@@ -70,6 +79,8 @@ function QuickAddModal({ open, position, onClose, onAddNode }: QuickAddModalProp
 						label: (n.data as CustomNodeData).label,
 						colorType: (n.data as CustomNodeData).colorType,
 						version: pluginId && pluginVersion && multi.has(pluginId) ? pluginVersion : null,
+						pluginId,
+						line: pluginVersion,
 					};
 				});
 		},
@@ -203,11 +214,13 @@ function QuickAddModal({ open, position, onClose, onAddNode }: QuickAddModalProp
 						{displayedItems.map((item, i) => {
 							const color = (colorTypes[item.colorType] as string) ?? (colorTypes.default as string);
 							const isSelected = i === selectedIndex;
+							const build = item.pluginId && item.line ? activeBuilds.get(`${item.pluginId}@${item.line}`) : undefined;
 							return (
 								<li
 									key={item.id}
 									role='option'
 									aria-selected={isSelected}
+									title={build ? buildTitle(build, { currentSet, starterSet }) : undefined}
 									onMouseDown={(e) => {
 										e.preventDefault();
 										onAddNode(item.id);
@@ -226,6 +239,15 @@ function QuickAddModal({ open, position, onClose, onAddNode }: QuickAddModalProp
 									<span className={cn('text-xs', isSelected ? 'font-semibold' : 'font-normal text-ws-2')} style={isSelected ? { color } : undefined}>
 										{item.label}
 									</span>
+									{/* Ручная сборка перекрывает каталог для своей линии — видно и здесь. */}
+									{build?.source === 'manual' && (
+										<span
+											className={cn('ml-auto select-none text-[0.625rem] font-semibold', !isSelected && 'text-warning')}
+											style={isSelected ? { color } : undefined}
+										>
+											вручную
+										</span>
+									)}
 									{/* Версия — только когда версий несколько: иначе в списке две
 									    неразличимые строки, и выбрать нужную нельзя. */}
 									{item.version && (

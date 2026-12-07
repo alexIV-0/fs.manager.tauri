@@ -176,12 +176,14 @@ impl Provider {
     }
 
     /// Набор плагинов машины (use-plugin-catalog). У мока — фикстура из состояния.
+    /// `plugin_set` — текущий набор машины (не стартовый), сайт его записывает.
     pub async fn plugins_set(
         &self,
         app_version: &str,
         api_versions: &[i32],
+        plugin_set: Option<u64>,
     ) -> StorageResult<crate::commands::plugin_catalog::PluginSet> {
-        dispatch!(self, plugins_set(app_version, api_versions))
+        dispatch!(self, plugins_set(app_version, api_versions, plugin_set))
     }
 
     pub async fn presign_get(

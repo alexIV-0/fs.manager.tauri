@@ -16,6 +16,9 @@ import { PluginInstallDialog, type InstallRow } from './PluginInstallDialog';
 import { ensureLocal } from '@/Utils/storageSeam';
 import { PluginTypeAccordion } from './PluginTypeAccordion';
 import { pluginKey, usePluginNodeTypes, UNTYPED_GROUP } from './usePluginNodeTypes';
+import { PluginCatalogBlock } from './PluginCatalogBlock';
+import { usePluginCatalogStatus } from './usePluginCatalogStatus';
+import { buildsByLine } from '@/Utils/pluginBuildText';
 
 /** Группа версий одного плагина (то, что отдаёт стор). */
 type PluginGroup = { id: string; plugins: PluginItem[] };
@@ -39,6 +42,13 @@ export const PluginSortableList: React.FC = () => {
 
 	// Получаем методы из стора
 	const { setSearchQuery, getFilteredGroups, addOrUpdatePlugin } = plugin_Store();
+
+	// Каталог: какой набор действует и откуда каждая сборка (use-plugin-catalog, 5.5).
+	// Строка списка — плагин и линия (`version` в списке — это линия), сборки линии —
+	// по тому же ключу `id@линия`. Пока состояние не прочитано — `null`: пометок нет,
+	// удалять с диска нечего.
+	const catalog = usePluginCatalogStatus();
+	const lineBuilds = useMemo(() => (catalog.status ? buildsByLine(catalog.status.builds) : null), [catalog.status]);
 
 	// Тип ноды каждого плагина — та же раскладка, что в боковой панели NODE_WIN
 	const nodeTypes = usePluginNodeTypes(plugins);
@@ -138,7 +148,9 @@ export const PluginSortableList: React.FC = () => {
 				setRow(filePath, { stage: 'installing' });
 				const pluginInfo = await window.plugins.installPlugin(localPath);
 				addOrUpdatePlugin(pluginInfo);
-				setRow(filePath, { stage: 'done', message: `${pluginInfo.id}@${pluginInfo.version}` });
+				// Ручная сборка встаёт отдельной папкой `<id>@<линия>.dev` и перекрывает
+				// остальные сборки этой линии, пока её не снимут.
+				setRow(filePath, { stage: 'done', message: `${pluginInfo.id} ${pluginInfo.version} — вручную` });
 			} catch (err: any) {
 				console.error(`[PluginSortableList] Failed to install plugin from ${filePath}:`, err);
 				setRow(filePath, { stage: 'error', message: String(err?.message ?? err) });
@@ -155,9 +167,20 @@ export const PluginSortableList: React.FC = () => {
 		<div className='flex h-full w-full flex-col overflow-hidden'>
 			<PluginInstallDialog rows={installRows} onClose={() => setInstallRows([])} />
 
+			{/* Каталог плагинов: набор, подключение, последняя проверка, «Проверить сейчас» */}
+			<div className='shrink-0 px-4 pt-4'>
+				<PluginCatalogBlock
+					status={catalog.status}
+					loadError={catalog.loadError}
+					checkingNow={catalog.checkingNow}
+					manualCheck={catalog.manualCheck}
+					onCheckNow={catalog.checkNow}
+				/>
+			</div>
+
 			{/* App updater accordion — показывается только если установлен плагин updater */}
 			{hasUpdaterPlugin && (
-				<div className='shrink-0 px-4 pt-4'>
+				<div className='shrink-0 px-4'>
 					<AppUpdaterAccordion />
 				</div>
 			)}
@@ -202,6 +225,9 @@ export const PluginSortableList: React.FC = () => {
 										key={pluginKey(plugin)}
 										plugin={plugin}
 										isMainVersion={isMainVersion}
+										builds={lineBuilds ? (lineBuilds.get(pluginKey(plugin)) ?? []) : null}
+										currentSet={catalog.status?.currentSet ?? null}
+										starterSet={catalog.status?.starterSet ?? null}
 									/>
 								))}
 							</PluginTypeAccordion>

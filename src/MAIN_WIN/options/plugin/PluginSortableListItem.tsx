@@ -5,18 +5,47 @@ import { Checkbox } from '@kit/ui/checkbox';
 import { cn } from '@kit/ui/cn';
 import { Input } from '@kit/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@kit/ui/select';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
 import { Trash2, AlertCircle } from 'lucide-react';
 import { plugin_Store, PluginItem } from '@/Store/MainWin/plugin_store';
 import { COST_UNITS } from '@/MAIN_WIN/options/PluginBuilderWin/types';
+import type { PluginBuildStatus } from '@/bindings';
+import { buildSourceText, buildTitle, isRemovableBuild } from '@/Utils/pluginBuildText';
 
 interface SortableListItemProps {
 	plugin: PluginItem;
 	isMainVersion?: boolean;
+	/**
+	 * Сборки этой линии (`plugin.version` в списке — линия) из состояния каталога;
+	 * `null` — состояние ещё не прочитано.
+	 */
+	builds?: PluginBuildStatus[] | null;
+	currentSet?: number | null;
+	starterSet?: number | null;
 }
 
-export const PluginSortableListItem: React.FC<SortableListItemProps> = ({ plugin, isMainVersion = false }) => {
+/** Метка рядом с номером сборки — как метки типов плагина. */
+const MARK = 'h-[1.125rem] whitespace-nowrap px-1.5 py-0 text-[0.65rem] font-normal';
+
+export const PluginSortableListItem: React.FC<SortableListItemProps> = ({
+	plugin,
+	isMainVersion = false,
+	builds = null,
+	currentSet = null,
+	starterSet = null,
+}) => {
 	const { toggleEnabled, removePlugin, setPluginCost } = plugin_Store();
 	const [costDraft, setCostDraft] = useState<string>(plugin.cost ?? '0');
+
+	// Каталог (use-plugin-catalog, 5.5): какую сборку линии выбирает resolver, какие ещё
+	// лежат рядом и какие держат незавершённые задачи.
+	const sets = { currentSet, starterSet };
+	const active = builds?.find((b) => b.active) ?? null;
+	const others = builds?.filter((b) => !b.active) ?? [];
+	const held = builds?.filter((b) => b.heldByTasks.length > 0) ?? [];
+	// Снять можно только ручную, оставшуюся от 0.3 и dev-сборку. Сборки набора убирает
+	// каталог, стартовые и системные лежат в ресурсах программы — кнопки у них нет.
+	const removable = active !== null && isRemovableBuild(active);
 
 	useEffect(() => {
 		setCostDraft(plugin.cost ?? '0');
@@ -35,14 +64,35 @@ export const PluginSortableListItem: React.FC<SortableListItemProps> = ({ plugin
 	};
 
 	const handleRemove = async () => {
-		if (confirm(`Удалить плагин ${plugin.name} v${plugin.version}?`)) {
-			try {
-				await window.plugins.deletePlugin(plugin.id, plugin.version);
-			} catch (err) {
-				console.error(`[PluginSortableListItem] Failed to delete plugin from disk:`, err);
+		// Строка плагина, которого уже нет на диске, — только убрать из списка.
+		if (!plugin.exists) {
+			if (confirm(`Убрать из списка отсутствующий плагин ${plugin.name} ${plugin.version}?`)) {
+				removePlugin(plugin.id, plugin.version);
 			}
-			removePlugin(plugin.id, plugin.version);
+			return;
 		}
+		if (!active || !isRemovableBuild(active)) return;
+
+		const question =
+			active.source === 'manual'
+				? `Снять ручную сборку ${plugin.name} ${active.version}?\n\nЛиния ${plugin.version} вернётся к сборке набора, стартовой или оставшейся от 0.3 — если такая есть.`
+				: active.source === 'legacy'
+					? `Удалить ${plugin.name} ${active.version}, оставшийся от версии 0.3?\n\nЕсли откатить программу на 0.3, этого плагина в ней не будет.`
+					: `Удалить сборку разработки ${plugin.name} ${active.version} из distr-plugins?`;
+		if (!confirm(question)) return;
+
+		try {
+			// Папка снимаемой сборки — её полная версия (`0.2.dev`), а не линия.
+			await window.plugins.deletePlugin(plugin.id, active.version);
+		} catch (err: any) {
+			console.error(`[PluginSortableListItem] Failed to delete plugin from disk:`, err);
+			alert(`Не удалось удалить ${plugin.name} ${active.version}: ${err?.message ?? err}`);
+			return;
+		}
+		// Есть другие сборки линии — строка остаётся: список и пометки обновит
+		// `plugins-changed` (включённость плагина при этом сохраняется). Других нет —
+		// плагин уходит из списка целиком, как раньше.
+		if (others.length === 0) removePlugin(plugin.id, plugin.version);
 	};
 
 	// Определяем цвета в зависимости от статуса
@@ -170,6 +220,20 @@ export const PluginSortableListItem: React.FC<SortableListItemProps> = ({ plugin
 						dangerouslySetInnerHTML={{ __html: plugin.description }}
 					/>
 				)}
+
+				{/* Другие сборки этой линии: их перекрывает действующая (ручная выше набора,
+				    набор выше стартового и 0.3), новые запуски на них не идут. */}
+				{others.length > 0 && (
+					<div
+						className={cn('cursor-default select-none truncate text-[0.68rem] leading-[1.4]', plugin.enabled ? 'text-ws-4' : 'text-ws-5')}
+						title={others.map((b) => buildTitle(b, sets)).join('\n')}
+					>
+						Ещё на диске:{' '}
+						{others
+							.map((b) => `${b.version} · ${buildSourceText(b, sets)}${b.heldByTasks.length > 0 ? ' · держит задача' : ''}`)
+							.join('; ')}
+					</div>
+				)}
 			</div>
 
 			{/* Правая часть: индикаторы и кнопки */}
@@ -185,7 +249,60 @@ export const PluginSortableListItem: React.FC<SortableListItemProps> = ({ plugin
 					</Badge>
 				)}
 
-				{/* Версия плагина */}
+				{/* Сборку держит незавершённая задача: не удалится, пока задача не закончится */}
+				{held.length > 0 && (
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<span className={cn('inline-flex', !plugin.enabled && 'opacity-60')}>
+								<Badge variant='outline' className={cn(MARK, 'border-primary/50 text-primary')}>
+									держит задача
+								</Badge>
+							</span>
+						</TooltipTrigger>
+						<TooltipContent className='max-w-[320px] text-xs'>
+							{held.map((b) => (
+								<div key={b.key}>
+									Сборка {b.version}: {b.heldByTasks.length === 1 ? 'задача' : 'задачи'} {b.heldByTasks.join(', ')}
+								</div>
+							))}
+							<div className='mt-1 text-muted-foreground'>
+								Незавершённая задача доделывается на своей сборке; уборка её не тронет, пока задача не закончится.
+							</div>
+						</TooltipContent>
+					</Tooltip>
+				)}
+
+				{/* Откуда действующая сборка. «Вручную» — заметнее: она перекрывает каталог
+				    для своей линии, пока её не снимут. */}
+				{active &&
+					(active.source === 'manual' ? (
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<span className={cn('inline-flex', !plugin.enabled && 'opacity-60')}>
+									<Badge variant='outline' className={cn(MARK, 'border-warning/60 text-warning')}>
+										вручную
+									</Badge>
+								</span>
+							</TooltipTrigger>
+							<TooltipContent className='max-w-[320px] text-xs'>
+								Сборка поставлена вручную (.fsmplug) и перекрывает{' '}
+								{others.length > 0
+									? others.map((b) => `${b.version} (${buildSourceText(b, sets)})`).join(', ')
+									: 'каталог'}{' '}
+								для линии {active.line}, пока её не снимут кнопкой удаления.
+							</TooltipContent>
+						</Tooltip>
+					) : (
+						<Badge
+							variant='outline'
+							className={cn(MARK, 'border-border text-ws-3', !plugin.enabled && 'opacity-60')}
+							title={buildTitle(active, sets)}
+						>
+							{buildSourceText(active, sets)}
+						</Badge>
+					))}
+
+				{/* Номер сборки (у ручной — `0.2.dev`, у 0.3 — сама линия) */}
 				<span
 					className={cn(
 						'cursor-default select-none whitespace-nowrap rounded px-2 py-1 text-xs leading-none',
@@ -193,24 +310,34 @@ export const PluginSortableListItem: React.FC<SortableListItemProps> = ({ plugin
 						!plugin.exists ? 'border border-destructive bg-destructive/15' : 'bg-ws-control',
 						isMainVersion ? 'font-semibold' : 'font-normal',
 					)}
+					title={active ? buildTitle(active, sets) : `Линия ${plugin.version}`}
 				>
-					v{plugin.version}
+					v{active?.version ?? plugin.version}
 					{isMainVersion && ' • акт'}
 				</span>
 
-				{/* Кнопка удаления */}
-				<Button
-					variant='ghost'
-					size='icon'
-					aria-label='delete'
-					onClick={handleRemove}
-					className={cn(
-						'h-auto w-auto p-1 hover:bg-transparent hover:text-destructive active:scale-100 [&_svg]:size-auto',
-						!plugin.exists ? 'text-destructive' : 'text-ws-3',
-					)}
-				>
-					<Trash2 strokeWidth={1.2} size={20} />
-				</Button>
+				{/* Кнопка удаления: только у сборок, которые можно снять руками */}
+				{(removable || !plugin.exists) && (
+					<Button
+						variant='ghost'
+						size='icon'
+						aria-label='delete'
+						onClick={handleRemove}
+						title={
+							!plugin.exists
+								? 'Убрать из списка'
+								: active?.source === 'manual'
+									? 'Снять ручную сборку'
+									: 'Удалить с диска'
+						}
+						className={cn(
+							'h-auto w-auto p-1 hover:bg-transparent hover:text-destructive active:scale-100 [&_svg]:size-auto',
+							!plugin.exists ? 'text-destructive' : 'text-ws-3',
+						)}
+					>
+						<Trash2 strokeWidth={1.2} size={20} />
+					</Button>
+				)}
 			</div>
 		</div>
 	);

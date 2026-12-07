@@ -16,6 +16,7 @@ import { loadAllUINodes, type CollectedUINode } from '@/Utils/loadAllUINodes';
 import { buildNodeDefinitions } from './definitions';
 import { invalidateFlowLineResolutions } from './utils/flowValidation';
 import { clearPluginCache } from '@/PluginAPI/loader';
+import { usePluginBuilds_store } from '@/Store/Node/usePluginBuilds_store';
 import { useKeyboardShortcut } from '@/hooks/useKeyboardShortcut';
 import { listen } from '@tauri-apps/api/event';
 import { ensureLocalStrict } from '@/Utils/storageSeam';
@@ -52,6 +53,8 @@ function NodeApp() {
 				const nodes = await loadAllUINodes();
 				setPluginUINodes(nodes);
 				buildNodeDefinitions(nodes);
+				// Сборки линий (номер, «вручную») — для пометок в палитре; окно без них работает.
+				void usePluginBuilds_store.getState().load();
 
 				if (!isMounted) return;
 
@@ -84,6 +87,7 @@ function NodeApp() {
 				const nodes = await loadAllUINodes();
 				setPluginUINodes(nodes);
 				buildNodeDefinitions(nodes);
+				void usePluginBuilds_store.getState().load();
 			} catch (err) {
 				console.error('[NodeApp] plugins-changed reload failed:', err);
 			}

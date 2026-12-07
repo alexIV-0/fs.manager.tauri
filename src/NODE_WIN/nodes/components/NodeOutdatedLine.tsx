@@ -13,7 +13,7 @@ import { useNodesData } from '@xyflow/react';
 import { ArrowUpCircle, TriangleAlert } from 'lucide-react';
 import { Button } from '@kit/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
-import { getNewerLineDefinition } from '@/NODE_WIN/definitions';
+import { getNewerLineDefinition, useNodeDefinitionsRevision } from '@/NODE_WIN/definitions';
 import type { CustomNode } from '@/NODE_WIN/definitions/types';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { useUpgradeNode } from '@/NODE_WIN/hooks/useUpgradeNode';
@@ -24,11 +24,14 @@ function NodeOutdatedLine() {
 	const pluginId = node?.data?.pluginId;
 	const pluginVersion = node?.data?.pluginVersion;
 
-	// Как версия в шапке (NodeHeader): определения нод меняются только при перезагрузке
-	// плагинов, а она перестраивает и ноды.
+	// Определения перестраивает `plugins-changed` (новый набор принёс линию, ручную сборку
+	// сняли) — ревизия пересчитывает пометку без перезапуска окна. Граф при этом не
+	// трогается: нода остаётся на своей линии, пока человек не нажмёт «Обновить».
+	const definitionsRevision = useNodeDefinitionsRevision();
 	const newerLine = useMemo(
 		() => (pluginId && pluginVersion ? (getNewerLineDefinition(pluginId, pluginVersion)?.pluginVersion ?? null) : null),
-		[pluginId, pluginVersion],
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+		[pluginId, pluginVersion, definitionsRevision],
 	);
 
 	const upgradeNode = useUpgradeNode();

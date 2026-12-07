@@ -283,16 +283,22 @@ impl StorageApi {
     /// minApp, keyId, signature, buildJson, archiveUrl}], unavailable}`. `api` — список
     /// поддерживаемых apiVersion через запятую («1,2»); сайт его валидирует и выбирает
     /// сборки из списка. Подпись и хеш машина сверяет сама — этот слой только возит.
-    pub async fn plugins_set(&self, app_version: &str, api_versions: &[i32]) -> StorageResult<PluginSet> {
-        let q = [
-            ("app", app_version.to_string()),
-            (
-                "api",
-                api_versions.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(","),
-            ),
-            // Как у /delta: по нему сайт находит машину и её test-набор.
-            ("machineUuid", crate::machine::identity().uuid.clone()),
-        ];
+    ///
+    /// `plugin_set` — номер текущего набора, который у машины уже стоит (не стартового):
+    /// сайт записывает его, как с `/delta`. Без открытых проектов `/delta` у машины нет,
+    /// и иначе админка не узнала бы, что на ней стоит.
+    pub async fn plugins_set(
+        &self,
+        app_version: &str,
+        api_versions: &[i32],
+        plugin_set: Option<u64>,
+    ) -> StorageResult<PluginSet> {
+        let q = plugins_set_query(
+            app_version,
+            api_versions,
+            plugin_set,
+            &crate::machine::identity().uuid,
+        );
         self.send(Method::GET, "plugins", &q, None).await
     }
 
@@ -910,9 +916,61 @@ pub(crate) fn queue_done_body(
     body
 }
 
+/// Параметры `GET /plugins`. `pluginSet` — только номер ≥ 1 (сайт иначе отвечает 400);
+/// нет набора с сайта (машина на стартовом) — параметра нет, сайт тогда не трогает
+/// записанное у машины значение.
+fn plugins_set_query(
+    app_version: &str,
+    api_versions: &[i32],
+    plugin_set: Option<u64>,
+    machine_uuid: &str,
+) -> Vec<(&'static str, String)> {
+    let mut q = vec![
+        ("app", app_version.to_string()),
+        (
+            "api",
+            api_versions.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(","),
+        ),
+        // Как у /delta: по нему сайт находит машину и её test-набор.
+        ("machineUuid", machine_uuid.to_string()),
+    ];
+    if let Some(n) = plugin_set.filter(|n| *n >= 1) {
+        q.push(("pluginSet", n.to_string()));
+    }
+    q
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn запрос_набора_сообщает_текущий_набор_машины() {
+        let q = plugins_set_query("0.4.0", &[1, 2], Some(12), "uuid-1");
+        let req = api().build_request(Method::GET, "plugins", &q, None).build().unwrap();
+        assert_eq!(req.url().path(), "/api/storage/v1/plugins");
+        let pairs: Vec<(String, String)> =
+            req.url().query_pairs().map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
+        assert_eq!(
+            pairs,
+            vec![
+                ("app".into(), "0.4.0".into()),
+                ("api".into(), "1,2".into()),
+                ("machineUuid".into(), "uuid-1".into()),
+                ("pluginSet".into(), "12".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn запрос_набора_без_текущего_не_передаёт_plugin_set() {
+        // Машина на стартовом наборе (current нет) — параметра нет вовсе.
+        let q = plugins_set_query("0.4.0", &[1], None, "uuid-1");
+        assert!(q.iter().all(|(k, _)| *k != "pluginSet"));
+        // 0 сайт отверг бы 400 — не отправляем.
+        let q = plugins_set_query("0.4.0", &[1], Some(0), "uuid-1");
+        assert!(q.iter().all(|(k, _)| *k != "pluginSet"));
+    }
 
     #[test]
     fn done_без_привязки_совпадает_с_прежним() {

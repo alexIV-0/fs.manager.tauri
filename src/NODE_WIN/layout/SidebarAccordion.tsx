@@ -1,7 +1,7 @@
 // src/NODE_WIN/components/Sidebar/SidebarAccordion.tsx
 import { colorTypes_store } from '@/Store/Color/colorTypes_store';
 import { CustomNodeData } from '@/NODE_WIN/definitions/types';
-import { getAddableNodeDefinitions, getNodeDefinitions } from '@/NODE_WIN/definitions';
+import { getAddableNodeDefinitions, getNodeDefinitions, useNodeDefinitionsRevision } from '@/NODE_WIN/definitions';
 import { Collapsible, CollapsibleContent } from '@kit/ui/collapsible';
 import { Input } from '@kit/ui/input';
 import { ChevronDown, ChevronRight, Search } from 'lucide-react';
@@ -44,7 +44,11 @@ function SidebarAccordion({ onNodeClick, selectedNodeType, externalSearch }: Sid
 
 	// Только последняя линия каждого плагина: новые ноды ставятся из неё, а ноды старых
 	// линий в графах работают дальше и переводятся кнопкой «Обновить» (add-plugin-catalog, 3а).
-	const nodes = getAddableNodeDefinitions();
+	// Ревизия — чтобы после `plugins-changed` (новый набор, снятая ручная сборка) список
+	// перестроился сразу, а не при следующем вводе в поиск (use-plugin-catalog, 5.6).
+	const definitionsRevision = useNodeDefinitionsRevision();
+	// eslint-disable-next-line react-hooks/exhaustive-deps
+	const nodes = useMemo(() => getAddableNodeDefinitions(), [definitionsRevision]);
 
 	// Группируем по colorType
 	const groups = useMemo<GroupedNodes[]>(() => {

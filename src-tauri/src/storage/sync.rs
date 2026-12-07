@@ -375,7 +375,7 @@ mod tests {
         // Сообщённый установленный набор сайт видит в каждом /delta.
         assert_eq!(mock.with(|s| s.last_reported_plugin_set), Some(11));
         // Набор машина берёт отдельным запросом, только когда ревизия сменилась.
-        let set = s.provider.plugins_set("0.4.0", &[1, 2]).await.unwrap();
+        let set = s.provider.plugins_set("0.4.0", &[1, 2], None).await.unwrap();
         assert_eq!(set.number, 12);
         assert_eq!(mock.with(|s| s.plugins_set_calls), 1);
     }
@@ -385,7 +385,7 @@ mod tests {
         let (s, mock) = sync_with(MockState::default());
         let page = s.provider.delta("p1", 0, None).await.unwrap();
         assert!(page.plugins_revision.is_none(), "сайт без каталога молчит");
-        assert!(s.provider.plugins_set("0.4.0", &[1, 2]).await.is_err());
+        assert!(s.provider.plugins_set("0.4.0", &[1, 2], None).await.is_err());
         assert_eq!(mock.with(|s| s.plugins_set_calls), 1);
     }
 

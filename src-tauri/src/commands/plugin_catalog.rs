@@ -878,6 +878,13 @@ impl PluginCatalogState {
         out
     }
 
+    /// Какой набор машина сообщает сайту параметром `pluginSet` в `GET /plugins`:
+    /// только текущий, полученный с сайта. Стартовый не сообщается — его сайт машине
+    /// не назначал, и записанный у неё номер он бы исказил.
+    pub fn reported_set_number(&self) -> Option<u64> {
+        self.current.as_ref().map(|s| s.number)
+    }
+
     /// Снимок для окна: номера наборов, итог последней проверки и все сборки.
     pub fn status(&mut self, is_dev: bool, dev_root: &Path, sync_enabled: bool, connected: bool) -> PluginCatalogStatus {
         let (starter_set, starter_error) = match self.starter_set() {
@@ -1103,14 +1110,16 @@ pub async fn plugin_ensure_set(
     catalog: tauri::State<'_, std::sync::Mutex<PluginCatalogState>>,
     svc: tauri::State<'_, crate::storage::StorageService>,
 ) -> Result<SetInstallReport, String> {
-    {
+    let reported = {
         let mut guard = catalog.lock().map_err(|e| e.to_string())?;
         if guard.saved_set(number).is_ok() {
             return guard.ensure_saved_set(number);
         }
-    }
+        guard.reported_set_number()
+    };
     // Локально набора нет: единственный источник — эффективный набор сайта.
-    let set = svc.plugins_set().await?;
+    // Свой current сообщаем и здесь: запрос тот же, сайт его так же записывает.
+    let set = svc.plugins_set(reported).await?;
     if set.number != number {
         return Err(format!(
             "набор {number} недоступен: сайт назначил этой машине {} — задача вернётся в очередь",
@@ -2133,6 +2142,15 @@ mod tests {
         let r = catalog.resolve("fileInfo", "0.2", None, false, install.path()).unwrap();
         assert_eq!(r.source, "current", "назначенный админом откат (меньший номер) перекрывает starter");
         assert_eq!(r.set_number, Some(11));
+    }
+
+    #[test]
+    fn сайту_сообщается_только_current_а_не_starter() {
+        let (_install, resource, mut catalog) = state("reported-set");
+        prepare_starter(&resource, "set.json"); // starter номер 12
+        assert_eq!(catalog.reported_set_number(), None, "машина на стартовом наборе pluginSet не передаёт");
+        catalog.install_local(&set_path("rollback-set.json"), true).unwrap(); // current 11
+        assert_eq!(catalog.reported_set_number(), Some(11));
     }
 
     #[test]
