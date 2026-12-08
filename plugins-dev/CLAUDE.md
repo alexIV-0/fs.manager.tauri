@@ -352,8 +352,8 @@ npm run plugins:check                            # сборки v2 и случа
   сборки совпал — плагин пропускается, не совпал — публикация получает `n+1`. Локального глобального счётчика и
   git-тегов нет; «тот же номер, другой хеш» каталог отвергает.
 - **Секреты CI** — только в задаче публикации на push, раздельные по ролям:
-  `FFWS_PLUGIN_CATALOG_URL` (адрес каталога), `FFWS_PLUGIN_PUBLISH_TOKEN` (публикация: state + POST),
-  `FFWS_PLUGIN_SIGNING_KEY` / `FFWS_PLUGIN_SIGNING_KEY_PASSPHRASE` (закрытый ключ ed25519 — **не** ключ minisign
+  `YUVER_PLUGIN_CATALOG_URL` (адрес каталога), `YUVER_PLUGIN_PUBLISH_TOKEN` (публикация: state + POST),
+  `YUVER_PLUGIN_SIGNING_KEY` / `YUVER_PLUGIN_SIGNING_KEY_PASSPHRASE` (закрытый ключ ed25519 — **не** ключ minisign
   обновлений программы). Read-only токен стартового набора — отдельный секрет релиза программы, публикация его не
   использует. Необязательная переменная `PLUGIN_RELEASE_IDS` ограничивает выпуск конкретными id (для вертикального
   среза на dev — `fileInfo,overlayAndOffset`).
@@ -370,7 +370,7 @@ node plugins-dev/_packScripts/release-plugins.mjs --dry-run --ephemeral-key --of
   С секретами каталога (dry-run спросит `publish/state` и покажет настоящие номера):
 
 ```bash
-FFWS_PLUGIN_CATALOG_URL=<url> FFWS_PLUGIN_PUBLISH_TOKEN=<token> FFWS_PLUGIN_SIGNING_KEY=<pem> \
+YUVER_PLUGIN_CATALOG_URL=<url> YUVER_PLUGIN_PUBLISH_TOKEN=<token> YUVER_PLUGIN_SIGNING_KEY=<pem> \
   node plugins-dev/_packScripts/release-plugins.mjs --dry-run
 ```
 

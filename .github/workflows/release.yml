@@ -4,9 +4,9 @@
 #   RELEASES_PAT                         токен публикации в alexIV-0/fs.manager.releases
 #   TAURI_SIGNING_PRIVATE_KEY            ключ подписи обновлений программы (minisign)
 #   TAURI_SIGNING_PRIVATE_KEY_PASSWORD
-#   FFWS_PLUGIN_CATALOG_URL              базовый URL боевого каталога плагинов (без учётных
+#   YUVER_PLUGIN_CATALOG_URL              базовый URL боевого каталога плагинов (без учётных
 #                                        данных) — тот же секрет, что у plugins.yml
-#   FFWS_PLUGIN_READ_TOKEN               токен каталога ТОЛЬКО НА ЧТЕНИЕ (область read,
+#   YUVER_PLUGIN_READ_TOKEN               токен каталога ТОЛЬКО НА ЧТЕНИЕ (область read,
 #                                        выпускается в админке сайта «Токены CI»): им
 #                                        берётся GET /api/plugins/release-set. Токен
 #                                        публикации сюда не подходит, и наоборот.
@@ -134,8 +134,8 @@ jobs:
 
       - name: Стартовый набор из каталога → resources/plugins/starter
         env:
-          FFWS_PLUGIN_CATALOG_URL: ${{ secrets.FFWS_PLUGIN_CATALOG_URL }}
-          FFWS_PLUGIN_READ_TOKEN: ${{ secrets.FFWS_PLUGIN_READ_TOKEN }}
+          YUVER_PLUGIN_CATALOG_URL: ${{ secrets.YUVER_PLUGIN_CATALOG_URL }}
+          YUVER_PLUGIN_READ_TOKEN: ${{ secrets.YUVER_PLUGIN_READ_TOKEN }}
         run: node plugins-dev/_packScripts/starter-set.mjs --app "${{ needs.bump-version.outputs.version }}"
 
       # tar, а не папка в artifact: сохраняются имена и права файлов как есть.

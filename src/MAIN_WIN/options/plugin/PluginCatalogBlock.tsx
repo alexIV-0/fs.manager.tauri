@@ -68,7 +68,7 @@ function manualCheckText(mc: ManualCheck): { text: string; tone: 'ok' | 'error' 
 			};
 		case 'disabled':
 			return {
-				text: 'Проверка не выполнялась: в режиме разработки каталог выключен (включает FFWS_PLUGIN_CATALOG_LIVE=1).',
+				text: 'Проверка не выполнялась: в режиме разработки каталог выключен (включает YUVER_PLUGIN_CATALOG_LIVE=1).',
 				tone: 'muted',
 			};
 		case 'notConnected':

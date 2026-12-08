@@ -3142,7 +3142,7 @@ export type CatalogCheckResult =
  */
 "failed" | 
 /**
- * Каталог не синхронизируется: dev-программа без `FFWS_PLUGIN_CATALOG_LIVE=1`.
+ * Каталог не синхронизируется: dev-программа без `YUVER_PLUGIN_CATALOG_LIVE=1`.
  */
 "disabled" | 
 /**
@@ -3648,7 +3648,7 @@ starterSet: number | null;
  */
 starterError: string | null; activeSet: ActiveSetSource; 
 /**
- * Ходит ли программа в каталог: release — да; dev — только с `FFWS_PLUGIN_CATALOG_LIVE=1`.
+ * Ходит ли программа в каталог: release — да; dev — только с `YUVER_PLUGIN_CATALOG_LIVE=1`.
  */
 syncEnabled: boolean; isDev: boolean; 
 /**

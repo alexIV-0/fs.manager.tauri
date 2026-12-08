@@ -178,13 +178,13 @@ test('starter: verify-only ловит лишнюю папку и правку ф
 test('starter CLI: без секретов — ошибка, с --allow-empty — понятный пропуск', async (t) => {
 	const out = path.join(await tempDir(t, 'ffw-starter-cli-'), 'starter');
 	const env = { ...process.env };
-	delete env.FFWS_PLUGIN_CATALOG_URL;
-	delete env.FFWS_PLUGIN_READ_TOKEN;
+	delete env.YUVER_PLUGIN_CATALOG_URL;
+	delete env.YUVER_PLUGIN_READ_TOKEN;
 	const run = (args) => runCli(['--out', out, ...args], env);
 
 	const strict = await run([]);
 	assert.equal(strict.status, 1);
-	assert.match(strict.stderr, /Нет FFWS_PLUGIN_CATALOG_URL, FFWS_PLUGIN_READ_TOKEN: стартовый набор обязателен/);
+	assert.match(strict.stderr, /Нет YUVER_PLUGIN_CATALOG_URL, YUVER_PLUGIN_READ_TOKEN: стартовый набор обязателен/);
 	await assert.rejects(fs.access(out));
 
 	const lenient = await run(['--allow-empty']);
@@ -197,7 +197,7 @@ test('starter CLI: без секретов — ошибка, с --allow-empty �
 test('starter CLI: настоящий запрос к mock-каталогу с ключом из файла', async (t) => {
 	const { catalog, keysFile } = await catalogWithCurrent(t);
 	const out = path.join(await tempDir(t, 'ffw-starter-cli-live-'), 'starter');
-	const env = { ...process.env, FFWS_PLUGIN_CATALOG_URL: catalog.baseUrl, FFWS_PLUGIN_READ_TOKEN: catalog.readToken };
+	const env = { ...process.env, YUVER_PLUGIN_CATALOG_URL: catalog.baseUrl, YUVER_PLUGIN_READ_TOKEN: catalog.readToken };
 	const res = await runCli(['--out', out, '--trusted-keys', keysFile, '--app', '0.4.0'], env);
 	assert.equal(res.status, 0, res.stderr);
 	assert.equal(JSON.parse(res.stdout).builds.length, 2);
@@ -209,7 +209,7 @@ test('starter CLI: настоящий запрос к mock-каталогу с �
 	assert.equal(prod.status, 1);
 	assert.match(prod.stderr, /неизвестным ключом/);
 	// Токен публикации release-set не читает.
-	const wrongToken = await runCli(['--out', out, '--trusted-keys', keysFile, '--app', '0.4.0'], { ...env, FFWS_PLUGIN_READ_TOKEN: catalog.publishToken });
+	const wrongToken = await runCli(['--out', out, '--trusted-keys', keysFile, '--app', '0.4.0'], { ...env, YUVER_PLUGIN_READ_TOKEN: catalog.publishToken });
 	assert.equal(wrongToken.status, 1);
 	assert.match(wrongToken.stderr, /HTTP 403/);
 });

@@ -1,8 +1,8 @@
 // Стартовый набор плагинов для установщика программы (use-plugin-catalog, задача 5.2,
 // design решение 7). Вход CI релиза (.github/workflows/release.yml) и локальной проверки.
 //
-//   GET <FFWS_PLUGIN_CATALOG_URL>/api/plugins/release-set?app=<версия>&api=<1,2>
-//       токеном только на чтение FFWS_PLUGIN_READ_TOKEN → текущий набор каталога
+//   GET <YUVER_PLUGIN_CATALOG_URL>/api/plugins/release-set?app=<версия>&api=<1,2>
+//       токеном только на чтение YUVER_PLUGIN_READ_TOKEN → текущий набор каталога
 //       {set, pluginsRevision, builds: [{id, buildId, line, build, hash, apiVersion,
 //        minApp, keyId, signature, buildJson, archiveUrl, archiveUrlExpiresIn}], unavailable}
 //   → подпись КАЖДОГО build.json сверяется доверенным ключом программы
@@ -125,7 +125,7 @@ function releaseSetUrl(baseUrl, app, api) {
 	try {
 		url = new URL(baseUrl);
 	} catch {
-		throw new StarterSetError('FFWS_PLUGIN_CATALOG_URL — не URL');
+		throw new StarterSetError('YUVER_PLUGIN_CATALOG_URL — не URL');
 	}
 	if (url.username || url.password || url.search || url.hash) throw new StarterSetError('URL каталога не должен содержать учётные данные, query или hash');
 	const endpoint = new URL('/api/plugins/release-set', url);
@@ -358,10 +358,10 @@ export async function main(argv = process.argv.slice(2), env = process.env, root
 		return 0;
 	}
 
-	const baseUrl = env.FFWS_PLUGIN_CATALOG_URL;
-	const token = env.FFWS_PLUGIN_READ_TOKEN;
+	const baseUrl = env.YUVER_PLUGIN_CATALOG_URL;
+	const token = env.YUVER_PLUGIN_READ_TOKEN;
 	if (!baseUrl || !token) {
-		const missing = [!baseUrl && 'FFWS_PLUGIN_CATALOG_URL', !token && 'FFWS_PLUGIN_READ_TOKEN'].filter(Boolean).join(', ');
+		const missing = [!baseUrl && 'YUVER_PLUGIN_CATALOG_URL', !token && 'YUVER_PLUGIN_READ_TOKEN'].filter(Boolean).join(', ');
 		if (!options.allowEmpty) {
 			throw new StarterSetError(`Нет ${missing}: стартовый набор обязателен для установщика. Для локальной сборки или PR без секретов — --allow-empty (установщик выйдет без стартового набора).`);
 		}

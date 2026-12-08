@@ -448,9 +448,9 @@ pub fn run() {
             // `resource/plugins/system` (updater, remoteWorker) и
             // `resource/plugins/starter` (стартовый набор установщика).
             // Ключи: release — только боевой ключ каталога (`plugin-trusted-keys.json`);
-            // debug — локальный fixture или файл из FFWS_PLUGIN_TRUSTED_KEYS. Сетевой
+            // debug — локальный fixture или файл из YUVER_PLUGIN_TRUSTED_KEYS. Сетевой
             // виток каталога в dev выключен, кроме живого локального прогона
-            // FFWS_PLUGIN_CATALOG_LIVE=1 (только debug; release обе переменные не читает).
+            // YUVER_PLUGIN_CATALOG_LIVE=1 (только debug; release обе переменные не читает).
             let resource_root = app
                 .path()
                 .resource_dir()

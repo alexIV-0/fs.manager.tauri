@@ -12,7 +12,7 @@ import { parse } from 'yaml';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const workflowPath = path.join(root, '.github', 'workflows', 'plugins.yml');
 
-const PLUGIN_SECRETS = ['FFWS_PLUGIN_CATALOG_URL', 'FFWS_PLUGIN_PUBLISH_TOKEN', 'FFWS_PLUGIN_SIGNING_KEY', 'FFWS_PLUGIN_SIGNING_KEY_PASSPHRASE'];
+const PLUGIN_SECRETS = ['YUVER_PLUGIN_CATALOG_URL', 'YUVER_PLUGIN_PUBLISH_TOKEN', 'YUVER_PLUGIN_SIGNING_KEY', 'YUVER_PLUGIN_SIGNING_KEY_PASSPHRASE'];
 
 async function loadWorkflow() {
 	const text = await fs.readFile(workflowPath, 'utf8');

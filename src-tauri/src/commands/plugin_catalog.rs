@@ -38,7 +38,7 @@ pub fn default_trusted_keys() -> Vec<TrustedPublicKey> {
 
 /// Список `[{id, publicKey}]`: непустой, у каждого непустой `id` и открытый ключ
 /// ed25519 — ровно 32 байта в base64. Общий разбор вшитого файла и
-/// `FFWS_PLUGIN_TRUSTED_KEYS`.
+/// `YUVER_PLUGIN_TRUSTED_KEYS`.
 fn parse_trusted_keys(raw: &str) -> Result<Vec<TrustedPublicKey>, String> {
     let keys: Vec<TrustedPublicKey> =
         serde_json::from_str(raw).map_err(|e| format!("не список {{id, publicKey}}: {}", e))?;
@@ -76,14 +76,14 @@ pub fn key_id_of(public_key_base64: &str) -> Result<String, String> {
 /// dev (обычно он там выключен, правки едут из `distr-plugins`). Только debug-сборка:
 /// release эту переменную не читает вообще.
 #[cfg_attr(not(debug_assertions), allow(dead_code))] // release не ссылается на неё вовсе
-pub const DEV_CATALOG_LIVE_ENV: &str = "FFWS_PLUGIN_CATALOG_LIVE";
+pub const DEV_CATALOG_LIVE_ENV: &str = "YUVER_PLUGIN_CATALOG_LIVE";
 /// Путь к JSON `[{"id": <keyId>, "publicKey": <base64 32 байта>}]` — заменяет
 /// fixture-ключи dev-программы (например, ключ локального сайта). Только debug.
-pub const DEV_TRUSTED_KEYS_ENV: &str = "FFWS_PLUGIN_TRUSTED_KEYS";
+pub const DEV_TRUSTED_KEYS_ENV: &str = "YUVER_PLUGIN_TRUSTED_KEYS";
 
 /// Ключ локального fixture-набора для dev-программы (группы 1–3 работают без
 /// сети против src-tauri/fixtures/plugin-catalog), либо — при заданной
-/// `FFWS_PLUGIN_TRUSTED_KEYS` — ключи из указанного файла ВМЕСТО fixture. Только
+/// `YUVER_PLUGIN_TRUSTED_KEYS` — ключи из указанного файла ВМЕСТО fixture. Только
 /// debug-сборка: release берёт только боевой ключ (`default_trusted_keys`).
 pub fn dev_trusted_keys() -> Vec<TrustedPublicKey> {
     #[cfg(debug_assertions)]
@@ -140,7 +140,7 @@ fn read_trusted_keys_file(path: &Path) -> Result<Vec<TrustedPublicKey>, String> 
     parse_trusted_keys(&raw).map_err(|e| format!("{}: {}", path.display(), e))
 }
 
-/// Включён ли живой каталог в dev-программе (`FFWS_PLUGIN_CATALOG_LIVE=1`). Значение
+/// Включён ли живой каталог в dev-программе (`YUVER_PLUGIN_CATALOG_LIVE=1`). Значение
 /// читается один раз за процесс. В release всегда `false`, переменная не читается.
 pub fn dev_catalog_live() -> bool {
     #[cfg(debug_assertions)]
@@ -333,7 +333,7 @@ pub struct PluginCatalogStatus {
     /// Стартовый набор есть, но не прошёл проверку подписи (тогда он не используется).
     pub starter_error: Option<String>,
     pub active_set: ActiveSetSource,
-    /// Ходит ли программа в каталог: release — да; dev — только с `FFWS_PLUGIN_CATALOG_LIVE=1`.
+    /// Ходит ли программа в каталог: release — да; dev — только с `YUVER_PLUGIN_CATALOG_LIVE=1`.
     pub sync_enabled: bool,
     pub is_dev: bool,
     /// Хранилище подключено (иначе спрашивать сайт не с чем).
@@ -393,7 +393,7 @@ pub enum CatalogCheckResult {
     NoSet,
     /// Сеть, подпись, хеш или установка не удались: current не изменился.
     Failed,
-    /// Каталог не синхронизируется: dev-программа без `FFWS_PLUGIN_CATALOG_LIVE=1`.
+    /// Каталог не синхронизируется: dev-программа без `YUVER_PLUGIN_CATALOG_LIVE=1`.
     Disabled,
     /// Хранилище не подключено: спросить сайт не с чем.
     NotConnected,
@@ -2510,7 +2510,7 @@ mod tests {
         assert!(!err.contains("0.2.1"), "ошибка не должна предлагать сборку другой линии: {err}");
     }
 
-    // ── Живой локальный прогон dev-программы (FFWS_PLUGIN_CATALOG_LIVE / _TRUSTED_KEYS) ──
+    // ── Живой локальный прогон dev-программы (YUVER_PLUGIN_CATALOG_LIVE / _TRUSTED_KEYS) ──
     //
     // Проверяются чистые части: переменные окружения в тестах не трогаются (тесты
     // идут параллельно в одном процессе).
@@ -2582,15 +2582,15 @@ mod tests {
 
     /// Живой локальный прогон без окна: сохранённый ответ `GET /api/storage/v1/plugins`
     /// локального сайта ставится тем же контуром, что и `plugins_round`: ключи — из
-    /// `FFWS_PLUGIN_TRUSTED_KEYS`, архивы — по часовым ссылкам ответа. Ничего не знает
+    /// `YUVER_PLUGIN_TRUSTED_KEYS`, архивы — по часовым ссылкам ответа. Ничего не знает
     /// о конкретных id. Запуск:
-    /// `FFWS_LIVE_PLUGINS_JSON=<ответ.json> FFWS_PLUGIN_TRUSTED_KEYS=<ключи.json>
+    /// `YUVER_LIVE_PLUGINS_JSON=<ответ.json> YUVER_PLUGIN_TRUSTED_KEYS=<ключи.json>
     ///  cargo test --lib живой_ответ -- --ignored`
     #[tokio::test]
-    #[ignore = "нужен живой локальный сайт и FFWS_LIVE_PLUGINS_JSON"]
+    #[ignore = "нужен живой локальный сайт и YUVER_LIVE_PLUGINS_JSON"]
     async fn живой_ответ_локального_сайта_ставится_программой() {
-        let delivery = std::env::var_os("FFWS_LIVE_PLUGINS_JSON").expect("FFWS_LIVE_PLUGINS_JSON");
-        let keys_path = std::env::var_os(DEV_TRUSTED_KEYS_ENV).expect("FFWS_PLUGIN_TRUSTED_KEYS");
+        let delivery = std::env::var_os("YUVER_LIVE_PLUGINS_JSON").expect("YUVER_LIVE_PLUGINS_JSON");
+        let keys_path = std::env::var_os(DEV_TRUSTED_KEYS_ENV).expect("YUVER_PLUGIN_TRUSTED_KEYS");
         let keys = dev_trusted_keys_from(Some(Path::new(&keys_path)));
         assert!(!keys.is_empty(), "ключи локального сайта не прочитаны");
 
@@ -3185,13 +3185,13 @@ mod tests {
     /// Сквозная проверка формата: стартовый набор, разложенный настоящим
     /// `plugins-dev/_packScripts/starter-set.mjs`, читается и разрешается программой
     /// (подпись, хеш, ключ `starter/` в plugin://). Запуск:
-    /// `FFWS_STARTER_RESOURCE=<папка, где лежит starter/> FFWS_PLUGIN_TRUSTED_KEYS=<ключи.json>
+    /// `YUVER_STARTER_RESOURCE=<папка, где лежит starter/> YUVER_PLUGIN_TRUSTED_KEYS=<ключи.json>
     ///  cargo test --lib стартовый_набор_из_скрипта -- --ignored`
     #[test]
-    #[ignore = "нужен набор, разложенный starter-set.mjs, и FFWS_STARTER_RESOURCE"]
+    #[ignore = "нужен набор, разложенный starter-set.mjs, и YUVER_STARTER_RESOURCE"]
     fn стартовый_набор_из_скрипта_читается_программой() {
-        let resource = PathBuf::from(std::env::var_os("FFWS_STARTER_RESOURCE").expect("FFWS_STARTER_RESOURCE"));
-        let keys_path = std::env::var_os(DEV_TRUSTED_KEYS_ENV).expect("FFWS_PLUGIN_TRUSTED_KEYS");
+        let resource = PathBuf::from(std::env::var_os("YUVER_STARTER_RESOURCE").expect("YUVER_STARTER_RESOURCE"));
+        let keys_path = std::env::var_os(DEV_TRUSTED_KEYS_ENV).expect("YUVER_PLUGIN_TRUSTED_KEYS");
         let keys = dev_trusted_keys_from(Some(Path::new(&keys_path)));
         let install = TempDirGuard::new("script-starter-install");
         let mut catalog = PluginCatalogState::new(install.path().to_path_buf(), resource).with_trusted_keys(keys);

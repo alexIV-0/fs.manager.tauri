@@ -6,7 +6,7 @@
 //   - своя папка кеша оптимизатора. node_modules рабочей копии — ссылка на общий, а
 //     Vite при старте из другого корня видит другой хеш конфига и СТИРАЕТ общий
 //     node_modules/.vite — dev-сервер основной копии ломается на следующей перезагрузке.
-// Папку кеша можно задать FFWS_VITE_CACHE_DIR; по умолчанию — во временной папке.
+// Папку кеша можно задать YUVER_VITE_CACHE_DIR; по умолчанию — во временной папке.
 //
 // Запуск — с `--configLoader runner`: загрузчик по умолчанию ('bundle') пишет
 // временный файл в node_modules/.vite-temp, то есть тоже в общий node_modules.
@@ -25,7 +25,7 @@ const base = (await import('./vite.config')).default as UserConfigExport;
 export default defineConfig(async (env) => {
 	const resolved: UserConfig = typeof base === 'function' ? await base(env) : await base;
 	return mergeConfig(resolved, {
-		cacheDir: process.env.FFWS_VITE_CACHE_DIR || path.join(os.tmpdir(), 'ffw-vite-local-catalog'),
+		cacheDir: process.env.YUVER_VITE_CACHE_DIR || path.join(os.tmpdir(), 'ffw-vite-local-catalog'),
 		server: { port: 1430, strictPort: true },
 	});
 });

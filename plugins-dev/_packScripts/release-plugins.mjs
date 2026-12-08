@@ -2,10 +2,10 @@
 // и локальных проверок. По умолчанию dry-run: POST не отправляется.
 //
 // Переменные окружения (секреты CI, в журнал не печатаются):
-//   FFWS_PLUGIN_CATALOG_URL          базовый URL каталога (без учётных данных)
-//   FFWS_PLUGIN_PUBLISH_TOKEN        токен публикации (GET publish/state + POST publish)
-//   FFWS_PLUGIN_SIGNING_KEY          закрытый ключ ed25519 в PEM
-//   FFWS_PLUGIN_SIGNING_KEY_PASSPHRASE  необязательная фраза ключа
+//   YUVER_PLUGIN_CATALOG_URL          базовый URL каталога (без учётных данных)
+//   YUVER_PLUGIN_PUBLISH_TOKEN        токен публикации (GET publish/state + POST publish)
+//   YUVER_PLUGIN_SIGNING_KEY          закрытый ключ ed25519 в PEM
+//   YUVER_PLUGIN_SIGNING_KEY_PASSPHRASE  необязательная фраза ключа
 //
 // Аргументы:
 //   --dry-run         проверки, сборка, хеш, подпись, publish/state без POST (по умолчанию)
@@ -46,9 +46,9 @@ function parseArgs(argv) {
 }
 
 function privateKeyFromEnv() {
-	const pem = process.env.FFWS_PLUGIN_SIGNING_KEY;
+	const pem = process.env.YUVER_PLUGIN_SIGNING_KEY;
 	if (!pem) return null;
-	const passphrase = process.env.FFWS_PLUGIN_SIGNING_KEY_PASSPHRASE;
+	const passphrase = process.env.YUVER_PLUGIN_SIGNING_KEY_PASSPHRASE;
 	return passphrase ? { key: pem, passphrase } : pem;
 }
 
@@ -62,16 +62,16 @@ async function main() {
 	if (options.publish && options.ephemeralKey) usage('--ephemeral-key несовместим с --publish: выпуск подписывается только настоящим ключом');
 	if (options.publish && options.offlineState) usage('--publish требует реального publish/state, а не --offline-state');
 
-	const baseUrl = process.env.FFWS_PLUGIN_CATALOG_URL;
-	const token = process.env.FFWS_PLUGIN_PUBLISH_TOKEN;
+	const baseUrl = process.env.YUVER_PLUGIN_CATALOG_URL;
+	const token = process.env.YUVER_PLUGIN_PUBLISH_TOKEN;
 	const needsCatalog = !options.offlineState;
-	if (needsCatalog && !baseUrl) usage('Нет FFWS_PLUGIN_CATALOG_URL: укажите секрет или --offline-state для локальной проверки');
-	if (needsCatalog && !token) usage('Нет FFWS_PLUGIN_PUBLISH_TOKEN: укажите секрет или --offline-state для локальной проверки');
+	if (needsCatalog && !baseUrl) usage('Нет YUVER_PLUGIN_CATALOG_URL: укажите секрет или --offline-state для локальной проверки');
+	if (needsCatalog && !token) usage('Нет YUVER_PLUGIN_PUBLISH_TOKEN: укажите секрет или --offline-state для локальной проверки');
 
 	let privateKeyPem = privateKeyFromEnv();
 	if (privateKeyPem === null) {
 		if (options.ephemeralKey) privateKeyPem = ephemeralPrivateKey();
-		else usage('Нет FFWS_PLUGIN_SIGNING_KEY: укажите секрет или --ephemeral-key для проверки без выпуска');
+		else usage('Нет YUVER_PLUGIN_SIGNING_KEY: укажите секрет или --ephemeral-key для проверки без выпуска');
 	}
 
 	const root = process.cwd();

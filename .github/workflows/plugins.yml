@@ -5,11 +5,11 @@
 # PR: те же проверки и dry-run без секретов выпуска и без POST.
 #
 # Секреты репозитория (только для release-publish, PR их не получает):
-#   FFWS_PLUGIN_CATALOG_URL            базовый URL каталога (dev- или боевой)
-#   FFWS_PLUGIN_PUBLISH_TOKEN          токен публикации: GET publish/state + POST publish
-#   FFWS_PLUGIN_SIGNING_KEY            закрытый ключ ed25519 (PEM), отдельный от minisign
+#   YUVER_PLUGIN_CATALOG_URL            базовый URL каталога (dev- или боевой)
+#   YUVER_PLUGIN_PUBLISH_TOKEN          токен публикации: GET publish/state + POST publish
+#   YUVER_PLUGIN_SIGNING_KEY            закрытый ключ ed25519 (PEM), отдельный от minisign
 #                                      обновлений программы
-#   FFWS_PLUGIN_SIGNING_KEY_PASSPHRASE необязательная фраза ключа
+#   YUVER_PLUGIN_SIGNING_KEY_PASSPHRASE необязательная фраза ключа
 # Переменная репозитория (необязательная):
 #   PLUGIN_RELEASE_IDS                список id через запятую; без неё — все v2-плагины
 #
@@ -128,17 +128,17 @@ jobs:
           if [ -n "${{ vars.PLUGIN_RELEASE_IDS }}" ]; then ids="--plugins ${{ vars.PLUGIN_RELEASE_IDS }}"; fi
           node plugins-dev/_packScripts/release-plugins.mjs --dry-run $ids
         env:
-          FFWS_PLUGIN_CATALOG_URL: ${{ secrets.FFWS_PLUGIN_CATALOG_URL }}
-          FFWS_PLUGIN_PUBLISH_TOKEN: ${{ secrets.FFWS_PLUGIN_PUBLISH_TOKEN }}
-          FFWS_PLUGIN_SIGNING_KEY: ${{ secrets.FFWS_PLUGIN_SIGNING_KEY }}
-          FFWS_PLUGIN_SIGNING_KEY_PASSPHRASE: ${{ secrets.FFWS_PLUGIN_SIGNING_KEY_PASSPHRASE }}
+          YUVER_PLUGIN_CATALOG_URL: ${{ secrets.YUVER_PLUGIN_CATALOG_URL }}
+          YUVER_PLUGIN_PUBLISH_TOKEN: ${{ secrets.YUVER_PLUGIN_PUBLISH_TOKEN }}
+          YUVER_PLUGIN_SIGNING_KEY: ${{ secrets.YUVER_PLUGIN_SIGNING_KEY }}
+          YUVER_PLUGIN_SIGNING_KEY_PASSPHRASE: ${{ secrets.YUVER_PLUGIN_SIGNING_KEY_PASSPHRASE }}
       - name: Публикация (черновик набора)
         run: |
           ids=""
           if [ -n "${{ vars.PLUGIN_RELEASE_IDS }}" ]; then ids="--plugins ${{ vars.PLUGIN_RELEASE_IDS }}"; fi
           node plugins-dev/_packScripts/release-plugins.mjs --publish $ids
         env:
-          FFWS_PLUGIN_CATALOG_URL: ${{ secrets.FFWS_PLUGIN_CATALOG_URL }}
-          FFWS_PLUGIN_PUBLISH_TOKEN: ${{ secrets.FFWS_PLUGIN_PUBLISH_TOKEN }}
-          FFWS_PLUGIN_SIGNING_KEY: ${{ secrets.FFWS_PLUGIN_SIGNING_KEY }}
-          FFWS_PLUGIN_SIGNING_KEY_PASSPHRASE: ${{ secrets.FFWS_PLUGIN_SIGNING_KEY_PASSPHRASE }}
+          YUVER_PLUGIN_CATALOG_URL: ${{ secrets.YUVER_PLUGIN_CATALOG_URL }}
+          YUVER_PLUGIN_PUBLISH_TOKEN: ${{ secrets.YUVER_PLUGIN_PUBLISH_TOKEN }}
+          YUVER_PLUGIN_SIGNING_KEY: ${{ secrets.YUVER_PLUGIN_SIGNING_KEY }}
+          YUVER_PLUGIN_SIGNING_KEY_PASSPHRASE: ${{ secrets.YUVER_PLUGIN_SIGNING_KEY_PASSPHRASE }}
