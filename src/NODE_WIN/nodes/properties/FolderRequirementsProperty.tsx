@@ -33,8 +33,6 @@ import {
   Folder,
   Minus,
   Plus,
-  Square,
-  SquareCheck,
   Trash2,
 } from "lucide-react";
 import { nanoid } from "nanoid";
@@ -335,36 +333,16 @@ function RowEditor({
   const [lastFileTypes, setLastFileTypes] = useState<string[]>(() =>
     isFolder ? [] : types,
   );
-  const exposed = row.exposed ?? false;
-
   return (
     <div className="flex flex-col gap-1 rounded-md border border-foreground/10 bg-ws-control p-1.5">
-      {/* Имя поля формы + трейлинг: «на сайт», подсказка, корзина */}
+      {/* Имя поля формы + трейлинг: подсказка, корзина. Галочки «на сайте» нет: сайт
+          показывает все строки (TOOLS_FOLDER_ASSEMBLY_PLAN.md §4.2 сайта), `exposed` не читается. */}
       <div className="flex items-center gap-1">
         <PropertyLabelEditor
           label={row.label || "без имени"}
           canRename
           onSave={(label) => onChange({ ...row, label })}
         />
-        <HintTooltip title={exposed ? "Показывается на сайте" : "Показать на сайте"}>
-          <Button
-            variant="ghost"
-            size="icon"
-            className={cn(
-              "nodrag h-6 w-6 p-0 hover:bg-transparent [&_svg]:size-4",
-              exposed
-                ? "text-success hover:text-success/80"
-                : "text-ws-5 hover:text-ws-3",
-            )}
-            onClick={() => onChange({ ...row, exposed: !exposed })}
-          >
-            {exposed ? (
-              <SquareCheck size={16} strokeWidth={1.5} />
-            ) : (
-              <Square size={16} strokeWidth={1.25} />
-            )}
-          </Button>
-        </HintTooltip>
         <RowTooltip
           value={row.tooltip ?? ""}
           onChange={(tooltip) => onChange({ ...row, tooltip })}

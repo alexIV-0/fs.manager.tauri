@@ -47,8 +47,8 @@ export default defineNode({
 			required: true,
 			label: { ru: 'Что должно быть в папке', en: 'Folder Requirements' },
 			hint: {
-				ru: 'Все строки обязательны. «Папка» раскрывает требования к её содержимому; галочка строки «на сайте» добавляет её в форму сбора.',
-				en: 'All rows must pass. Folder rows contain nested requirements; a row’s site toggle adds it to the collection form.',
+				ru: 'Все строки обязательны. «Папка» раскрывает требования к её содержимому. На сайте форма сборки показывает все строки.',
+				en: 'All rows must pass. Folder rows contain nested requirements. The site assembly form shows every row.',
 			},
 			default: asObject(defaultRequirements()),
 		},

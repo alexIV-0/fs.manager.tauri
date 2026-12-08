@@ -1,6 +1,10 @@
 // Переносимый редактор дерева требований checkFolder 0.2. Сохранены имя строки,
-// Markdown-подсказка, галочка «на сайте», мультивыбор типов, folder/file, = / >=,
+// Markdown-подсказка, мультивыбор типов, folder/file, = / >=,
 // неотрицательное количество, удаление и вложенные требования любой глубины.
+//
+// Галочки строки «на сайте» (`exposed`) нет: сайт показывает в форме сборки все строки
+// (решение владельца, docs/TOOLS_FOLDER_ASSEMBLY_PLAN.md §4.2 сайта), а программа флаг
+// на сайт не передаёт (syncSiteFormSidecar). В старых графах `exposed` остаётся и не читается.
 //
 // Живой словарь типов проекта приходит через host.fileKinds; уже использованные в дереве
 // пользовательские типы сохраняются в списке вместе с ним.
@@ -80,10 +84,6 @@ function RowEditor({ row, fileTypes, onChange, onDelete, lang }: RowEditorProps)
 		<div className='flex flex-col gap-2 rounded-md border border-border bg-muted/30 p-3'>
 			<div className='flex flex-wrap items-center gap-2'>
 				<Input aria-label={t('Имя требования', 'Requirement name')} value={row.label ?? ''} onChange={(event) => onChange({ ...row, label: event.target.value })} placeholder={t('без имени', 'untitled')} className='h-8 min-w-40 flex-1 text-sm' />
-				<label className='flex items-center gap-1.5 text-xs text-muted-foreground' title={t('Показывать это поле в форме на сайте', 'Show this field in the site form')}>
-					<Checkbox checked={row.exposed === true} onCheckedChange={(checked) => onChange({ ...row, exposed: checked === true })} />
-					{t('на сайте', 'on site')}
-				</label>
 				<Button type='button' variant='ghost' size='sm' className='h-8 px-2 text-destructive' onClick={onDelete} aria-label={t('Удалить требование', 'Delete requirement')}>×</Button>
 			</div>
 
