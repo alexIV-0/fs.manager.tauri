@@ -126,14 +126,14 @@ export default async function checkFolderCase(t) {
 			const html = renderToStaticMarkup(React.createElement(production.default, { value: { rows: deepRows }, onChange: () => { writes++; }, inputs: [], host: unavailable, lang: 'ru' }));
 			expectEqual(`${where}: production requirements-окно монтируется`, [html.includes('Markdown'), html.includes('на сайте'), html.includes('подпапка'), html.includes('требование'), writes], [true, false, true, true, 0]);
 			const markdownHtml = renderToStaticMarkup(React.createElement(production.default, { value: { rows: [legacyRow] }, onChange: () => {}, inputs: [], host: unavailable, lang: 'ru' }));
-			expectEqual(`${where}: production Markdown tooltip`, [markdownHtml.includes('<strong>два</strong>'), markdownHtml.includes('Видео'), markdownHtml.includes('на сайте')], [true, true, false]);
+			expectEqual(`${where}: production Markdown tooltip`, [markdownHtml.includes('<strong>два</strong>'), markdownHtml.includes('Видео'), markdownHtml.includes('на сайте'), markdownHtml.includes('aria-label="Типы файлов"'), markdownHtml.includes('выбрать типы')], [true, true, false, true, false]);
 		} finally {
 			if (previousHost === undefined) delete globalThis.__ffwHost; else globalThis.__ffwHost = previousHost;
 		}
 		const windowCode = await fs.readFile(path.join(v2.dir, 'window.js'), 'utf8');
 		expectEqual(`${where}: production requirements-окно без commands/сторов/src`, /commands\.|useProcessingStatus_store|typeOfFile_store|src\/NODE_WIN|@\/Utils/.test(windowCode), false);
 	}
-	notes.push(`${where}: window helpers и production mount — имя/Markdown/без «на сайте»/мультитипы/folder-file/count/глубокое удаление`);
+	notes.push(`${where}: window helpers и production mount — имя/Markdown/без «на сайте»/типы полем с метками/мультитипы/folder-file/count/глубокое удаление`);
 
 	const v1 = await harness.loadV1(t, `${ID}@0.1`, `${ID}.js`, ID);
 	if (!v1) {

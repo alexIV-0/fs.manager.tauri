@@ -6,7 +6,7 @@ import { Popover, PopoverAnchor, PopoverContent } from '@kit/ui/popover';
 import { Separator } from '@kit/ui/separator';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@kit/ui/tooltip';
 import { X } from 'lucide-react';
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useResolveOptions } from '@/NODE_WIN/hooks/useResolveOptions';
 import { userInputHistory_store } from '@/Store/Node/userInputHistory_store';
 import { colorTypes_store } from '@/Store/Color/colorTypes_store';
@@ -18,7 +18,8 @@ import PropertyLabelEditor from './PropertyLabelEditor';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { useReactFlow } from '@xyflow/react';
 import { MaskHint, maskHintOf } from '@kit/utils/masks';
-import { pathPattern_store } from '@/Store/MainWin/pathPattern_store';
+import { pathPattern_store, typeOfFile_store } from '@/Store/MainWin/pathPattern_store';
+import { CHIP_DROPDOWN_CLASS, ChipOptionRow } from '@kit/ui/chip-field';
 
 const WORD_SPLIT_REGEX = /[\s\[\]\{\}\(\)"'`.,\-_/\\:;!?]+/;
 const EMPTY_ARRAY: string[] = [];
@@ -31,8 +32,13 @@ const isPathLike = (t: string) => /[\\/]/.test(t) || /^\s*\.\.?/.test(t);
 // чтобы реальные значения с одиночным «-» (имена/история) не принимались за разделитель.
 const isDivider = (opt: string): boolean => /^-{3,}/.test(opt.trim());
 
-/** Пояснение к пункту выпадашки: описание маски или путь пользовательского шаблона пути. */
-const optionHintOf = (opt: string): MaskHint | undefined => {
+/**
+ * Пояснение к пункту выпадашки: расширения типа файла (поле с `#typeOfFile`), описание маски
+ * или путь пользовательского шаблона пути.
+ */
+const optionHintOf = (opt: string, typeHints: ReadonlyMap<string, string> | null): MaskHint | undefined => {
+	const exts = typeHints?.get(opt);
+	if (exts) return { short: exts, full: exts };
 	const mask = maskHintOf(opt);
 	if (mask) return mask;
 	if (!opt.startsWith('$')) return undefined;
@@ -42,13 +48,6 @@ const optionHintOf = (opt: string): MaskHint | undefined => {
 	return { short: path, full: path };
 };
 
-/**
- * Вид выпадашки. Она уходит в портал вне холста, поэтому правило `.node-shell *`
- * (без теней и анимаций) на неё не действует — тень и появление у неё от `PopoverContent`.
- * z-index — как у Popper MUI (1300): поле бывает и внутри окон.
- */
-const DROPDOWN_CLASS =
-	'z-[1300] max-h-[250px] w-[var(--radix-popover-trigger-width)] overflow-y-auto rounded-lg border-foreground/10 p-1';
 const getDividerText = (opt: string): string =>
 	opt
 		.trim()
@@ -103,6 +102,17 @@ function ChipAutocompleteProperty(props: ChipAutocompletePropertyProps) {
 		const m = historyOption.match(/^#historyValue\((.+)\)$/);
 		return m ? m[1] : (props.property?.id ?? null);
 	})();
+
+	// Поле выбирает типы файлов (`#typeOfFile`) — справа у пункта его расширения, как на сайте.
+	const listsFileTypes = settings?.options?.includes('#typeOfFile') ?? false;
+	const fileTypeElements = typeOfFile_store((s) => s.patternStore);
+	const typeHints = useMemo(
+		() =>
+			listsFileTypes
+				? new Map(fileTypeElements.map((t) => [t.name, (Array.isArray(t.path) ? t.path : []).join(', ')] as const))
+				: null,
+		[listsFileTypes, fileTypeElements],
+	);
 
 	const { resolveOptions } = useResolveOptions(historyKey ?? undefined);
 	const addToHistory = userInputHistory_store((s) => s.addToHistory);
@@ -628,7 +638,7 @@ function ChipAutocompleteProperty(props: ChipAutocompletePropertyProps) {
 						side='bottom'
 						align='start'
 						sideOffset={4}
-						className={DROPDOWN_CLASS}
+						className={CHIP_DROPDOWN_CLASS}
 						onOpenAutoFocus={(e) => e.preventDefault()}
 						onCloseAutoFocus={(e) => e.preventDefault()}
 						onInteractOutside={(e) => e.preventDefault()}
@@ -648,27 +658,18 @@ function ChipAutocompleteProperty(props: ChipAutocompletePropertyProps) {
 									);
 								}
 
-								const hint = optionHintOf(opt);
+								const hint = optionHintOf(opt, typeHints);
 								const row = (
-									<div
+									<ChipOptionRow
 										key={opt}
-										ref={(el) => {
+										rowRef={(el) => {
 											itemRefs.current[i] = el;
 										}}
-										role='option'
-										aria-selected={i === highlightedIndex}
-										onMouseDown={(e) => {
-											e.preventDefault();
-											handleSelectOption(opt, true);
-										}}
-										className={cn(
-											'group flex w-full cursor-pointer items-center rounded-sm py-1 pl-2 pr-1 text-sm',
-											i === highlightedIndex ? 'bg-ws-select/35 text-ws-1' : 'text-ws-2 hover:bg-ws-hover',
-										)}
-									>
-										<span className='max-w-full shrink-0 truncate font-medium'>{opt}</span>
-										<span className='ml-3 min-w-0 flex-1 truncate text-right text-[0.85em] text-ws-4'>{hint?.short}</span>
-										{deletableOptionsSet.has(opt) && (
+										label={opt}
+										hint={hint?.short}
+										highlighted={i === highlightedIndex}
+										onSelect={() => handleSelectOption(opt, true)}
+										trailing={deletableOptionsSet.has(opt) && (
 											<button
 												type='button'
 												tabIndex={-1}
@@ -689,7 +690,7 @@ function ChipAutocompleteProperty(props: ChipAutocompletePropertyProps) {
 												<X size={12} />
 											</button>
 										)}
-									</div>
+									/>
 								);
 
 								// Полное пояснение — по задержке курсора над ВСЕЙ строкой; справа в строке — короткое.

@@ -14,7 +14,7 @@ import { useEffect, useState } from 'react';
 import type { WindowProps } from '../../kit/plugin/contract';
 import { DEFAULT_FILE_KINDS } from '../../kit/utils/fileName';
 import { Button } from '../../kit/ui/button';
-import { Checkbox } from '../../kit/ui/checkbox';
+import { ChipSelect } from '../../kit/ui/chip-select';
 import { Input } from '../../kit/ui/input';
 import { NumberInput } from '../../kit/ui/number-input';
 import { Textarea } from '../../kit/ui/textarea';
@@ -29,46 +29,38 @@ function makeRow(defaultType: string): RequirementRow {
 	return { id: `req_${Date.now().toString(36)}_${rowSequence.toString(36)}${Math.random().toString(36).slice(2, 5)}`, label: '', types: [defaultType], op: '>=', count: 1 };
 }
 
-function TypePicker({ row, fileTypes, onChange, lang }: { row: RequirementRow; fileTypes: string[]; onChange: (types: string[]) => void; lang: 'ru' | 'en' }) {
-	const [custom, setCustom] = useState('');
-	const types = rowTypes(row);
+/** Расширения каждого типа строкой — пояснение справа в списке типов. */
+type TypeHints = Readonly<Record<string, string>>;
+
+// Типы строки — тем же полем с метками и выпадающим списком, что в нодах программы
+// (kit/ui/chip-select.tsx → kit/ui/chip-field.tsx): справа у типа его расширения.
+function TypePicker({ row, fileTypes, typeHints, onChange, lang }: { row: RequirementRow; fileTypes: string[]; typeHints: TypeHints; onChange: (types: string[]) => void; lang: 'ru' | 'en' }) {
 	const t = (ru: string, en: string) => (lang === 'ru' ? ru : en);
-	const addCustom = () => {
-		const value = custom.trim();
-		if (!value || value === FOLDER_TYPE) return;
-		if (!types.includes(value)) onChange([...types, value]);
-		setCustom('');
-	};
 	return (
-		<details className='rounded border border-border bg-background px-2 py-1.5'>
-			<summary className='cursor-pointer select-none text-xs text-foreground'>{types.join(' | ') || t('выбрать типы', 'choose types')}</summary>
-			<div className='mt-2 flex flex-wrap gap-x-3 gap-y-2'>
-				{fileTypes.map((type) => <label key={type} className='flex items-center gap-1.5 text-xs text-muted-foreground'>
-					<Checkbox checked={types.includes(type)} onCheckedChange={(checked) => {
-						const next = checked === true ? [...types, type] : types.filter((item) => item !== type);
-						// Последнюю галку снять нельзя: пустой тип — ошибка формы.
-						if (next.length > 0) onChange(next);
-					}} />
-					{type}
-				</label>)}
-			</div>
-			<div className='mt-2 flex items-center gap-2'>
-				<Input value={custom} onChange={(event) => setCustom(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); addCustom(); } }} placeholder={t('свой тип проекта…', 'custom project type…')} className='h-8 text-xs' />
-				<Button type='button' variant='outline' size='sm' className='h-8' onClick={addCustom}>{t('Добавить', 'Add')}</Button>
-			</div>
-		</details>
+		<ChipSelect
+			aria-label={t('Типы файлов', 'File types')}
+			value={rowTypes(row)}
+			options={fileTypes.map((type) => ({ value: type, hint: typeHints[type] }))}
+			// Последнюю метку снять нельзя: пустой тип — ошибка формы.
+			minCount={1}
+			onChange={(next) => { if (next.length > 0) onChange(next); }}
+			// Свой тип проекта вписывается текстом; «папка» — отдельной кнопкой, не типом.
+			allowCustom={(text) => text !== FOLDER_TYPE}
+			placeholder={t('выбрать типы', 'choose types')}
+		/>
 	);
 }
 
 interface RowEditorProps {
 	row: RequirementRow;
 	fileTypes: string[];
+	typeHints: TypeHints;
 	onChange: (row: RequirementRow) => void;
 	onDelete: () => void;
 	lang: 'ru' | 'en';
 }
 
-function RowEditor({ row, fileTypes, onChange, onDelete, lang }: RowEditorProps) {
+function RowEditor({ row, fileTypes, typeHints, onChange, onDelete, lang }: RowEditorProps) {
 	const types = rowTypes(row);
 	const isFolder = types.includes(FOLDER_TYPE);
 	const [lastFileTypes, setLastFileTypes] = useState<string[]>(() => (isFolder ? [] : types));
@@ -94,7 +86,7 @@ function RowEditor({ row, fileTypes, onChange, onDelete, lang }: RowEditorProps)
 			</details>
 
 			<div className='grid gap-2 lg:grid-cols-[minmax(0,1fr)_auto_auto_auto] lg:items-start'>
-				{isFolder ? <span className='flex min-h-9 items-center text-sm text-muted-foreground'>{t('подпапка', 'subfolder')}</span> : <TypePicker row={row} fileTypes={fileTypes} onChange={setTypes} lang={lang} />}
+				{isFolder ? <span className='flex min-h-9 items-center text-sm text-muted-foreground'>{t('подпапка', 'subfolder')}</span> : <TypePicker row={row} fileTypes={fileTypes} typeHints={typeHints} onChange={setTypes} lang={lang} />}
 				<Button type='button' variant={isFolder ? 'secondary' : 'outline'} size='sm' className='h-9' title={isFolder ? t('Вернуть файловый слот; вложенные правила будут удалены', 'Switch to files; nested rules will be deleted') : t('Сделать слот подпапкой', 'Make this a subfolder slot')} onClick={() => {
 					const next = toggleRequirementFolder(row, lastFileTypes, fileTypes);
 					setLastFileTypes(next.lastFileTypes);
@@ -110,18 +102,18 @@ function RowEditor({ row, fileTypes, onChange, onDelete, lang }: RowEditorProps)
 
 			{isFolder && <div className='ml-1 border-l border-border pl-3'>
 				<p className='mb-1 text-xs text-muted-foreground'>{t('внутри каждой такой папки:', 'inside each matching folder:')}</p>
-				<RowList rows={row.children ?? []} fileTypes={fileTypes} onChange={(children) => onChange({ ...row, children })} lang={lang} />
+				<RowList rows={row.children ?? []} fileTypes={fileTypes} typeHints={typeHints} onChange={(children) => onChange({ ...row, children })} lang={lang} />
 			</div>}
 		</div>
 	);
 }
 
-function RowList({ rows, fileTypes, onChange, lang }: { rows: RequirementRow[]; fileTypes: string[]; onChange: RowsChange; lang: 'ru' | 'en' }) {
+function RowList({ rows, fileTypes, typeHints, onChange, lang }: { rows: RequirementRow[]; fileTypes: string[]; typeHints: TypeHints; onChange: RowsChange; lang: 'ru' | 'en' }) {
 	const defaultType = fileTypes[0] ?? FOLDER_TYPE;
 	const t = (ru: string, en: string) => (lang === 'ru' ? ru : en);
 	return (
 		<div className='flex flex-col gap-2'>
-			{rows.map((row, index) => <RowEditor key={row.id || index} row={row} fileTypes={fileTypes} lang={lang} onChange={(next) => onChange(rows.map((item, i) => (i === index ? next : item)))} onDelete={() => onChange(deleteRequirement(rows, row.id))} />)}
+			{rows.map((row, index) => <RowEditor key={row.id || index} row={row} fileTypes={fileTypes} typeHints={typeHints} lang={lang} onChange={(next) => onChange(rows.map((item, i) => (i === index ? next : item)))} onDelete={() => onChange(deleteRequirement(rows, row.id))} />)}
 			<div className='flex items-center gap-2'>
 				<Button type='button' variant='outline' size='sm' className='h-8' onClick={() => onChange([...rows, makeRow(defaultType)])}>+ {t('требование', 'requirement')}</Button>
 				{rows.length === 0 && <span className='text-xs text-muted-foreground'>{t('добавьте хотя бы одно требование', 'add at least one requirement')}</span>}
@@ -139,6 +131,7 @@ export default function CheckFolderWindow({ value, onChange, host, lang }: Props
 		return () => { alive = false; };
 	}, [host]);
 	const fileTypes = availableFileTypes(fileKinds, settings.rows);
+	const typeHints: TypeHints = Object.fromEntries(Object.entries(fileKinds).map(([type, exts]) => [type, exts.join(', ')]));
 	const t = (ru: string, en: string) => (lang === 'ru' ? ru : en);
 	return (
 		<div className='flex min-h-[420px] flex-col gap-3 p-4 text-foreground'>
@@ -146,7 +139,7 @@ export default function CheckFolderWindow({ value, onChange, host, lang }: Props
 				<p>{t('Папка проходит дальше, только если выполнены ВСЕ требования. Тип «папка» проверяет подходящие подпапки вместе с их собственным содержимым.', 'The folder passes only when ALL requirements hold. A folder requirement counts subfolders whose own contents also pass.')}</p>
 				<p className='mt-1'>{t('Показаны типы из настроек проекта и уже использованные в дереве; свой тип можно вписать вручную.', 'Project types and types already used in the tree are listed; a custom type can be entered manually.')}</p>
 			</div>
-			<RowList rows={settings.rows} fileTypes={fileTypes} onChange={(rows) => onChange({ ...settings, rows })} lang={lang} />
+			<RowList rows={settings.rows} fileTypes={fileTypes} typeHints={typeHints} onChange={(rows) => onChange({ ...settings, rows })} lang={lang} />
 		</div>
 	);
 }

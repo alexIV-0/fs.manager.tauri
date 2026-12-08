@@ -97,6 +97,7 @@ NODE_WIN на Tailwind и `kit/ui` — копии элементов сайта 
 | `Tabs`, `Tab` | `Tabs`, `TabsList`, `TabsTrigger`, `TabsContent` |
 | `ToggleButtonGroup`, `ToggleButton` | `ToggleGroup`, `ToggleGroupItem` |
 | `Chip` | `Badge` |
+| `Autocomplete` с метками | поле ноды — `ChipAutocompleteProperty` (маски, пути, история); выбор из списка в окне плагина — `ChipSelect` (`kit/ui/chip-select`). Оба из частей `kit/ui/chip-field`: `ChipBox`, `Chip`, `ChipOptionRow` (пояснение справа: описание маски, расширения типа) — вид правится там |
 | `List`, `ListItem`, `ListItemButton` | `div` / `button` + классы |
 | `Collapse` | `Collapsible`; `Zoom` — без анимации |
 
