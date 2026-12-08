@@ -376,6 +376,11 @@ YUVER_PLUGIN_CATALOG_URL=<url> YUVER_PLUGIN_PUBLISH_TOKEN=<token> YUVER_PLUGIN_S
 ```
 
   Реальный POST — только `--publish` с теми же переменными; делается вручную или CI на push в `main`.
+- **Публикация с машины владельца без пуша** — `npm run plugins:publish` (`_packScripts/publish-plugins-local.mjs`):
+  проверка с каталогом → список новых сборок → вопрос → публикация в черновик. Адрес по умолчанию `https://yuver.pro`,
+  ключ — `~/ffworks-secrets/plugin-signing/plugin-signing-prod.pem`, токен — переменная, файл
+  `~/ffworks-secrets/plugin-publish-token` или скрытый ввод. Незакоммиченные правки в `plugins-dev/`/`kit/`
+  останавливают публикацию (`--allow-dirty` — обход). Флаги: `--plugins a,b`, `--dry-run`, `--yes`.
 - **Автотесты и фикстуры выпуска** — `_packScripts/plugin-*.test.mjs` (запуск: `npm run plug:release:test`).
   Тестовый приёмник каталога — `plugin-mock-catalog.mjs`: это контрактный стенд для локальных проверок, **не**
   реализация сайта и не замена dev-приёмки. Закрытые ключи тестов создаются в памяти на каждый запуск и в репозиторий

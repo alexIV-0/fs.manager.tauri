@@ -27,7 +27,8 @@
 		"node-win:check": "node scripts/node-win-check.mjs",
 		"plugins:check": "node scripts/plugins-check.mjs",
 		"plug:source:test": "node --test plugins-dev/_packScripts/node-source.test.mjs",
-		"plug:release:test": "node --test plugins-dev/_packScripts/plugin-*.test.mjs"
+		"plug:release:test": "node --test plugins-dev/_packScripts/plugin-*.test.mjs",
+		"plugins:publish": "node plugins-dev/_packScripts/publish-plugins-local.mjs"
 	},
 	"dependencies": {
 		"@crabnebula/tauri-plugin-drag": "^2.1.0",
