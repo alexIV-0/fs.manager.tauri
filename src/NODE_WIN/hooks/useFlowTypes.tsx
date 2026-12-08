@@ -4,6 +4,7 @@ import { isNodeDefinitionsInitialized, getNodeDefinitions } from '../definitions
 import GenericNode from '../nodes/GenericNode';
 import SpyNode from '../nodes/SpyNode';
 import PreviewNode from '../nodes/PreviewNode';
+import { legacyTypesToRegister } from '../utils/legacyNodeTypes';
 
 export const edgeTypes = {
 	default: GenericEdge,
@@ -26,7 +27,7 @@ export function getNodeTypes() {
 	const nodes = getNodeDefinitions();
 	// console.log('[nodeTypes] Building nodeTypes from', nodes.length, 'nodes');
 
-	return nodes.reduce(
+	const types = nodes.reduce(
 		(acc, node) => {
 			if (node.type) {
 				acc[node.type] = CUSTOM_NODE_RENDERERS[node.type] ?? GenericNode;
@@ -35,4 +36,11 @@ export function getNodeTypes() {
 		},
 		{} as Record<string, any>,
 	);
+	// Старый тип v1 (`copyItem` у `copyFile` 0.1), чьей линии нет, а новая линия плагина
+	// стоит: нода рисуется обычной нодой с пометкой «Устаревшая версия» и «Обновить»,
+	// а не пустой нодой React Flow (utils/legacyNodeTypes.ts).
+	for (const type of legacyTypesToRegister(nodes as { type?: string; pluginId?: string }[])) {
+		types[type] = GenericNode;
+	}
+	return types;
 }

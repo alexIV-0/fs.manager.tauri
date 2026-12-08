@@ -562,4 +562,4 @@ export async function buildPluginV2({ root, pluginDir, manifest, buildNumber, ou
 	}
 }
 
-export { BuildError, normalizeCopyAssets, evalNodeSource, orderNode };
+export { BuildError, normalizeCopyAssets, evalNodeSource, orderNode, assertPortableRelease };

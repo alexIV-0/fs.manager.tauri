@@ -2886,6 +2886,62 @@ mod tests {
             };
             (catalog_build, archive)
         }
+
+        /// Подписанная v1-сборка старой линии и её архив — как у `release-legacy-plugins.mjs`:
+        /// обычная v1 (`main` + `ui.json` со своим типом ноды), в plugin.json дописаны
+        /// `minApp`, `build`, `hash`; build.json — apiVersion 1.
+        fn build_v1(&self, id: &str, line: &str, build: u32, ui_type: &str) -> (CatalogBuild, Vec<u8>) {
+            let dir = self.staging.path().join(format!("{id}@{line}.{build}-{}", COUNTER.fetch_add(1, Ordering::Relaxed)));
+            fs::create_dir_all(&dir).unwrap();
+            let main = format!("{id}.js");
+            let mut manifest = serde_json::json!({
+                "id": id, "name": id, "description": "", "version": line, "apiVersion": 1,
+                "type": ["nodeui", "processing"], "main": main, "ui": "ui.json", "external": [], "minApp": "0.4.0"
+            });
+            let ui = serde_json::json!({
+                "id": "", "type": ui_type, "position": {"x": 0, "y": 0}, "width": 280, "height": 120,
+                "data": {
+                    "label": "Copy Item", "colorType": "helpers", "output": {"sourceProperty": "inputFile"},
+                    "properties": [{"id": "inputFile", "controlType": "link", "isInput": true, "controlProps": {"label": "Input File"}}]
+                }
+            });
+            fs::write(dir.join("plugin.json"), serde_json::to_string_pretty(&manifest).unwrap()).unwrap();
+            fs::write(dir.join(&main), "export async function copyFileFunc() { return []; }\n").unwrap();
+            fs::write(dir.join("ui.json"), serde_json::to_string_pretty(&ui).unwrap()).unwrap();
+            let hash = content_hash(&dir).unwrap();
+            manifest["build"] = serde_json::json!(build);
+            manifest["hash"] = serde_json::json!(hash);
+            fs::write(dir.join("plugin.json"), serde_json::to_string_pretty(&manifest).unwrap()).unwrap();
+
+            let signed = serde_json::json!({
+                "apiVersion": 1, "build": build, "hash": hash, "id": id, "line": line,
+                "minApp": "0.4.0", "version": format!("{line}.{build}")
+            });
+            let build_json = canonical_json(&signed).unwrap();
+            let signature = BASE64.encode(self.pair.sign(build_json.as_bytes()).as_ref());
+            let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+            for name in ["plugin.json", main.as_str(), "ui.json"] {
+                zip.start_file(name, options).unwrap();
+                std::io::Write::write_all(&mut zip, &fs::read(dir.join(name)).unwrap()).unwrap();
+            }
+            let archive = zip.finish().unwrap().into_inner();
+            let catalog_build = CatalogBuild {
+                id: id.into(),
+                build_id: None,
+                line: line.into(),
+                build,
+                hash,
+                api_version: 1,
+                min_app: "0.4.0".into(),
+                key_id: self.key.id.clone(),
+                signature,
+                build_json,
+                archive: None,
+                url: None,
+            };
+            (catalog_build, archive)
+        }
     }
 
     fn signed_set(number: u64, builds: &[&(CatalogBuild, Vec<u8>)]) -> PluginSet {
@@ -3137,6 +3193,65 @@ mod tests {
         reload_plugins(&mut plugins, &mut catalog).unwrap();
         assert_eq!(path_of(&plugins, "fileInfo@0.2"), install.path().join("fileInfo@0.2.2"));
         assert_eq!(plugins.plugins.len(), 4);
+    }
+
+    /// Старая линия v1 из каталога (use-plugin-catalog, задача 7.1): набор ставит v1-сборку
+    /// `copyFile@0.1.<n>`, resolver отдаёт её ноде с `pluginVersion: "0.1"` (и задаче с
+    /// закреплённым набором), список плагинов грузит её как v1, а UI-нода получает тип из
+    /// ui.json — `copyItem`, ровно как у папки, оставшейся от 0.3. Линия 0.2 (v2) рядом —
+    /// тип = id.
+    #[test]
+    fn v1_сборка_старой_линии_из_набора_даёт_ту_же_ноду_что_папка_0_3() {
+        use super::super::plugin_commands::{collect_ui_nodes, reload_plugins};
+        let signer = TestSigner::new();
+        let (install, _resource, mut catalog) = signed_state("legacy-v1", &signer);
+        let copy_v1 = signer.build_v1("copyFile", "0.1", 1, "copyItem");
+        let copy_v2 = signer.build("copyFile", "0.2", 1, "copyFile 0.2");
+        let all = [&copy_v1, &copy_v2];
+        let report = catalog.install_set_with(signed_set(40, &all), true, archive_source(&all)).unwrap();
+        assert!(report.activated);
+        assert!(install.path().join("copyFile@0.1.1").join("ui.json").is_file(), "ui.json v1 распакован");
+
+        let r = catalog.resolve("copyFile", "0.1", None, false, install.path()).unwrap();
+        assert_eq!((r.source.as_str(), r.key.as_str(), r.line.as_str(), r.protocol_path.as_str()), ("current", "copyFile@0.1.1", "0.1", "copyFile@0.1.1"));
+        let r = catalog.resolve("copyFile", "0.1", Some(40), false, install.path()).unwrap();
+        assert_eq!((r.source.as_str(), r.key.as_str()), ("pinned", "copyFile@0.1.1"), "задача с сайта получает ту же сборку");
+
+        let mut plugins = manager(install.path(), false);
+        reload_plugins(&mut plugins, &mut catalog).unwrap();
+        let v1 = plugins.plugins.get("copyFile@0.1").expect("линия 0.1 в списке плагинов");
+        assert_eq!((v1.manifest.api_version, v1.manifest.main.as_str()), (1, "copyFile.js"));
+        assert_eq!(PathBuf::from(&v1.path), install.path().join("copyFile@0.1.1"));
+        let nodes = collect_ui_nodes(&plugins);
+        let node_of = |line: &str| {
+            nodes
+                .iter()
+                .find(|n| n.plugin_id.as_deref() == Some("copyFile") && n.plugin_version.as_deref() == Some(line))
+                .unwrap_or_else(|| panic!("нет ноды copyFile@{line}"))
+                .clone()
+        };
+        let from_set = node_of("0.1");
+        assert_eq!(from_set.node_type, "copyItem", "тип ноды v1 — из ui.json, не id");
+        assert_eq!(node_of("0.2").node_type, "copyFile", "у v2 тип = id");
+
+        // Та же сборка папкой 0.3 (без каталога): та же нода.
+        let legacy_root = TempDirGuard::new("legacy-v1-0.3");
+        unpack_archive_atomic(&copy_v1.1, &legacy_root.path().join("copyFile@0.1"), super::super::plugin_commands::SUPPORTED_API_VERSIONS, None).unwrap();
+        let legacy_resource = TempDirGuard::new("legacy-v1-res");
+        let mut legacy_catalog = PluginCatalogState::new(legacy_root.path().to_path_buf(), legacy_resource.path().to_path_buf())
+            .with_trusted_keys(vec![signer.key.clone()]);
+        let r = legacy_catalog.resolve("copyFile", "0.1", None, false, legacy_root.path()).unwrap();
+        assert_eq!((r.source.as_str(), r.key.as_str()), ("0.3", "copyFile@0.1"));
+        let mut legacy_plugins = manager(legacy_root.path(), false);
+        reload_plugins(&mut legacy_plugins, &mut legacy_catalog).unwrap();
+        let from_folder = collect_ui_nodes(&legacy_plugins)
+            .into_iter()
+            .find(|n| n.plugin_id.as_deref() == Some("copyFile"))
+            .expect("нода из папки 0.3");
+        assert_eq!(
+            (from_folder.node_type.as_str(), from_folder.plugin_version.as_deref(), &from_folder.data, from_folder.ui_type.as_deref()),
+            (from_set.node_type.as_str(), from_set.plugin_version.as_deref(), &from_set.data, from_set.ui_type.as_deref()),
+        );
     }
 
     #[test]

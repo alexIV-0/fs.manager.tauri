@@ -17,11 +17,13 @@ import { getNewerLineDefinition, useNodeDefinitionsRevision } from '@/NODE_WIN/d
 import type { CustomNode } from '@/NODE_WIN/definitions/types';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { useUpgradeNode } from '@/NODE_WIN/hooks/useUpgradeNode';
+import { pluginIdOfNode } from '@/NODE_WIN/utils/legacyNodeTypes';
 
 function NodeOutdatedLine() {
 	const nodeId = useNodeContext();
-	const node = useNodesData(nodeId) as Pick<CustomNode, 'data'> | null;
-	const pluginId = node?.data?.pluginId;
+	const node = useNodesData(nodeId) as Pick<CustomNode, 'data' | 'type'> | null;
+	// Старый тип v1 без своей линии (`copyItem`) — id плагина по таблице (legacyNodeTypes.ts).
+	const pluginId = node ? pluginIdOfNode(node) : undefined;
 	const pluginVersion = node?.data?.pluginVersion;
 
 	// Определения перестраивает `plugins-changed` (новый набор принёс линию, ручную сборку

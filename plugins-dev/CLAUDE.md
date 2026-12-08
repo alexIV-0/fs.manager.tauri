@@ -199,6 +199,7 @@ npm run plug:watch          # вотчер на время работы
 - **Старая сборка остаётся**: графы на ней работают как раньше.
   - `plugins-dev/<id>/` хранит только последнюю линию, исходник прошлой — в истории git.
   - Сборку прошлой линии в `distr-plugins/` не удалять: по ней сверяет случай проверки.
+  - Прошлая линия v1 в каталоге — `release-legacy-plugins.mjs` (раздел «Старые линии v1 в каталоге — один раз»).
 - **`upgrade(params, fromLine)`** в `node.ts` — чистая функция: настройки прошлой линии → новой.
   - Незнакомое значение → умолчание; уже новые настройки — как есть.
   - Образец — `fileInfo/node.ts` (`getInfo` → `extract`).
@@ -379,6 +380,34 @@ YUVER_PLUGIN_CATALOG_URL=<url> YUVER_PLUGIN_PUBLISH_TOKEN=<token> YUVER_PLUGIN_S
   Тестовый приёмник каталога — `plugin-mock-catalog.mjs`: это контрактный стенд для локальных проверок, **не**
   реализация сайта и не замена dev-приёмки. Закрытые ключи тестов создаются в памяти на каждый запуск и в репозиторий
   не попадают.
+
+### Старые линии v1 в каталоге — один раз
+
+CI выпускает только v2. Старые, замороженные линии v1 (`<id>@0.1`, у шести AI-плагинов `@0.2`) — те, на которых
+работают графы машин 0.3, — выпускает отдельный скрипт **вручную, один раз**; дальше они не меняются. Решение —
+`../openspec/changes/use-plugin-catalog/design.md`, решение 9.
+
+```bash
+# проверка без каталога и секретов (сборка, хеш, подпись, сверка с distr-plugins, POST нет)
+node plugins-dev/_packScripts/release-legacy-plugins.mjs --dry-run --ephemeral-key --offline-state
+# настоящие номера каталога, затем выпуск
+YUVER_PLUGIN_CATALOG_URL=<url> YUVER_PLUGIN_PUBLISH_TOKEN=<token> YUVER_PLUGIN_SIGNING_KEY="$(cat <pem>)" \
+  node plugins-dev/_packScripts/release-legacy-plugins.mjs --dry-run
+YUVER_PLUGIN_CATALOG_URL=<url> YUVER_PLUGIN_PUBLISH_TOKEN=<token> YUVER_PLUGIN_SIGNING_KEY="$(cat <pem>)" \
+  node plugins-dev/_packScripts/release-legacy-plugins.mjs --publish
+```
+
+- **Исходник — из git**, не из `plugins-dev/` (там только последняя линия): выпуск 0.3.23 (`RELEASE_0_3_REV`), если там
+  та же линия v1 с той же папкой, иначе последняя ревизия, где plugin.json был v1 (`--latest-v1` — всегда она).
+  `git archive` во временную папку — рабочее дерево и индекс не трогаются. Нужна полная история (не `fetch-depth: 1`).
+- **Сборка — обычная v1** `build-plugin.js <папка> --out-root … --release`: без карты исходников, заголовки модулей от
+  корня, `node_modules` ссылкой не раскрывается. В plugin.json дописываются `minApp` (0.4.0), `build`, `hash`. Тот же
+  исходник — тот же хеш; повтор — `skip`.
+- **Сверка с `distr-plugins/<id>@<линия>`** печатается в конце (stderr): ui.json, код без карты, plugin.json без служебных
+  полей. Расхождение публикацию не останавливает — смотреть глазами.
+- `--plugins a,b` — только эти id; `--types` — таблица «старый тип ноды → id» из истории ui.json. Её копия в программе —
+  `LEGACY_NODE_TYPES` в `../src/NODE_WIN/utils/legacyNodeTypes.ts` (тест сверяет). Новых v1 нет — таблица заморожена.
+- Публикация создаёт черновик набора; в `test`/`current` переводит админ сайта, как любые сборки.
 
 ### Ручной канал `.fsmplug` — до включения каталога
 

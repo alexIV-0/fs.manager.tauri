@@ -33,6 +33,7 @@ import { useNodeWarning_store } from '@/Store/Node/useNodeWarning_store';
 import { getNewerLineDefinition, getNodeDefinitions, getUpgradeLines } from '../definitions';
 import type { CustomNode } from '../definitions/types';
 import { buildUpgradedNode, describeDroppedEdges, paramsOfNode, transferEdges, type UpgradeTargetDefinition } from '../utils/upgradeNode';
+import { pluginIdOfNode } from '../utils/legacyNodeTypes';
 import { useCascadeValidation } from './useCascadeValidation';
 
 function errorText(e: unknown): string {
@@ -66,7 +67,8 @@ export function useUpgradeNode() {
 			const warn = useNodeWarning_store.getState().showWarning;
 
 			const start = reactFlow.getNode(nodeId) as CustomNode | undefined;
-			const pluginId = start?.data.pluginId;
+			// Старый тип v1 (`copyItem`) — id плагина по таблице, если его нет в данных.
+			const pluginId = start ? pluginIdOfNode(start) : undefined;
 			const fromLine = start?.data.pluginVersion;
 			if (!start || !pluginId || !fromLine) return;
 			const target = getNewerLineDefinition(pluginId, fromLine) as UpgradeTargetDefinition | null;
@@ -91,7 +93,7 @@ export function useUpgradeNode() {
 			// 2. Дальше — синхронно и по СВЕЖЕМУ состоянию: пока грузился node.js, ноду могли
 			//    поправить, удалить или уже перевести (двойной клик, Ctrl+Z).
 			const node = reactFlow.getNode(nodeId) as CustomNode | undefined;
-			if (!node || node.data.pluginId !== pluginId || node.data.pluginVersion !== fromLine) return;
+			if (!node || pluginIdOfNode(node) !== pluginId || node.data.pluginVersion !== fromLine) return;
 
 			let params = paramsOfNode(node);
 			try {

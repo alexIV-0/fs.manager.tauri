@@ -26,6 +26,7 @@ import type { CustomNodeData, Property } from '../definitions/types';
 import { getNodeDefinitions, isNodeDefinitionsInitialized } from '../definitions';
 import { isEdgeActive } from './edgeActive';
 import { validateNodeSettings } from './flowNodeRules';
+import { legacyTypesToRegister, pluginIdOfNode } from './legacyNodeTypes';
 import { commands } from '@/Utils/specta';
 
 export type FlowIssueLevel = 'error' | 'warning';
@@ -87,7 +88,7 @@ export function invalidateFlowLineResolutions(): void {
 export async function refreshFlowLineResolutions(nodes: FlowNode[]): Promise<void> {
 	const wanted = new Map<string, { pluginId: string; line: string }>();
 	for (const n of nodes) {
-		const pluginId = n.data?.pluginId ?? (n.type === MAIN_SEARCH_TYPE || n.type === DESCRIPTION_TYPE ? undefined : n.type);
+		const pluginId = pluginIdOfNode(n) ?? (n.type === MAIN_SEARCH_TYPE || n.type === DESCRIPTION_TYPE ? undefined : n.type);
 		const line = n.data?.pluginVersion;
 		if (!pluginId || !line) continue;
 		wanted.set(`${pluginId}@${line}`, { pluginId, line });
@@ -207,11 +208,14 @@ export function validateFlow(allNodes: FlowNode[], allEdges: Edge[]): FlowIssue[
 	// ── Плагины на этой машине ──────────────────────────────────────
 	// До загрузки определений молчим: иначе на старте окна всё было бы «не установлено».
 	if (isNodeDefinitionsInitialized()) {
-		const defs = getNodeDefinitions() as Array<{ id?: string; type?: string }>;
+		const defs = getNodeDefinitions() as Array<{ id?: string; type?: string; pluginId?: string }>;
 		const types = new Set(defs.map((d) => d.type));
 		const ids = new Set(defs.map((d) => d.id));
+		// Старый тип v1 (`copyItem`), чьей линии нет, при установленной новой линии плагина —
+		// не «плагин не установлен», а недоступная старая линия: как у нод, чей тип = id.
+		const legacyTypes = new Set<string | undefined>(legacyTypesToRegister(defs));
 		for (const n of nodes) {
-			if (!types.has(n.type)) {
+			if (!types.has(n.type) && !legacyTypes.has(n.type)) {
 				issues.push({
 					key: `plugin-missing:${n.id}`,
 					code: 'plugin-missing',
@@ -223,7 +227,7 @@ export function validateFlow(allNodes: FlowNode[], allEdges: Edge[]): FlowIssue[
 				// Линия есть не в каждой папке установки: resolver смотрит шире
 				// (ручная/dev/набор/starter/0.3) и называет причину. Номер build
 				// здесь не участвует: в графе — линия, сборку выбирает resolver.
-				const pluginId = n.data.pluginId ?? n.type;
+				const pluginId = pluginIdOfNode(n) ?? n.type;
 				const resolution = lineResolutions.get(`${pluginId}@${n.data.pluginVersion}`);
 				if (resolution?.ok) continue;
 				issues.push({
@@ -233,7 +237,7 @@ export function validateFlow(allNodes: FlowNode[], allEdges: Edge[]): FlowIssue[
 					nodeId: n.id,
 					message: resolution?.reason
 						? `${labelOf(n)}: линия ${pluginId}@${n.data.pluginVersion} недоступна — ${resolution.reason}.`
-						: `${labelOf(n)}: версии ${n.data.pluginVersion} плагина «${n.type}» нет, установлена другая.`,
+						: `${labelOf(n)}: версии ${n.data.pluginVersion} плагина «${pluginId}» нет, установлена другая.`,
 				});
 			}
 		}

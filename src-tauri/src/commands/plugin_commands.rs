@@ -723,7 +723,14 @@ pub fn plugin_manager_get_all_ui_nodes(
     state: tauri::State<'_, std::sync::Mutex<PluginManagerState>>,
 ) -> Result<Vec<PluginUINode>, String> {
     let state = state.lock().map_err(|e| e.to_string())?;
-    
+    Ok(collect_ui_nodes(&state))
+}
+
+/// UI-ноды всех загруженных плагинов: v1 — `ui.json` как есть (тип ноды — его `type`,
+/// у части старых линий он не равен id: `copyFile` 0.1 → `copyItem`), v2 — `node.json`
+/// в `data.node`. Источник сборки (набор, starter, ручная, 0.3) на вид ноды не влияет:
+/// v1-сборка из каталога даёт ту же ноду, что папка, оставшаяся от 0.3.
+pub(crate) fn collect_ui_nodes(state: &PluginManagerState) -> Vec<PluginUINode> {
     let mut ui_nodes = Vec::new();
 
     for plugin in state.plugins.values() {
@@ -785,7 +792,7 @@ pub fn plugin_manager_get_all_ui_nodes(
         }
     }
 
-    Ok(ui_nodes)
+    ui_nodes
 }
 
 // ==================== GET UI NODES (deprecated) ====================

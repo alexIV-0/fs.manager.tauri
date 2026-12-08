@@ -57,11 +57,14 @@ if (!pluginName) {
 	process.exit(1);
 }
 
-// Необязательные флаги сборки v1 (их использует build-system-plugins.mjs — системные
-// плагины в ресурсы установщика):
+// Необязательные флаги сборки v1 (их используют build-system-plugins.mjs — системные
+// плагины в ресурсы установщика — и release-legacy-plugins.mjs — старые линии v1 в каталог):
 //   --out-root <dir>  куда класть <id>@<version>/ вместо distr-plugins/
-//   --release         без inline-карты исходников: в бандл программы не должны
-//                     попадать пути машины сборщика
+//   --release         без путей машины сборщика: без inline-карты исходников,
+//                     заголовки модулей (`// src/Utils/…`) — от корня (текущего
+//                     каталога), node_modules-ссылка не раскрывается в реальный путь
+//                     (preserveSymlinks) — как выпускная сборка v2 (releaseCodeOptions
+//                     в build-plugin-v2.js). Тот же исходник из любой папки — те же байты.
 const extraArgs = process.argv.slice(3);
 let outRoot = null;
 let releaseBuild = false;
@@ -137,6 +140,7 @@ await esbuild.build({
 	// 'inline' (а не true): карта вшивается в .js как data-URI, отдельный .js.map не создаётся.
 	// Иначе бандл ссылается на //# sourceMappingURL=*.js.map, а plugin://-протокол .map не отдаёт → 404.
 	sourcemap: releaseBuild ? false : 'inline',
+	...(releaseBuild ? { absWorkingDir: root, preserveSymlinks: true } : {}),
 
 	treeShaking: true,
 	minify: false,
