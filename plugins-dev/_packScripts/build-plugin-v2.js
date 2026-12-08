@@ -137,12 +137,30 @@ function hostReactPlugin() {
 	};
 }
 
+/**
+ * Файлы kit/, которые реально попали в window.js (по metafile esbuild), — абсолютные пути.
+ * Только их Tailwind и просматривает: новый или изменённый файл kit/ui, которым окно не
+ * пользуется, не меняет его window.css, а значит и хеш сборки — в каталог уходят только
+ * плагины, у которых что-то поменялось (раньше просматривался весь kit/ui, и любой новый
+ * файл там давал новые сборки всем плагинам с окном).
+ */
+function bundledKitFiles(ctx, result) {
+	const kitDir = path.join(path.resolve(ctx.root), 'kit') + path.sep;
+	// Пути metafile — от absWorkingDir esbuild: в выпуске это корень репозитория
+	// (releaseCodeOptions), в dev — текущий каталог запуска.
+	const base = ctx.release ? path.resolve(ctx.root) : process.cwd();
+	return Object.keys(result.metafile?.inputs ?? {})
+		.map((name) => path.resolve(base, name))
+		.filter((file) => file.startsWith(kitDir) && /\.(?:ts|tsx)$/.test(file))
+		.sort();
+}
+
 /** Tailwind окна: классы kit/ui остаются обычными, изоляция — общим предком .ffw-window. */
-async function buildWindowCss({ root, pluginDir }, outfile) {
+async function buildWindowCss({ pluginDir }, outfile, kitFiles) {
 	const result = await postcss([
 		tailwindcss({
 			presets: [kitTailwindPreset],
-			content: [path.join(pluginDir, '**/*.{ts,tsx}'), path.join(root, 'kit/ui/**/*.{ts,tsx}')],
+			content: [path.join(pluginDir, '**/*.{ts,tsx}'), ...kitFiles],
 			corePlugins: { preflight: false },
 			// Приставка к классам (`prefix: ffw-`) не подходит: исходники kit/ui содержат
 			// обычные имена. important-селектор даёт .ffw-window .класс без !important.
@@ -206,6 +224,9 @@ function normalizeCopyAssets(value, hosts = ['machine']) {
 
 const insideDir = (target, dir) => target === dir || target.startsWith(dir + path.sep);
 
+const OS_JUNK = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini']);
+const isOsJunk = (name) => OS_JUNK.has(name) || name.startsWith('._');
+
 /** Рекурсивное бинарное копирование без следования symlink и без перезаписи. */
 async function copyAssetTree(source, target, label) {
 	const stat = await fs.lstat(source);
@@ -213,7 +234,9 @@ async function copyAssetTree(source, target, label) {
 	if (stat.isDirectory()) {
 		await fs.mkdir(path.dirname(target), { recursive: true });
 		await fs.mkdir(target);
-		const entries = await fs.readdir(source, { withFileTypes: true });
+		// Служебные файлы ОС (.DS_Store Finder, ._* , Thumbs.db) в сборку не идут: git их не
+		// хранит, и сборка с Mac иначе расходилась бы по хешу со сборкой CI из чистой копии.
+		const entries = (await fs.readdir(source, { withFileTypes: true })).filter((entry) => !isOsJunk(entry.name));
 		entries.sort((a, b) => a.name.localeCompare(b.name));
 		for (const entry of entries) await copyAssetTree(path.join(source, entry.name), path.join(target, entry.name), `${label}/${entry.name}`);
 		return;
@@ -486,7 +509,7 @@ export async function buildPluginV2({ root, pluginDir, manifest, buildNumber, ou
 			const windowCode = await fs.readFile(path.join(stage, PLUGIN_FILES.window), 'utf8');
 			if (!hasDefaultExport(windowCode)) throw new BuildError('window.tsx: нет export default — нужен React-компонент WindowProps');
 			files.window = true;
-			await buildWindowCss(ctx, path.join(stage, PLUGIN_FILES.windowCss));
+			await buildWindowCss(ctx, path.join(stage, PLUGIN_FILES.windowCss), bundledKitFiles(ctx, result));
 			files.windowCss = true;
 		}
 
