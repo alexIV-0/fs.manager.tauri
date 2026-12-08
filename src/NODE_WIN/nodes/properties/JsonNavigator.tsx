@@ -432,7 +432,7 @@ function JsonNavigator({ property, onChange }: JsonNavigatorProps) {
 
 	return (
 		<div className='nodrag flex flex-col gap-1 px-3'>
-			<div className='flex items-center gap-2'>
+			<div className='relative flex items-center gap-2'>
 				{property.isInput && <InputHandle property={property} />}
 				<PropertyLabelEditor label={controlProps?.label ?? ''} canRename={canRename} onSave={handleSaveLabel} />
 				<TooltipOrDelete isDynamic={isDynamic} tooltip={tooltip} onDelete={handleDelete} property={property} />

@@ -74,7 +74,7 @@ export default function CheckboxPropertyComponent({ property, onChange }: Checkb
 	};
 
 	return (
-		<div className='nodrag flex flex-row items-center px-3' style={{ color: colorTypes.default as string }}>
+		<div className='nodrag relative flex flex-row items-center px-3' style={{ color: colorTypes.default as string }}>
 			{property.isInput && <InputHandle property={property} />}
 
 			<PropertyLabelEditor label={controlProps?.label ?? ''} canRename={canRename} onSave={handleSaveLabel} />

@@ -157,7 +157,7 @@ function SimpleDDM({ property, onChange, onOptionDelete, isOptionDeletable, opti
 	return (
 		<div className='flex flex-col gap-1 px-3'>
 			{/* Label + tooltip */}
-			<div className='flex flex-row items-center gap-2'>
+			<div className='relative flex flex-row items-center gap-2'>
 				{property.isInput && <InputHandle property={property} />}
 				<PropertyLabelEditor label={controlProps.label ?? ''} canRename={canRename} onSave={handleSaveLabel} />
 				<TooltipOrDelete isDynamic={false} tooltip={controlProps.tooltip ?? ''} onDelete={() => {}} property={property} />

@@ -525,7 +525,7 @@ function ChipAutocompleteProperty(props: ChipAutocompletePropertyProps) {
 
 	return (
 		<div className='flex flex-col gap-2 px-3' style={{ color: colorTypes.default as string }}>
-			<div className='flex items-center gap-2'>
+			<div className='relative flex items-center gap-2'>
 				{props.property?.isInput && <InputHandle property={props.property} />}
 				<PropertyLabelEditor
 					label={props.property?.controlProps?.label ?? ''}

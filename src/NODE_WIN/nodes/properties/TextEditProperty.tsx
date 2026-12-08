@@ -328,7 +328,7 @@ function TextEditPropertyComponent({ property }: { property: TextEditProperty })
 	return (
 		<>
 			<div ref={buttonRef} style={{ padding: '4px 12px' }} className='nodrag'>
-				<div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+				<div style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 4 }}>
 					{property.isInput && <InputHandle property={property} />}
 					<PropertyLabelEditor label={controlProps?.label ?? ''} canRename={canRename} onSave={handleSaveLabel} />
 					<TooltipOrDelete isDynamic={isDynamic} tooltip={tooltip} onDelete={handleDelete} property={property} />
