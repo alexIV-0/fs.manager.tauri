@@ -301,6 +301,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             storage_sync_now,
             storage_drop_owner_local,
             storage_mark_dirty,
+            storage_set_scope,
             storage_flush_uploads,
 
             // ─── Дотянуто до полного паритета: раньше эти 46 команд жили ТОЛЬКО

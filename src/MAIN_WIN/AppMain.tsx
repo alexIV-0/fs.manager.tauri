@@ -23,6 +23,7 @@ import { listen } from '@tauri-apps/api/event';
 import { CurentProjectFolder } from './ProjectFolderColumn/CurentProjectFolder';
 import { storage_store } from '@/Store/MainWin/storage_store';
 import { useStorageChanged } from './Storage/useStorageChanged';
+import { pushSyncScope, watchSyncScope } from './Storage/syncScope';
 import { HydrateGateOverlay } from './Storage/HydrateGateOverlay';
 import { useSettingsSync } from './Storage/useSettingsSync';
 
@@ -78,8 +79,16 @@ export default function AppMain() {
 	// Поднимаем хранилище тем же способом, что и в прошлый раз (демо или живое).
 	// Без этого после перезапуска облачная папка молча выглядит обычной локальной:
 	// колонка читает диск, значков нет, синхронизатор простаивает.
+	//
+	// Охват синхронизации (облачные папки первой колонки) — ДО подключения: иначе
+	// первый обход зеркала не знал бы, какие папки наши (`syncScope.ts`).
 	useEffect(() => {
-		void storage_store.getState().autoConnect();
+		const stop = watchSyncScope();
+		void (async () => {
+			await pushSyncScope();
+			await storage_store.getState().autoConnect();
+		})();
+		return stop;
 	}, []);
 
 	// Tab / Shift+Tab — переключение фокуса между колонками

@@ -41,7 +41,9 @@
 	box-shadow: 0 0 8px #f44336;
 }
 
-.react-flow__handle.valid {
+/* Тройной класс: перебивает transform: none у .react-flow__handle.react-flow__handle
+   (nodes/index.css) при любом порядке файлов в сборке. */
+.react-flow__handle.react-flow__handle.valid {
 	background-color: #4caf50 !important;
 	box-shadow:
 		0 0 8px #4caf50,
@@ -51,7 +53,7 @@
 }
 
 /* Handle при hover в обычном состоянии */
-.react-flow__handle:hover {
+.react-flow__handle.react-flow__handle:hover {
 	transform: scale(1.15);
 	box-shadow: 0 0 6px currentColor;
 }

@@ -91,6 +91,16 @@ pub fn under_global_mirror(path: &Path) -> bool {
     }
 }
 
+/// Лежит ли путь внутри хотя бы одной из папок (или совпадает с ней).
+///
+/// Сравнение то же, что у `under_mirror`: по сегментам и без учёта регистра на
+/// macOS/Windows. Нужно охвату синхронизации (`StorageService::in_scope`): там
+/// корнями служат папки владельцев, добавленные в программу через «+ из облака».
+/// Пустой список — внутри нет ничего.
+pub fn under_any(roots: &[PathBuf], path: &Path) -> bool {
+    roots.iter().any(|r| under_mirror(r, path))
+}
+
 /// Отрезать корень зеркала. `None` — путь не под зеркалом.
 fn strip_mirror(mirror_root: &Path, path: &Path) -> Option<Vec<String>> {
     let root = normalize(mirror_root);
@@ -362,6 +372,21 @@ mod tests {
             classify(&root(), &d, Path::new("/Users/x/Mirror/Неизвестный")),
             Some(MirrorNode::Unknown)
         );
+    }
+
+    #[test]
+    fn охват_по_папкам_владельцев() {
+        let roots = vec![PathBuf::from("/Users/x/Mirror/Мегафон")];
+        assert!(under_any(&roots, Path::new("/Users/x/Mirror/Мегафон/Реклама Q3/IN/a.mov")));
+        assert!(under_any(&roots, Path::new("/Users/x/Mirror/Мегафон")));
+        // Соседний владелец и папка с тем же началом имени — не внутри.
+        assert!(!under_any(&roots, Path::new("/Users/x/Mirror/Билайн/Проект/a.mov")));
+        assert!(!under_any(&roots, Path::new("/Users/x/Mirror/Мегафон-старый/П/a.mov")));
+        // Пустой список: в охвате нет ничего, а не всё.
+        assert!(!under_any(&[], Path::new("/Users/x/Mirror/Мегафон/П/a.mov")));
+        // Регистр на macOS/Windows не важен — это та же папка.
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        assert!(under_any(&roots, Path::new("/users/x/mirror/МЕГАФОН/П/a.mov")));
     }
 
     #[test]

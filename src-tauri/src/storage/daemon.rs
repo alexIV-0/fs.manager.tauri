@@ -394,7 +394,12 @@ async fn detect_round(svc: &StorageService) -> Result<(), String> {
     if changed == 0 {
         return Ok(());
     }
-    let paths = svc.local_modified_paths().await?;
+    // Копии из папок, которых в программе больше нет, не заливаем: охват — только
+    // то, что добавлено «+ из облака» (`StorageService::scope`).
+    let paths = svc.retain_in_scope(svc.local_modified_paths().await?);
+    if paths.is_empty() {
+        return Ok(());
+    }
     let n = svc.mark_dirty(&paths, true);
     if n > 0 {
         println!("[storage] локально изменено файлов: {n} — поставлены на заливку");

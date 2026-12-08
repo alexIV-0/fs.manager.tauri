@@ -213,6 +213,9 @@
 
         let svc = StorageService::new();
         svc.attach(sync, tmp.to_path_buf()).await;
+        // Охват — всё временное зеркало: эти тесты проверяют синхронизацию, а не
+        // охват (его — `охват_*` ниже).
+        svc.set_scope(vec![tmp.to_path_buf()]);
         svc
     }
 
@@ -1185,6 +1188,9 @@
         sync.bootstrap("p1").await.unwrap();
         let svc = StorageService::new();
         svc.attach(sync, tmp.to_path_buf()).await;
+        // Охват — всё временное зеркало: эти тесты проверяют синхронизацию, а не
+        // охват (его — `охват_*` ниже).
+        svc.set_scope(vec![tmp.to_path_buf()]);
 
         // Скачанная копия + то, чего `local_state` не знает: незалитый файл и
         // пустая подпапка.
@@ -2201,6 +2207,9 @@
         sync.bootstrap("p1").await.unwrap();
         let svc = StorageService::new();
         svc.attach(sync, tmp.to_path_buf()).await;
+        // Охват — всё временное зеркало: эти тесты проверяют синхронизацию, а не
+        // охват (его — `охват_*` ниже).
+        svc.set_scope(vec![tmp.to_path_buf()]);
         svc
     }
 
@@ -2340,6 +2349,9 @@
         sync.refresh_projects().await.unwrap();
         let svc = StorageService::new();
         svc.attach(sync, tmp.to_path_buf()).await;
+        // Охват — всё временное зеркало: эти тесты проверяют синхронизацию, а не
+        // охват (его — `охват_*` ниже).
+        svc.set_scope(vec![tmp.to_path_buf()]);
         svc
     }
 
@@ -2471,6 +2483,46 @@
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
+    /// Программа проверяет только папки, добавленные «+ из облака». Остальное в
+    /// зеркале (например, папки другой программы на той же машине) обход не видит:
+    /// ни в очереди заливки, ни в списке «Не в облаке».
+    #[tokio::test]
+    async fn охват_обход_не_заходит_в_папки_вне_программы() {
+        let tmp = tmpdir("pending-scope");
+        let svc = service_no_tree(&tmp).await;
+        let project = tmp.join("Клиент").join("Проект");
+        let _ = svc.browse(&project.to_string_lossy()).await.unwrap();
+        svc.ensure_dir(&project.join("IN")).await.unwrap();
+        std::fs::write(project.join("IN").join("моё видео.mov"), b"data").unwrap();
+
+        let names = |v: &[PathBuf]| -> Vec<String> {
+            v.iter()
+                .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
+                .collect()
+        };
+
+        // Папок в программе нет вовсе — не проверяем ничего, а не всё.
+        svc.set_scope(vec![]);
+        assert!(svc.pending_uploads(10).await.unwrap().is_empty());
+        assert!(svc.not_uploaded(10).await.unwrap().is_empty());
+
+        // Добавлена другая папка — эта по-прежнему вне охвата.
+        svc.set_scope(vec![tmp.join("Другой владелец")]);
+        assert!(svc.pending_uploads(10).await.unwrap().is_empty());
+        assert!(svc.not_uploaded(10).await.unwrap().is_empty());
+
+        // Добавили папку владельца — файл найден.
+        svc.set_scope(vec![tmp.join("Клиент")]);
+        let found = svc.pending_uploads(10).await.unwrap();
+        assert!(
+            names(&found).contains(&"моё видео.mov".to_string()),
+            "файл из добавленной папки не найден: {found:?}"
+        );
+        assert_eq!(svc.not_uploaded(10).await.unwrap().len(), 1);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
     #[tokio::test]
     async fn уже_известный_файл_повторно_не_заливается() {
         // Скачанный файл лежит на диске и есть в каталоге — он не «новый».
@@ -2595,6 +2647,9 @@
         sync.bootstrap("p1").await.unwrap();
         let svc = StorageService::new();
         svc.attach(sync, tmp.to_path_buf()).await;
+        // Охват — всё временное зеркало: эти тесты проверяют синхронизацию, а не
+        // охват (его — `охват_*` ниже).
+        svc.set_scope(vec![tmp.to_path_buf()]);
 
         let target = mpath(&tmp, "IN", "a.mov");
         svc.ensure_local(&target).await.unwrap();
@@ -3491,6 +3546,43 @@
         // Повторный тик ничего не двигает.
         assert_eq!(svc.relocate_projects().await.unwrap(), 0);
         assert_eq!(svc.reconcile_local_paths().await.unwrap(), 0);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Каталог проекта из папки, которой нет в программе, не переезжает: зеркало
+    /// может делить другая программа, её каталоги — не наше дело. Папку добавили
+    /// «+ из облака» — перенос проходит на следующем тике.
+    #[tokio::test]
+    async fn охват_перенос_не_трогает_каталог_вне_программы() {
+        let tmp = tmpdir("relocate-scope");
+        let svc = service(None, &tmp).await;
+        assert_eq!(svc.relocate_projects().await.unwrap(), 0);
+
+        let proj = tmp.join("Клиент").join("Проект");
+        std::fs::create_dir_all(proj.join("IN")).unwrap();
+        std::fs::write(proj.join("IN").join("незалитый.mov"), b"new").unwrap();
+
+        // В программе только посторонняя папка: ни старое, ни новое место не наши.
+        svc.set_scope(vec![tmp.join("Посторонний")]);
+        change_site(&svc, |r| {
+            r.users.push(team_user());
+            r.projects[0].user_id = Some("team".into());
+            r.projects[0].mirror_name = Some("Проект (ivanov)".into());
+        })
+        .await;
+        assert_eq!(svc.relocate_projects().await.unwrap(), 0, "чужой каталог не трогаем");
+        assert!(proj.join("IN").join("незалитый.mov").exists());
+
+        // Окно уже прислало НОВЫЙ путь владельца — переезд всё равно должен пройти.
+        svc.set_scope(vec![tmp.join("SpotWare")]);
+        assert_eq!(svc.relocate_projects().await.unwrap(), 1);
+        assert!(tmp
+            .join("SpotWare")
+            .join("Проект (ivanov)")
+            .join("IN")
+            .join("незалитый.mov")
+            .exists());
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

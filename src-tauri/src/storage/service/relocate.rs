@@ -111,6 +111,15 @@ impl StorageService {
             }
             let from = root.join(old_owner).join(old_project);
             let to = root.join(owner).join(project);
+            // Папки, которых нет в программе, не трогаем: зеркало может делить другая
+            // программа, и двигать её каталоги — не наше дело. Пару не обновляем —
+            // добавят папку «+ из облака», и перенос (или запись уже сделанного
+            // кем-то переезда) пройдёт тогда. Смотрим ОБА конца: после смены
+            // владельца окно может прислать новый путь папки раньше, чем каталог
+            // переехал, и по одному старому концу перенос бы застрял.
+            if !self.in_scope(&from) && !self.in_scope(&to) {
+                continue;
+            }
             match self.relocate_one(pid, &from, &to, owner, project).await {
                 Outcome::Moved => moved += 1,
                 Outcome::Conflict => {

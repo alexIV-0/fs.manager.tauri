@@ -283,6 +283,23 @@ pub struct StorageService {
     /// Живой вотчер зеркала. `None` — хранилище не подключено либо слежка не
     /// поднялась (тогда работает редкий полный обход).
     watcher: StdMutex<Option<super::watcher::MirrorWatcher>>,
+    /// **Охват синхронизации**: папки владельцев, добавленные в программу через
+    /// «+ из облака» (их присылает главное окно, `storage_set_scope`).
+    ///
+    /// Корень зеркала может делить несколько программ (основная и тестовая сборка
+    /// на одной машине), и в нём лежат папки, которых в ЭТОЙ программе нет. Сама
+    /// она их не проверяет вовсе: слежка, полный обход, список «Не в облаке»,
+    /// сверка правок и перенос каталогов смотрят только сюда. Без этого свежая
+    /// программа, указанная на чужое зеркало, принимала каждый его файл за новый и
+    /// пыталась залить его заново («conflict: already exists» по кругу).
+    ///
+    /// Пусто — в охвате нет ничего, а не «всё»: до первого сообщения от окна
+    /// безопаснее молчать. Явные команды («залить сейчас», «файл готов» от раннера,
+    /// повтор передачи) идут мимо охвата — это прямое указание, а не проверка.
+    ///
+    /// `Arc` — тот же список читает вотчер в своём потоке. Отключение его не
+    /// сбрасывает: это настройка интерфейса, а не состояние подключения.
+    scope: Arc<StdMutex<Vec<PathBuf>>>,
     /// Очередь массового скачивания: что человек попросил притащить папками.
     /// Разгружают её фоновые задачи демона — см. `bulk.rs`.
     pub(super) downloads: StdMutex<super::bulk::DownloadQueue>,
@@ -338,6 +355,7 @@ impl StorageService {
             dirs: StdMutex::new(Default::default()),
             pending: Arc::new(StdMutex::new(super::pending::Pending::new())),
             watcher: StdMutex::new(None),
+            scope: Arc::new(StdMutex::new(Vec::new())),
             downloads: StdMutex::new(Default::default()),
             warm: StdMutex::new(HashMap::new()),
             app: StdMutex::new(None),
@@ -416,7 +434,7 @@ impl StorageService {
     fn restart_watcher(&self, root: &Path) {
         let mut slot = self.watcher.lock().unwrap();
         *slot = None; // старый снимаем ДО поднятия нового: две слежки за одним деревом не нужны
-        match super::watcher::start(root, self.pending.clone()) {
+        match super::watcher::start(root, self.pending.clone(), self.scope.clone()) {
             Ok(w) => *slot = Some(w),
             Err(e) => eprintln!("[storage] {e}; заливка будет находить файлы полным обходом"),
         }
@@ -520,6 +538,60 @@ impl StorageService {
             accepted += 1;
         }
         accepted
+    }
+
+    /// Задать охват синхронизации — папки, добавленные в программу «+ из облака».
+    ///
+    /// Список целиком, не дельтой: главное окно присылает его при запуске и на
+    /// каждое изменение первой колонки. Пустые строки отбрасываем. Возвращает,
+    /// сколько папок в охвате.
+    pub fn set_scope(&self, roots: Vec<PathBuf>) -> usize {
+        let roots: Vec<PathBuf> = roots
+            .into_iter()
+            .filter(|r| !r.as_os_str().is_empty())
+            .collect();
+        let n = roots.len();
+        *self.scope.lock().unwrap() = roots;
+        n
+    }
+
+    /// Лежит ли путь в одной из папок охвата.
+    pub fn in_scope(&self, path: &Path) -> bool {
+        paths::under_any(&self.scope.lock().unwrap(), path)
+    }
+
+    /// Оставить только пути из охвата.
+    pub(super) fn retain_in_scope(&self, paths: Vec<PathBuf>) -> Vec<PathBuf> {
+        let scope = self.scope.lock().unwrap().clone();
+        paths
+            .into_iter()
+            .filter(|p| paths::under_any(&scope, p))
+            .collect()
+    }
+
+    /// С каких папок начинать обход зеркала: папки охвата, лежащие под ним.
+    ///
+    /// Папка выше корня зеркала (или он сам) значит «всё зеркало» — обходим от
+    /// корня, а не от неё: иначе обход ушёл бы по всему диску. Папки вне зеркала
+    /// отбрасываем — заливать оттуда некуда.
+    pub(super) fn scope_walk_roots(&self, mirror_root: &Path) -> Vec<PathBuf> {
+        let mut out: Vec<PathBuf> = Vec::new();
+        for r in self.scope.lock().unwrap().iter() {
+            let start = if under_mirror(mirror_root, r) {
+                r.clone()
+            } else if under_mirror(r, mirror_root) {
+                mirror_root.to_path_buf()
+            } else {
+                continue;
+            };
+            // Вложенные и повторы не обходим дважды.
+            if out.iter().any(|o| under_mirror(o, &start)) {
+                continue;
+            }
+            out.retain(|o| !under_mirror(&start, o));
+            out.push(start);
+        }
+        out
     }
 
     /// Объявить готовыми всех накопившихся кандидатов. Конец витка обработки:

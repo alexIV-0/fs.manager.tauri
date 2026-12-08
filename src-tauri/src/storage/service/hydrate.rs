@@ -165,7 +165,9 @@ impl StorageService {
     pub async fn not_uploaded(&self, limit: usize) -> Result<Vec<NotUploadedRow>, String> {
         let root = self.mirror_root();
         let новые = self.pending_uploads(limit).await?;
-        let правленые = self.local_modified_paths().await?;
+        // Правленые — из индекса, но и их показываем только из папок охвата: папку
+        // убрали из программы — её копии больше не наша забота.
+        let правленые = self.retain_in_scope(self.local_modified_paths().await?);
 
         let mut rows = Vec::new();
         let mut seen = std::collections::HashSet::new();
@@ -217,7 +219,11 @@ impl StorageService {
         }
 
         let mut out = Vec::new();
-        let mut stack = vec![root.clone()];
+        // Только папки, добавленные в программу. Остальное содержимое зеркала не
+        // наше: его могла положить другая программа на этой машине, и каталог
+        // ЭТОЙ программы о нём не знает — без охвата каждый такой файл выглядел бы
+        // новым и уезжал бы в облако заново.
+        let mut stack = self.scope_walk_roots(&root);
         while let Some(dir) = stack.pop() {
             if out.len() >= limit {
                 break;

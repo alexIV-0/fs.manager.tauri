@@ -15,7 +15,15 @@
 	font-size: 14px;
 }
 
-.react-flow__handle {
+/* Ручка стоит в строке поля рядом с подписью (20 px, position: relative), а не на краю ноды.
+   Класс удвоен ради специфичности 0,2,0: в рабочей сборке Vite кладёт этот файл в общий
+   CSS-кусок (его подключает и главное окно через DocModal), и тот стоит в nodeWin.html
+   РАНЬШЕ стилей React Flow. При равной специфичности побеждали их .react-flow__handle
+   (absolute, 6 px) и .react-flow__handle-left/right (top: 50%, translate) — ручки были
+   маленькими и уезжали на подпись; в dev порядок обратный, поэтому там всё было верно.
+   :hover и .valid в NODE_WIN/index.css — с тройным классом, чтобы transform: none
+   их не гасил. */
+.react-flow__handle.react-flow__handle {
 	width: 20px;
 	height: 20px;
 	transform: none;
