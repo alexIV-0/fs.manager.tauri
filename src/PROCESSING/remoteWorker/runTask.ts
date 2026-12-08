@@ -19,48 +19,19 @@ import { basename, dirname } from '@/Utils/path';
 import { projectNamesFor } from '../utils/projectNames';
 import { joinPath } from '@/Utils/joinPath';
 import { makeRunStampInfo } from '@kit/utils/timeStamp';
-import { ensureLocal, ensureLocalStrict, flushUploads, listFolderNames, pathInfo } from '@/Utils/storageSeam';
+import { ensureLocal, ensureLocalStrict, listFolderNames, pathInfo } from '@/Utils/storageSeam';
 import { clearFileNameAndID } from '../utils/clearFileNameAndID';
 import { injectMachineLocals } from '../utils/machineLocals';
 import { sendFindItemToRegistrationProcessDatabase } from '../utils/sendFindItemToRegistrationProcessDatabase';
 import { checkRequiredAccounts, collectRequiredAccountsFromPayload, describeProblem } from '../utils/vendorAccountsGate';
 import { processItem } from '../processItem';
-import { toLogicalPath } from './logicalPath';
 import { RUN_WORKER } from '../runLanes';
-import { refreshMirrorLayout, showTaskInColumns } from './showTaskInColumns';
-import { useWorker_store } from '@/Store/Processing/useWorker_store';
+import { showTaskInColumns } from './showTaskInColumns';
+import { catchUpProject, holdTaskSet, leaseSecondsOf, logicalOutFiles, mirrorPathWithRetry, projectRootFromFile, releaseTaskSet, startLeaseRenewal, waitUploads, type TaskOutcome } from './taskFrame';
+import { parsePlaygroundPayload, taskKindOf } from './playgroundTask';
+import { runPlaygroundTask } from './runPlaygroundTask';
 
-/**
- * Как часто продлеваем аренду, пока ИДЁТ ШАГ.
- *
- * Продление привязано к текущему шагу, а не к тому, что `runTask` ещё не вернулась, — и
- * это не деталь. Прежний пульс шёл по таймеру всегда: обработка кончилась в 08:30, а в
- * 08:34 уходило очередное «обработка идёт», аренда сдвигалась ещё на 15 минут, и
- * сборщик протухших аренд такую задачу не подобрал бы никогда. Пока шаг реально идёт
- * (рендер AE — это сорок минут), продлевать обязаны, иначе задачу заберёт другая машина
- * посреди работы.
- *
- * «Машина жива» через это НЕ сообщается: `ping` шлёт демон синхронизации сам, раз в
- * пульс, независимо от режима воркера (`storage/daemon.rs`).
- */
-const LEASE_RENEW_MS = 5 * 60 * 1000;
-/** Сколько ждём, пока заливка результата опустеет, прежде чем отчитаться. */
-const UPLOAD_WAIT_MS = 10 * 60 * 1000;
-
-export interface TaskOutcome {
-	status: 'done' | 'error' | 'released';
-	outFiles: string[];
-	/**
-	 * `outFiles` с привязкой к терминальной ноде графа (`outFilesByNode` в `done`).
-	 * Пути — в той же логической форме, каждый есть в `outFiles`; файлы из папки-результата
-	 * получают id ноды, выдавшей папку.
-	 */
-	outFilesByNode: { nodeId: string; path: string }[];
-	totalCost: number;
-	error?: string;
-	/** Для `status: 'released'` — причина возврата в очередь (набор плагинов и т.п.). */
-	reason?: string;
-}
+export type { TaskOutcome } from './taskFrame';
 
 type SourceIdentity = {
 	fileId?: string | null;
@@ -70,71 +41,6 @@ type SourceIdentity = {
 	sizeBytes?: number;
 	isFolder?: boolean;
 };
-
-/**
- * Корень проекта из пути файла: снимаем `folderPath` и имя.
- *
- * Считаем от известного числа сегментов, а не поиском «IN» в пути: имя папки проекта
- * тоже может быть `IN`, и поиск сработал бы не на том уровне.
- */
-function projectRootFromFile(filePath: string, folderPath: string): string {
-	const depth = String(folderPath ?? '')
-		.split('/')
-		.filter(Boolean).length;
-	let root = dirname(filePath); // сняли имя файла
-	for (let i = 0; i < depth; i++) root = dirname(root);
-	return root;
-}
-
-/**
- * Ждём, пока не останется неотправленного **по этому проекту**.
- *
- * Фильтр по проекту обязателен: `storageNotUploaded` отдаёт весь список зеркала, а в нём
- * может годами лежать чужой файл, который не заливается вовсе (заливку остановили
- * руками, имя не принимает хранилище). Без фильтра каждая задача упиралась бы в чужой
- * мусор и висела все десять минут вместо того, чтобы отчитаться, — ровно это и
- * выглядело как «задача навсегда в работе».
- *
- * Файлы с `reason: 'stopped'` не ждём: остановленная вручную заливка сама не
- * возобновится, ждать её — значит гарантированно проесть весь таймаут. Пишем их в лог,
- * чтобы «отчитались, а файла в облаке нет» не было загадкой.
- */
-async function waitUploads(
-	projectPath: string,
-	signal: AbortSignal,
-	log: (level: 'info' | 'warn' | 'error', text: string) => void,
-): Promise<boolean> {
-	// Заливка идёт своей очередью и о завершении шага знает раннер, поэтому сначала
-	// объявляем всё готовым, а потом ждём, пока демон разгребёт.
-	await flushUploads();
-
-	const mine = (rows: any[]) => rows.filter((r) => typeof r?.path === 'string' && toLogicalPath(projectPath, r.path) !== null);
-
-	const until = Date.now() + UPLOAD_WAIT_MS;
-	let told = false;
-	while (Date.now() < until) {
-		if (signal.aborted) return false;
-		const all = unwrap(await commands.storageNotUploaded(500));
-		const rest = mine(Array.isArray(all) ? all : []);
-		const stopped = rest.filter((r) => r.reason === 'stopped');
-		if (rest.length === stopped.length) {
-			if (stopped.length > 0) {
-				log('warn', `[worker] заливка остановлена вручную, эти файлы в облако не уехали: ${stopped.map((r) => r.name).join(', ')}`);
-			}
-			return true;
-		}
-		// Сказать, ЧЕГО ждём, — один раз и не сразу (пара секунд ожидания это норма).
-		// Без этой строки затянувшееся ожидание выглядит как «задача зависла на сайте», и
-		// искать причину приходится в отчётности, хотя дело в конкретном файле.
-		if (!told && Date.now() - (until - UPLOAD_WAIT_MS) > 10_000) {
-			told = true;
-			log('info', `[worker] ждём заливки: ${rest.map((r) => `${r.name} (${r.reason})`).join(', ')}`);
-		}
-		await new Promise((r) => setTimeout(r, 2000));
-	}
-	log('warn', '[worker] ждать заливку больше не будем — таймаут. Отчитываемся, но в облаке может быть не всё');
-	return false;
-}
 
 /**
  * Мост «шаги пайплайна → отчёты в очередь».
@@ -224,92 +130,18 @@ function reportSteps(
 	};
 }
 
-/**
- * Локальные пути результата → логические, относительно корня проекта.
- *
- * В `taskDone` нельзя слать `/Users/имя/Desktop/r2cloud/…` — это машинно-локальное, а
- * контракт очереди про него ничего не знает (`PIPELINE.md` §5: ни путей, ни ссылок).
- * Сайт кладёт присланное в `tasks.payload`, и с абсолютным путём чужой машины он не
- * сделает ничего: сопоставить с каталогом можно только по `folder_path` + `name`.
- * Поэтому отдаём `OUT/08 August/18.08-01.30_123.mp4`.
- *
- * Файлы вне папки проекта не отдаём вовсе: их нет в облаке (например, промежуточное в
- * локальной рабочей папке), и ссылаться на них сайту не на что. Молчать об этом нельзя —
- * пишем в лог, иначе «результат есть, а в отчёте пусто» превращается в загадку.
- */
-async function logicalOutFiles(
-	outFiles: string[],
-	outFilesByNode: { nodeId: string; path: string }[],
-	projectPath: string,
-	log: (level: 'info' | 'warn' | 'error', text: string) => void,
-): Promise<{ outFiles: string[]; outFilesByNode: { nodeId: string; path: string }[] }> {
-	const inside: string[] = [];
-	const outside: string[] = [];
-	// Логические пути каждого машинного пути: одна папка раскрывается один раз, и
-	// `outFilesByNode` гарантированно состоит из тех же строк, что и `outFiles`.
-	const expanded = new Map<string, string[]>();
-
-	for (const p of outFiles) {
-		if (typeof p !== 'string' || !p) continue;
-		if (expanded.has(p)) {
-			inside.push(...expanded.get(p)!);
-			continue;
-		}
-		const mine: string[] = [];
-		expanded.set(p, mine);
-		const rel = toLogicalPath(projectPath, p);
-		if (rel === null) {
-			outside.push(p);
-			continue;
-		}
-		// Сайт сопоставляет по `folder_path` + `name` — только файлы. Терминальный шаг,
-		// вернувший папку, раскрываем в её файлы.
-		const info = await pathInfo(p);
-		if (info?.isFolder) {
-			try {
-				const { files } = await listFolderNames(p, true);
-				for (const name of files) {
-					const n = name.replace(/\\/g, '/');
-					mine.push(rel ? `${rel}/${n}` : n);
-				}
-			} catch (e) {
-				log('warn', `[worker] папка результата не прочитана, в отчёт не попала: ${p} (${e})`);
-			}
-		} else if (rel) {
-			mine.push(rel);
-		}
-		inside.push(...mine);
-	}
-
-	if (outside.length > 0) {
-		log('warn', `[worker] в отчёт не попали файлы вне папки проекта (их нет в облаке): ${outside.join(', ')}`);
-	}
-
-	// Пара на (нода, путь) — одна; один файл от двух финальных нод даст две пары.
-	const seen = new Set<string>();
-	const byNode: { nodeId: string; path: string }[] = [];
-	for (const { nodeId, path } of outFilesByNode) {
-		if (!nodeId || nodeId.length > 200) continue;
-		for (const lp of expanded.get(path) ?? []) {
-			const key = `${nodeId}\u0000${lp}`;
-			if (seen.has(key)) continue;
-			seen.add(key);
-			byNode.push({ nodeId, path: lp });
-		}
-	}
-	if (byNode.length > 500) {
-		log('warn', `[worker] привязка файлов к нодам обрезана до 500 из ${byNode.length}`);
-		byNode.length = 500;
-	}
-	return { outFiles: [...new Set(inside)], outFilesByNode: byNode };
-}
-
 export async function runTask(
 	task: { taskId: string; projectId: string; payload: any; leaseExpiresAt?: string | null; pluginSet?: number | null },
 	queue: { progress: (t: string, s: string, st: any, m?: string) => Promise<void> },
 	signal: AbortSignal,
 	log: (level: 'info' | 'warn' | 'error', text: string) => void,
 ): Promise<TaskOutcome> {
+	// Вид задачи (add-playground-machine-steps, design Д1): нет `kind` — конвейер, как раньше;
+	// `playground` — шаги плагинов сценария сайта; чужой вид — ошибка, а не угадывание.
+	const kind = taskKindOf(task.payload);
+	if ('error' in kind) return { status: 'error', outFiles: [], outFilesByNode: [], totalCost: 0, error: kind.error };
+	if (kind.kind === 'playground') return runPlaygroundBranch(task, queue, signal, log);
+
 	const payload = structuredClone(task.payload ?? {});
 	const source: SourceIdentity = payload?.mainSearch?.output?.[0] ?? {};
 
@@ -346,26 +178,12 @@ export async function runTask(
 	// 0.5 Набор плагинов задачи (use-plugin-catalog, решение 3): обеспечить ЦЕЛИКОМ до
 	//     запуска и держать до конца. Неполный или чужой номер — задача возвращается в
 	//     очередь с причиной, а НЕ выполняется на текущем/стартовом наборе.
-	if (task.pluginSet != null) {
-		const ensured = await commands.pluginEnsureSet(task.pluginSet);
-		if (ensured.status === 'error') {
-			const reason = `набор плагинов ${task.pluginSet}: ${ensured.error}`;
-			log('warn', `[worker] задача ${task.taskId} возвращена: ${reason}`);
-			return { status: 'released', outFiles: [], outFilesByNode: [], totalCost: 0, reason };
-		}
-		const held = await commands.pluginHoldSet(task.taskId, task.pluginSet);
-		if (held.status === 'error') {
-			const reason = `удержание набора ${task.pluginSet}: ${held.error}`;
-			log('warn', `[worker] задача ${task.taskId} возвращена: ${reason}`);
-			return { status: 'released', outFiles: [], outFilesByNode: [], totalCost: 0, reason };
-		}
-	}
+	const notHeld = await holdTaskSet(task, log);
+	if (notHeld) return notHeld;
 
 	// 1. Каталог проекта в локальном индексе. Без этого `mirror_path_for` не знает, где
 	//    лежит файл: проект мог вообще ни разу не открываться на этой машине.
-	await commands.storageCatchUp(task.projectId).catch((e: any) => {
-		throw new Error(`каталог проекта не обновился: ${e?.message ?? e}`);
-	});
+	await catchUpProject(task.projectId);
 
 	// 2. Идентичность → путь в зеркале → байты на диске.
 	//
@@ -378,14 +196,7 @@ export async function runTask(
 		byLocation
 			? unwrap(await commands.storageMirrorPathAt(task.projectId, source.folderPath ?? '', source.name ?? ''))
 			: unwrap(await commands.storageMirrorPath(source.fileId!));
-	let filePath: string;
-	try {
-		filePath = await resolvePath();
-	} catch (e: any) {
-		log('info', `[worker] проекта нет в раскладке зеркала (${e?.message ?? e}) — обновляем список проектов`);
-		await refreshMirrorLayout();
-		filePath = await resolvePath();
-	}
+	const filePath = await mirrorPathWithRetry(resolvePath, log);
 
 	// Папка — скачиваем всё содержимое ДО обработки, файл — только его. Ноды внутри
 	// папки ищут свои типы обычным обходом диска и чужих путей не гидрируют, поэтому
@@ -506,9 +317,7 @@ export async function runTask(
 	// срок не возвращает (Rust его разбирает и выбрасывает), поэтому продление
 	// считаем тем же TTL, с которым задача была взята. Нужен только для отражения
 	// продления в статусбаре (шаг 5).
-	const leaseSec = task.leaseExpiresAt
-		? Math.floor((new Date(task.leaseExpiresAt).getTime() - Date.now()) / 1000)
-		: null;
+	const leaseSec = leaseSecondsOf(task.leaseExpiresAt);
 
 	// Шаг-источник закрываем сами: `processItem` идёт по очереди с ВТОРОГО элемента
 	// (первый — `mainSearch`, его выход подставляется до входа в движок). Без этого отчёта
@@ -527,23 +336,7 @@ export async function runTask(
 	// продлевает, — и «в работе» по счётчику неотличимо от «завис». А вот НЕдошедшее
 	// отражать нельзя: тогда 00:00 — правда, отчёты до сайта не идут, и задача
 	// действительно может уйти другой машине по протуханию.
-	let renewBusy = false;
-	const renew = setInterval(() => {
-		const cur = steps.current();
-		if (!cur || renewBusy) return; // между шагами и на ожидании заливки аренду не двигаем
-		const mins = Math.round((Date.now() - cur.since) / 60000);
-		renewBusy = true;
-		void steps
-			.report(cur.id, 'running', cur.waiting ? `ждёт свободный слот ${mins} мин` : `шаг идёт ${mins} мин`)
-			.then((ok) => {
-				if (ok && leaseSec && leaseSec > 0) {
-					useWorker_store.getState().setStatus({ leaseUntil: Math.floor(Date.now() / 1000) + leaseSec });
-				}
-			})
-			.finally(() => {
-				renewBusy = false;
-			});
-	}, LEASE_RENEW_MS);
+	const stopRenew = startLeaseRenewal({ current: steps.current, report: steps.report, leaseSec });
 
 	try {
 		const result = await processItem(payload, signal, RUN_WORKER, undefined, { pluginSet: task.pluginSet ?? null });
@@ -569,11 +362,30 @@ export async function runTask(
 			totalCost: result.totalCost ?? 0,
 		};
 	} finally {
-		clearInterval(renew);
+		stopRenew();
 		steps.stop();
 		// Удержание набора снимается вместе с задачей: дальше — обычные правила уборки.
-		if (task.pluginSet != null) {
-			await commands.pluginReleaseTask(task.taskId).catch(() => {});
-		}
+		await releaseTaskSet(task);
+	}
+}
+
+/**
+ * Ветка «Плейграунда»: тот же набор плагинов задачи (шаг 0.5), учётки внешних сервисов не
+ * собираются (design Д7 — шаг с полем учётки отказывает до запуска), дальше — шаги плагинов.
+ */
+async function runPlaygroundBranch(
+	task: { taskId: string; projectId: string; payload: any; leaseExpiresAt?: string | null; pluginSet?: number | null },
+	queue: { progress: (t: string, s: string, st: any, m?: string) => Promise<void> },
+	signal: AbortSignal,
+	log: (level: 'info' | 'warn' | 'error', text: string) => void,
+): Promise<TaskOutcome> {
+	const parsed = parsePlaygroundPayload(task.payload);
+	if (!parsed.ok) return { status: 'error', outFiles: [], outFilesByNode: [], totalCost: 0, error: parsed.error };
+	const notHeld = await holdTaskSet(task, log);
+	if (notHeld) return notHeld;
+	try {
+		return await runPlaygroundTask(task, parsed.payload, queue, signal, log);
+	} finally {
+		await releaseTaskSet(task);
 	}
 }

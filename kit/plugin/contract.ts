@@ -26,7 +26,7 @@ export type LocalText = string | { ru: string; en?: string };
  * Файлы собранного плагина v2 (папка `<id>@<линия>[.<сборка>]/`):
  *   plugin.json — PluginManifestV2
  *   node.json   — NodeDescription (данные, без кода)
- *   run.js      — export default RunFn
+ *   run.js      — export default RunFn; export poll — PollFn (необязательный, долгая работа сервиса)
  *   node.js     — export function upgrade(params, fromLine)   (необязательный)
  *   graph.js    — сборщик команды ffmpeg                       (необязательный)
  *   window.js   — export default окно настроек (React)          (необязательный)
@@ -201,6 +201,23 @@ export type OptionsSource =
 
 /** Словари, которые есть и у сайта. Остальные `OptionsSource` — только у нод без `site`. */
 export const SITE_OPTIONS_SOURCES: readonly OptionsSource[] = ['fileKinds'];
+/**
+ * Словари-семейства, которые есть и у сайта: `services:<слаг>` — учётка внешнего сервиса
+ * (openspec/changes/add-plugin-service-calls). Сайт показывает учётки сценария, машина — свои.
+ */
+export const SITE_OPTIONS_PREFIXES: readonly string[] = ['services:'];
+
+/** Словарь известен сайту: имя из `SITE_OPTIONS_SOURCES` или семейство из `SITE_OPTIONS_PREFIXES`. */
+export function isSiteOptionsSource(source: unknown): source is OptionsSource {
+	if (typeof source !== 'string') return false;
+	if ((SITE_OPTIONS_SOURCES as readonly string[]).includes(source)) return true;
+	return SITE_OPTIONS_PREFIXES.some((prefix) => source.startsWith(prefix) && /^[a-z0-9][a-z0-9_-]*$/.test(source.slice(prefix.length)));
+}
+
+/** Слаг сервиса из словаря `services:<слаг>`; другой словарь — `null`. */
+export function serviceSlugOf(source: unknown): string | null {
+	return typeof source === 'string' && /^services:[a-z0-9][a-z0-9_-]*$/.test(source) ? source.slice('services:'.length) : null;
+}
 
 export type FieldValue = string | number | boolean | null | string[] | number[] | Record<string, unknown>;
 
@@ -319,6 +336,33 @@ export type MediaInfo = {
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
 /**
+ * Запрос к внешнему сервису через хозяина (openspec/changes/add-plugin-service-calls).
+ * `path` — путь от адреса сервиса (`/v3/lipsyncs`) или полный адрес из разрешённых
+ * источников сервиса. Тело — `json` или `bodyFile` (файл со входа или из `tmp`):
+ * без `field` файл уходит телом как есть, с `field` — полем `multipart/form-data`.
+ * Ключ ставит хозяин; заголовки `authorization` и заголовок ключа сервиса плагину не задать.
+ */
+export type ServiceRequest = {
+	method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+	path: string;
+	query?: Record<string, string | number | boolean>;
+	json?: unknown;
+	bodyFile?: { path: string; contentType?: string; field?: string; name?: string };
+	headers?: Record<string, string>;
+};
+
+/** Ответ сервиса: тело — JSON, если разобралось, иначе текстом. */
+export type ServiceResponse = {
+	status: number;
+	json: unknown | null;
+	text: string | null;
+	headers: Record<string, string>;
+};
+
+/** Работа сервиса для учёта: номер, модель и объём результата — как `usage` встроенных нод. */
+export type ServiceBillingEntry = { job: string; model?: string; amount?: number; unit?: string };
+
+/**
  * Что плагин получает на сервере сайта. На машине — то же самое плюс возможности
  * программы (`MachineContext` в kit/plugin/define.ts). Нода с `hosts: ['site', …]`
  * обязана обходиться этим.
@@ -378,10 +422,44 @@ export type SiteContext = {
 	 * Без него действуют обычные absolute/project/work-правила. Сайт всегда пишет в `tmp`.
 	 */
 	output: (opts: { ext: string; from?: string; suffix?: string; field?: string; vars?: Record<string, string>; fromList?: string[]; prefix?: 'source' }) => Promise<string>;
+	/**
+	 * Внешние сервисы через хозяина (openspec/changes/add-plugin-service-calls). `account` —
+	 * значение поля плагина `optionsFrom: 'services:<слаг>'`: сервис берётся из этого поля,
+	 * ключ подставляет хозяин, плагин его не видит. Адрес — только из разрешённых сервисом.
+	 */
+	services: {
+		request: (account: string, req: ServiceRequest) => Promise<ServiceResponse>;
+		/** Скачать результат по внешней ссылке `https` в `tmp`, без ключа. Возвращает путь. */
+		download: (url: string, name?: string) => Promise<string>;
+		/** Номера работ сервиса для учёта; повтор того же номера не удваивает. */
+		billing: (account: string, entries: ServiceBillingEntry[]) => void;
+		/** Куда сервису постучать по готовности: на сайте — адрес шага, на машине — `null`. */
+		callbackUrl: string | null;
+	};
 };
 
-/** Точка входа `run.js`. */
-export type RunFn<C extends SiteContext = SiteContext> = (call: { inputs: RunInputs; params: RunParams }, ctx: C) => Promise<RunOutputs>;
+/**
+ * Ответ «работа принята сервисом и ещё идёт» (openspec/changes/add-plugin-service-calls):
+ * хозяин позже вызовет `poll` из `run.js` с этим номером. Всё состояние — в `job`.
+ * `afterSec` — не раньше чем через столько секунд; `stage` — пометка на ноде.
+ */
+export type RunPending = { pending: { job: string; afterSec?: number; stage?: string } };
+
+/** Ответ `run` или `poll`: выходы или «ещё в работе». */
+export type RunResult = RunOutputs | RunPending;
+
+/** `run` вернул «в работе»? */
+export function isRunPending(value: unknown): value is RunPending {
+	if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+	const pending = (value as { pending?: unknown }).pending;
+	return Boolean(pending) && typeof pending === 'object' && typeof (pending as { job?: unknown }).job === 'string' && Boolean((pending as { job: string }).job);
+}
+
+/** Точка входа `run.js`. Ответ «в работе» — только у плагина с экспортом `poll`. */
+export type RunFn<C extends SiteContext = SiteContext> = (call: { inputs: RunInputs; params: RunParams }, ctx: C) => Promise<RunResult>;
+
+/** Второй экспорт `run.js` — `poll`: опрос долгой работы по номеру из `RunPending`. */
+export type PollFn<C extends SiteContext = SiteContext> = (call: { job: string; inputs: RunInputs; params: RunParams }, ctx: C) => Promise<RunResult>;
 
 /** Точка входа `node.js`: перевод сохранённых настроек с прошлой линии. */
 export type UpgradeFn = (params: RunParams, fromLine: string) => RunParams;

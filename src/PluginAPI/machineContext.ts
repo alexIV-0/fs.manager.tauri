@@ -58,6 +58,12 @@ export interface MachineStep {
 	saveToLinks: Record<string, string[]>;
 	/** Финальная ли нода в очереди (`execObj.isTerminal` v1). */
 	isTerminal: boolean;
+	/**
+	 * Папка результата шага «Плейграунда» (openspec/changes/add-playground-machine-steps,
+	 * design Д5): `output` кладёт файл сюда под именем `<prefix>_<имя from>[_<suffix>].<ext>`,
+	 * а не по маскам `saveTo` — путь результата задаёт сайт (папка запуска).
+	 */
+	outputDir?: { dir: string; prefix: string };
 }
 
 /** `./x`, `../x` — путь от папки проекта (как `targetPath` у v1). */
@@ -152,8 +158,16 @@ function partsOf(value: unknown): string[] {
 	return typeof value === 'string' && value !== '' ? [value] : [];
 }
 
+/** Имя без расширения и без опасных для пути знаков. */
+function stemOf(path: string | undefined): string {
+	const last = (path ?? '').split(/[\\/]/).filter(Boolean).pop() ?? '';
+	const ext = extname(last);
+	return (ext ? last.slice(0, -ext.length) : last).replace(/[^\p{L}\p{N}._ -]/gu, '_').slice(0, 80);
+}
+
 export function createMachineContext(pluginCtx: PluginContext, tmpDir: string, step: MachineStep): MachineContext {
-	const { node, description, params, saveToLinks, isTerminal } = step;
+	const { node, description, params, saveToLinks, isTerminal, outputDir } = step;
+	let outputCount = 0;
 	const { fs } = pluginCtx;
 	/** Строка статуса как у плагинов v1: `<infoText>: [<id>] <текст>`. */
 	const statusText = (text: string) => `${description.infoText ?? ''}: [${node.id}] ${text}`;
@@ -197,6 +211,15 @@ export function createMachineContext(pluginCtx: PluginContext, tmpDir: string, s
 			label: () => null,
 		},
 		output: async ({ ext, from, suffix, field, vars, fromList, prefix }) => {
+			if (outputDir) {
+				// Шаг «Плейграунда»: папка — от сайта, имя уникально в пределах шага.
+				outputCount++;
+				const dot = ext && !ext.startsWith('.') ? `.${ext}` : ext;
+				const parts = [outputDir.prefix, stemOf(from) || 'out', suffix ?? '', outputCount > 1 ? String(outputCount) : ''].filter(Boolean);
+				const target = join(outputDir.dir, `${parts.join('_')}${dot}`);
+				await fs.mkdir(outputDir.dir);
+				return target;
+			}
 			const saveTo = field ? node.fields.find((f) => f.id === field) : node.fields.find((f) => f.kind === 'saveTo');
 			if (field && saveTo?.kind !== 'saveTo') {
 				throw new Error(`ctx.output: у ноды ${node.id}@${node.line} нет поля «${field}» вида saveTo`);

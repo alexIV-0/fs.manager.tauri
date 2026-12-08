@@ -355,7 +355,34 @@ export async function runPluginV2({ execObj, node, run, pluginCtx, runId, descri
 		if (!(typeof seconds === 'number' && seconds > 0)) throw new Error(`Не удалось узнать длительность файла «${file}» для поля «${id}»`);
 		params[id] = seconds;
 	}
+	return runPluginContract({ node, run, pluginCtx, runId, inputs, params, description, saveToLinks, isTerminal: Boolean(execObj.isTerminal) });
+}
 
+export interface ContractRunArgs {
+	node: NodeDescription;
+	run: RunFn<MachineContext>;
+	pluginCtx: PluginContext;
+	runId: string;
+	/** Входы и параметры уже в виде договора — как их получает `run.js` на сайте. */
+	inputs: RunInputs;
+	params: RunParams;
+	description?: Record<string, any>;
+	saveToLinks?: Record<string, string[]>;
+	isTerminal?: boolean;
+	/**
+	 * Папка результата шага «Плейграунда» (openspec/changes/add-playground-machine-steps,
+	 * design Д5): `ctx.output` кладёт файлы сюда, а не по маскам поля `saveTo`.
+	 */
+	outputDir?: { dir: string; prefix: string };
+}
+
+/**
+ * Ядро исполнения шага v2 по договору (add-playground-machine-steps, design Д3): временная
+ * папка шага, `MachineContext`, `run`, первый выход. Зовут и шаг графа программы
+ * (`runPluginV2` — входы и параметры из `execObj`), и шаг задачи «Плейграунда»
+ * (runPlaygroundTask.ts — входы и параметры из нагрузки сайта как есть).
+ */
+export async function runPluginContract({ node, run, pluginCtx, runId, inputs, params, description = {}, saveToLinks = {}, isTerminal = false, outputDir }: ContractRunArgs): Promise<unknown[]> {
 	// Своя временная папка шага: сюда плагин кладёт выходные файлы (на сайте — то же).
 	const { fs, paths } = pluginCtx;
 	const safeStep = String(pluginCtx.stepId ?? 'step').replace(/[^A-Za-z0-9_.-]/g, '_');
@@ -364,7 +391,7 @@ export async function runPluginV2({ execObj, node, run, pluginCtx, runId, descri
 
 	let keepTmp = false;
 	try {
-		const ctx = createMachineContext(pluginCtx, tmpDir, { node, description, params, saveToLinks, isTerminal: Boolean(execObj.isTerminal) });
+		const ctx = createMachineContext(pluginCtx, tmpDir, { node, description, params, saveToLinks, isTerminal, outputDir });
 		const outputs = await run({ inputs, params }, ctx);
 		const output = outputOfV2(outputs, node);
 		// Выходные файлы во временной папке нужны следующим нодам — тогда папку не трогаем.
