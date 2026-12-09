@@ -53,6 +53,9 @@
   - `minApp` — версия программы.
 
   Проверка: `npm run plug:build heygenLipsync`; `npx tsc --noEmit -p plugins-dev/tsconfig.json`.
+  - 2026-12-09: `minApp` = `0.4.0` — номер выпуска, в котором выходит `ctx.services` (владелец: выпуск через GitHub
+    ещё не собирался, сборка оставляет номер `package.json`). Было `0.4.1` — каталог не отдал бы сборку программе
+    0.4.0. Пересобрано в `distr-plugins/heygenLipsync@0.1`.
 - [x] 5.2 Случай `scripts/plugin-cases/heygenLipsync.mjs`:
   - подставной `services`;
   - тела запросов совпадают с ожиданиями ноды сайта (`innovation-hub/lib/playground/heygen/adapter.ts`, `heygenLipsync`);
