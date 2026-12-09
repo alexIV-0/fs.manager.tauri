@@ -1,7 +1,7 @@
 // Гидрация: довести локальную копию до актуальной (скачивание).
 
-use super::*;
 use super::put::is_mov_name;
+use super::*;
 
 // ─── Гидрация ────────────────────────────────────────────────────────────────
 
@@ -69,7 +69,9 @@ impl StorageService {
             };
             for rel in known {
                 // Только то, что лежит ВНУТРИ запрошенной папки.
-                let Some(tail) = rel.strip_prefix(&prefix) else { continue };
+                let Some(tail) = rel.strip_prefix(&prefix) else {
+                    continue;
+                };
                 if tail.is_empty() || (prefix.is_empty() && rel.is_empty()) {
                     continue;
                 }
@@ -143,7 +145,9 @@ impl StorageService {
         }
 
         let path = self.mirror_path_for(&id).await?;
-        let freed = std::fs::metadata(&path).map(|m| m.len() as i64).unwrap_or(0);
+        let freed = std::fs::metadata(&path)
+            .map(|m| m.len() as i64)
+            .unwrap_or(0);
         // Файла может не быть — удалили мимо программы. Это не ошибка, состояние
         // всё равно надо привести в порядок.
         let _ = std::fs::remove_file(&path);
@@ -165,7 +169,9 @@ impl StorageService {
     pub async fn not_uploaded(&self, limit: usize) -> Result<Vec<NotUploadedRow>, String> {
         let root = self.mirror_root();
         let новые = self.pending_uploads(limit).await?;
-        let правленые = self.local_modified_paths().await?;
+        // Правленые — из индекса, но и их показываем только из папок охвата: папку
+        // убрали из программы — её копии больше не наша забота.
+        let правленые = self.retain_in_scope(self.local_modified_paths().await?);
 
         let mut rows = Vec::new();
         let mut seen = std::collections::HashSet::new();
@@ -217,12 +223,18 @@ impl StorageService {
         }
 
         let mut out = Vec::new();
-        let mut stack = vec![root.clone()];
+        // Только папки, добавленные в программу. Остальное содержимое зеркала не
+        // наше: его могла положить другая программа на этой машине, и каталог
+        // ЭТОЙ программы о нём не знает — без охвата каждый такой файл выглядел бы
+        // новым и уезжал бы в облако заново.
+        let mut stack = self.scope_walk_roots(&root);
         while let Some(dir) = stack.pop() {
             if out.len() >= limit {
                 break;
             }
-            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+            let Ok(rd) = std::fs::read_dir(&dir) else {
+                continue;
+            };
             for de in rd.flatten() {
                 let path = de.path();
                 let name = de.file_name().to_string_lossy().to_string();
@@ -245,7 +257,10 @@ impl StorageService {
                 let known = self
                     .with_sync({
                         let loc = loc.clone();
-                        move |s| s.index.entry_by_path(&loc.project_id, &loc.folder_path, &loc.name)
+                        move |s| {
+                            s.index
+                                .entry_by_path(&loc.project_id, &loc.folder_path, &loc.name)
+                        }
                     })
                     .await?;
                 if known.is_none() {
@@ -322,7 +337,10 @@ impl StorageService {
         if let Some(e) = self
             .with_sync({
                 let loc = loc.clone();
-                move |s| s.index.entry_by_path(&loc.project_id, &loc.folder_path, &loc.name)
+                move |s| {
+                    s.index
+                        .entry_by_path(&loc.project_id, &loc.folder_path, &loc.name)
+                }
             })
             .await?
         {
@@ -364,7 +382,14 @@ impl StorageService {
         }
 
         let res = self
-            .download(&file_id, &project_id, &s3_key, expected_etag.as_deref(), size, path)
+            .download(
+                &file_id,
+                &project_id,
+                &s3_key,
+                expected_etag.as_deref(),
+                size,
+                path,
+            )
             .await;
         if matches!(&res, Ok(result) if result.outcome == EnsureOutcome::Downloaded)
             && is_mov_name(&loc.name)
@@ -380,7 +405,11 @@ impl StorageService {
 
     /// Дерево решений из R2_SYNC_PLAN.md, 6.1. Только БД и один `exists` —
     /// в сеть здесь не ходим.
-    async fn plan_for(&self, loc: &crate::storage::paths::MirrorLocation, path: &Path) -> Result<Plan, String> {
+    async fn plan_for(
+        &self,
+        loc: &crate::storage::paths::MirrorLocation,
+        path: &Path,
+    ) -> Result<Plan, String> {
         let loc = loc.clone();
         let target = path.to_path_buf();
         self.with_sync(move |s| {
@@ -466,7 +495,9 @@ impl StorageService {
             })
             .await?;
 
-        let result = self.stream_to_file(&presigned.url, target, transfer_id).await;
+        let result = self
+            .stream_to_file(&presigned.url, target, transfer_id)
+            .await;
 
         match result {
             Ok((bytes, sha)) => {
@@ -536,8 +567,8 @@ impl StorageService {
             return Err(format!("GET вернул {}", res.status().as_u16()));
         }
 
-        let mut file = std::fs::File::create(&part)
-            .map_err(|e| format!("create {}: {e}", part.display()))?;
+        let mut file =
+            std::fs::File::create(&part).map_err(|e| format!("create {}: {e}", part.display()))?;
         let mut hasher = Sha256::new();
         let mut total: i64 = 0;
         let mut last_reported: i64 = 0;
@@ -575,4 +606,3 @@ impl StorageService {
         Ok((total, format!("{:x}", hasher.finalize())))
     }
 }
-

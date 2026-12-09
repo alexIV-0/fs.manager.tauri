@@ -5,40 +5,21 @@ mod machine;
 mod redact;
 mod storage;
 
-use commands::{
-    fs_commands::*,
-    window_commands::*,
-    log_archive::*,
-    diag_log::*,
-    watch_commands::*,
-    processing_commands::*,
-    plugin_commands::*,
-    dialog_commands::*,
-    window_state::*,
-    exec_commands::*,
-    ffmpeg_commands::*,
-    hwaccel_commands::*,
-    ae_commands::*,
-    settings_commands::*,
-    docs_commands::*,
-    http_commands::*,
-    deps_commands::*,
-    preview_commands::*,
-    account_commands::*,
-    vault_commands::*,
-    vk_auth_commands::*,
-    youtube_auth_commands::*,
-    youtube_upload_commands::*,
-    tg_commands::*,
-    storage_commands::*,
-};
+use commands::db_analytics::DbState;
 use commands::plugin_commands::PluginManagerState;
 use commands::settings_commands::AppSettingsState;
-use commands::db_analytics::DbState;
+use commands::{
+    account_commands::*, ae_commands::*, deps_commands::*, diag_log::*, dialog_commands::*,
+    docs_commands::*, exec_commands::*, ffmpeg_commands::*, fs_commands::*, http_commands::*,
+    hwaccel_commands::*, log_archive::*, plugin_commands::*, preset_commands::*,
+    preview_commands::*, processing_commands::*, settings_commands::*, storage_commands::*,
+    tg_commands::*, vault_commands::*, vk_auth_commands::*, watch_commands::*, window_commands::*,
+    window_state::*, youtube_auth_commands::*, youtube_upload_commands::*,
+};
 use std::sync::Mutex;
-use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 #[cfg(target_os = "macos")]
-use tauri::menu::{Menu, Submenu, PredefinedMenuItem};
+use tauri::menu::{Menu, PredefinedMenuItem, Submenu};
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
 /// Specta-builder для генерации типобезопасных TS-биндингов (стадия «export-only»).
 ///
@@ -53,308 +34,328 @@ use tauri::menu::{Menu, Submenu, PredefinedMenuItem};
 /// Пока списков было два, от этого сторожил тест-сличитель. Теперь сличать нечего:
 /// добавить команду в одно место и забыть про другое стало невозможно.
 fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
-    tauri_specta::Builder::<tauri::Wry>::new()
-        .commands(tauri_specta::collect_commands![
-            // Ключ и подпись этой машины (режим воркера + имя файла статистики).
-            machine::machine_identity,
-            machine::machine_reset_identity,
-            run_script_in_ae,
-            launch_ae_with_script,
-            // fs watcher (мигрирован Stage 1 — call-sites на commands.*, camel-обёртки удалены)
-            fs_watch_start,
-            fs_watch_stop,
-            // preview (мигрирован — call-sites на commands.*, camel previewResize/previewOpen удалены)
-            preview_open,
-            preview_resize,
-            preview_detect_alpha,
-            preview_transcode_webm,
-            preview_delete_temp,
-            // dialog/shell/файловые (мигрированы — реальные реализации, snake-имена,
-            // dialog_commands_camel.rs удалён)
-            select_folders,
-            select_files,
-            copy_to_clipboard,
-            show_in_folder,
-            open_file_with_default_app,
-            create_folder,
-            rename_file,
-            get_node_obj_from_file,
-            save_flow_to_options_folder,
-            get_paths_from_files,
-            request_data_preview,
-            open_dev_tools,
-            // docs (чистый от плагинов) — мигрирован на commands.*
-            docs_list,
-            docs_read,
-            // window-state (чистый) — мигрирован на commands.*
-            save_window_state,
-            load_window_state,
-            // log_archive (чистый) — мигрирован на commands.*
-            log_archive_list_days,
-            log_archive_get_day,
-            log_archive_cleanup,
-            log_archive_clear,
-            // processing (app-only часть — мигрирована; sendLog/setStatusBar плагинные, оставлены)
-            abort_processing,
-            // Снятие сигнала прерывания на старте прогона. Долго была мёртвой: в
-            // рантайме есть, в specta не было, и никто её не звал — флаг гасился
-            // побочным эффектом в exec_command, из-за чего один убитый процесс
-            // снимал глобальный стоп. Теперь её зовёт startProcessContext().
-            reset_processing_signal,
-            move_to_errors,
-            send_node_start,
-            send_node_done,
-            send_node_error,
-            send_process_complete,
-            // path_exists — plugin-shared, но app использует через commands.pathExists (типобезопасно),
-            // плагины — через raw invoke('path_exists', {path}); argMapper удаляем
-            path_exists,
-            // log_window UI (чистый) — мигрирован на commands.* (мёртвые toggle/status/quick/console — нет)
-            log_window_open,
-            log_window_clear,
-            log_window_get_history,
-            log_window_export,
-            log_window_emit_item_log,
-            log_window_emit_node_update,
-            log_window_emit_item_end,
-            log_window_emit_substep_batch,
-            log_window_emit_item_queued,
-            log_window_emit_abort_queued,
-            // settings (app_settings/color_types/file_types/program_paths + cleanup/db) —
-            // чистый от плагинов модуль, мигрирован на commands.*
-            app_settings_get,
-            app_settings_set,
-            app_settings_patch,
-            color_types_get,
-            color_types_set,
-            color_types_rescan,
-            color_types_add,
-            color_types_remove,
-            file_types_get,
-            file_types_set,
-            settings_sync_base_get,
-            settings_sync_base_set,
-            program_paths_get,
-            program_paths_set,
-            cleanup_auto_delete,
-            db_register_found,
-            // path-утилиты: НЕ через specta — приложение считает их в renderer (чистый TS,
-            // src/Utils/path.ts), а path_join оставлен только как обычная команда для плагинов.
-            // fs_commands (app type-safety; camel-обёртки остаются для плагинов до миграции плагинного слоя)
-            get_file_info,
-            get_file_type_by_extname,
-            test_and_create_folder,
-            test_and_create_folders,
-            create_text_file,
-            ensure_and_read_dir,
-            get_stat,
-            os_tmpdir,
-            hash_file,
-            rename_folder,
-            set_path_mtime,
-            copy_item,
-            move_item,
-            delete_item,
-            read_file_sync,
-            read_media_preview,
-            write_file,
-            write_file_atomic,
-            append_file,
-            write_binary_file,
-            check_file_path,
-            check_folder_path,
-            get_some_from_folder,
-            list_subfolders,
-            read_folder_states,
-            recursive_find_files,
-            get_user_data_path,
-            get_plugins_dev_path,
-            get_cpu_count,
-            get_platform_target,
-            fonts_get_list,
-            fonts_load_one,
-            shell_open_path,
-            // deps: авто-загрузка ffmpeg/ffprobe + whisper-моделей
-            deps_ffmpeg_status,
-            deps_download_ffmpeg,
-            deps_whisper_models_dir,
-            deps_list_whisper_models,
-            deps_download_whisper_model,
-            deps_delete_whisper_model,
-            deps_download_tg_server,
-            // deps: шрифты — своя папка app_data/fonts + догрузка с Google Fonts
-            deps_fonts_dir,
-            deps_list_downloaded_fonts,
-            deps_download_font,
-            deps_delete_font,
-            // preview: точный ffmpeg-рендер кадра для редакторов фильтров
-            preview_render_frame,
-            preview_render_audio,
-            preview_clear_cache,
-            // Autopost: хранилище аккаунтов (App Support, сегментация по главной папке + платформе)
-            account_save,
-            account_list,
-            account_get_token,
-            account_add_channel,
-            account_remove_channel,
-            account_delete,
-            // Сейф учёток внешних сервисов (ключи вендоров): метаданные в файле,
-            // секрет — в хранилище учётных данных ОС
-            vault_list,
-            vault_save,
-            vault_get_secret,
-            vault_delete,
-            vault_sync_from_site,
-            vault_report_usage,
-            // VK OAuth + валидация (vk_auth_capture — внутренняя, через raw invoke из init-скрипта)
-            vk_auth_open,
-            vk_validate_token,
-            vk_groups_get,
-            // YouTube OAuth (Модель B / BYO credentials): PKCE-флоу + refresh + upload
-            youtube_auth_start,
-            youtube_refresh_token,
-            youtube_get_access_token,
-            youtube_upload_video,
-            youtube_set_thumbnail,
-            // Telegram: валидация токена бота + проверка канала + авто-обнаружение каналов
-            tg_validate_token,
-            tg_get_chat,
-            tg_discover_channels,
-            tg_discover_sources,
-            tg_get_updates,
-            tg_fetch_file,
-            tg_delete_message,
-            tg_set_reaction,
-            tg_create_forum_topic,
-            tg_base_url,
-            tg_server_start,
-            tg_server_stop,
-            tg_server_status,
-            tg_cloud_log_out,
-            // Клиент облачного хранилища (см. ideasAndTest/R2_SYNC_PLAN.md)
-            storage_get_config,
-            storage_set_config,
-            storage_connect,
-            storage_connect_mock,
-            storage_disconnect,
-            storage_status,
-            storage_refresh_projects,
-            // Общие словари (типы файлов/нод/данных, маски) — синхронизация с сайтом.
-            storage_settings_get,
-            storage_settings_put,
-            // Очередь задач конвейера (режим воркера).
-            storage_queue_ping,
-            storage_queue_claim,
-            storage_queue_progress,
-            storage_queue_done,
-            storage_queue_failed,
-            storage_queue_release,
-            storage_clients,
-            storage_projects,
-            storage_dir_conflicts,
-            storage_project_dirs,
-            storage_catch_up,
-            storage_catch_up_path,
-            storage_list_dir,
-            storage_browse,
-            storage_list_names,
-            storage_ensure_dir,
-            storage_local_files,
-            storage_drop_local,
-            storage_folder_badge,
-            storage_set_pinned,
-            storage_project_synced_at,
-            storage_ensure_local,
-            storage_upload,
-            storage_run_eviction,
-            storage_mirror_bytes,
-            storage_copy_from_mirror,
-            storage_mirror_path,
-            storage_mirror_path_at,
-            storage_download,
-            storage_detect_local_changes,
-            storage_transfers,
-            storage_cancel_transfer,
-            storage_not_uploaded,
-            storage_upload_now,
-            storage_dismiss_transfer,
-            storage_retry_transfer,
-            storage_clear_finished_transfers,
-            storage_subtree_stats,
-            storage_subtree_plan,
-            storage_download_subtree,
-            storage_upload_subtree,
-            storage_download_queue,
-            storage_upload_queue,
-            storage_cancel_download_queue,
-            storage_sync_detail,
-            storage_path_info,
-            storage_project_info,
-            storage_rename,
-            storage_move,
-            storage_rename_project,
-            storage_set_project_paused,
-            storage_mkdir,
-            storage_delete,
-            storage_purge_project,
-            storage_resolve_conflict,
-            storage_sync_now,
-            storage_drop_owner_local,
-            storage_mark_dirty,
-            storage_flush_uploads,
-
-            // ─── Дотянуто до полного паритета: раньше эти 46 команд жили ТОЛЬКО
-            // в generate_handler! и звались строкой (из TS и из плагинов), то есть
-            // без типов. Теперь список ОДИН и он же регистрирует рантайм.
-            commands::icon_commands::get_file_icon,
-            path_join,
-            open_node_window,
-            open_devtools,
-            request_data,
-            diag_log_write,
-            diag_log_path,
-            diag_log_clear,
-            is_processing_aborted,
-            set_processing_progress,
-            get_processing_progress,
-            add_processing_error,
-            processing_delete_item,
-            get_item_info,
-            process_item,
-            set_status_bar,
-            send_log,
-            exec_command,
-            kill_all_exec_processes,
-            ffmpeg_get_path,
-            ffprobe_get_path,
-            ffprobe_get_info,
-            ffmpeg_get_video_thumbnail,
-            ffmpeg_exec_with_progress,
-            // Проба аппаратного ускорения: что умеет ИМЕННО ЭТА машина (не сборка).
-            ffmpeg_hw_probe,
-            read_media_preview_with_ffmpeg,
-            http_fetch,
-            http_upload,
-            http_download,
-            plugin_manager_init,
-            plugin_manager_load_plugin,
-            plugin_manager_unload_plugin,
-            plugin_manager_get_all_plugins,
-            plugin_manager_get_plugins_by_type,
-            plugin_manager_get_plugin,
-            plugin_manager_set_cost,
-            plugin_manager_get_plugin_ui,
-            plugin_manager_get_all_ui_nodes,
-            plugin_manager_get_ui_nodes,
-            plugin_manager_list,
-            plugin_manager_get_state,
-            plugin_manager_call,
-            plugin_manager_install,
-            plugin_manager_delete,
-            plugin_manager_destroy,
-            plugin_build,
-            vk_auth_capture,
-        ])
+    tauri_specta::Builder::<tauri::Wry>::new().commands(tauri_specta::collect_commands![
+        // Ключ и подпись этой машины (режим воркера + имя файла статистики).
+        machine::machine_identity,
+        machine::machine_reset_identity,
+        run_script_in_ae,
+        launch_ae_with_script,
+        // fs watcher (мигрирован Stage 1 — call-sites на commands.*, camel-обёртки удалены)
+        fs_watch_start,
+        fs_watch_stop,
+        // preview (мигрирован — call-sites на commands.*, camel previewResize/previewOpen удалены)
+        preview_open,
+        preview_resize,
+        preview_detect_alpha,
+        preview_transcode_webm,
+        preview_delete_temp,
+        // dialog/shell/файловые (мигрированы — реальные реализации, snake-имена,
+        // dialog_commands_camel.rs удалён)
+        select_folders,
+        select_files,
+        copy_to_clipboard,
+        show_in_folder,
+        open_file_with_default_app,
+        create_folder,
+        rename_file,
+        get_node_obj_from_file,
+        save_flow_to_options_folder,
+        get_paths_from_files,
+        request_data_preview,
+        open_dev_tools,
+        // docs (чистый от плагинов) — мигрирован на commands.*
+        docs_list,
+        docs_read,
+        // window-state (чистый) — мигрирован на commands.*
+        save_window_state,
+        load_window_state,
+        // log_archive (чистый) — мигрирован на commands.*
+        log_archive_list_days,
+        log_archive_get_day,
+        log_archive_cleanup,
+        log_archive_clear,
+        // processing (app-only часть — мигрирована; sendLog/setStatusBar плагинные, оставлены)
+        abort_processing,
+        // Снятие сигнала прерывания на старте прогона. Долго была мёртвой: в
+        // рантайме есть, в specta не было, и никто её не звал — флаг гасился
+        // побочным эффектом в exec_command, из-за чего один убитый процесс
+        // снимал глобальный стоп. Теперь её зовёт startProcessContext().
+        reset_processing_signal,
+        move_to_errors,
+        send_node_start,
+        send_node_done,
+        send_node_error,
+        send_process_complete,
+        // path_exists — plugin-shared, но app использует через commands.pathExists (типобезопасно),
+        // плагины — через raw invoke('path_exists', {path}); argMapper удаляем
+        path_exists,
+        // log_window UI (чистый) — мигрирован на commands.* (мёртвые toggle/status/quick/console — нет)
+        log_window_open,
+        log_window_clear,
+        log_window_get_history,
+        log_window_export,
+        log_window_emit_item_log,
+        log_window_emit_node_update,
+        log_window_emit_item_end,
+        log_window_emit_substep_batch,
+        log_window_emit_item_queued,
+        log_window_emit_abort_queued,
+        // settings (app_settings/color_types/file_types/program_paths + cleanup/db) —
+        // чистый от плагинов модуль, мигрирован на commands.*
+        app_settings_get,
+        app_settings_set,
+        app_settings_patch,
+        color_types_get,
+        color_types_set,
+        color_types_rescan,
+        color_types_add,
+        color_types_remove,
+        file_types_get,
+        file_types_set,
+        settings_sync_base_get,
+        settings_sync_base_set,
+        program_paths_get,
+        program_paths_set,
+        cleanup_auto_delete,
+        db_register_found,
+        // path-утилиты: НЕ через specta — приложение считает их в renderer (чистый TS,
+        // src/Utils/path.ts), а path_join оставлен только как обычная команда для плагинов.
+        // fs_commands (app type-safety; camel-обёртки остаются для плагинов до миграции плагинного слоя)
+        get_file_info,
+        get_file_type_by_extname,
+        test_and_create_folder,
+        test_and_create_folders,
+        create_text_file,
+        ensure_and_read_dir,
+        get_stat,
+        os_tmpdir,
+        hash_file,
+        rename_folder,
+        set_path_mtime,
+        copy_item,
+        move_item,
+        delete_item,
+        read_file_sync,
+        read_media_preview,
+        write_file,
+        write_file_atomic,
+        append_file,
+        write_binary_file,
+        check_file_path,
+        check_folder_path,
+        get_some_from_folder,
+        list_subfolders,
+        read_folder_states,
+        recursive_find_files,
+        get_user_data_path,
+        get_plugins_dev_path,
+        get_cpu_count,
+        get_platform_target,
+        fonts_get_list,
+        fonts_load_one,
+        shell_open_path,
+        // deps: авто-загрузка ffmpeg/ffprobe + whisper-моделей
+        deps_ffmpeg_status,
+        deps_download_ffmpeg,
+        deps_whisper_models_dir,
+        deps_list_whisper_models,
+        deps_download_whisper_model,
+        deps_delete_whisper_model,
+        deps_download_tg_server,
+        // deps: шрифты — своя папка app_data/fonts + догрузка с Google Fonts
+        deps_fonts_dir,
+        deps_list_downloaded_fonts,
+        deps_download_font,
+        deps_delete_font,
+        // preview: точный ffmpeg-рендер кадра для редакторов фильтров
+        preview_render_frame,
+        preview_render_audio,
+        preview_clear_cache,
+        // Autopost: хранилище аккаунтов (App Support, сегментация по главной папке + платформе)
+        account_save,
+        account_list,
+        account_get_token,
+        account_add_channel,
+        account_remove_channel,
+        account_delete,
+        // Сейф учёток внешних сервисов (ключи вендоров): метаданные в файле,
+        // секрет — в хранилище учётных данных ОС
+        vault_list,
+        vault_save,
+        vault_get_secret,
+        vault_delete,
+        vault_forget_task,
+        vault_service_request,
+        vault_sync_from_site,
+        vault_report_usage,
+        // VK OAuth + валидация (vk_auth_capture — внутренняя, через raw invoke из init-скрипта)
+        vk_auth_open,
+        vk_validate_token,
+        vk_groups_get,
+        // YouTube OAuth (Модель B / BYO credentials): PKCE-флоу + refresh + upload
+        youtube_auth_start,
+        youtube_refresh_token,
+        youtube_get_access_token,
+        youtube_upload_video,
+        youtube_set_thumbnail,
+        // Telegram: валидация токена бота + проверка канала + авто-обнаружение каналов
+        tg_validate_token,
+        tg_get_chat,
+        tg_discover_channels,
+        tg_discover_sources,
+        tg_get_updates,
+        tg_fetch_file,
+        tg_delete_message,
+        tg_set_reaction,
+        tg_create_forum_topic,
+        tg_base_url,
+        tg_server_start,
+        tg_server_stop,
+        tg_server_status,
+        tg_cloud_log_out,
+        // Клиент облачного хранилища (см. ideasAndTest/R2_SYNC_PLAN.md)
+        storage_get_config,
+        storage_set_config,
+        storage_connect,
+        storage_connect_mock,
+        storage_disconnect,
+        storage_status,
+        storage_refresh_projects,
+        // Общие словари (типы файлов/нод/данных, маски) — синхронизация с сайтом.
+        storage_settings_get,
+        storage_settings_put,
+        // Очередь задач конвейера (режим воркера).
+        storage_queue_ping,
+        storage_queue_claim,
+        storage_queue_progress,
+        storage_queue_done,
+        storage_queue_failed,
+        storage_queue_release,
+        // Пресеты «Плейграунда» в библиотеке сайта (add-preset-library).
+        storage_presets_scopes,
+        storage_presets_list,
+        storage_presets_get,
+        storage_presets_create,
+        storage_presets_version,
+        storage_presets_update,
+        storage_clients,
+        storage_projects,
+        storage_dir_conflicts,
+        storage_project_dirs,
+        storage_catch_up,
+        storage_catch_up_path,
+        storage_list_dir,
+        storage_browse,
+        storage_list_names,
+        storage_ensure_dir,
+        storage_local_files,
+        storage_drop_local,
+        storage_folder_badge,
+        storage_set_pinned,
+        storage_project_synced_at,
+        storage_ensure_local,
+        storage_upload,
+        storage_run_eviction,
+        storage_mirror_bytes,
+        storage_copy_from_mirror,
+        storage_mirror_path,
+        storage_mirror_path_at,
+        storage_download,
+        storage_detect_local_changes,
+        storage_transfers,
+        storage_cancel_transfer,
+        storage_not_uploaded,
+        storage_upload_now,
+        storage_dismiss_transfer,
+        storage_retry_transfer,
+        storage_clear_finished_transfers,
+        storage_subtree_stats,
+        storage_subtree_plan,
+        storage_download_subtree,
+        storage_upload_subtree,
+        storage_download_queue,
+        storage_upload_queue,
+        storage_cancel_download_queue,
+        storage_sync_detail,
+        storage_path_info,
+        storage_project_info,
+        storage_rename,
+        storage_move,
+        storage_rename_project,
+        storage_set_project_paused,
+        storage_mkdir,
+        storage_delete,
+        storage_purge_project,
+        storage_resolve_conflict,
+        storage_sync_now,
+        storage_drop_owner_local,
+        storage_mark_dirty,
+        storage_set_scope,
+        storage_flush_uploads,
+        // ─── Дотянуто до полного паритета: раньше эти 46 команд жили ТОЛЬКО
+        // в generate_handler! и звались строкой (из TS и из плагинов), то есть
+        // без типов. Теперь список ОДИН и он же регистрирует рантайм.
+        commands::icon_commands::get_file_icon,
+        path_join,
+        open_node_window,
+        open_devtools,
+        request_data,
+        diag_log_write,
+        diag_log_path,
+        diag_log_clear,
+        is_processing_aborted,
+        set_processing_progress,
+        get_processing_progress,
+        add_processing_error,
+        processing_delete_item,
+        get_item_info,
+        process_item,
+        set_status_bar,
+        send_log,
+        exec_command,
+        kill_all_exec_processes,
+        ffmpeg_get_path,
+        ffprobe_get_path,
+        ffprobe_get_info,
+        ffmpeg_get_video_thumbnail,
+        ffmpeg_exec_with_progress,
+        // Проба аппаратного ускорения: что умеет ИМЕННО ЭТА машина (не сборка).
+        ffmpeg_hw_probe,
+        read_media_preview_with_ffmpeg,
+        http_fetch,
+        http_upload,
+        http_download,
+        plugin_manager_init,
+        plugin_manager_load_plugin,
+        plugin_manager_unload_plugin,
+        plugin_manager_get_all_plugins,
+        plugin_manager_get_plugins_by_type,
+        plugin_manager_get_plugin,
+        plugin_manager_set_cost,
+        plugin_manager_get_plugin_ui,
+        plugin_manager_get_all_ui_nodes,
+        plugin_manager_get_ui_nodes,
+        plugin_manager_list,
+        plugin_manager_get_state,
+        plugin_manager_call,
+        plugin_manager_install,
+        plugin_manager_delete,
+        plugin_manager_destroy,
+        plugin_build,
+        plugin_node_source,
+        // Каталог плагинов (use-plugin-catalog): разрешение линии в сборку,
+        // локальная установка подписанного набора (fixtures / dev-проверка),
+        // обеспечение и удержание набора задачей с сайта.
+        commands::plugin_catalog::plugin_resolve,
+        commands::plugin_catalog::plugin_install_local_set,
+        commands::plugin_catalog::plugin_ensure_set,
+        commands::plugin_catalog::plugin_hold_set,
+        commands::plugin_catalog::plugin_release_task,
+        // Состояние каталога и «Проверить сейчас» (окно «Настройки → Plugins», 5.5).
+        commands::plugin_catalog_sync::plugin_catalog_status,
+        commands::plugin_catalog_sync::plugin_catalog_check_now,
+        vk_auth_capture,
+    ])
 }
 
 /// Экспортирует `src/bindings.ts` из specta-билдера.
@@ -394,7 +395,8 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard::init())
         .plugin(tauri_plugin_drag::init())
         // Кастомный `plugin://` протокол для динамической загрузки плагинов через import().
-        // Resolver: distr-plugins (dev, приоритет) → app_data/plugins → resource/plugins.
+        // Папки установки: distr-plugins (dev, приоритет) → app_data/plugins; `system/` и
+        // `starter/` — только ресурсы бандла (resource/plugins).
         // На лету переписывает Node-импорты в плагинах на наши @plugin-api/* полифилы.
         .register_uri_scheme_protocol("plugin", |ctx, request| {
             let app = ctx.app_handle().clone();
@@ -402,11 +404,17 @@ pub fn run() {
             commands::plugin_protocol::handle_plugin_request(&app, &uri_path)
         })
         .manage(Mutex::new(commands::watch_commands::WatcherState::new()))
-        .manage(Mutex::new(commands::processing_commands::ProcessingState::new()))
+        .manage(Mutex::new(
+            commands::processing_commands::ProcessingState::new(),
+        ))
         .manage(Mutex::new(commands::window_commands::LogState::new()))
         .manage(Mutex::new(commands::window_commands::NodeWindowState::new()))
-        .manage(Mutex::new(commands::window_commands::PreviewWindowState::new()))
-        .manage(Mutex::new(commands::preview_bounds::PreviewBoundsState::new()))
+        .manage(Mutex::new(
+            commands::window_commands::PreviewWindowState::new(),
+        ))
+        .manage(Mutex::new(
+            commands::preview_bounds::PreviewBoundsState::new(),
+        ))
         .manage(Mutex::new(AppSettingsState::new()))
         .manage(Mutex::new(DbState::new()))
         .manage(crate::storage::StorageService::new())
@@ -418,7 +426,8 @@ pub fn run() {
             commands::diag_log::spawn_heartbeat(app_handle.clone());
 
             // Инициализируем PluginManagerState с правильным путём
-            let app_data_dir = app.path()
+            let app_data_dir = app
+                .path()
                 .app_data_dir()
                 .expect("Failed to get app data dir");
 
@@ -429,38 +438,83 @@ pub fn run() {
 
             let mut plugin_state = PluginManagerState::new(cfg!(debug_assertions), app_data_dir);
 
+            // Каталог плагинов (use-plugin-catalog): подписанные наборы, resolver
+            // и удержание builds задачами. Корни те же, что у менеджера плагинов:
+            // dev — distr-plugins, prod — app_data/plugins; ресурсы бандла —
+            // `resource/plugins/system` (updater, remoteWorker) и
+            // `resource/plugins/starter` (стартовый набор установщика).
+            // Ключи: release — только боевой ключ каталога (`plugin-trusted-keys.json`);
+            // debug — локальный fixture или файл из YUVER_PLUGIN_TRUSTED_KEYS. Сетевой
+            // виток каталога в dev выключен, кроме живого локального прогона
+            // YUVER_PLUGIN_CATALOG_LIVE=1 (только debug; release обе переменные не читает).
+            let resource_root = app
+                .path()
+                .resource_dir()
+                .map(|dir| dir.join("plugins"))
+                .unwrap_or_else(|_| std::path::PathBuf::from("resources/plugins"));
+            let is_dev = plugin_state.is_dev;
+            let mut catalog = commands::plugin_catalog::PluginCatalogState::new(
+                plugin_state.plugins_path.clone(),
+                resource_root,
+            )
+            .with_trusted_keys(if is_dev {
+                commands::plugin_catalog::dev_trusted_keys()
+            } else {
+                commands::plugin_catalog::default_trusted_keys()
+            });
+            // Повреждённый current (файл есть, набор не читается) не должен
+            // валить старт: логируем и работаем без набора, starter останется.
+            if let Err(e) = catalog.restore_current() {
+                eprintln!("[PluginCatalog] current не восстановлен: {}", e);
+                catalog.current = None;
+            }
+            if let Err(e) = catalog.starter_set() {
+                eprintln!(
+                    "[PluginCatalog] стартовый набор не прошёл проверку и не используется: {}",
+                    e
+                );
+            }
+            if is_dev {
+                // Сразу в журнал запуска: включён ли живой каталог.
+                let _ = commands::plugin_catalog::dev_catalog_live();
+            }
+
             // Грузим все плагины ОДИН РАЗ на старте процесса.
             // Раньше каждое окно (main/nodeWin/previewWin/logWindow) дёргало
             // plugin_manager_init из JS и плагины перечитывались 4 раза.
             // Теперь JS-вызов идемпотентен (см. plugin_manager_init), а реальная
-            // загрузка происходит здесь до открытия любого окна.
-            let plugins_path = plugin_state.plugins_path.clone();
-            let api_version = plugin_state.api_version;
-            if let Err(e) = commands::plugin_commands::load_all_plugins(
-                &mut plugin_state,
-                &plugins_path,
-                api_version,
-            ) {
+            // загрузка происходит здесь до открытия любого окна. Список строится
+            // resolver'ом каталога: системные и стартовые плагины из ресурсов — в нём же.
+            if let Err(e) =
+                commands::plugin_commands::reload_plugins(&mut plugin_state, &mut catalog)
+            {
                 eprintln!("[PluginManager] startup load failed: {}", e);
             } else {
-                println!("[PluginManager] Loaded {} plugins on startup", plugin_state.plugins.len());
+                println!(
+                    "[PluginManager] Loaded {} plugins on startup",
+                    plugin_state.plugins.len()
+                );
             }
 
             app.manage(Mutex::new(plugin_state));
+            app.manage(Mutex::new(catalog));
 
             // ExecState хранит только реестр запущенных процессов. Флаги прерывания
             // живут в ProcessingState по ПОЛОСАМ (processing/posting) и берутся в
             // `exec_command` по полосе вызова — раньше здесь клонировался один
             // общий флаг, и потому стоп одного раннера убивал процессы другого.
             app.manage(commands::exec_commands::ExecState::new());
-            
+
             // Восстановить состояние главного окна ДО показа.
             // Окно создаётся скрытым (tauri.conf.json → "visible": false), позиция/размер
             // выставляются пока оно невидимо, и только потом show() — поэтому больше нет
             // «прыжка» (раньше окно появлялось по центру с дефолтным размером, а затем
             // переезжало в сохранённое место уже на глазах у пользователя).
             if let Some(main_win) = app.get_webview_window("main") {
-                if let Ok(Some(state)) = commands::window_state::load_window_state("main".to_string(), app_handle.clone()) {
+                if let Ok(Some(state)) = commands::window_state::load_window_state(
+                    "main".to_string(),
+                    app_handle.clone(),
+                ) {
                     println!("[WindowState] Restoring main window: {:?}", state);
                     // apply_state_to_window выставляет размер+позицию с защитой от «потерянного»
                     // окна (если сохранённый экран отключён — центрирует на первичном мониторе).
@@ -470,23 +524,22 @@ pub fn run() {
                 let _ = main_win.show();
                 let _ = main_win.set_focus();
             }
-            
+
             // Node Editor window
             // disable_drag_drop_handler() — отключает Tauri-перехват drop-событий
             // (для нативного drop файлов в окно). Без этого HTML5 drag-and-drop
             // внутри WebView (sidebar → canvas) не работает.
-            let node_win = WebviewWindowBuilder::new(
-                app,
-                "nodeWin",
-                WebviewUrl::App("nodeWin.html".into()),
-            )
-            .title("fsManager — Node Editor")
-            .inner_size(1400.0, 900.0)
-            .visible(false)
-            .disable_drag_drop_handler()
-            .build()?;
+            let node_win =
+                WebviewWindowBuilder::new(app, "nodeWin", WebviewUrl::App("nodeWin.html".into()))
+                    .title("fsManager — Node Editor")
+                    .inner_size(1400.0, 900.0)
+                    .visible(false)
+                    .disable_drag_drop_handler()
+                    .build()?;
 
-            if let Ok(Some(state)) = commands::window_state::load_window_state("nodeWin".to_string(), app_handle.clone()) {
+            if let Ok(Some(state)) =
+                commands::window_state::load_window_state("nodeWin".to_string(), app_handle.clone())
+            {
                 // Та же дыра, что была у logWindow — восстанавливаем через общую точку.
                 commands::window_state::apply_state_to_window(&node_win, &state);
             }
@@ -506,14 +559,17 @@ pub fn run() {
             .visible(false)
             .build()?;
 
-            if let Ok(Some(state)) = commands::window_state::load_window_state("logWindow".to_string(), app_handle.clone()) {
+            if let Ok(Some(state)) = commands::window_state::load_window_state(
+                "logWindow".to_string(),
+                app_handle.clone(),
+            ) {
                 // Через apply_state_to_window, а НЕ сырым set_position: там защита от
                 // «потерянного» окна. Сырой путь ставил координаты как есть, и окно с
                 // сохранённой позицией вне мониторов открывалось за экраном — кнопка
                 // логов отрабатывала успешно, а пользователь не видел ничего.
                 commands::window_state::apply_state_to_window(&log_win, &state);
             }
-            
+
             // Автосохранение размера/позиции с дебаунсом — для всех окон.
             // Save срабатывает после того как пользователь отпустил мышку
             // (Tauri прекращает слать Resized/Moved события, дебаунс истекает).
@@ -527,18 +583,24 @@ pub fn run() {
             // вторичные окна Tauri v2 не всегда наследуют app-level меню.
             #[cfg(target_os = "macos")]
             {
-                let make_edit_menu = |h: &tauri::AppHandle| -> Result<Menu<tauri::Wry>, tauri::Error> {
-                    let edit = Submenu::with_items(h, "Edit", true, &[
-                        &PredefinedMenuItem::undo(h, None)?,
-                        &PredefinedMenuItem::redo(h, None)?,
-                        &PredefinedMenuItem::separator(h)?,
-                        &PredefinedMenuItem::cut(h, None)?,
-                        &PredefinedMenuItem::copy(h, None)?,
-                        &PredefinedMenuItem::paste(h, None)?,
-                        &PredefinedMenuItem::select_all(h, None)?,
-                    ])?;
-                    Menu::with_items(h, &[&edit])
-                };
+                let make_edit_menu =
+                    |h: &tauri::AppHandle| -> Result<Menu<tauri::Wry>, tauri::Error> {
+                        let edit = Submenu::with_items(
+                            h,
+                            "Edit",
+                            true,
+                            &[
+                                &PredefinedMenuItem::undo(h, None)?,
+                                &PredefinedMenuItem::redo(h, None)?,
+                                &PredefinedMenuItem::separator(h)?,
+                                &PredefinedMenuItem::cut(h, None)?,
+                                &PredefinedMenuItem::copy(h, None)?,
+                                &PredefinedMenuItem::paste(h, None)?,
+                                &PredefinedMenuItem::select_all(h, None)?,
+                            ],
+                        )?;
+                        Menu::with_items(h, &[&edit])
+                    };
 
                 let app_menu = make_edit_menu(&app_handle)?;
                 app.set_menu(app_menu)?;
@@ -585,12 +647,20 @@ mod specta_export_tests {
     /// Достаёт имена из `<marker>[ … ]` — по одному идентификатору в строке,
     /// комментарии и пути вида `commands::mod::name` отбрасываются.
     fn list(src: &str, marker: &str) -> std::collections::BTreeSet<String> {
-        let start = src.find(marker).unwrap_or_else(|| panic!("не найден {marker}"));
+        let start = src
+            .find(marker)
+            .unwrap_or_else(|| panic!("не найден {marker}"));
         let body = &src[start + marker.len()..];
         let end = body.find("])").expect("не найден конец списка");
         body[..end]
             .lines()
-            .map(|l| l.split("//").next().unwrap_or("").trim().trim_end_matches(','))
+            .map(|l| {
+                l.split("//")
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .trim_end_matches(',')
+            })
             .filter(|l| !l.is_empty())
             .map(|l| l.rsplit("::").next().unwrap_or(l).to_string())
             .collect()
@@ -630,11 +700,26 @@ mod specta_export_tests {
         );
 
         let specta = list(src, "collect_commands![");
-        assert!(specta.len() > 200, "specta-список разобран не полностью: {}", specta.len());
-        assert!(specta.contains("storage_connect_mock"), "парсер не видит storage-команд");
+        assert!(
+            specta.len() > 200,
+            "specta-список разобран не полностью: {}",
+            specta.len()
+        );
+        assert!(
+            specta.contains("storage_connect_mock"),
+            "парсер не видит storage-команд"
+        );
         // Команды, которые до 2026-08-11 жили только в рантайме и звались строкой.
-        for raw in ["http_fetch", "process_item", "plugin_manager_call", "exec_command"] {
-            assert!(specta.contains(raw), "{raw} потерялся при переходе на единый список");
+        for raw in [
+            "http_fetch",
+            "process_item",
+            "plugin_manager_call",
+            "exec_command",
+        ] {
+            assert!(
+                specta.contains(raw),
+                "{raw} потерялся при переходе на единый список"
+            );
         }
     }
 
@@ -654,10 +739,16 @@ mod specta_export_tests {
         use std::path::Path;
 
         let runtime = list(include_str!("lib.rs"), "collect_commands![");
-        assert!(runtime.len() > 50, "рантайм-список разобран не полностью: {}", runtime.len());
+        assert!(
+            runtime.len() > 50,
+            "рантайм-список разобран не полностью: {}",
+            runtime.len()
+        );
 
         fn collect(dir: &Path, out: &mut BTreeSet<String>) {
-            let Ok(entries) = std::fs::read_dir(dir) else { return };
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return;
+            };
             for e in entries.flatten() {
                 let p = e.path();
                 if p.is_dir() {
@@ -673,7 +764,9 @@ mod specta_export_tests {
                 if !is_ts || generated {
                     continue;
                 }
-                let Ok(text) = std::fs::read_to_string(&p) else { continue };
+                let Ok(text) = std::fs::read_to_string(&p) else {
+                    continue;
+                };
                 let bytes = text.as_bytes();
                 // Ищем ЛЮБОЙ вызывающий, чьё имя заканчивается на invoke: `invoke(`,
                 // `tauriInvoke(`, `invokeHost(`. Наивный поиск подстроки "invoke(" видит
@@ -695,18 +788,24 @@ mod specta_export_tests {
                         continue;
                     }
                     let rest = text[idx + 1..].trim_start();
-                    let Some(quote) = rest.chars().next() else { continue };
+                    let Some(quote) = rest.chars().next() else {
+                        continue;
+                    };
                     if quote != '\'' && quote != '"' && quote != '`' {
                         continue; // имя вычисляется — сверить нельзя
                     }
                     let body = &rest[1..];
-                    let Some(end) = body.find(quote) else { continue };
+                    let Some(end) = body.find(quote) else {
+                        continue;
+                    };
                     let name = &body[..end];
                     // Берём только snake_case: camelCase — алиасы обёртки tauri-api,
                     // а имена с ':' принадлежат встроенным плагинам Tauri.
                     let snake = !name.is_empty()
                         && name.starts_with(|c: char| c.is_ascii_lowercase())
-                        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+                        && name
+                            .chars()
+                            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
                     if snake {
                         out.insert(name.to_string());
                     }

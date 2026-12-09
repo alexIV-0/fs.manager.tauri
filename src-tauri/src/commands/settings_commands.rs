@@ -266,10 +266,7 @@ pub fn app_settings_patch(
 /// (`remoteWorker/runner.ts`).
 #[tauri::command]
 #[specta::specta]
-pub fn cleanup_auto_delete(
-    app: tauri::AppHandle,
-    local_folder: String,
-) -> Result<Value, String> {
+pub fn cleanup_auto_delete(app: tauri::AppHandle, local_folder: String) -> Result<Value, String> {
     if local_folder.is_empty() {
         return Ok(json!({ "deletedFindTime": 0, "deletedEmpty": 0 }));
     }
@@ -326,7 +323,12 @@ fn cleanup_local_tree(root: &std::path::Path, cutoff: std::time::SystemTime) -> 
     if let Ok(iter) = fs::read_dir(root) {
         for entry in iter.flatten() {
             if is_real_dir(&entry) {
-                cleanup_walk(&entry.path(), cutoff, &mut deleted_findtime, &mut deleted_empty);
+                cleanup_walk(
+                    &entry.path(),
+                    cutoff,
+                    &mut deleted_findtime,
+                    &mut deleted_empty,
+                );
             }
         }
     }
@@ -362,10 +364,14 @@ fn cleanup_walk(
         return false;
     }
 
-    let Ok(iter) = fs::read_dir(dir) else { return false };
+    let Ok(iter) = fs::read_dir(dir) else {
+        return false;
+    };
     let mut emptied_now = false;
     for entry in iter.flatten() {
-        if is_real_dir(&entry) && cleanup_walk(&entry.path(), cutoff, deleted_findtime, deleted_empty) {
+        if is_real_dir(&entry)
+            && cleanup_walk(&entry.path(), cutoff, deleted_findtime, deleted_empty)
+        {
             emptied_now = true;
         }
     }
@@ -382,7 +388,10 @@ fn cleanup_walk(
     // просто не состоится.
     if emptied_now || dir_mtime(dir) < cutoff {
         if fs::remove_dir(dir).is_ok() {
-            println!("[cleanup_auto_delete] removed empty parent: {}", dir.display());
+            println!(
+                "[cleanup_auto_delete] removed empty parent: {}",
+                dir.display()
+            );
             *deleted_empty += 1;
             return true;
         }
@@ -442,12 +451,10 @@ fn max_mtime_in_subtree(dir: &std::path::Path) -> std::time::SystemTime {
     let mut latest = std::time::SystemTime::UNIX_EPOCH;
     let mut had_file = false;
 
-    fn walk(
-        dir: &std::path::Path,
-        latest: &mut std::time::SystemTime,
-        had_file: &mut bool,
-    ) {
-        let Ok(entries) = fs::read_dir(dir) else { return };
+    fn walk(dir: &std::path::Path, latest: &mut std::time::SystemTime, had_file: &mut bool) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
         for entry in entries.flatten() {
             let Ok(ft) = entry.file_type() else { continue };
             if ft.is_symlink() {
@@ -522,38 +529,83 @@ pub fn db_register_found(
         format!(
             "{}-{}",
             chrono::Utc::now().timestamp_millis(),
-            uuid::Uuid::new_v4().simple().to_string().chars().take(8).collect::<String>()
+            uuid::Uuid::new_v4()
+                .simple()
+                .to_string()
+                .chars()
+                .take(8)
+                .collect::<String>()
         )
     };
 
-    let contact: Vec<String> = desc.get("contact")
+    let contact: Vec<String> = desc
+        .get("contact")
         .and_then(|v| v.as_array())
-        .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect()
+        })
         .unwrap_or_default();
-    let tags: Vec<String> = desc.get("tags")
+    let tags: Vec<String> = desc
+        .get("tags")
         .and_then(|v| v.as_array())
-        .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect()
+        })
         .unwrap_or_default();
 
     let record = super::db_analytics::DbItemRecord {
-        item_id:          id.clone(),
-        registered_at:    chrono::Utc::now().to_rfc3339(),
-        project_name:     desc.get("projectName").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-        main_folder_name: desc.get("mainFolderName").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-        project_path_gd:  desc.get("projectPathGD").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        item_id: id.clone(),
+        registered_at: chrono::Utc::now().to_rfc3339(),
+        project_name: desc
+            .get("projectName")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        main_folder_name: desc
+            .get("mainFolderName")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        project_path_gd: desc
+            .get("projectPathGD")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
         contact,
-        description:      desc.get("description").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        description: desc
+            .get("description")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
         tags,
-        year:             desc.get("year").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-        find_time:        find_time.to_string(),
+        year: desc
+            .get("year")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        find_time: find_time.to_string(),
         // Метка прогона: момент + смещение опорного пояса. Их снял фронт один раз на
         // элемент (`src/Utils/timeStamp.ts`) — здесь только переносим, чтобы маски в
         // путях статистики считались от того же времени, что и имена результатов.
-        stamped_at:       desc.get("stampedAt").and_then(|v| v.as_i64()),
-        tz_offset_min:    desc.get("tzOffsetMin").and_then(|v| v.as_i64()).unwrap_or(0) as i32,
-        cur_item:         desc.get("curItem").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-        size:             desc.get("size").and_then(|v| v.as_i64()).unwrap_or(0),
-        is_folder:        desc.get("isFolder").and_then(|v| v.as_bool()).unwrap_or(false),
+        stamped_at: desc.get("stampedAt").and_then(|v| v.as_i64()),
+        tz_offset_min: desc
+            .get("tzOffsetMin")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0) as i32,
+        cur_item: desc
+            .get("curItem")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        size: desc.get("size").and_then(|v| v.as_i64()).unwrap_or(0),
+        is_folder: desc
+            .get("isFolder")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
     };
 
     if let Ok(mut db) = db_state.lock() {
@@ -644,8 +696,12 @@ pub fn color_types_rescan(
             if !ui_path.exists() {
                 continue;
             }
-            let Ok(raw) = fs::read_to_string(&ui_path) else { continue };
-            let Ok(json) = serde_json::from_str::<Value>(&raw) else { continue };
+            let Ok(raw) = fs::read_to_string(&ui_path) else {
+                continue;
+            };
+            let Ok(json) = serde_json::from_str::<Value>(&raw) else {
+                continue;
+            };
 
             if let Some(ct) = json
                 .get("data")
@@ -905,7 +961,10 @@ mod json_io_tests {
         write_json(&p, &json!({"a": 1})).unwrap();
         let tmp = dir.join("settings.json.tmp");
         assert!(p.exists(), "целевой файл должен появиться");
-        assert!(!tmp.exists(), "временный файл обязан быть переименован, а не остаться");
+        assert!(
+            !tmp.exists(),
+            "временный файл обязан быть переименован, а не остаться"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -999,7 +1058,10 @@ mod cleanup_tests {
         assert!(!is_find_time_name(std::ffi::OsStr::new("1.02-14.25")));
         // Формат похож, диапазоны — нет: такое имя штампом не считается.
         assert!(!is_find_time_name(std::ffi::OsStr::new("99.99-99.99")));
-        assert!(is_find_time_name(std::ffi::OsStr::new("31.12-23.59")), "граничные значения — валидный штамп");
+        assert!(
+            is_find_time_name(std::ffi::OsStr::new("31.12-23.59")),
+            "граничные значения — валидный штамп"
+        );
     }
 
     #[test]
@@ -1030,8 +1092,14 @@ mod cleanup_tests {
 
         let (ft, empty) = cleanup_local_tree(&root, cutoff());
         assert_eq!(ft, 1);
-        assert_eq!(empty, 2, "проект и главная опустели в этом же проходе — ушли сразу");
-        assert!(!root.join("main").exists(), "корень не трогаем, main внутри него удалён");
+        assert_eq!(
+            empty, 2,
+            "проект и главная опустели в этом же проходе — ушли сразу"
+        );
+        assert!(
+            !root.join("main").exists(),
+            "корень не трогаем, main внутри него удалён"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1046,7 +1114,10 @@ mod cleanup_tests {
         assert_eq!(ft, 0);
         assert_eq!(empty, 1, "уходит только давняя пустая");
         assert!(!root.join("давняя_пустая").exists());
-        assert!(root.join("свежая_пустая").exists(), "свежая пустая папка задачи не тронута");
+        assert!(
+            root.join("свежая_пустая").exists(),
+            "свежая пустая папка задачи не тронута"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

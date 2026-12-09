@@ -1,4 +1,3 @@
-import { Box } from '@mui/material';
 import { NodeResizeControl, useStore } from '@xyflow/react';
 import { SquareArrowOutDownRight } from 'lucide-react';
 import { memo } from 'react';
@@ -11,7 +10,7 @@ const controlStyle = {
 	zIndex: 100,
 };
 
-/** `followSkin` — только для холста NODE_WIN: CSS скина живёт там, в превью билдера/доках его нет. */
+/** `followSkin` — только для холста NODE_WIN: там высота обычной ноды — по содержимому; в превью билдера/доках — нет. */
 function NodeResize({ followSkin = false }: { followSkin?: boolean }) {
 	// useViewport() подписывает на весь viewport-объект (x, y, zoom) — ре-рендер
 	// на каждый пиксель pan'а. Селектор ниже подписывает только на zoom.
@@ -19,25 +18,27 @@ function NodeResize({ followSkin = false }: { followSkin?: boolean }) {
 	const clamp = (num: number, min: number, max: number) => Math.min(Math.max(num, min), max);
 	const size = Math.round(clamp(zoom, 0, 1) * 15);
 
-	// На холсте высота обычной ноды = по содержимому (skinSite.css), тянем только ширину.
+	// На холсте высота обычной ноды = по содержимому, тянем только ширину. Класс
+	// node-autoheight на ручке — признак для правила высоты в nodes/index.css.
 	const nodeId = useNodeContext();
 	const nodeData = useNodesData(nodeId);
 	const isLoop = (nodeData?.data as any)?.executionType === 'loop';
 	const widthOnly = followSkin && !isLoop;
 
 	return (
-		<NodeResizeControl style={controlStyle} minWidth={100} minHeight={50} resizeDirection={widthOnly ? 'horizontal' : undefined}>
-			<Box
-				sx={{
-					position: 'absolute',
-					color: 'white',
-					display: 'flex',
-					transform: `translate(-100%, -100%)`,
-					transformOrigin: 'bottom right',
-				}}
+		<NodeResizeControl
+			className={widthOnly ? 'node-autoheight' : undefined}
+			style={controlStyle}
+			minWidth={100}
+			minHeight={50}
+			resizeDirection={widthOnly ? 'horizontal' : undefined}
+		>
+			<div
+				className='absolute flex origin-bottom-right text-ws-1'
+				style={{ transform: `translate(-100%, -100%)` }}
 			>
 				<SquareArrowOutDownRight size={size} strokeWidth={1.25} />
-			</Box>
+			</div>
 		</NodeResizeControl>
 	);
 }

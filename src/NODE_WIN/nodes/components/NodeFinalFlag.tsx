@@ -1,4 +1,5 @@
-import { Tooltip, IconButton } from '@mui/material';
+import { Button } from '@kit/ui/button';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
 import { useNodesData, useReactFlow, useStore } from '@xyflow/react';
 import { CheckSquare, Square } from 'lucide-react';
 import { memo, useCallback } from 'react';
@@ -24,6 +25,11 @@ export function useFinalState(nodeId: string) {
 	const isFinal = hasOutgoing ? false : typeof explicit === 'boolean' ? explicit : true;
 	return { hasOutgoing, isFinal };
 }
+
+// Кнопка-иконка шапки — тот же вид, что у кнопок в NodeHeader: притушена до наведения,
+// без фона и масштаба на нажатие, фокус — обводкой (тени внутри ноды гасит node-win.css).
+const HEADER_ICON_BUTTON =
+	'h-[26px] w-[26px] rounded-full p-0 opacity-55 hover:bg-transparent hover:opacity-100 active:scale-100 disabled:opacity-30 focus-visible:outline focus-visible:outline-1 focus-visible:outline-current [&_svg]:size-auto';
 
 interface NodeFinalFlagProps {
 	textColor: string;
@@ -54,18 +60,26 @@ function NodeFinalFlag({ textColor }: NodeFinalFlagProps) {
 		: 'Не финальная: результат никуда не учитывается';
 
 	return (
-		<Tooltip title={title} placement='top' arrow>
-			{/* span — чтобы Tooltip работал и на disabled-кнопке */}
-			<span style={{ marginLeft: 'auto', display: 'flex' }}>
-				<IconButton
-					onClick={handleToggle}
-					disabled={hasOutgoing}
-					size='small'
-					sx={{ color: textColor, opacity: hasOutgoing ? 0.25 : 1, transition: 'none' }}
-				>
-					{isFinal ? <CheckSquare size={16} strokeWidth={2} /> : <Square size={16} strokeWidth={2} />}
-				</IconButton>
-			</span>
+		<Tooltip>
+			<TooltipTrigger asChild>
+				{/* span — чтобы Tooltip работал и на disabled-кнопке */}
+				<span style={{ marginLeft: 'auto', display: 'flex' }}>
+					<Button
+						variant='ghost'
+						size='icon'
+						onClick={handleToggle}
+						disabled={hasOutgoing}
+						className={HEADER_ICON_BUTTON}
+						style={{ color: textColor, transition: 'none' }}
+					>
+						{isFinal ? <CheckSquare size={16} strokeWidth={2} /> : <Square size={16} strokeWidth={2} />}
+					</Button>
+				</span>
+			</TooltipTrigger>
+			{/* Портал — подсказка не должна масштабироваться с холстом и прятаться под соседней нодой. */}
+				<TooltipContent side='top' className='max-w-[300px] text-xs'>
+					{title}
+				</TooltipContent>
 		</Tooltip>
 	);
 }

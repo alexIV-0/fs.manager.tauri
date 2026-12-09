@@ -1,8 +1,9 @@
 // src/NODE_WIN/components/Sidebar/SidebarAccordion.tsx
 import { colorTypes_store } from '@/Store/Color/colorTypes_store';
 import { CustomNodeData } from '@/NODE_WIN/definitions/types';
-import { getNodeDefinitions } from '@/NODE_WIN/definitions';
-import { Box, Collapse, InputAdornment, Stack, TextField, Typography } from '@mui/material';
+import { getAddableNodeDefinitions, getNodeDefinitions, useNodeDefinitionsRevision } from '@/NODE_WIN/definitions';
+import { Collapsible, CollapsibleContent } from '@kit/ui/collapsible';
+import { Input } from '@kit/ui/input';
 import { ChevronDown, ChevronRight, Search } from 'lucide-react';
 import { DragEvent, memo, useEffect, useMemo, useState } from 'react';
 import SideNode from './SidebarList';
@@ -41,7 +42,13 @@ function SidebarAccordion({ onNodeClick, selectedNodeType, externalSearch }: Sid
 		localStorage.setItem('sidebar-accordion-groups', JSON.stringify(openGroups));
 	}, [openGroups]);
 
-	const nodes = getNodeDefinitions();
+	// Только последняя линия каждого плагина: новые ноды ставятся из неё, а ноды старых
+	// линий в графах работают дальше и переводятся кнопкой «Обновить» (add-plugin-catalog, 3а).
+	// Ревизия — чтобы после `plugins-changed` (новый набор, снятая ручная сборка) список
+	// перестроился сразу, а не при следующем вводе в поиск (use-plugin-catalog, 5.6).
+	const definitionsRevision = useNodeDefinitionsRevision();
+	// eslint-disable-next-line react-hooks/exhaustive-deps
+	const nodes = useMemo(() => getAddableNodeDefinitions(), [definitionsRevision]);
 
 	// Группируем по colorType
 	const groups = useMemo<GroupedNodes[]>(() => {
@@ -81,92 +88,79 @@ function SidebarAccordion({ onNodeClick, selectedNodeType, externalSearch }: Sid
 	};
 
 	return (
-		<Stack direction='column' height='100%' overflow='hidden'>
+		<div className='flex h-full flex-col overflow-hidden'>
 			{!hideSearchField && (
-				<Box px={1} py={1}>
-					<TextField
-						size='small'
-						fullWidth
-						placeholder='Search nodes...'
-						value={internalSearch}
-						onChange={(e) => setInternalSearch(e.target.value)}
-						slotProps={{
-							input: {
-								startAdornment: (
-									<InputAdornment position='start'>
-										<Search size={14} />
-									</InputAdornment>
-								),
-							},
-						}}
-						sx={{
-							'& .MuiOutlinedInput-root': { fontSize: 12, height: 28 },
-						}}
-					/>
-				</Box>
+				<div className='p-2'>
+					<div className='relative'>
+						<Search size={14} className='pointer-events-none absolute left-1 top-1/2 -translate-y-1/2 text-muted-foreground' />
+						<Input
+							placeholder='Search nodes...'
+							value={internalSearch}
+							onChange={(e) => setInternalSearch(e.target.value)}
+							className='h-7 pl-6 text-xs md:text-xs'
+						/>
+					</div>
+				</div>
 			)}
 
 			{/* Группы */}
-			<Stack direction='column' sx={{ overflowY: 'auto', flex: 1 }} gap={0.5} px={1}>
+			<div className='flex flex-1 flex-col gap-1 overflow-y-auto px-2'>
 				{groups.map(({ colorType, color, nodes }) => {
 					const open = isGroupOpen(colorType);
 
 					return (
-						<Box key={colorType}>
-							{/* Заголовок группы */}
-							<Stack
-								direction='row'
-								alignItems='center'
-								gap={0.5}
-								px={1}
-								py={0.3}
-								sx={{
-									cursor: 'pointer',
-									borderRadius: '4px',
-									backgroundColor: color + '33', // прозрачный фон
-									borderLeft: `3px solid ${color}`,
-									userSelect: 'none',
-									'&:hover': { backgroundColor: color + '55' },
-								}}
+						<div key={colorType}>
+							{/* Заголовок группы. Цвет группы — из словаря, фон и наведение — его прозрачные оттенки. */}
+							<div
+								className='flex cursor-pointer select-none flex-row items-center gap-1 rounded px-2 py-[2.4px] [background-color:var(--grp-bg)] hover:[background-color:var(--grp-hover)]'
+								style={
+									{
+										'--grp-bg': color + '33', // прозрачный фон
+										'--grp-hover': color + '55',
+										borderLeft: `3px solid ${color}`,
+									} as React.CSSProperties
+								}
 								onClick={() => toggleGroup(colorType)}
 							>
 								{open ? <ChevronDown size={14} color={color} /> : <ChevronRight size={14} color={color} />}
-								<Typography fontSize={11} fontWeight={600} color={color} textTransform='uppercase'>
+								<span className='text-[0.6875rem] font-semibold uppercase' style={{ color }}>
 									{colorType}
-								</Typography>
-								<Typography fontSize={10} sx={{ opacity: 0.5, ml: 'auto' }}>
-									{nodes.length}
-								</Typography>
-							</Stack>
+								</span>
+								<span className='ml-auto text-[0.625rem] opacity-50'>{nodes.length}</span>
+							</div>
 
 							{/* Ноды группы */}
-							<Collapse in={open}>
-								<Stack direction='column' gap={0.3} pt={0.3} pb={0.5}>
-									{nodes.map((node) => (
-										<SideNode
-											key={node.id}
-											onDragStart={(event: DragEvent) => {
-												if (!node.type) return;
-												event.dataTransfer.setData('application/reactflow', node.type);
-												event.dataTransfer.effectAllowed = 'move';
-											}}
-											onClick={onNodeClick && node.type ? () => onNodeClick(node.type!) : undefined}
-											nodeData={(node.data as CustomNodeData) ?? {}}
-											draggable={node.deletable === undefined || node.deletable}
-											sx={
-												selectedNodeType && selectedNodeType === node.type
-													? { outline: `2px solid ${colorTypes[node.data.colorType as string] ?? colorTypes.default}`, outlineOffset: 1 }
-													: undefined
-											}
-										/>
-									))}
-								</Stack>
-							</Collapse>
-						</Box>
+							<Collapsible open={open}>
+								<CollapsibleContent>
+									<div className='flex flex-col gap-[2.4px] pb-1 pt-[2.4px]'>
+										{nodes.map((node) => (
+											<SideNode
+												key={node.id}
+												onDragStart={(event: DragEvent) => {
+													if (!node.type) return;
+													// id определения (`type@линия`), а не тип: у линий одного плагина тип
+													// может совпадать (useDragAndDrop ищет по id, тип — запасной путь).
+													event.dataTransfer.setData('application/reactflow', node.id ?? node.type);
+													event.dataTransfer.effectAllowed = 'move';
+												}}
+												onClick={onNodeClick && node.type ? () => onNodeClick(node.type!) : undefined}
+												nodeData={(node.data as CustomNodeData) ?? {}}
+												draggable={node.deletable === undefined || node.deletable}
+												style={
+													selectedNodeType && selectedNodeType === node.type
+														? { outline: `2px solid ${colorTypes[node.data.colorType as string] ?? colorTypes.default}`, outlineOffset: 1 }
+														: undefined
+												}
+											/>
+										))}
+									</div>
+								</CollapsibleContent>
+							</Collapsible>
+						</div>
 					);
 				})}
-			</Stack>
-		</Stack>
+			</div>
+		</div>
 	);
 }
 

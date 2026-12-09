@@ -7,10 +7,11 @@
 // Эмиты log-window событий идут через invoke в Rust → forward в logWindow.
 
 import { basename, dirname, join } from '@plugin-api/path';
-import { loadPlugin } from '@/PluginAPI/loader';
+import { loadNodeDescriptionAt, loadPluginBuild, loadPluginManifestAt, resolvePluginBuild } from '@/PluginAPI/loader';
+import { runPluginV2 } from './runPluginV2';
 // Host-API плагинов: единственная живая копия обёрток. Раньше они инлайнились в
 // каждый бандл из plugins-dev/_template/tauri.ts — см. шапку host.ts.
-import { hostServices, invokeHost, execOnLane, ffmpegOnLane, isHostAbort, type PluginContext } from '@/PluginAPI/host';
+import { hostServices, invokeHost, execOnLane, ffmpegOnLane, isHostAbort, pluginMasks, vaultOnTask, type PluginContext } from '@/PluginAPI/host';
 import { acquirePool, releasePool, resolvePool } from './ResourcePool';
 import { typeOfFile_store } from '@/Store/MainWin/pathPattern_store';
 import { commands, unwrap } from '@/Utils/specta';
@@ -39,6 +40,10 @@ export interface ExecutionContext {
 	 *  при невзведённом TS-сигнале — например, Стоп нажали в другом окне. Это
 	 *  остановка, а не брак файла: исходник не уезжает в errors. */
 	hostAborted?: boolean;
+	/** Закреплённый набор плагинов задачи с сайта (use-plugin-catalog): ноды
+	 *  разрешаются в его рамках на всё время выполнения. Локальный прогон —
+	 *  без него: берётся текущий набор. */
+	pluginSet?: number | null;
 }
 
 /**
@@ -204,7 +209,13 @@ export interface TestRunHooks {
 	onNodeDone: (graphNodeId: string, output: unknown, fromCache: boolean) => void;
 }
 
-export async function processItem(item: any, signal: AbortSignal, runId: string, test?: TestRunHooks): Promise<ItemResult> {
+export async function processItem(
+	item: any,
+	signal: AbortSignal,
+	runId: string,
+	test?: TestRunHooks,
+	opts?: { pluginSet?: number | null },
+): Promise<ItemResult> {
 	const desc = item.description ?? {};
 	const itemId: string =
 		desc.dbItemId ??
@@ -356,6 +367,7 @@ export async function processItem(item: any, signal: AbortSignal, runId: string,
 		send,
 		accumulatedCost: 0,
 		runId,
+		pluginSet: opts?.pluginSet ?? null,
 	};
 
 	// Главный поиск (первый элемент queue) уже имеет output из findItemAndCreateProps
@@ -548,6 +560,12 @@ async function executeDefault(stepId: string, stepObj: any, ctx: ExecutionContex
 		return false;
 	}
 
+	// Разрешение линии в сборку (use-plugin-catalog): в графе хранится только линия,
+	// конкретный build выбирает resolver — ручная → dev → закреплённый/текущий набор →
+	// starter → сборка прошлого набора → остатки 0.3. Кеш разрешения гасится по `plugins-changed`, поэтому
+	// новый запуск после смены набора получает новый ключ и свежий import().
+	const resolution = await resolvePluginBuild(execObj.pluginId, execObj.pluginVersion, ctx.pluginSet ?? undefined);
+
 	// Захватываем слот ресурсного пула. Пул резолвится по pluginId (manifest.resourcePool)
 	// → дефолт по colorType → fallback. Live по pluginId, поэтому собранные флоу
 	// подхватывают текущее назначение. Если лимит исчерпан — ждём освобождения слота.
@@ -570,7 +588,7 @@ async function executeDefault(stepId: string, stepObj: any, ctx: ExecutionContex
 	}
 
 	send('node:start', { nodeId: logStepId, graphNodeId: stepId, itemId: ctx.itemId });
-	send('log', { level: 'info', text: `→ ${stepId} (${execObj.pluginId}@${execObj.pluginVersion})`, itemId: ctx.itemId, stepId: logStepId });
+	send('log', { level: 'info', text: `→ ${stepId} (${resolution.key})`, itemId: ctx.itemId, stepId: logStepId });
 
 	try {
 		// execToken = уникальный токен на каждый вызов плагина. loader.ts использует
@@ -578,10 +596,18 @@ async function executeDefault(stepId: string, stepObj: any, ctx: ExecutionContex
 		// module-instance для каждого исполнения, без чего sendToMW из параллельных
 		// вызовов одного плагина гонялись бы за общим module-local `_bound`.
 		const execToken = `${ctx.itemId}-${stepId}-${Date.now().toString(36)}`;
-		const pluginModule = await loadPlugin(execObj.pluginId, execObj.pluginVersion, execToken);
-		const pluginFn = resolveCallable(pluginModule);
+		const pluginModule = await loadPluginBuild(resolution, execToken);
+		// Формат сборки: v2 (`run.js` + `node.json`) зовётся по договору kit/plugin/contract.ts,
+		// v1 — как раньше. Манифест загрузчик уже прочёл и держит в кэше.
+		const { apiVersion } = await loadPluginManifestAt(resolution.protocolPath);
+		const isV2 = apiVersion === 2;
+		const pluginFn = isV2 ? (typeof pluginModule?.default === 'function' ? pluginModule.default : null) : resolveCallable(pluginModule);
 		if (!pluginFn) {
-			throw new Error(`Plugin ${execObj.pluginId}@${execObj.pluginVersion} has no callable export`);
+			throw new Error(
+				isV2
+					? `Plugin ${execObj.pluginId}@${execObj.pluginVersion}: в run.js нет export default`
+					: `Plugin ${execObj.pluginId}@${execObj.pluginVersion} has no callable export`,
+			);
 		}
 
 		// Захватывает стоимость от плагинов с costUnit='fromSite'
@@ -612,6 +638,8 @@ async function executeDefault(stepId: string, stepObj: any, ctx: ExecutionContex
 			// Host-сервисы (fs/ffmpeg/http/exec/ae/paths/system/fonts): один и тот же
 			// объект на все вызовы — состояния в нём нет, делить безопасно.
 			...hostServices,
+			// v1 под задачей сначала ищет ключ её выдачи; после задачи копии стирает runTask.
+			vault: vaultOnTask(hostServices.vault, ctx.description?.dbItemId),
 
 			// ...кроме запуска процессов: он привязывается к ПОЛОСЕ прогона, чтобы
 			// стоп обработки не убивал процессы постинга и наоборот. Сам host остаётся
@@ -633,6 +661,8 @@ async function executeDefault(stepId: string, stepObj: any, ctx: ExecutionContex
 			// Снимок возможностей железа, загруженный на старте прогона (startProcessing).
 			// Через контекст, а не импортом: у плагина своя копия hwaccel.ts в бандле.
 			hwCaps: getHwCaps(),
+			// Маски с description этого шага (у итерации Loop — со своим loopIndex).
+			masks: pluginMasks(ctx.description),
 			pluginId: execObj.pluginId,
 			pluginVersion: execObj.pluginVersion,
 			log: (level, text, meta) => send('log', { level, text, meta, itemId: ctx.itemId, stepId: logStepId }),
@@ -647,12 +677,20 @@ async function executeDefault(stepId: string, stepObj: any, ctx: ExecutionContex
 		// module-local `_bound`, в который мы биндим per-execution sendToMW через
 		// onLoad. loader.ts даёт свежий module-instance на каждый execToken, так
 		// что параллельные вызовы одного плагина не делят `_bound`.
-		if (typeof pluginModule.onLoad === 'function') {
+		if (!isV2 && typeof pluginModule.onLoad === 'function') {
 			pluginModule.onLoad({ sendToMW });
 		}
 
-		const result = await pluginFn(execObj, ctx.description, pluginCtx);
-		const output = Array.isArray(result) ? result : [result];
+		let output: unknown[];
+		if (isV2) {
+			// Строка состояния на старте шага; дальше плагин пишет её сам (`ctx.progress`), как v1.
+			sendToMW('statusbar', { text: `${ctx.description?.infoText ?? ''}: [${execObj.nodeLabel ?? execObj.pluginId}]` });
+			const node = await loadNodeDescriptionAt(resolution.protocolPath);
+			output = await runPluginV2({ execObj, node, run: pluginFn, poll: typeof pluginModule?.poll === 'function' ? pluginModule.poll : undefined, pluginCtx, runId: ctx.runId, description: ctx.description ?? {} });
+		} else {
+			const result = await pluginFn(execObj, ctx.description, pluginCtx);
+			output = Array.isArray(result) ? result : [result];
+		}
 		// До `node:done` и до записи в results: несуществующий выход должен падать
 		// здесь, на своём узле, а не через одну ноду в виде «файл не найден».
 		await assertOutputsExist(output, stepId);

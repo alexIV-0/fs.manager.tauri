@@ -1,5 +1,7 @@
 /**
- * Описание проекта — `{project}/options/description.md`.
+ * Описание проекта — `{project}/options/description.md`. Tailwind-версия
+ * src/components/ProjectDescriptionModal.tsx на @kit/ui/dialog
+ * (openspec/changes/move-node-win-to-tailwind, задача 6.1): чтение, сверка и запись — те же.
  *
  * Файл сам по себе едет на сайт: `options/description.md` — это третий служебный
  * сайдкар (`Sidecar::Description` в `src-tauri/src/storage/types.rs`), его
@@ -16,14 +18,15 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { Box, Button, CircularProgress, Modal, Tooltip, Typography } from '@mui/material';
-import { FileText, X } from 'lucide-react';
-import { greyColor } from '@/Store/Color/grayColor';
+import { FileText, Loader2, X } from 'lucide-react';
+import { Button } from '@kit/ui/button';
+import { Dialog, DialogContent, DialogTitle } from '@kit/ui/dialog';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
 import { commands, unwrap } from '@/Utils/specta';
 import { joinPath } from '@/Utils/joinPath';
 import { ensureDir, ensureLocalStrict, markUploads } from '@/Utils/storageSeam';
-import MarkdownEditor from './markdown/MarkdownEditor';
-import { DESCRIPTION_FILE, DESCRIPTION_SIZE_WARN } from './markdown/markdownFormat';
+import { DESCRIPTION_FILE, DESCRIPTION_SIZE_WARN } from '@/components/markdown/markdownFormat';
+import MarkdownEditor from '@/components/markdown/MarkdownEditor';
 
 interface ProjectDescriptionModalProps {
 	open: boolean;
@@ -141,84 +144,60 @@ export function ProjectDescriptionModal({ open, onClose, projectName, projectPat
 	const bytes = new TextEncoder().encode(text).length;
 
 	return (
-		<Modal open={open} onClose={handleClose}>
-			<Box
-				sx={{
-					position: 'absolute',
-					top: '50%',
-					left: '50%',
-					transform: 'translate(-50%, -50%)',
-					width: '88%',
-					height: '88%',
-					display: 'flex',
-					flexDirection: 'column',
-					bgcolor: greyColor(18),
-					border: `2px solid ${greyColor(40)}`,
-					borderRadius: '4px',
-					boxShadow: 24,
-					overflow: 'hidden',
-				}}
+		<Dialog
+			open={open}
+			onOpenChange={(next) => {
+				// Щелчок мимо окна и Esc — как прежний onClose модалки: с вопросом, если не сохранено.
+				if (!next) handleClose();
+			}}
+		>
+			<DialogContent
+				aria-describedby={undefined}
+				showClose={false}
+				className='flex h-[88%] w-[88%] max-w-none flex-col gap-0 overflow-hidden rounded border-2 border-border bg-popover p-0 sm:rounded'
 			>
 				{/* Заголовок */}
-				<Box
-					sx={{
-						display: 'flex',
-						justifyContent: 'space-between',
-						alignItems: 'center',
-						px: 2,
-						py: 1.25,
-						borderBottom: `1px solid ${greyColor(50)}`,
-						flexShrink: 0,
-					}}
-				>
-					<Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+				<div className='flex shrink-0 items-center justify-between border-b border-border px-4 py-2.5'>
+					<div className='flex items-center gap-2'>
 						<FileText size={18} />
-						<Typography sx={{ fontSize: 16, fontWeight: 600 }}>Описание — {projectName}</Typography>
-						<Tooltip title='Файл options/description.md. Уезжает на сайт сам, отдельной кнопки «опубликовать» нет.' arrow>
-							<Typography sx={{ fontSize: 11, color: greyColor(55), ml: 1 }}>options/{DESCRIPTION_FILE}</Typography>
+						<DialogTitle className='text-base font-semibold leading-normal tracking-normal'>Описание — {projectName}</DialogTitle>
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<span className='ml-2 text-[0.6875rem] text-ws-4'>options/{DESCRIPTION_FILE}</span>
+							</TooltipTrigger>
+							<TooltipContent className='max-w-xs text-xs'>
+								Файл options/description.md. Уезжает на сайт сам, отдельной кнопки «опубликовать» нет.
+							</TooltipContent>
 						</Tooltip>
-					</Box>
+					</div>
 
-					<Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+					<div className='flex items-center gap-2'>
 						{loadFailed && (
-							<Typography sx={{ fontSize: 11, color: '#f38ba8' }}>
+							<span className='text-[0.6875rem] text-destructive'>
 								описание есть в облаке, но не скачалось — сохранение выключено, чтобы не затереть его
-							</Typography>
+							</span>
 						)}
 						{bytes > DESCRIPTION_SIZE_WARN && (
-							<Typography sx={{ fontSize: 11, color: '#fab387' }}>
+							<span className='text-[0.6875rem] text-warning'>
 								файл больше 2 МБ — уменьшите картинки, он целиком уезжает на каждое сохранение
-							</Typography>
+							</span>
 						)}
-						{loading && <CircularProgress size={14} />}
-						<Button size='small' variant='contained' disabled={!dirty || saving || loading || loadFailed} onClick={handleSave}>
+						{loading && <Loader2 className='h-3.5 w-3.5 animate-spin text-primary' />}
+						<Button size='sm' className='h-8' disabled={!dirty || saving || loading || loadFailed} onClick={handleSave}>
 							{saving ? 'Сохраняю…' : 'Сохранить'}
 						</Button>
-						<Box
-							component='button'
-							onClick={handleClose}
-							sx={{
-								background: 'none',
-								border: 'none',
-								cursor: 'pointer',
-								padding: '4px',
-								display: 'flex',
-								alignItems: 'center',
-								color: greyColor(70),
-								'&:hover': { opacity: 0.7 },
-							}}
-						>
+						<button type='button' onClick={handleClose} className='flex items-center p-1 text-ws-3 hover:opacity-70'>
 							<X size={18} />
-						</Box>
-					</Box>
-				</Box>
+						</button>
+					</div>
+				</div>
 
 				{/* Редактор */}
-				<Box sx={{ flex: 1, minHeight: 0, p: 1.5 }}>
+				<div className='min-h-0 flex-1 p-3'>
 					<MarkdownEditor value={text} onChange={setText} loadKey={loadKey} minHeight='100%' />
-				</Box>
-			</Box>
-		</Modal>
+				</div>
+			</DialogContent>
+		</Dialog>
 	);
 }
 

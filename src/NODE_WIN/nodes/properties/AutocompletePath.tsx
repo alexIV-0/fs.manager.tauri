@@ -2,7 +2,10 @@ import { AutocompletePropertyControlProps, Property } from '@/NODE_WIN/definitio
 import { commands, unwrap } from '@/Utils/specta';
 import { listFolder } from '@/Utils/storageSeam';
 import { basename, dirname } from '@/Utils/path';
-import { List, ListItem, ListItemButton, Paper, Popper, Stack, TextField, Typography } from '@mui/material';
+import { cn } from '@kit/ui/cn';
+import { Input } from '@kit/ui/input';
+import { Popover, PopoverAnchor, PopoverContent } from '@kit/ui/popover';
+import { File, Folder, FolderOpen } from 'lucide-react';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { colorTypes_store } from '@/Store/Color/colorTypes_store';
 import ChipAutocompleteContainer from './ChipAutocompleteContainer';
@@ -321,11 +324,13 @@ function AutocompletePath(props: AutocompletePathProps) {
 		updateHighlightedIndex(0);
 	}, []);
 
-	/** Виртуальный элемент для Popper */
+	/** Виртуальный элемент для Popover: ширина — рамка поля, высота — строка ввода.
+	 * contextElement — рамка: по ней Radix следит за прокруткой, размером и сдвигом поля. */
 	const getAnchorEl = () => {
 		if (!boxRef.current || !inputRef.current) return null;
 
 		return {
+			contextElement: boxRef.current,
 			getBoundingClientRect: () => {
 				const boxRect = boxRef.current!.getBoundingClientRect();
 				const targetRect = inputRef.current!.getBoundingClientRect();
@@ -346,8 +351,13 @@ function AutocompletePath(props: AutocompletePathProps) {
 
 	/** Отображение иконки для элемента */
 	const renderOptionLabel = (item: FileSystemItem) => {
-		const icon = item.isDirectory ? '📁' : '📄';
-		return `${icon} ${item.name}`;
+		const Icon = item.isDirectory ? Folder : File;
+		return (
+			<>
+				<Icon size={14} className='shrink-0 text-ws-4' />
+				<span className='truncate'>{item.name}</span>
+			</>
+		);
 	};
 
 	/** Обработка выбора специальной опции */
@@ -407,14 +417,21 @@ function AutocompletePath(props: AutocompletePathProps) {
 		updateHighlightedIndex(0);
 	}, [showGoUp]);
 
+	/** Строка выпадашки: подсвеченная — как выбранная. */
+	const optionClass = (selected: boolean) =>
+		cn(
+			'flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-sm',
+			selected ? 'bg-ws-select/35 text-ws-1' : 'text-ws-2 hover:bg-ws-hover',
+		);
+
 	return (
-		<Stack direction='column' gap={1} px='12px' color={colorTypes.default as string}>
-			<Stack direction='row' alignItems='center' gap={1}>
-				<Typography variant='subtitle2' noWrap>
-					{props.property?.controlProps?.label}
-				</Typography>
-				<MyToolTip tooltip={props.property?.controlProps?.tooltip || ''} ml='auto' />
-			</Stack>
+		<div className='flex flex-col gap-2 px-3' style={{ color: colorTypes.default as string }}>
+			<div className='flex items-center gap-2'>
+				<span className='truncate text-sm font-medium'>{props.property?.controlProps?.label}</span>
+				<div className='ml-auto'>
+					<MyToolTip tooltip={props.property?.controlProps?.tooltip || ''} />
+				</div>
+			</div>
 
 			<ChipAutocompleteContainer
 				boxRef={boxRef}
@@ -423,103 +440,88 @@ function AutocompletePath(props: AutocompletePathProps) {
 				isFocused={showDropdown}
 			>
 				{/* Отображение пути текстом */}
-				<TextField
-					inputRef={inputRef}
-					variant='standard'
+				<Input
+					ref={inputRef}
 					value={chips.join('/')}
 					onChange={(e) => filterOptions(e.target.value)}
 					onKeyDown={handleKeyDown}
 					placeholder={mode === 'file' ? 'Выберите путь...' : 'Выберите ключ...'}
 					onFocus={handleInputFocus}
-					slotProps={{
-						input: {
-							disableUnderline: true,
-							style: { padding: 0, cursor: 'pointer' },
-						},
-					}}
-					sx={{
-						minWidth: 100,
-						width: '100%',
-						'& .MuiInputBase-input': {
-							padding: '4px 0',
-						},
-					}}
+					className='h-auto min-w-[100px] cursor-pointer border-0 bg-transparent px-0 py-1 text-sm text-ws-1 placeholder:text-ws-5 md:text-sm'
 				/>
 
-				<Popper
-					open={showDropdown && filteredOptions.length > 0}
-					anchorEl={getAnchorEl() as any}
-					placement='bottom-start'
-					style={{ zIndex: 1300 }}
-				>
-					<Paper
-						sx={{
-							width: boxRef.current?.getBoundingClientRect().width || 200,
-							maxHeight: 250,
-							overflowY: 'auto',
-						}}
+				{/* Закрытие по клику снаружи — в ChipAutocompleteContainer, Escape — в handleKeyDown,
+				    поэтому свои закрытия Radix здесь выключены. Фокус остаётся в поле ввода. */}
+				<Popover open={showDropdown && filteredOptions.length > 0}>
+					<PopoverAnchor virtualRef={{ current: getAnchorEl() as any }} />
+					<PopoverContent
+						side='bottom'
+						align='start'
+						sideOffset={0}
+						className='z-[1300] max-h-[250px] w-[var(--radix-popover-trigger-width)] overflow-y-auto rounded-lg border-foreground/10 p-1'
+						onOpenAutoFocus={(e) => e.preventDefault()}
+						onCloseAutoFocus={(e) => e.preventDefault()}
+						onInteractOutside={(e) => e.preventDefault()}
+						onEscapeKeyDown={(e) => e.preventDefault()}
 					>
-						<List dense>
-							{/* Опция перехода на уровень выше */}
-							{showGoUp && (
-								<ListItem key='go-up' disablePadding>
-									<ListItemButton
-										selected={highlightedIndex === 0}
-										onMouseDown={(e) => {
-											e.preventDefault();
-											handleGoUp();
-										}}
-									>
-										📂 ..
-									</ListItemButton>
-								</ListItem>
-							)}
-							{/* Остальные опции */}
-							{filteredOptions.map((opt, i) => (
-								<ListItem key={opt.path} disablePadding>
-									<ListItemButton
-										selected={highlightedIndex === (showGoUp ? i + 1 : i)}
-										onMouseDown={(e) => {
-											e.preventDefault();
-											handleNavigateToDirectory(opt);
-										}}
-									>
-										{renderOptionLabel(opt)}
-									</ListItemButton>
-								</ListItem>
-							))}
-							{/* Специальные опции в конце */}
-							{mode === 'file' && (
-								<>
-									<ListItem key='custom-folder' disablePadding>
-										<ListItemButton
-											selected={false}
-											onMouseDown={(e) => {
-												e.preventDefault();
-												handleSpecialOption('folder');
-											}}
-										>
-											📁 Custom Folder...
-										</ListItemButton>
-									</ListItem>
-									<ListItem key='custom-file' disablePadding>
-										<ListItemButton
-											selected={false}
-											onMouseDown={(e) => {
-												e.preventDefault();
-												handleSpecialOption('file');
-											}}
-										>
-											📄 Custom File...
-										</ListItemButton>
-									</ListItem>
-								</>
-							)}
-						</List>
-					</Paper>
-				</Popper>
+						{/* Опция перехода на уровень выше */}
+						{showGoUp && (
+							<div
+								key='go-up'
+								className={optionClass(highlightedIndex === 0)}
+								onMouseDown={(e) => {
+									e.preventDefault();
+									handleGoUp();
+								}}
+							>
+								<FolderOpen size={14} className='shrink-0 text-ws-4' />
+								..
+							</div>
+						)}
+						{/* Остальные опции */}
+						{filteredOptions.map((opt, i) => (
+							<div
+								key={opt.path}
+								className={optionClass(highlightedIndex === (showGoUp ? i + 1 : i))}
+								onMouseDown={(e) => {
+									e.preventDefault();
+									handleNavigateToDirectory(opt);
+								}}
+							>
+								{renderOptionLabel(opt)}
+							</div>
+						))}
+						{/* Специальные опции в конце */}
+						{mode === 'file' && (
+							<>
+								<div
+									key='custom-folder'
+									className={optionClass(false)}
+									onMouseDown={(e) => {
+										e.preventDefault();
+										handleSpecialOption('folder');
+									}}
+								>
+									<Folder size={14} className='shrink-0 text-ws-4' />
+									Custom Folder...
+								</div>
+								<div
+									key='custom-file'
+									className={optionClass(false)}
+									onMouseDown={(e) => {
+										e.preventDefault();
+										handleSpecialOption('file');
+									}}
+								>
+									<File size={14} className='shrink-0 text-ws-4' />
+									Custom File...
+								</div>
+							</>
+						)}
+					</PopoverContent>
+				</Popover>
 			</ChipAutocompleteContainer>
-		</Stack>
+		</div>
 	);
 }
 

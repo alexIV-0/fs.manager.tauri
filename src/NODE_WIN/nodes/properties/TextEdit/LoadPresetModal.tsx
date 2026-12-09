@@ -4,6 +4,7 @@ import { X, Pencil } from 'lucide-react';
 import { LoadPresetModalProps, PresetIndexItem } from './types';
 import { loadIndex, saveIndex, loadPresetText, deletePresetFiles } from './presetUtils';
 import { SavePresetModal } from './SavePresetModal';
+import { useWindowHost } from '../host';
 
 export function LoadPresetModal({
 	onClose,
@@ -14,6 +15,7 @@ export function LoadPresetModal({
 	defColor,
 	currentLanguage,
 }: LoadPresetModalProps) {
+	const host = useWindowHost();
 	const [index, setIndex] = useState<PresetIndexItem[]>([]);
 	const [loading, setLoading] = useState(true);
 	const [hoveredId, setHoveredId] = useState<string | null>(null);
@@ -23,14 +25,14 @@ export function LoadPresetModal({
 	const theme = { bgModal, bgHeader, borderColor, defColor };
 
 	useEffect(() => {
-		loadIndex().then((items) => {
+		loadIndex(host.files).then((items) => {
 			setIndex(items);
 			setLoading(false);
 		});
 	}, []);
 
 	const handleLoad = async (item: PresetIndexItem) => {
-		const text = await loadPresetText(item.id);
+		const text = await loadPresetText(host.files, item.id);
 		onLoad(text);
 		onClose();
 	};
@@ -38,20 +40,20 @@ export function LoadPresetModal({
 	const handleDelete = async (e: React.MouseEvent, item: PresetIndexItem) => {
 		e.stopPropagation();
 		const updated = index.filter((i) => i.id !== item.id);
-		await saveIndex(updated);
-		await deletePresetFiles(item.id);
+		await saveIndex(host.files, updated);
+		await deletePresetFiles(host.files, item.id);
 		setIndex(updated);
 	};
 
 	const handleEditClick = async (e: React.MouseEvent, item: PresetIndexItem) => {
 		e.stopPropagation();
-		const text = await loadPresetText(item.id);
+		const text = await loadPresetText(host.files, item.id);
 		setEditText(text);
 		setEditItem(item);
 	};
 
 	const handleEditSaved = () => {
-		loadIndex().then(setIndex);
+		loadIndex(host.files).then(setIndex);
 		setEditItem(null);
 	};
 
@@ -136,7 +138,7 @@ export function LoadPresetModal({
 									borderRadius: 4,
 									cursor: 'pointer',
 									marginBottom: 2,
-									backgroundColor: hoveredId === item.id ? 'rgba(255,255,255,0.06)' : 'transparent',
+									backgroundColor: hoveredId === item.id ? 'hsl(var(--ws-hover))' : 'transparent',
 									border: `1px solid ${hoveredId === item.id ? borderColor : 'transparent'}`,
 									transition: 'background-color 0.15s',
 								}}
@@ -201,7 +203,7 @@ export function LoadPresetModal({
 													background: 'none',
 													border: 'none',
 													cursor: 'pointer',
-													color: '#e06c75',
+													color: 'hsl(var(--destructive))',
 													opacity: 0.7,
 													display: 'flex',
 													alignItems: 'center',

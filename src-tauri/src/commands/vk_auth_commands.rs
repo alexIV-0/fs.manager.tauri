@@ -82,13 +82,20 @@ mod tests {
     /// намеренно не различает их.
     #[test]
     fn токен_берётся_и_из_hash_и_из_query() {
-        let hash = "https://oauth.vk.com/blank.html#access_token=abc123&expires_in=86400&user_id=42";
-        assert_eq!(param_from_url(hash, "access_token").as_deref(), Some("abc123"));
+        let hash =
+            "https://oauth.vk.com/blank.html#access_token=abc123&expires_in=86400&user_id=42";
+        assert_eq!(
+            param_from_url(hash, "access_token").as_deref(),
+            Some("abc123")
+        );
         assert_eq!(param_from_url(hash, "expires_in").as_deref(), Some("86400"));
         assert_eq!(param_from_url(hash, "user_id").as_deref(), Some("42"));
 
         let query = "https://oauth.vk.com/blank.html?access_token=xyz&user_id=7";
-        assert_eq!(param_from_url(query, "access_token").as_deref(), Some("xyz"));
+        assert_eq!(
+            param_from_url(query, "access_token").as_deref(),
+            Some("xyz")
+        );
     }
 
     /// Значение обязано кончаться на `&` или `#`, иначе в токен утекал бы хвост URL —

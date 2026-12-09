@@ -20,11 +20,12 @@
 		"allowSyntheticDefaultImports": true,
 		"paths": {
 			"@/*": ["./src/*"],
+			"@kit/*": ["./kit/*"],
 			"@plugin-api/fs-promises": ["./src/PluginAPI/fs-promises.ts"],
 			"@plugin-api/*": ["./src/PluginAPI/*.ts"],
 			"path": ["./src/PluginAPI/path.ts"]
 		}
 	},
-	"include": ["src"],
+	"include": ["src", "kit"],
 	"references": [{ "path": "./tsconfig.node.json" }]
 }

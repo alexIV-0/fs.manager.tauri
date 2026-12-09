@@ -1,7 +1,7 @@
 {
 	"$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
 	"productName": "fsManager",
-	"version": "0.3.22",
+	"version": "0.4.0",
 	"identifier": "com.fsmanager.tauri.alexiv",
 	"build": {
 		"beforeDevCommand": "yarn dev",
@@ -55,7 +55,8 @@
 		],
 		"resources": {
 			"icons/nodeS.icns": "icons/nodeS.icns",
-			"icons/nodeS.ico": "icons/nodeS.ico"
+			"icons/nodeS.ico": "icons/nodeS.ico",
+			"resources/plugins/": "plugins/"
 		}
 	}
 }

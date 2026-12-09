@@ -1,14 +1,10 @@
 // src/NODE_WIN/nodes/properties/TitleEdit/sections/ShadowSection.tsx
 
 import { memo, useCallback } from 'react';
-import { FormControlLabel, Switch, Typography } from '@mui/material';
-import { greyColor } from '@/Store/Color/grayColor';
-import { SectionAccordion, ColorRow, SliderRow } from './SectionUI';
+import { SectionAccordion, ColorRow, SliderRow, SwitchRow } from './SectionUI';
 import { SectionProps } from './sectionTypes';
 
 export const ShadowSection = memo(function ShadowSection({ settings, expanded, onToggle, onChange }: SectionProps) {
-	const labelColor = greyColor(55);
-
 	const update = useCallback(
 		(key: string, value: any) => {
 			onChange({ ...settings, shadow: { ...settings.shadow, [key]: value } });
@@ -18,14 +14,11 @@ export const ShadowSection = memo(function ShadowSection({ settings, expanded, o
 
 	return (
 		<SectionAccordion title='Shadow' expanded={expanded} onToggle={onToggle}>
-			<FormControlLabel
-				control={<Switch size='small' checked={settings.shadow.enabled} onChange={(e) => update('enabled', e.target.checked)} />}
-				label={
-					<Typography fontSize={11} color={labelColor}>
-						Enabled
-					</Typography>
-				}
-				sx={{ mb: 1 }}
+			<SwitchRow
+				label='Enabled'
+				checked={settings.shadow.enabled}
+				onChange={(checked) => update('enabled', checked)}
+				className='mb-2'
 			/>
 
 			<ColorRow label='Color' value={settings.shadow.color} onChange={(v) => update('color', v)} />

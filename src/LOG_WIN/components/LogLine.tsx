@@ -1,45 +1,28 @@
 import React from 'react';
-import { Box } from '@mui/material';
+import { cn } from '@kit/ui/cn';
 import type { LogEntry } from '../types';
 import { LEVEL_COLOR, fmtTime } from '../utils';
 
 export const LogLine = React.memo(function LogLine({ entry }: { entry: LogEntry }) {
-	const color = LEVEL_COLOR[entry.level] ?? '#c9d1d9';
+	const color = LEVEL_COLOR[entry.level]?.text ?? 'text-ws-2';
 	return (
-		<Box
-			sx={{
-				display: 'flex',
-				gap: 0.75,
-				alignItems: 'baseline',
-				px: 1,
-				py: '2px',
-				borderRadius: 0.5,
-				bgcolor: entry.level === 'error' ? 'rgba(248,81,73,0.08)' : 'transparent',
-				fontFamily: 'Consolas, monospace',
-				fontSize: 11,
-				lineHeight: 1.5,
-				'&:hover': { bgcolor: 'action.hover' },
-			}}
-		>
-			<Box component='span' sx={{ color: 'text.disabled', flexShrink: 0, minWidth: 60 }}>
-				{fmtTime(entry.timestamp)}
-			</Box>
-			<Box component='span' sx={{ color, fontWeight: 700, fontSize: 10, flexShrink: 0, minWidth: 38, textTransform: 'uppercase' }}>
-				{entry.level}
-			</Box>
-			{entry.source === 'renderer' && (
-				<Box component='span' sx={{ color: 'text.disabled', fontSize: 10, flexShrink: 0 }}>
-					[rend]
-				</Box>
+		<div
+			className={cn(
+				'flex items-baseline gap-1.5 rounded-2 px-2 py-0.5 font-mono text-[0.6875rem] leading-normal hover:bg-ws-hover',
+				entry.level === 'error' && 'bg-destructive/[0.08]',
 			)}
-			<Box component='span' sx={{ color: 'text.primary', wordBreak: 'break-all', whiteSpace: 'pre-wrap', flex: 1 }}>
+		>
+			<span className='min-w-[60px] shrink-0 text-ws-4'>{fmtTime(entry.timestamp)}</span>
+			<span className={cn('min-w-[38px] shrink-0 text-[0.625rem] font-bold uppercase', color)}>{entry.level}</span>
+			{entry.source === 'renderer' && <span className='shrink-0 text-[0.625rem] text-ws-4'>[rend]</span>}
+			<span className='flex-1 whitespace-pre-wrap break-all text-foreground'>
 				{entry.message}
 				{entry.meta && (
-					<Box component='span' sx={{ color: 'text.secondary', ml: 1, fontSize: 10 }}>
+					<span className='ml-2 text-[0.625rem] text-ws-3'>
 						{typeof entry.meta === 'object' ? JSON.stringify(entry.meta) : String(entry.meta)}
-					</Box>
+					</span>
 				)}
-			</Box>
-		</Box>
+			</span>
+		</div>
 	);
 });

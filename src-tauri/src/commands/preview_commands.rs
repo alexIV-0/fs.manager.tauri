@@ -72,7 +72,11 @@ fn preview_cache_dir(app: &tauri::AppHandle, namespace: &str) -> Result<PathBuf,
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
         .collect();
-    let ns = if ns.is_empty() { "default".to_string() } else { ns };
+    let ns = if ns.is_empty() {
+        "default".to_string()
+    } else {
+        ns
+    };
     let dir = app
         .path()
         .app_data_dir()
@@ -115,11 +119,7 @@ fn compute_key(spec: &PreviewRenderSpec) -> String {
 // ==================== Сборка аргументов ffmpeg ====================
 
 fn build_ffmpeg_args(spec: &PreviewRenderSpec, out_path: &Path) -> Vec<String> {
-    let mut a: Vec<String> = vec![
-        "-hide_banner".into(),
-        "-loglevel".into(),
-        "error".into(),
-    ];
+    let mut a: Vec<String> = vec!["-hide_banner".into(), "-loglevel".into(), "error".into()];
 
     for inp in &spec.inputs {
         let seek = inp.seek.unwrap_or(spec.time);
@@ -205,7 +205,12 @@ pub async fn preview_render_frame(
 
     if !output.status.success() {
         let err = String::from_utf8_lossy(&output.stderr);
-        let tail = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
+        let tail = err
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("")
+            .trim();
         return Err(format!("ffmpeg: {}", tail));
     }
     if !out_path.exists() {
@@ -222,7 +227,6 @@ pub async fn preview_render_frame(
     })
 }
 
-
 /// Сколько файлов держим в одном разделе кэша превью.
 ///
 /// Кэш лежит на диске и раньше не вытеснялся вообще: ключ включает позицию кадра, то
@@ -238,7 +242,9 @@ const CACHE_MAX_ENTRIES: usize = 200;
 /// это и есть «давно не пригождался», потому что попадание в кэш файл не трогает.
 /// Ошибки глушим намеренно: не смогли подчистить — это не повод рушить рендер кадра.
 fn evict_cache_dir(dir: &Path, max: usize) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
     let mut files: Vec<(std::time::SystemTime, PathBuf)> = entries
         .flatten()
         .filter_map(|e| {
@@ -369,7 +375,12 @@ pub async fn preview_render_audio(
 
     if !output.status.success() {
         let err = String::from_utf8_lossy(&output.stderr);
-        let tail = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
+        let tail = err
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("")
+            .trim();
         return Err(format!("ffmpeg: {}", tail));
     }
     if !out_path.exists() {
@@ -420,7 +431,11 @@ mod cache_tests {
             .map(|e| e.file_name().to_string_lossy().to_string())
             .collect();
         left.sort();
-        assert_eq!(left, vec!["3.png".to_string(), "4.png".to_string()], "остаться должны свежие");
+        assert_eq!(
+            left,
+            vec!["3.png".to_string(), "4.png".to_string()],
+            "остаться должны свежие"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

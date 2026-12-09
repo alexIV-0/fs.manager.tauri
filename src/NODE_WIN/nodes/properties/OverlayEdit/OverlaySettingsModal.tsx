@@ -1,16 +1,18 @@
 // src/NODE_WIN/nodes/properties/OverlayEdit/OverlaySettingsModal.tsx
 
 import { useState, useRef, useEffect, useCallback } from 'react';
-import { commands, unwrap } from '@/Utils/specta';
-import { Box, Tabs, Tab, Tooltip, Typography } from '@mui/material';
+import { unwrap } from '@/Utils/specta';
 import { Check, Copy } from 'lucide-react';
-import { greyColor } from '@/Store/Color/grayColor';
+import { Button } from '@kit/ui/button';
+import { cn } from '@kit/ui/cn';
+import { Tabs, TabsList, TabsTrigger } from '@kit/ui/tabs';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
 import { OverlaySettings, OverlayFormatSettings, VideoFormat, defaultOverlaySettings, transferOverlayFormat } from './types';
 import { DEFAULT_MODAL_SIZE, MIN_MODAL_WIDTH, MIN_MODAL_HEIGHT, DEFAULT_PANEL_WIDTH, MIN_PANEL_WIDTH, MAX_PANEL_WIDTH } from './constants';
 import ModalShell from '../ModalShell';
 import OverlayCanvas from './OverlayCanvas';
 import OverlaySettingsPanel from './OverlaySettingsPanel';
-import { usePathStore } from '@/Store/Node/usePathStore';
+import { useWindowHost } from '../host';
 import { useUpstreamPreview } from '@/NODE_WIN/hooks/useUpstreamFile';
 import { toAbsolutePath, toStoredPath } from '@/Utils/projectPath';
 
@@ -36,6 +38,7 @@ interface OverlaySettingsModalProps {
 }
 
 export default function OverlaySettingsModal({ value, onSave, onClose }: OverlaySettingsModalProps) {
+	const host = useWindowHost();
 	const [settings, setSettings] = useState<OverlaySettings>(() => {
 		if (value) {
 			try {
@@ -50,7 +53,7 @@ export default function OverlaySettingsModal({ value, onSave, onClose }: Overlay
 
 	// Пути в settings.fg/bgFilePath хранятся в stored-форме (relative к проекту если внутри,
 	// иначе absolute). UI получает absolute и только после подтверждения существования файла.
-	const projectPath = usePathStore((s) => s.path);
+	const projectPath = host.useProjectPath();
 	const [effectiveFgPath, setEffectiveFgPath] = useState('');
 	const [effectiveBgPath, setEffectiveBgPath] = useState('');
 	const [fgDataUrl, setFgDataUrl] = useState('');
@@ -64,8 +67,8 @@ export default function OverlaySettingsModal({ value, onSave, onClose }: Overlay
 	// scaleW/scaleH из настроек). Пишется в настройки как любая правка — до Save не сохраняется.
 	const fgUp = useUpstreamPreview(['inputFG'], (p) => {
 		setEffectiveFgPath(p);
-		commands
-			.readMediaPreview(p)
+		host.files
+			.mediaPreview(p)
 			.then(unwrap)
 			.then((dataUrl) => {
 				setFgDataUrl(dataUrl);
@@ -98,24 +101,24 @@ export default function OverlaySettingsModal({ value, onSave, onClose }: Overlay
 	});
 	const bgUp = useUpstreamPreview(['inputBG'], (p) => {
 		setEffectiveBgPath(p);
-		commands.readMediaPreview(p).then((rp) => setBgDataUrl(unwrap(rp))).catch(() => {});
+		host.files.mediaPreview(p).then((rp) => setBgDataUrl(unwrap(rp))).catch(() => {});
 	});
 
 	useEffect(() => {
 		const fgAbs = settings.fgFilePath ? toAbsolutePath(settings.fgFilePath, projectPath) : '';
 		const bgAbs = settings.bgFilePath ? toAbsolutePath(settings.bgFilePath, projectPath) : '';
 		if (fgAbs) {
-			commands.checkFilePath(fgAbs, null).then((r) => {
+			host.files.check(fgAbs, null).then((r) => {
 				if (!unwrap(r) || fgUp.upstreamWins()) return;
 				setEffectiveFgPath(fgAbs);
-				commands.readMediaPreview(fgAbs).then((rp) => setFgDataUrl(unwrap(rp))).catch(() => {});
+				host.files.mediaPreview(fgAbs).then((rp) => setFgDataUrl(unwrap(rp))).catch(() => {});
 			}).catch(() => {});
 		}
 		if (bgAbs) {
-			commands.checkFilePath(bgAbs, null).then((r) => {
+			host.files.check(bgAbs, null).then((r) => {
 				if (!unwrap(r) || bgUp.upstreamWins()) return;
 				setEffectiveBgPath(bgAbs);
-				commands.readMediaPreview(bgAbs).then((rp) => setBgDataUrl(unwrap(rp))).catch(() => {});
+				host.files.mediaPreview(bgAbs).then((rp) => setBgDataUrl(unwrap(rp))).catch(() => {});
 			}).catch(() => {});
 		}
 		// eslint-disable-next-line react-hooks/exhaustive-deps
@@ -160,7 +163,7 @@ export default function OverlaySettingsModal({ value, onSave, onClose }: Overlay
 		fgUp.markManual();
 		setEffectiveFgPath(p);
 		const stored = toStoredPath(p, projectPath);
-		const dataUrl: string = await commands.readMediaPreview(p).then(unwrap).catch(() => '');
+		const dataUrl: string = await host.files.mediaPreview(p).then(unwrap).catch(() => '');
 		if (!dataUrl) {
 			setSettings((prev) => ({ ...prev, fgFilePath: stored }));
 			return;
@@ -193,17 +196,15 @@ export default function OverlaySettingsModal({ value, onSave, onClose }: Overlay
 			}
 			return next;
 		});
-	}, [projectPath]);
+	}, [projectPath, host]);
 
 	const handleBgFile = useCallback((p: string) => {
 		bgUp.markManual();
 		setEffectiveBgPath(p);
 		setSettings((prev) => ({ ...prev, bgFilePath: toStoredPath(p, projectPath) }));
-		commands.readMediaPreview(p).then((r) => setBgDataUrl(unwrap(r))).catch(() => {});
-	}, [projectPath]);
+		host.files.mediaPreview(p).then((r) => setBgDataUrl(unwrap(r))).catch(() => {});
+	}, [projectPath, host]);
 
-	const defColor = greyColor(80);
-	const labelColor = greyColor(55);
 	const activeLabel = FORMAT_TABS.find((t) => t.value === activeFormat)?.label ?? '';
 
 	return (
@@ -213,53 +214,43 @@ export default function OverlaySettingsModal({ value, onSave, onClose }: Overlay
 			onSave={handleSave}
 			config={SHELL_CONFIG}
 			headerCenter={
-				<Box sx={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 2 }}>
-					<Typography fontSize={13} fontWeight={500} color={defColor} sx={{ whiteSpace: 'nowrap' }}>
-						Overlay &amp; Offset
-					</Typography>
-					<Tabs
-						value={activeFormat}
-						onChange={(_, v) => handleFormatChange(v)}
-						sx={{
-							minHeight: 32,
-							'& .MuiTabs-indicator': { height: 2, backgroundColor: greyColor(70) },
-							'& .MuiTab-root': {
-								minHeight: 32, py: 0, px: 1.5, fontSize: 11,
-								color: labelColor, textTransform: 'none',
-								'&.Mui-selected': { color: defColor },
-							},
-						}}
-					>
-						{FORMAT_TABS.map((tab) => (
-							<Tab key={tab.value} value={tab.value} label={tab.label} disableRipple />
-						))}
+				<div className='flex flex-1 items-center justify-center gap-4'>
+					<span className='whitespace-nowrap text-[0.8125rem] font-medium text-ws-2'>Overlay &amp; Offset</span>
+					<Tabs value={activeFormat} onValueChange={(v) => handleFormatChange(v as VideoFormat)}>
+						<TabsList className='h-8 gap-0 rounded-none bg-transparent p-0'>
+							{FORMAT_TABS.map((tab) => (
+								<TabsTrigger
+									key={tab.value}
+									value={tab.value}
+									className='h-8 rounded-none border-b-2 border-transparent px-3 py-0 text-[0.6875rem] text-ws-4 hover:text-ws-2 data-[state=active]:border-ws-3 data-[state=active]:bg-transparent data-[state=active]:text-ws-2 data-[state=active]:shadow-none'
+								>
+									{tab.label}
+								</TabsTrigger>
+							))}
+						</TabsList>
 					</Tabs>
-				</Box>
+				</div>
 			}
 			headerExtra={
-				<Tooltip title={`Перенести слой из «${activeLabel}» в остальные форматы: размер — по короткой стороне кадра, положение — от того же угла или центра`}>
-					<Box
-						component='button'
-						onClick={handleCopyToAll}
-						sx={{
-							display: 'inline-flex',
-							alignItems: 'center',
-							gap: '4px',
-							px: 1,
-							py: '3px',
-							borderRadius: '3px',
-							fontSize: 11,
-							cursor: 'pointer',
-							whiteSpace: 'nowrap',
-							border: `1px solid ${greyColor(28)}`,
-							backgroundColor: 'transparent',
-							color: justCopied ? defColor : labelColor,
-							'&:hover': { color: defColor, backgroundColor: greyColor(25) },
-						}}
-					>
-						{justCopied ? <Check size={14} strokeWidth={1.5} /> : <Copy size={14} strokeWidth={1.5} />}
-						{justCopied ? 'Copied' : 'Copy to all formats'}
-					</Box>
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<Button
+							variant='ghost'
+							size='sm'
+							onClick={handleCopyToAll}
+							className={cn(
+								'h-auto gap-1 rounded-[3px] border border-border bg-transparent px-2 py-[3px] text-[0.6875rem] font-normal hover:bg-ws-hover hover:text-ws-2 [&_svg]:size-3.5',
+								justCopied ? 'text-ws-2' : 'text-ws-4',
+							)}
+						>
+							{justCopied ? <Check size={14} strokeWidth={1.5} /> : <Copy size={14} strokeWidth={1.5} />}
+							{justCopied ? 'Copied' : 'Copy to all formats'}
+						</Button>
+					</TooltipTrigger>
+					{/* Окно настроек лежит поверх всего (z 9999) — подсказка должна быть выше. */}
+					<TooltipContent className='z-[10000] max-w-[300px] px-2 py-1 text-[0.6875rem]'>
+						{`Перенести слой из «${activeLabel}» в остальные форматы: размер — по короткой стороне кадра, положение — от того же угла или центра`}
+					</TooltipContent>
 				</Tooltip>
 			}
 			canvasSlot={

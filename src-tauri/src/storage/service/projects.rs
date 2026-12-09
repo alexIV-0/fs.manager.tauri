@@ -23,7 +23,11 @@ impl StorageService {
         // опросе дельт, пока с ним работают.
         self.touch_project(project_id);
         let pid = project_id.to_string();
-        if self.with_sync(move |s| s.index.tree_at(&pid)).await?.is_some() {
+        if self
+            .with_sync(move |s| s.index.tree_at(&pid))
+            .await?
+            .is_some()
+        {
             return Ok(());
         }
 
@@ -33,7 +37,10 @@ impl StorageService {
 
         // Пока ждали лок, обход мог сделать сосед.
         let pid = project_id.to_string();
-        let done = self.with_sync(move |s| s.index.tree_at(&pid)).await?.is_some();
+        let done = self
+            .with_sync(move |s| s.index.tree_at(&pid))
+            .await?
+            .is_some();
         let mut sidecars_dirty = 0u8;
         if !done {
             let mut g = self.sync_mut().await;
@@ -214,7 +221,10 @@ impl StorageService {
         let mut removed = removed;
         // Папки — ПОСЛЕ файлов: пока копии внутри не ушли в корзину, папка не пуста.
         if !report.folder_deletes.is_empty() {
-            match self.apply_remote_folder_deletes(&report.folder_deletes).await {
+            match self
+                .apply_remote_folder_deletes(&report.folder_deletes)
+                .await
+            {
                 Ok(r) => removed.extend(r),
                 Err(e) => eprintln!("[storage] удаление папок из облака, проект {project_id}: {e}"),
             }
@@ -404,12 +414,7 @@ impl StorageService {
         };
         let pid = project_id.clone();
         let found = self
-            .with_sync(move |s| {
-                Ok(s.index
-                    .projects(None)?
-                    .into_iter()
-                    .find(|p| p.id == pid))
-            })
+            .with_sync(move |s| Ok(s.index.projects(None)?.into_iter().find(|p| p.id == pid)))
             .await?;
         let (owner_dir, project_dir) = self
             .dirs()
@@ -484,7 +489,10 @@ impl StorageService {
         };
 
         let entry = self
-            .with_sync(move |s| s.index.entry_by_path(&loc.project_id, &loc.folder_path, &loc.name))
+            .with_sync(move |s| {
+                s.index
+                    .entry_by_path(&loc.project_id, &loc.folder_path, &loc.name)
+            })
             .await?;
 
         Ok(match entry {
@@ -538,7 +546,10 @@ impl StorageService {
         let Some(entry) = self
             .with_sync({
                 let loc = loc.clone();
-                move |s| s.index.entry_by_path(&loc.project_id, &loc.folder_path, &loc.name)
+                move |s| {
+                    s.index
+                        .entry_by_path(&loc.project_id, &loc.folder_path, &loc.name)
+                }
             })
             .await?
         else {

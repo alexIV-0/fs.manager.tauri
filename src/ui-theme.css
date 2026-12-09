@@ -1,0 +1,87 @@
+/*
+ * Общая тема всех окон программы: Tailwind + kit/ui (openspec/changes/move-program-ui-to-tailwind).
+ *
+ * Подключается во всех четырёх входах (main, mainNode, mainLogWindow, mainPreview).
+ * Имена и значения переменных — как у сайта в тёмной теме
+ * (innovation-hub/app/globals.css, скин «yuver»): окна плагинов должны выглядеть
+ * одинаково в программе и на сайте. Меняется тема сайта — сверить этот блок.
+ * Цвета групп нод и типов данных сюда не входят: они приходят из словарей.
+ */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+	:root {
+		--background: 220 28% 12%;
+		--foreground: 210 33% 96%;
+		--card: 225 24% 18%;
+		--card-foreground: 214 20% 90%;
+		--popover: 225 24% 18%;
+		--popover-foreground: 214 20% 90%;
+		--primary: 214 88% 66%;
+		--primary-foreground: 224 44% 11%;
+		--primary-hover: 214 88% 72%;
+		--secondary: 225 17% 24%;
+		--secondary-foreground: 214 23% 84%;
+		--muted: 225 18% 21%;
+		--muted-foreground: 215 13% 65%;
+		--accent: 214 88% 66%;
+		--accent-foreground: 220 38% 10%;
+		--destructive: 0 84% 60%;
+		--destructive-foreground: 0 0% 98%;
+		--border: 224 18% 34%;
+		--input: 224 18% 34%;
+		--ring: 214 88% 66%;
+		--surface-1: 225 28% 15%;
+		--surface-2: 225 24% 19%;
+		--surface-3: 224 20% 23%;
+		--surface-overlay: 220 35% 7%;
+		--success: 150 72% 47%;
+		--warning: 40 90% 58%;
+		--info: 204 94% 60%;
+		--violet: 265 85% 70%;
+		/* Множители скругления и отступов — как у сайта. Пользователь меняет их ползунками
+		   (раздел «Вид» в настройках, src/Utils/uiScale.ts); размер шрифта — font-size у <html>. */
+		--radius-scale: 1;
+		--space: 1;
+
+		--ws-well: 220 37% 8%;
+		--ws-panel: 226 26% 15.5%;
+		--ws-node: 226 24% 19%;
+		--ws-control: 222 26% 17%;
+		--ws-raised: 222 30% 20%;
+		--ws-bubble: 222 24% 27%;
+		--ws-hover: 221 31% 21%;
+		--ws-text-1: 217 31% 95%;
+		--ws-text-2: 220 14% 79%;
+		--ws-text-3: 220 10% 64%;
+		--ws-text-4: 221 9% 50%;
+		--ws-text-5: 224 13% 40%;
+		--ws-out: 153 60% 53%;
+		--ws-playhead: 18 100% 50%;
+		--ws-accent: var(--primary);
+		--ws-action: var(--primary);
+		--ws-action-hover: var(--primary-hover);
+		--ws-select: var(--primary);
+
+		/* Шрифт программы; окна плагинов на сайте возьмут шрифт сайта через ту же переменную. */
+		--font-body: 'Montserrat';
+		--font-heading: 'Montserrat';
+	}
+
+	/* Как у сайта (globals.css): голый `border` у элементов kit/ui берёт цвет темы, а не серый по умолчанию. */
+	* {
+		@apply border-border;
+	}
+
+	html,
+	body,
+	#root {
+		height: 100%;
+	}
+
+	body {
+		@apply bg-background font-sans text-foreground antialiased;
+	}
+}

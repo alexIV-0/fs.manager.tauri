@@ -1,15 +1,17 @@
 // src/NODE_WIN/nodes/properties/KeyingEdit/KeyingPanel.tsx
 
 import { memo, useRef, useCallback } from 'react';
-import { commands, unwrap } from '@/Utils/specta';
-import { Box, Divider, Tooltip, Typography } from '@mui/material';
+import { unwrap } from '@/Utils/specta';
 import { Pipette } from 'lucide-react';
-import { greyColor } from '@/Store/Color/grayColor';
+import { Button } from '@kit/ui/button';
+import { Separator } from '@kit/ui/separator';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
 import PanelSlider from '../PanelSlider';
-import { MyPopoverColor } from '@/MAIN_WIN/Universal/MyPopoverColor';
+import { MyPopoverColor } from '@/components/MyPopoverColor';
 import { SectionLabel, CheckboxRow, FilePickerButton } from '../PanelUI';
 import { KeyingSettings } from './types';
 import { type PixelInfo } from './KeyingPreview';
+import { useWindowHost } from '../host';
 
 function fileBasename(p: string): string {
 	return p.split(/[/\\]/).pop() ?? p;
@@ -26,11 +28,7 @@ interface KeyingPanelProps {
 }
 
 function KeyingPanel({ settings, onChange, width, filePath, onSelectFile, onEyedropperStart, hoveredPixel }: KeyingPanelProps) {
-	const border = greyColor(25);
-	const labelColor = greyColor(50);
-	const defColor = greyColor(80);
-	const btnBg = greyColor(20);
-	const btnActiveBg = greyColor(38);
+	const host = useWindowHost();
 
 	const settingsRef = useRef(settings);
 	settingsRef.current = settings;
@@ -39,14 +37,14 @@ function KeyingPanel({ settings, onChange, width, filePath, onSelectFile, onEyed
 	// can't: in WKWebView the File object has no `.path`, so the preview would get a
 	// bare filename and fail to load. Mirrors VideoAdjustPanel.
 	const selectPreviewFile = useCallback(() => {
-		commands
-			.selectFiles({
+		host.files
+			.pick({
 				multiSelect: false,
 				filters: [{ name: 'Media', extensions: ['mp4', 'mov', 'avi', 'mkv', 'webm', 'mts', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'tiff'] }],
 			})
 			.then((r) => { const paths = unwrap(r); if (paths?.length > 0) onSelectFile(paths[0]); })
 			.catch(() => {});
-	}, [onSelectFile]);
+	}, [onSelectFile, host]);
 
 	const { chromakey, colorkey, lumakey, despill, edge } = settings;
 
@@ -76,119 +74,82 @@ function KeyingPanel({ settings, onChange, width, filePath, onSelectFile, onEyed
 
 	// Eyedropper color row is Keying-specific — kept inline
 	const renderColorRow = (currentColor: string, onColorChange: (c: string) => void, eyedropperTarget: 'chromakey' | 'colorkey' | 'despill') => (
-		<Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.5 }}>
-			<Typography sx={{ fontSize: 11, color: labelColor, flexShrink: 0 }}>Color</Typography>
+		<div className='mb-1 flex items-center gap-2'>
+			<span className='shrink-0 text-[0.6875rem] text-ws-4'>Color</span>
 			<MyPopoverColor color={currentColor} onChange={onColorChange} size={22} />
-			<Typography sx={{ fontSize: 10, color: labelColor, fontFamily: 'monospace' }}>{currentColor}</Typography>
-			<Tooltip title='Pick color from preview' placement='top'>
-				<Box
-					component='button'
-					onClick={() => onEyedropperStart(eyedropperTarget)}
-					sx={{
-						ml: 'auto',
-						display: 'inline-flex',
-						alignItems: 'center',
-						justifyContent: 'center',
-						width: 24,
-						height: 24,
-						borderRadius: '4px',
-						border: `1px solid ${border}`,
-						backgroundColor: btnBg,
-						color: labelColor,
-						cursor: 'pointer',
-						'&:hover': { backgroundColor: btnActiveBg, color: defColor },
-					}}
-				>
-					<Pipette size={13} />
-				</Box>
+			<span className='font-mono text-[0.625rem] text-ws-4'>{currentColor}</span>
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<Button
+						variant='ghost'
+						size='icon'
+						onClick={() => onEyedropperStart(eyedropperTarget)}
+						className='ml-auto h-6 w-6 rounded border border-border bg-ws-control text-ws-4 hover:bg-ws-bubble hover:text-ws-2 [&_svg]:size-[13px]'
+					>
+						<Pipette size={13} />
+					</Button>
+				</TooltipTrigger>
+				{/* Окно настроек лежит поверх всего (z 9999) — подсказка должна быть выше. */}
+				<TooltipContent side='top' className='z-[10000] px-2 py-1 text-[0.6875rem]'>
+					Pick color from preview
+				</TooltipContent>
 			</Tooltip>
-		</Box>
+		</div>
 	);
 
 	return (
-		<Box
-			className='nodrag'
-			sx={{
-				width,
-				minWidth: width,
-				maxWidth: width,
-				backgroundColor: greyColor(15),
-				borderLeft: `1px solid ${border}`,
-				display: 'flex',
-				flexDirection: 'column',
-				overflowY: 'auto',
-				overflowX: 'hidden',
-				flexShrink: 0,
-			}}
+		<div
+			className='nodrag flex shrink-0 flex-col overflow-y-auto overflow-x-hidden border-l border-border bg-ws-panel'
+			style={{ width, minWidth: width, maxWidth: width }}
 		>
 			{/* ══ FILE ══════════════════════════════════════════════════════════ */}
-			<Box sx={{ p: 1.5, pb: 1 }}>
+			<div className='p-3 pb-2'>
 				<SectionLabel>File</SectionLabel>
 
 				<FilePickerButton filePath={filePath} onClick={selectPreviewFile} tooltipTitle='Select video/image for keying preview'>
 					{filePath ? fileBasename(filePath) : 'Select file...'}
 				</FilePickerButton>
-			</Box>
+			</div>
 
 			{/* ── RGBA info — updates on hover over keyed preview ────────────── */}
-			<Box
-				sx={{
-					mx: 1.5,
-					mb: 1,
-					px: 1,
-					py: 0.6,
-					borderRadius: '4px',
-					backgroundColor: greyColor(10),
-					border: `1px solid ${border}`,
-					display: 'flex',
-					alignItems: 'center',
-					gap: 0.5,
-					minHeight: 26,
-				}}
-			>
+			<div className='mx-3 mb-2 flex min-h-[26px] items-center gap-1 rounded border border-border bg-ws-well px-2 py-[5px]'>
 				{hoveredPixel ? (
 					<>
-						<Box
-							sx={{
-								width: 14,
-								height: 14,
-								borderRadius: '2px',
-								flexShrink: 0,
-								backgroundColor: `rgba(${hoveredPixel.r},${hoveredPixel.g},${hoveredPixel.b},1)`,
-								border: `1px solid ${greyColor(35)}`,
-							}}
+						<div
+							className='h-3.5 w-3.5 shrink-0 rounded-2 border border-border'
+							style={{ backgroundColor: `rgba(${hoveredPixel.r},${hoveredPixel.g},${hoveredPixel.b},1)` }}
 						/>
 						{[
-							{ label: 'R', value: hoveredPixel.r, color: '#e06c75' },
-							{ label: 'G', value: hoveredPixel.g, color: '#98c379' },
-							{ label: 'B', value: hoveredPixel.b, color: '#61afef' },
-							{ label: 'A', value: hoveredPixel.a, color: '#c678dd' },
+							{ label: 'R', value: hoveredPixel.r, color: 'text-destructive' },
+							{ label: 'G', value: hoveredPixel.g, color: 'text-success' },
+							{ label: 'B', value: hoveredPixel.b, color: 'text-info' },
+							{ label: 'A', value: hoveredPixel.a, color: 'text-violet' },
 						].map(({ label, value, color }) => (
-							<Box key={label} sx={{ display: 'flex', alignItems: 'baseline', gap: '2px' }}>
-								<Typography sx={{ fontSize: 9, color, fontFamily: 'monospace', lineHeight: 1 }}>{label}</Typography>
-								<Typography sx={{ fontSize: 10, color: greyColor(80), fontFamily: 'monospace', lineHeight: 1, minWidth: 24, textAlign: 'right' }}>
+							<div key={label} className='flex items-baseline gap-0.5'>
+								<span className={`font-mono text-[0.5625rem] leading-none ${color}`}>{label}</span>
+								<span className='min-w-6 text-right font-mono text-[0.625rem] leading-none text-ws-2'>
 									{value}
-								</Typography>
-							</Box>
+								</span>
+							</div>
 						))}
-						<Typography sx={{ fontSize: 9, color: greyColor(45), fontFamily: 'monospace', ml: 0.5 }}>
+						<span className='ml-1 font-mono text-[0.5625rem] text-ws-5'>
 							{Math.round((hoveredPixel.a / 255) * 100)}%α
-						</Typography>
+						</span>
 					</>
 				) : (
-					<Typography sx={{ fontSize: 10, color: greyColor(30), fontFamily: 'monospace' }}>hover keying preview → RGBA</Typography>
+					<span className='font-mono text-[0.625rem] text-ws-5'>hover keying preview → RGBA</span>
 				)}
-			</Box>
+			</div>
 
-			<Divider sx={{ borderColor: border }} />
+			<Separator />
 
 			{/* ══ CHROMAKEY ═════════════════════════════════════════════════════ */}
-			<Box sx={{ p: 1.5, pb: 1 }}>
+			<div className='p-3 pb-2'>
 				<CheckboxRow
 					label='Chromakey'
 					checked={chromakey.enabled}
 					onChange={() => onChange({ ...settings, chromakey: { ...chromakey, enabled: !chromakey.enabled } })}
-					accentColor='#4caf50'
+					accentColor='hsl(var(--success))'
 				/>
 
 				{chromakey.enabled && (
@@ -223,17 +184,17 @@ function KeyingPanel({ settings, onChange, width, filePath, onSelectFile, onEyed
 						/>
 					</>
 				)}
-			</Box>
+			</div>
 
-			<Divider sx={{ borderColor: border }} />
+			<Separator />
 
 			{/* ══ COLORKEY ══════════════════════════════════════════════════════ */}
-			<Box sx={{ p: 1.5, pb: 1 }}>
+			<div className='p-3 pb-2'>
 				<CheckboxRow
 					label='Colorkey'
 					checked={colorkey.enabled}
 					onChange={() => onChange({ ...settings, colorkey: { ...colorkey, enabled: !colorkey.enabled } })}
-					accentColor='#ff9800'
+					accentColor='hsl(var(--warning))'
 				/>
 
 				{colorkey.enabled && (
@@ -263,17 +224,17 @@ function KeyingPanel({ settings, onChange, width, filePath, onSelectFile, onEyed
 						/>
 					</>
 				)}
-			</Box>
+			</div>
 
-			<Divider sx={{ borderColor: border }} />
+			<Separator />
 
 			{/* ══ LUMAKEY ═══════════════════════════════════════════════════════ */}
-			<Box sx={{ p: 1.5, pb: 1 }}>
+			<div className='p-3 pb-2'>
 				<CheckboxRow
 					label='Lumakey'
 					checked={lumakey.enabled}
 					onChange={() => onChange({ ...settings, lumakey: { ...lumakey, enabled: !lumakey.enabled } })}
-					accentColor='#9c27b0'
+					accentColor='hsl(var(--violet))'
 				/>
 
 				{lumakey.enabled && (
@@ -313,17 +274,17 @@ function KeyingPanel({ settings, onChange, width, filePath, onSelectFile, onEyed
 						/>
 					</>
 				)}
-			</Box>
+			</div>
 
-			<Divider sx={{ borderColor: border }} />
+			<Separator />
 
 			{/* ══ DESPILL ═══════════════════════════════════════════════════════ */}
-			<Box sx={{ p: 1.5, pb: 1 }}>
+			<div className='p-3 pb-2'>
 				<CheckboxRow
 					label='Despill'
 					checked={despill.enabled}
 					onChange={() => onChange({ ...settings, despill: { ...despill, enabled: !despill.enabled } })}
-					accentColor='#00bcd4'
+					accentColor='hsl(var(--info))'
 				/>
 
 				{despill.enabled && (
@@ -364,12 +325,12 @@ function KeyingPanel({ settings, onChange, width, filePath, onSelectFile, onEyed
 						/>
 					</>
 				)}
-			</Box>
+			</div>
 
-			<Divider sx={{ borderColor: border }} />
+			<Separator />
 
 			{/* ══ EDGE REFINEMENT ═══════════════════════════════════════════════ */}
-			<Box sx={{ p: 1.5 }}>
+			<div className='p-3'>
 				<SectionLabel>Edge Refinement</SectionLabel>
 
 				<PanelSlider
@@ -405,8 +366,8 @@ function KeyingPanel({ settings, onChange, width, filePath, onSelectFile, onEyed
 						onChange({ ...s, edge: { ...s.edge, blur: parseFloat(v.toFixed(1)) } });
 					}}
 				/>
-			</Box>
-		</Box>
+			</div>
+		</div>
 	);
 }
 

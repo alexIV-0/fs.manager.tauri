@@ -1,6 +1,6 @@
 // src/NODE_WIN/nodes/properties/VideoAdjustEdit/types.ts
 
-import { defaultEncodeSettings, type EncodeSettings } from '@/Utils/ffmpegCaps';
+import { defaultEncodeSettings, type EncodeSettings } from '@kit/media/ffmpegCaps';
 
 export interface BgAdjustSettings {
 	blur: number;       // 0–50 px

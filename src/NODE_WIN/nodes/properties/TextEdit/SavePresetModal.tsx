@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { SavePresetModalProps } from './types';
 import { loadIndex, saveIndex, savePresetText, generateId } from './presetUtils';
+import { useWindowHost } from '../host';
 
 export function SavePresetModal({
 	initialText,
@@ -15,6 +16,7 @@ export function SavePresetModal({
 	borderColor,
 	defColor,
 }: SavePresetModalProps) {
+	const host = useWindowHost();
 	const [text, setText] = useState(initialText);
 	const [name, setName] = useState(editItem?.name ?? '');
 	const [description, setDescription] = useState(editItem?.description ?? '');
@@ -42,7 +44,7 @@ export function SavePresetModal({
 		}
 		setSaving(true);
 		try {
-			const index = await loadIndex();
+			const index = await loadIndex(host.files);
 
 			if (editItem) {
 				const updated = index.map((item) =>
@@ -50,15 +52,15 @@ export function SavePresetModal({
 						? { ...item, name: name.trim(), description: description.trim(), language: initialLanguage }
 						: item,
 				);
-				await saveIndex(updated);
-				await savePresetText(editItem.id, text);
+				await saveIndex(host.files, updated);
+				await savePresetText(host.files, editItem.id, text);
 			} else {
 				const id = generateId();
-				await saveIndex([
+				await saveIndex(host.files, [
 					...index,
 					{ id, name: name.trim(), description: description.trim(), language: initialLanguage },
 				]);
-				await savePresetText(id, text);
+				await savePresetText(host.files, id, text);
 			}
 
 			onSaved();
@@ -148,7 +150,7 @@ export function SavePresetModal({
 					<div style={{ width: 240, display: 'flex', flexDirection: 'column', padding: 12, gap: 10 }}>
 						<div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
 							<span style={{ fontSize: 11, color: defColor, opacity: 0.6 }}>
-								Name <span style={{ color: '#e06c75' }}>*</span>
+								Name <span style={{ color: 'hsl(var(--destructive))' }}>*</span>
 							</span>
 							<input
 								value={name}
@@ -157,9 +159,9 @@ export function SavePresetModal({
 									setNameError(false);
 								}}
 								placeholder='Preset name...'
-								style={{ ...inputStyle, border: `1px solid ${nameError ? '#e06c75' : borderColor}` }}
+								style={{ ...inputStyle, border: `1px solid ${nameError ? 'hsl(var(--destructive))' : borderColor}` }}
 							/>
-							{nameError && <span style={{ fontSize: 10, color: '#e06c75' }}>Name is required</span>}
+							{nameError && <span style={{ fontSize: 10, color: 'hsl(var(--destructive))' }}>Name is required</span>}
 						</div>
 
 						<div style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: 1 }}>
@@ -179,8 +181,8 @@ export function SavePresetModal({
 								padding: '7px 0',
 								borderRadius: 4,
 								border: 'none',
-								backgroundColor: saving ? '#555' : '#4a9eff',
-								color: '#fff',
+								backgroundColor: saving ? 'hsl(var(--muted))' : 'hsl(var(--primary))',
+								color: saving ? 'hsl(var(--muted-foreground))' : 'hsl(var(--primary-foreground))',
 								fontSize: 12,
 								cursor: saving ? 'not-allowed' : 'pointer',
 								fontWeight: 500,

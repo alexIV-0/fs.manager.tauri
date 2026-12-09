@@ -1,9 +1,14 @@
-import { useState, useEffect } from 'react';
-import { Box, Button, Checkbox, Chip, FormControlLabel, IconButton, Stack, TextField, Typography } from '@mui/material';
-import { NumInput } from '@/components/NumInput';
-import { TimecodeInput } from '@/components/TimecodeInput';
+// Панель настроек выбранного свойства (элемент data.properties в ui.json).
+// Общие поля — id, label, tooltip, required, isInput, acceptedTypes, outputType; дальше — поля
+// конкретного controlType. Цвет типа контрола — из реестра types.ts, инлайн-стилем.
+import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
-import { greyColor } from '@/Store/Color/grayColor';
+import { Button } from '@kit/ui/button';
+import { Checkbox } from '@kit/ui/checkbox';
+import { Input } from '@kit/ui/input';
+import { NumberInput } from '@kit/ui/number-input';
+import { cn } from '@kit/ui/cn';
+import { TimecodeInput } from '@/components/TimecodeInput';
 import type { UiPropertyData } from './types';
 import { CONTROL_TYPE_COLORS, TEXT_EDIT_LANGUAGES, OUTPUT_TYPES } from './types';
 import { ALL_ADDABLE_TYPES } from '@/NODE_WIN/definitions/types';
@@ -12,6 +17,17 @@ import { OptionsPickerModal } from './OptionsPickerModal';
 import { TooltipEditorModal } from './TooltipEditorModal';
 import { CONVERT_THEMES } from '@/NODE_WIN/nodes/properties/ConvertEdit/convertThemes';
 import { NUMERIC_FORMATS, numericConfigFor } from '@/Utils/numericFormat';
+import {
+	BuilderDialog,
+	EditButton,
+	JsonComment,
+	JsonField,
+	JsonSelect,
+	JsonString,
+	ToggleChip,
+	dialogButtonClass,
+	jsonInputClass,
+} from './jsonUi';
 
 interface PropertySettingsPanelProps {
 	property: UiPropertyData;
@@ -21,51 +37,55 @@ interface PropertySettingsPanelProps {
 	onClose: () => void;
 }
 
-/** Compact JSON-style field row */
-function JsonField({ label, children }: { label: string; children: React.ReactNode }) {
-	const gray60 = greyColor(60);
+/** Колонка ключей панели: ключи выровнены вправо. */
+const keyCol = 'min-w-[120px] text-right';
+
+/** Строка панели свойства. */
+function Field({ label, children }: { label: string; children?: React.ReactNode }) {
 	return (
-		<Stack direction='row' gap={0} alignItems='flex-start' sx={{ py: 0.2, px: 0.5, '&:hover': { bgcolor: 'rgba(255,255,255,0.015)' } }}>
-			<Box sx={{ width: 16, flexShrink: 0 }} />
-			<Box
-				component='span'
-				sx={{
-					color: '#89b4fa',
-					fontFamily: 'monospace',
-					fontSize: 13,
-					minWidth: 120,
-					textAlign: 'right',
-					mr: 0.5,
-					pt: 0.3,
-				}}
-			>
-				"{label}"
-			</Box>
-			<Box component='span' sx={{ color: gray60, fontFamily: 'monospace', fontSize: 13, mx: 0.5, pt: 0.3 }}>
-				:
-			</Box>
-			<Box sx={{ ml: 1, flex: 1, minWidth: 0 }}>{children}</Box>
-		</Stack>
+		<JsonField label={label} labelClassName={keyCol}>
+			{children}
+		</JsonField>
 	);
 }
 
-/** String value in quotes, green */
-function JsonString({ value, placeholder }: { value: string; placeholder?: string }) {
-	return value ? (
-		<Box component='span' sx={{ color: '#a6e3a1', fontFamily: 'monospace', fontSize: 13 }}>
-			<span style={{ color: '#a6e3a1' }}>"</span>
-			{value}
-			<span style={{ color: '#a6e3a1' }}>"</span>
-		</Box>
-	) : (
-		<Box component='span' sx={{ color: greyColor(60), fontFamily: 'monospace', fontSize: 13, fontStyle: 'italic' }}>
-			{placeholder ?? '""'}
-		</Box>
+const lineInput = cn(jsonInputClass, 'border-b border-transparent focus:border-ring');
+const numClass = 'h-6 border-transparent shadow-none focus-within:border-ring';
+const numInputClass = 'px-1 font-mono text-[0.8125rem] text-warning';
+/** TimecodeInput не принимает className — его вид задаётся стилем (цвет — переменная темы). */
+const timecodeStyle = (width: number): React.CSSProperties => ({
+	background: 'transparent',
+	border: 'none',
+	outline: 'none',
+	color: 'hsl(var(--warning))',
+	fontFamily: 'monospace',
+	fontSize: 13,
+	width,
+	padding: '2px 4px',
+});
+
+/** Флажок в строке панели. */
+function BoolBox({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
+	return <Checkbox checked={checked} onCheckedChange={(v) => onChange(v === true)} className='my-0.5' />;
+}
+
+/** Значение-«пилюля» с кнопкой правки (outputType, language). */
+function PickedValue({ value, tone, onEdit }: { value: string; tone: 'warning' | 'success'; onEdit: () => void }) {
+	return (
+		<>
+			<button
+				type='button'
+				onClick={onEdit}
+				className={cn('rounded bg-ws-control px-1 py-0.5 font-mono text-[0.8125rem] hover:opacity-80', tone === 'warning' ? 'text-warning' : 'text-success')}
+			>
+				"{value}"
+			</button>
+			<EditButton onClick={onEdit} />
+		</>
 	);
 }
 
 export function PropertySettingsPanel({ property, outputSourceId, allPropertyIds, onChange, onClose }: PropertySettingsPanelProps) {
-	const gray40 = greyColor(40);
 	const typeColor = CONTROL_TYPE_COLORS[property.controlType] ?? '#aaa';
 
 	const cp = { ...property.controlProps };
@@ -82,586 +102,355 @@ export function PropertySettingsPanel({ property, outputSourceId, allPropertyIds
 	const [outputTypeModalOpen, setOutputTypeModalOpen] = useState(false);
 	const [languageModalOpen, setLanguageModalOpen] = useState(false);
 
-	// Inline input style
-	const inp = (w: number, color: string) => ({
-		background: 'transparent',
-		border: 'none',
-		outline: 'none',
-		color,
-		fontFamily: 'monospace',
-		fontSize: 13,
-		width: w,
-		padding: '2px 4px',
-	});
-
-	const selStyle: React.CSSProperties = {
-		background: 'transparent',
-		border: `1px solid ${gray40}`,
-		outline: 'none',
-		color: '#cdd6f4',
-		fontFamily: 'monospace',
-		fontSize: 13,
-		padding: '2px 4px',
-		borderRadius: 4,
-	};
-
 	// Числовые контролы (slider/valueRange): формат решает, какие поля показывать
 	// и чем вводить границы — таймкодом HH:MM:SS или числом.
 	const numCfg = numericConfigFor(property.controlType, cp);
 	const isTimecode = numCfg.format === 'timecode';
 	const numFormatSelect = (
-		<JsonField label='format'>
-			<select value={numCfg.format} onChange={(e) => setCp('format', e.target.value)} style={selStyle}>
-				{NUMERIC_FORMATS.map((f) => (
-					<option key={f} value={f} style={{ background: '#1e1e2e', color: '#cdd6f4' }}>
-						{f}
-					</option>
-				))}
-			</select>
-		</JsonField>
+		<Field label='format'>
+			<JsonSelect value={numCfg.format} options={NUMERIC_FORMATS.map((f) => ({ value: f }))} onChange={(v) => setCp('format', v)} className='text-ws-1' />
+		</Field>
 	);
 	const numDecimals =
 		numCfg.format === 'float' ? (
-			<JsonField label='decimals'>
-				<NumInput value={numCfg.decimals} onChange={(v) => setCp('decimals', v)} style={inp(40, '#fab387')} integer />
-			</JsonField>
+			<Field label='decimals'>
+				<NumberInput
+					value={numCfg.decimals}
+					onCommit={(v) => v !== null && setCp('decimals', v)}
+					allowEmpty={false}
+					className={cn(numClass, 'w-[48px]')}
+					inputClassName={numInputClass}
+				/>
+			</Field>
 		) : null;
 	const numStep = (
-		<JsonField label='step'>
-			<Stack direction='row' alignItems='center' gap={0.5}>
-				<NumInput value={numCfg.step} onChange={(v) => setCp('step', v)} style={inp(60, '#fab387')} />
-				{isTimecode && (
-					<Box component='span' sx={{ color: greyColor(50), fontFamily: 'monospace', fontSize: 10, fontStyle: 'italic' }}>
-						в секундах
-					</Box>
-				)}
-			</Stack>
-		</JsonField>
+		<Field label='step'>
+			<NumberInput
+				value={numCfg.step}
+				onCommit={(v) => v !== null && setCp('step', v)}
+				allowEmpty={false}
+				decimals={6}
+				className={cn(numClass, 'w-[68px]')}
+				inputClassName={numInputClass}
+			/>
+			{isTimecode && <span className='font-mono text-[0.625rem] italic text-ws-4'>в секундах</span>}
+		</Field>
 	);
 	const numOverride = (
-		<JsonField label='allowManualOverride'>
-			<Checkbox size='small' checked={numCfg.allowManualOverride} onChange={(e) => setCp('allowManualOverride', e.target.checked)} sx={{ py: 0 }} />
-		</JsonField>
+		<Field label='allowManualOverride'>
+			<BoolBox checked={numCfg.allowManualOverride} onChange={(v) => setCp('allowManualOverride', v)} />
+		</Field>
 	);
-	/** Ввод одной границы/значения: таймкод HH:MM:SS либо число. */
-	const numBound = (value: number, onChange: (v: number) => void, w = 70) =>
+	/** Ввод одной границы/значения: таймкод HH:MM:SS либо число (дробное, со знаком). */
+	const numBound = (value: number, onBound: (v: number) => void, w = 70) =>
 		isTimecode ? (
-			<TimecodeInput value={value} onChange={onChange} min={0} style={inp(w + 20, '#fab387')} />
+			<TimecodeInput value={value} onChange={onBound} min={0} style={timecodeStyle(w + 20)} />
 		) : (
-			<NumInput value={value} onChange={onChange} style={inp(w, '#fab387')} />
+			// Ширина считается из аргумента — поэтому обёртка со style
+			<div style={{ width: w + 8 }}>
+				<NumberInput
+					value={value}
+					onCommit={(v) => v !== null && onBound(v)}
+					allowEmpty={false}
+					min={null}
+					decimals={6}
+					className={numClass}
+					inputClassName={numInputClass}
+				/>
+			</div>
 		);
 
 	return (
-		<Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-			{/* Header */}
-			<Stack
-				direction='row'
-				justifyContent='space-between'
-				alignItems='center'
-				sx={{ px: 1.5, py: 1, borderBottom: `1px solid ${gray40}`, flexShrink: 0 }}
-			>
-				<Stack direction='row' gap={0.75} alignItems='center'>
-					<Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: typeColor, flexShrink: 0 }} />
-					<Box component='span' sx={{ color: typeColor, fontFamily: 'monospace', fontSize: 11 }}>
+		<div className='flex h-full flex-col'>
+			{/* Шапка */}
+			<div className='flex shrink-0 items-center justify-between border-b border-border px-3 py-2'>
+				<div className='flex items-center gap-1.5'>
+					<span className='h-2 w-2 shrink-0 rounded-full' style={{ backgroundColor: typeColor }} />
+					<span className='font-mono text-[0.6875rem]' style={{ color: typeColor }}>
 						{property.controlType}
-					</Box>
-				</Stack>
-				<IconButton size='small' onClick={onClose} sx={{ p: 0.25 }}>
-					<X size={14} />
-				</IconButton>
-			</Stack>
+					</span>
+				</div>
+				<Button variant='ghost' size='icon' className='h-6 w-6' onClick={onClose} aria-label='Закрыть'>
+					<X className='!size-3.5' />
+				</Button>
+			</div>
 
-			{/* JSON fields */}
-			<Box sx={{ flex: 1, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 0 }}>
-				{/* id */}
-				<JsonField label='id'>
-					<input value={property.id} onChange={(e) => setProp('id', e.target.value.replace(/\s/g, ''))} style={inp(140, '#cdd6f4')} />
-				</JsonField>
+			{/* Поля */}
+			<div className='flex flex-1 flex-col overflow-auto'>
+				<Field label='id'>
+					<input value={property.id} onChange={(e) => setProp('id', e.target.value.replace(/\s/g, ''))} className={cn(lineInput, 'w-[140px] text-ws-1')} />
+				</Field>
 
-				{/* controlType */}
-				<JsonField label='controlType'>
-					<Box component='span' sx={{ color: typeColor, fontFamily: 'monospace', fontSize: 13 }}>
+				<Field label='controlType'>
+					<span className='font-mono text-[0.8125rem]' style={{ color: typeColor }}>
 						"{property.controlType}"
-					</Box>
-				</JsonField>
+					</span>
+				</Field>
 
-				{/* label */}
-				<JsonField label='label'>
-					<input value={cp.label ?? ''} onChange={(e) => setCp('label', e.target.value)} style={inp(160, '#cdd6f4')} />
-				</JsonField>
+				<Field label='label'>
+					<input value={cp.label ?? ''} onChange={(e) => setCp('label', e.target.value)} className={cn(lineInput, 'w-[160px] text-ws-1')} />
+				</Field>
 
-				{/* tooltip — modal */}
-				<JsonField label='tooltip'>
-					<Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-						<Box onClick={() => setTooltipModalOpen(true)} sx={{ cursor: 'pointer', '&:hover': { opacity: 0.8 } }}>
-							{cp.tooltip ? (
-								<JsonString value={cp.tooltip.slice(0, 30) + (cp.tooltip.length > 30 ? '...' : '')} />
-							) : (
-								<JsonString value='' placeholder='редактировать...' />
-							)}
-						</Box>
-						<Button size='small' onClick={() => setTooltipModalOpen(true)} sx={{ minWidth: 20, p: 0.25, color: '#cdd6f4', fontSize: 11 }}>
-							✎
-						</Button>
-					</Box>
-				</JsonField>
+				{/* tooltip — в окне */}
+				<Field label='tooltip'>
+					<button type='button' onClick={() => setTooltipModalOpen(true)} className='min-w-0 truncate text-left hover:opacity-80'>
+						{cp.tooltip ? (
+							<JsonString value={cp.tooltip.slice(0, 30) + (cp.tooltip.length > 30 ? '...' : '')} />
+						) : (
+							<JsonString value='' placeholder='редактировать...' />
+						)}
+					</button>
+					<EditButton onClick={() => setTooltipModalOpen(true)} />
+				</Field>
 
-				{/* required */}
-				<JsonField label='required'>
-					<Checkbox size='small' checked={!!property.required} onChange={(e) => setProp('required', e.target.checked)} sx={{ py: 0 }} />
-				</JsonField>
+				<Field label='required'>
+					<BoolBox checked={!!property.required} onChange={(v) => setProp('required', v)} />
+				</Field>
 
-				{/* isInput */}
-				<JsonField label='isInput'>
-					<Checkbox size='small' checked={!!property.isInput} onChange={(e) => setProp('isInput', e.target.checked)} sx={{ py: 0 }} />
-				</JsonField>
+				<Field label='isInput'>
+					<BoolBox checked={!!property.isInput} onChange={(v) => setProp('isInput', v)} />
+				</Field>
 
-				{/* acceptedTypes — modal */}
+				{/* acceptedTypes — в окне */}
 				{property.isInput && (
-					<JsonField label='acceptedTypes'>
-						<Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 0.5 }}>
-							<Box
-								onClick={() => setAcceptedModalOpen(true)}
-								sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.3, cursor: 'pointer', flex: 1, '&:hover': { opacity: 0.8 } }}
-							>
-								{(property.acceptedTypes ?? []).length === 0 ? (
-									<Box component='span' sx={{ color: greyColor(50), fontFamily: 'monospace', fontSize: 12, fontStyle: 'italic' }}>
-										не задан
-									</Box>
-								) : (
-									(property.acceptedTypes ?? []).map((t: string) => (
-										<Box
-											key={t}
-											component='span'
-											sx={{
-												color: '#a6e3a1',
-												fontFamily: 'monospace',
-												fontSize: 11,
-												bgcolor: 'rgba(166,227,161,0.12)',
-												px: 0.5,
-												py: 0.15,
-												borderRadius: 0.5,
-												border: '1px solid rgba(166,227,161,0.3)',
-											}}
-										>
-											{t}
-										</Box>
-									))
-								)}
-							</Box>
-							<Button
-								size='small'
-								onClick={() => setAcceptedModalOpen(true)}
-								sx={{ minWidth: 20, p: 0.25, color: '#cdd6f4', fontSize: 11, flexShrink: 0 }}
-							>
-								✎
-							</Button>
-						</Box>
-					</JsonField>
+					<Field label='acceptedTypes'>
+						<button
+							type='button'
+							onClick={() => setAcceptedModalOpen(true)}
+							className='flex min-w-0 flex-1 flex-wrap gap-1 text-left hover:opacity-80'
+						>
+							{(property.acceptedTypes ?? []).length === 0 ? (
+								<span className='font-mono text-xs italic text-ws-4'>не задан</span>
+							) : (
+								(property.acceptedTypes ?? []).map((t: string) => (
+									<span key={t} className='rounded-sm border border-success/30 bg-success/10 px-1 py-px font-mono text-[0.6875rem] text-success'>
+										{t}
+									</span>
+								))
+							)}
+						</button>
+						<EditButton onClick={() => setAcceptedModalOpen(true)} />
+					</Field>
 				)}
 
-				{/* outputType — ONLY for the output source property */}
+				{/* outputType — только у параметра-источника выхода */}
 				{isOutputSource && (
-					<JsonField label='outputType'>
-						<Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-							<Box onClick={() => setOutputTypeModalOpen(true)} sx={{ cursor: 'pointer', '&:hover': { opacity: 0.8 } }}>
-								<Box
-									component='span'
-									sx={{
-										fontSize: 13,
-										fontFamily: 'monospace',
-										color: '#fab387',
-										bgcolor: greyColor(20),
-										px: 0.5,
-										py: 0.25,
-										borderRadius: 0.5,
-									}}
-								>
-									"{property.outputType ?? 'string'}"
-								</Box>
-							</Box>
-							<Button
-								size='small'
-								onClick={() => setOutputTypeModalOpen(true)}
-								sx={{ minWidth: 20, p: 0.25, color: '#cdd6f4', fontSize: 11 }}
-							>
-								✎
-							</Button>
-						</Box>
-					</JsonField>
+					<Field label='outputType'>
+						<PickedValue value={property.outputType ?? 'string'} tone='warning' onEdit={() => setOutputTypeModalOpen(true)} />
+					</Field>
 				)}
 
-				{/* outputTypeMap — ONLY for checkbox */}
+				{/* outputTypeMap — только у checkbox */}
 				{isCheckbox && (
-					<JsonField label='outputTypeMap'>
+					<Field label='outputTypeMap'>
 						{property.outputTypeMap ? (
-							<Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.25 }}>
+							<div className='flex flex-col gap-0.5'>
 								{Object.entries(property.outputTypeMap).map(([k, v]) => (
-									<Stack key={k} direction='row' alignItems='center' gap={0.5}>
-										<Box component='span' sx={{ color: '#89b4fa', fontFamily: 'monospace', fontSize: 11 }}>
-											{k}
-										</Box>
-										<Box component='span' sx={{ color: gray40 }}>
-											:
-										</Box>
+									<div key={k} className='flex items-center gap-1'>
+										<span className='font-mono text-[0.6875rem] text-info'>{k}</span>
+										<span className='text-ws-4'>:</span>
 										<input
 											value={v}
 											onChange={(e) => setProp('outputTypeMap', { ...property.outputTypeMap!, [k]: e.target.value })}
-											style={inp(80, '#cdd6f4')}
+											className={cn(lineInput, 'w-[80px] text-ws-1')}
 										/>
-									</Stack>
+									</div>
 								))}
-							</Box>
+							</div>
 						) : (
-							<Checkbox
-								size='small'
-								checked={false}
-								onChange={(e) => setProp('outputTypeMap', e.target.checked ? { true: 'text', false: 'string' } : undefined)}
-								sx={{ py: 0 }}
-							/>
+							<BoolBox checked={false} onChange={(v) => setProp('outputTypeMap', v ? { true: 'text', false: 'string' } : undefined)} />
 						)}
-					</JsonField>
+					</Field>
 				)}
 
 				{/* ── addLink: allowedTypes ── */}
 				{property.controlType === 'addLink' && (
 					<>
-						<Box sx={{ borderTop: `1px solid ${gray40}`, mt: 0.5, pt: 0.5 }}>
-							<Box sx={{ px: 0.5, py: 0.25 }}>
-								<Box component='span' sx={{ color: greyColor(60), fontFamily: 'monospace', fontSize: 11, opacity: 0.7 }}>
-									// addLink options
-								</Box>
-							</Box>
-						</Box>
-						<JsonField label='allowedTypes'>
-							<Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.35 }}>
+						<JsonComment>addLink options</JsonComment>
+						<Field label='allowedTypes'>
+							<div className='flex flex-wrap gap-1'>
 								{ALL_ADDABLE_TYPES.map((type) => {
 									const current = (cp.allowedTypes as string[] | undefined) ?? [];
 									const isActive = current.length === 0 || current.includes(type);
 									return (
-										<Chip
+										<ToggleChip
 											key={type}
-											label={type}
-											size='small'
+											active={isActive}
+											color={typeColor}
 											onClick={() => {
-												const effective =
-													current.length === 0 ? [...ALL_ADDABLE_TYPES] : [...current];
-												const next = effective.includes(type)
-													? effective.filter((t) => t !== type)
-													: [...effective, type];
+												const effective = current.length === 0 ? [...ALL_ADDABLE_TYPES] : [...current];
+												const next = effective.includes(type) ? effective.filter((t) => t !== type) : [...effective, type];
 												if (next.length === 0) return;
-												const value =
-													next.length === ALL_ADDABLE_TYPES.length ? undefined : next;
+												const value = next.length === ALL_ADDABLE_TYPES.length ? undefined : next;
 												setCp('allowedTypes', value);
 											}}
-											sx={{
-												fontSize: 10,
-												cursor: 'pointer',
-												bgcolor: isActive ? 'rgba(244,143,177,0.15)' : 'transparent',
-												border: `1px solid ${isActive ? '#f48fb1' : gray40}`,
-												color: isActive ? '#f48fb1' : undefined,
-												'& .MuiChip-label': { px: 0.75 },
-											}}
-										/>
+										>
+											{type}
+										</ToggleChip>
 									);
 								})}
-							</Box>
-						</JsonField>
+							</div>
+						</Field>
 					</>
 				)}
 
-			{/* ── controlType-specific ── */}
-			{(property.controlType === 'autocomplete' ||
-				property.controlType === 'ddm' ||
-				property.controlType === 'slider' ||
-				property.controlType === 'textedit' ||
-				property.controlType === 'jsonNavigator' ||
-				property.controlType === 'checkbox' ||
-				property.controlType === 'link' ||
-				property.controlType === 'valueRange') && (
-				<Box sx={{ borderTop: `1px solid ${gray40}`, mt: 0.5, pt: 0.5 }}>
-					<Box sx={{ px: 0.5, py: 0.25 }}>
-						<Box component='span' sx={{ color: greyColor(60), fontFamily: 'monospace', fontSize: 11, opacity: 0.7 }}>
-							// {property.controlType} options
-						</Box>
-					</Box>
-				</Box>
-			)}
+				{/* ── поля конкретного controlType ── */}
+				{(property.controlType === 'autocomplete' ||
+					property.controlType === 'ddm' ||
+					property.controlType === 'slider' ||
+					property.controlType === 'textedit' ||
+					property.controlType === 'jsonNavigator' ||
+					property.controlType === 'checkbox' ||
+					property.controlType === 'link' ||
+					property.controlType === 'valueRange') && <JsonComment>{property.controlType} options</JsonComment>}
 
 				{property.controlType === 'autocomplete' && (
 					<>
-						<JsonField label='options'>
-							<Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-								<Box
-									onClick={() => setOptionsModalOpen(true)}
-									sx={{ display: 'flex', alignItems: 'center', gap: 0.25, cursor: 'pointer', '&:hover': { opacity: 0.8 } }}
-								>
-									<Box component='span' sx={{ color: '#cdd6f4', fontFamily: 'monospace', fontSize: 13 }}>
-										{'['}
-									</Box>
-									{(cp.options ?? []).slice(0, 3).map((o: string, i: number) => (
-										<Box key={o}>
-											<Box component='span' sx={{ color: '#a6e3a1', fontFamily: 'monospace', fontSize: 13 }}>
-												"{o}"
-											</Box>
-											{i < Math.min((cp.options ?? []).length, 3) - 1 && (
-												<Box component='span' sx={{ color: '#cdd6f4', fontFamily: 'monospace', fontSize: 13 }}>
-													,{' '}
-												</Box>
-											)}
-										</Box>
-									))}
-									{(cp.options ?? []).length > 3 && (
-										<Box component='span' sx={{ color: greyColor(60), fontFamily: 'monospace', fontSize: 12 }}>
-											... +{(cp.options ?? []).length - 3}
-										</Box>
-									)}
-									<Box component='span' sx={{ color: '#cdd6f4', fontFamily: 'monospace', fontSize: 13 }}>
-										{']'}
-									</Box>
-								</Box>
-								<Button
-									size='small'
-									onClick={() => setOptionsModalOpen(true)}
-									sx={{ minWidth: 20, p: 0.25, color: '#cdd6f4', fontSize: 11 }}
-								>
-									✎
-								</Button>
-							</Box>
-						</JsonField>
-						<JsonField label='multiSelect'>
-							<Checkbox
-								size='small'
-								checked={!!cp.multiSelect}
-								onChange={(e) => setCp('multiSelect', e.target.checked)}
-								sx={{ py: 0 }}
-							/>
-						</JsonField>
-						<JsonField label='allowDuplicates'>
-							<Checkbox
-								size='small'
-								checked={!!cp.allowDuplicates}
-								onChange={(e) => setCp('allowDuplicates', e.target.checked)}
-								sx={{ py: 0 }}
-							/>
-						</JsonField>
-						<JsonField label='optionsOnly'>
-							<Checkbox
-								size='small'
-								checked={!!cp.optionsOnly}
-								onChange={(e) => setCp('optionsOnly', e.target.checked)}
-								sx={{ py: 0 }}
-							/>
-						</JsonField>
+						<Field label='options'>
+							<button
+								type='button'
+								onClick={() => setOptionsModalOpen(true)}
+								className='flex min-w-0 flex-wrap items-center gap-x-1 text-left font-mono text-[0.8125rem] hover:opacity-80'
+							>
+								<span className='text-ws-1'>[</span>
+								{(cp.options ?? []).slice(0, 3).map((o: string, i: number) => (
+									<span key={o}>
+										<span className='text-success'>"{o}"</span>
+										{i < Math.min((cp.options ?? []).length, 3) - 1 && <span className='text-ws-1'>, </span>}
+									</span>
+								))}
+								{(cp.options ?? []).length > 3 && <span className='text-xs text-ws-4'>... +{(cp.options ?? []).length - 3}</span>}
+								<span className='text-ws-1'>]</span>
+							</button>
+							<EditButton onClick={() => setOptionsModalOpen(true)} />
+						</Field>
+						<Field label='multiSelect'>
+							<BoolBox checked={!!cp.multiSelect} onChange={(v) => setCp('multiSelect', v)} />
+						</Field>
+						<Field label='allowDuplicates'>
+							<BoolBox checked={!!cp.allowDuplicates} onChange={(v) => setCp('allowDuplicates', v)} />
+						</Field>
+						<Field label='optionsOnly'>
+							<BoolBox checked={!!cp.optionsOnly} onChange={(v) => setCp('optionsOnly', v)} />
+						</Field>
 					</>
 				)}
 
 				{property.controlType === 'ddm' && (
 					<>
-						<JsonField label='options'>
-							<Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.35, mb: 0.5 }}>
-								{(cp.options ?? []).map((o: string) => (
-									<Chip
-										key={o}
-										label={o}
-										size='small'
-										color={cp.value === o ? 'primary' : 'default'}
-										onClick={() => setCp('value', o)}
-										onDelete={() =>
-											setCp(
-												'options',
-												(cp.options ?? []).filter((x: string) => x !== o),
-											)
-										}
-										sx={{ fontSize: 10, cursor: 'pointer', '& .MuiChip-label': { px: 0.5 } }}
-									/>
-								))}
-							</Box>
-							<DdmAddChip cp={cp} setCp={setCp} />
-						</JsonField>
-						<JsonField label='freeInput'>
-							<Checkbox size='small' checked={!!cp.freeInput} onChange={(e) => setCp('freeInput', e.target.checked)} sx={{ py: 0 }} />
-						</JsonField>
+						<Field label='options'>
+							<div className='flex min-w-0 flex-1 flex-col'>
+								<div className='mb-1 flex flex-wrap gap-1'>
+									{(cp.options ?? []).map((o: string) => (
+										<ToggleChip
+											key={o}
+											active={cp.value === o}
+											title='Сделать значением по умолчанию'
+											onClick={() => setCp('value', o)}
+											onRemove={() =>
+												setCp(
+													'options',
+													(cp.options ?? []).filter((x: string) => x !== o),
+												)
+											}
+										>
+											{o}
+										</ToggleChip>
+									))}
+								</div>
+								<DdmAddChip cp={cp} setCp={setCp} />
+							</div>
+						</Field>
+						<Field label='freeInput'>
+							<BoolBox checked={!!cp.freeInput} onChange={(v) => setCp('freeInput', v)} />
+						</Field>
 					</>
 				)}
 
 				{property.controlType === 'checkbox' && (
-					<JsonField label='value'>
-						<Checkbox size='small' checked={!!cp.value} onChange={(e) => setCp('value', e.target.checked)} sx={{ py: 0 }} />
-					</JsonField>
+					<Field label='value'>
+						<BoolBox checked={!!cp.value} onChange={(v) => setCp('value', v)} />
+					</Field>
 				)}
 
 				{property.controlType === 'slider' && (
 					<>
 						{numFormatSelect}
-						<JsonField label='minValue'>{numBound(numCfg.min, (v) => setCp('minValue', v), 60)}</JsonField>
-						<JsonField label='maxValue'>{numBound(numCfg.max, (v) => setCp('maxValue', v), 60)}</JsonField>
+						<Field label='minValue'>{numBound(numCfg.min, (v) => setCp('minValue', v), 60)}</Field>
+						<Field label='maxValue'>{numBound(numCfg.max, (v) => setCp('maxValue', v), 60)}</Field>
 						{numStep}
 						{numDecimals}
-						<JsonField label='value'>{numBound(cp.value ?? 50, (v) => setCp('value', v), 60)}</JsonField>
-						<JsonField label='isTextInput'>
-							<Checkbox
-								size='small'
-								checked={!!cp.isTextInput}
-								onChange={(e) => setCp('isTextInput', e.target.checked)}
-								sx={{ py: 0 }}
-							/>
-						</JsonField>
-						<JsonField label='minMaxValueVisible'>
-							<Checkbox
-								size='small'
-								checked={!!cp.minMaxValueVisible}
-								onChange={(e) => setCp('minMaxValueVisible', e.target.checked)}
-								sx={{ py: 0 }}
-							/>
-						</JsonField>
+						<Field label='value'>{numBound(cp.value ?? 50, (v) => setCp('value', v), 60)}</Field>
+						<Field label='isTextInput'>
+							<BoolBox checked={!!cp.isTextInput} onChange={(v) => setCp('isTextInput', v)} />
+						</Field>
+						<Field label='minMaxValueVisible'>
+							<BoolBox checked={!!cp.minMaxValueVisible} onChange={(v) => setCp('minMaxValueVisible', v)} />
+						</Field>
 						{numOverride}
 					</>
 				)}
 
 				{property.controlType === 'textedit' && (
-					<JsonField label='language'>
-						<Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-							<Box onClick={() => setLanguageModalOpen(true)} sx={{ cursor: 'pointer', '&:hover': { opacity: 0.8 } }}>
-								<Box
-									component='span'
-									sx={{
-										fontSize: 13,
-										fontFamily: 'monospace',
-										color: '#a6e3a1',
-										bgcolor: greyColor(20),
-										px: 0.5,
-										py: 0.25,
-										borderRadius: 0.5,
-									}}
-								>
-									"{cp.language ?? 'plaintext'}"
-								</Box>
-							</Box>
-							<Button
-								size='small'
-								onClick={() => setLanguageModalOpen(true)}
-								sx={{ minWidth: 20, p: 0.25, color: '#cdd6f4', fontSize: 11 }}
-							>
-								✎
-							</Button>
-						</Box>
-					</JsonField>
+					<Field label='language'>
+						<PickedValue value={cp.language ?? 'plaintext'} tone='success' onEdit={() => setLanguageModalOpen(true)} />
+					</Field>
 				)}
 
 				{property.controlType === 'jsonNavigator' && (
-					<JsonField label='jsonSourcePropertyId'>
-						<select
+					<Field label='jsonSourcePropertyId'>
+						<JsonSelect
 							value={cp.jsonSourcePropertyId ?? ''}
-							onChange={(e) => setCp('jsonSourcePropertyId', e.target.value)}
-							style={{
-								background: 'transparent',
-								border: `1px solid ${gray40}`,
-								outline: 'none',
-								color: '#cdd6f4',
-								fontFamily: 'monospace',
-								fontSize: 13,
-								padding: '2px 18px 2px 4px',
-								borderRadius: 4,
-								appearance: 'none',
-								WebkitAppearance: 'none',
-								cursor: 'pointer',
-								backgroundImage: "url(\"data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5'%3E%3Cpath d='M0 0l4 5 4-5z' fill='%23888'/%3E%3C%2Fsvg%3E\")",
-								backgroundRepeat: 'no-repeat',
-								backgroundPosition: 'right 4px center',
-							}}
-						>
-							<option value='' style={{ background: '#1e1e2e', color: '#cdd6f4' }}>
-								— не выбран —
-							</option>
-							{allPropertyIds
-								.filter((id) => id !== property.id)
-								.map((id) => (
-									<option key={id} value={id} style={{ background: '#1e1e2e', color: '#cdd6f4' }}>
-										{id}
-									</option>
-								))}
-						</select>
-					</JsonField>
+							options={[{ value: '', label: '— не выбран —' }, ...allPropertyIds.filter((id) => id !== property.id).map((id) => ({ value: id }))]}
+							onChange={(v) => setCp('jsonSourcePropertyId', v)}
+							className='text-ws-1'
+						/>
+					</Field>
 				)}
 
-			{property.controlType === 'convertSettings' && (
+				{property.controlType === 'convertSettings' && (
 					<>
-						<Box sx={{ borderTop: `1px solid ${gray40}`, mt: 0.5, pt: 0.5 }}>
-							<Box sx={{ px: 0.5, py: 0.25 }}>
-								<Box component='span' sx={{ color: greyColor(60), fontFamily: 'monospace', fontSize: 11, opacity: 0.7 }}>
-									// convertSettings options
-								</Box>
-							</Box>
-						</Box>
-						<JsonField label='theme'>
-							<select
+						<JsonComment>convertSettings options</JsonComment>
+						<Field label='theme'>
+							<JsonSelect
 								value={(cp.theme as string) ?? 'full'}
-								onChange={(e) => setCp('theme', e.target.value)}
-								style={{
-									background: 'transparent',
-									border: `1px solid ${gray40}`,
-									outline: 'none',
-									color: '#cdd6f4',
-									fontFamily: 'monospace',
-									fontSize: 13,
-									padding: '2px 4px',
-									borderRadius: 4,
-								}}
-							>
-								{CONVERT_THEMES.map((t) => (
-									<option key={t.id} value={t.id} style={{ background: '#1e1e2e', color: '#cdd6f4' }}>
-										{t.label}
-									</option>
-								))}
-							</select>
-						</JsonField>
+								options={CONVERT_THEMES.map((t) => ({ value: t.id, label: t.label }))}
+								onChange={(v) => setCp('theme', v)}
+								className='text-ws-1'
+							/>
+						</Field>
 					</>
 				)}
 
 				{property.controlType === 'link' && (
-				<JsonField label='outputMarker'>
-					<Stack direction='row' alignItems='center' gap={0.5}>
+					<Field label='outputMarker'>
 						<input
 							value={property.outputMarker ?? ''}
 							onChange={(e) => setProp('outputMarker', e.target.value || undefined)}
 							placeholder='не задан'
-							style={inp(120, '#f5c2e7')}
+							className={cn(lineInput, 'w-[120px] text-violet placeholder:text-ws-5')}
 						/>
-						<Box component='span' sx={{ color: greyColor(50), fontFamily: 'monospace', fontSize: 10, fontStyle: 'italic' }}>
-							показывать в downstream нодах
-						</Box>
-					</Stack>
-				</JsonField>
-			)}
+						<span className='font-mono text-[0.625rem] italic text-ws-4'>показывать в downstream нодах</span>
+					</Field>
+				)}
 
-			{property.controlType === 'valueRange' && (
-				<>
-					<Box sx={{ borderTop: `1px solid ${gray40}`, mt: 0.5, pt: 0.5 }}>
-						<Box sx={{ px: 0.5, py: 0.25 }}>
-							<Box component='span' sx={{ color: greyColor(60), fontFamily: 'monospace', fontSize: 11, opacity: 0.7 }}>
-								// valueRange options
-							</Box>
-						</Box>
-					</Box>
-					{numFormatSelect}
-					{numStep}
-					<JsonField label='range'>
-						<Stack direction='row' gap={0.5} alignItems='center'>
+				{property.controlType === 'valueRange' && (
+					<>
+						<JsonComment>valueRange options</JsonComment>
+						{numFormatSelect}
+						{numStep}
+						<Field label='range'>
 							{numBound(numCfg.min, (v) => setCp('range', [v, numCfg.max]), 50)}
-							<Box component='span' sx={{ color: gray40, fontFamily: 'monospace', fontSize: 13, pt: 0.3 }}>
-								…
-							</Box>
+							<span className='font-mono text-[0.8125rem] text-ws-4'>…</span>
 							{numBound(numCfg.max, (v) => setCp('range', [numCfg.min, v]), 50)}
-						</Stack>
-					</JsonField>
-					{numDecimals}
-					{numOverride}
-				</>
-			)}
-		</Box>
+						</Field>
+						{numDecimals}
+						{numOverride}
+					</>
+				)}
+			</div>
 
-		{/* Modals */}
+			{/* Окна */}
 			<OptionsPickerModal
 				open={optionsModalOpen}
 				title='Выбор опций для Autocomplete'
@@ -681,9 +470,12 @@ export function PropertySettingsPanel({ property, outputSourceId, allPropertyIds
 				onClose={() => setTooltipModalOpen(false)}
 				onChange={(v) => setCp('tooltip', v)}
 			/>
-			<OutputTypePickerModal
+			<PickerModal
 				open={outputTypeModalOpen}
+				title='outputType:'
+				items={OUTPUT_TYPES}
 				current={property.outputType ?? 'string'}
+				tone='warning'
 				onClose={() => setOutputTypeModalOpen(false)}
 				onSelect={(t) => {
 					setProp('outputType', t);
@@ -695,64 +487,47 @@ export function PropertySettingsPanel({ property, outputSourceId, allPropertyIds
 				title='language:'
 				items={TEXT_EDIT_LANGUAGES}
 				current={cp.language ?? 'plaintext'}
-				color='#a6e3a1'
+				tone='success'
 				onClose={() => setLanguageModalOpen(false)}
 				onSelect={(t) => {
 					setCp('language', t);
 					setLanguageModalOpen(false);
 				}}
 			/>
-		</Box>
+		</div>
 	);
 }
 
-// ── DDM add chip ─────────────────────────────────────────────────────────────
+// ── DDM: добавить опцию ──────────────────────────────────────────────────────
 
 function DdmAddChip({ cp, setCp }: { cp: Record<string, unknown>; setCp: (k: string, v: unknown) => void }) {
 	const [input, setInput] = useState('');
-	const gray40 = greyColor(40);
+	const add = () => {
+		if (!input.trim()) return;
+		setCp('options', [...((cp.options as string[]) ?? []), input.trim()]);
+		setInput('');
+	};
 
 	return (
-		<Stack direction='row' gap={0.5} sx={{ mt: 0.5 }}>
-			<input
+		<div className='flex items-center gap-1'>
+			<Input
+				variant='box'
 				value={input}
 				onChange={(e) => setInput(e.target.value)}
 				onKeyDown={(e) => {
-					if (e.key === 'Enter' && input.trim()) {
-						setCp('options', [...((cp.options as string[]) ?? []), input.trim()]);
-						setInput('');
-					}
+					if (e.key === 'Enter') add();
 				}}
 				placeholder='...'
-				style={{
-					flex: 1,
-					background: 'transparent',
-					border: `1px solid ${gray40}`,
-					borderRadius: 4,
-					padding: '2px 6px',
-					color: '#cdd6f4',
-					fontSize: 11,
-					fontFamily: 'monospace',
-					outline: 'none',
-				}}
+				className='h-6 px-1.5 font-mono text-[0.6875rem]'
 			/>
-			<Button
-				size='small'
-				onClick={() => {
-					if (input.trim()) {
-						setCp('options', [...((cp.options as string[]) ?? []), input.trim()]);
-						setInput('');
-					}
-				}}
-				sx={{ minWidth: 20, p: 0.25, fontSize: 14 }}
-			>
+			<Button variant='ghost' size='icon' className='h-6 w-6 shrink-0 text-sm' onClick={add} aria-label='Добавить опцию'>
 				+
 			</Button>
-		</Stack>
+		</div>
 	);
 }
 
-// ── Accepted Types Modal ─────────────────────────────────────────────────────
+// ── Accepted Types ───────────────────────────────────────────────────────────
 
 function AcceptedTypesModal({
 	open,
@@ -766,11 +541,10 @@ function AcceptedTypesModal({
 	onApply: (types: string[]) => void;
 }) {
 	const [selected, setSelected] = useState<string[]>(currentTypes);
-	const gray40 = greyColor(40);
-	const gray60 = greyColor(60);
 
 	useEffect(() => {
 		if (open) setSelected(currentTypes);
+		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [open]);
 
 	// File types — from user store (video, audio, image, scripts, etc.)
@@ -783,63 +557,32 @@ function AcceptedTypesModal({
 	const toggle = (t: string) => setSelected((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]));
 
 	const renderGroup = (label: string, items: { name: string; color?: string | null }[]) => (
-		<Box sx={{ mb: 1.5 }}>
-			<Typography variant='caption' sx={{ fontSize: 10, color: gray60, display: 'block', mb: 0.5 }}>
-				{label}
-			</Typography>
-			<Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
+		<div className='mb-3'>
+			<div className='mb-1 text-[0.625rem] text-ws-4'>{label}</div>
+			<div className='flex flex-wrap gap-1'>
 				{items.map(({ name, color }) => (
-					<Chip
-						key={name}
-						label={name}
-						size='small'
-						onClick={() => toggle(name)}
-						sx={{
-							cursor: 'pointer',
-							fontSize: 10,
-							bgcolor: selected.includes(name) ? `${color ?? '#90caf9'}33` : 'transparent',
-							border: `1px solid ${selected.includes(name) ? (color ?? '#90caf9') : gray40}`,
-							color: selected.includes(name) ? (color ?? '#90caf9') : undefined,
-						}}
-					/>
+					// Цвет типа — из словаря типов, инлайн-стилем
+					<ToggleChip key={name} active={selected.includes(name)} color={color} onClick={() => toggle(name)}>
+						{name}
+					</ToggleChip>
 				))}
-			</Box>
-		</Box>
+			</div>
+		</div>
 	);
 
 	return (
-		<Box sx={{ display: open ? 'block' : 'none', position: 'fixed', inset: 0, bgcolor: 'rgba(0,0,0,0.5)', zIndex: 9999 }} onClick={onClose}>
-			<Box
-				sx={{
-					position: 'absolute',
-					top: '50%',
-					left: '50%',
-					transform: 'translate(-50%, -50%)',
-					bgcolor: greyColor(15),
-					border: `1px solid ${gray40}`,
-					borderRadius: 2,
-					p: 2,
-					minWidth: 360,
-					maxWidth: 500,
-				}}
-				onClick={(e) => e.stopPropagation()}
-			>
-				<Typography variant='caption' fontWeight={600} sx={{ fontSize: 12, mb: 1.5, display: 'block' }}>
-					Accepted Types:
-				</Typography>
-				{renderGroup('Типы файлов (из настроек)', fileTypes)}
-				{renderGroup('Специальные типы данных (из настроек)', dataTypes)}
-				{renderGroup(
-					'Динамические типы',
-					dynamicTypes.map((t) => ({ name: t, color: null as null })),
-				)}
-				<Stack direction='row' justifyContent='flex-end' gap={0.5}>
-					<Button size='small' onClick={onClose}>
+		<BuilderDialog
+			open={open}
+			onClose={onClose}
+			title='Accepted Types:'
+			className='max-w-lg'
+			footer={
+				<>
+					<Button variant='ghost' className={dialogButtonClass} onClick={onClose}>
 						Отмена
 					</Button>
 					<Button
-						size='small'
-						variant='contained'
+						className={dialogButtonClass}
 						onClick={() => {
 							onApply(selected);
 							onClose();
@@ -847,20 +590,27 @@ function AcceptedTypesModal({
 					>
 						Применить
 					</Button>
-				</Stack>
-			</Box>
-		</Box>
+				</>
+			}
+		>
+			{renderGroup('Типы файлов (из настроек)', fileTypes)}
+			{renderGroup('Специальные типы данных (из настроек)', dataTypes)}
+			{renderGroup(
+				'Динамические типы',
+				dynamicTypes.map((t) => ({ name: t, color: null as null })),
+			)}
+		</BuilderDialog>
 	);
 }
 
-// ── Generic single-value picker modal ────────────────────────────────────────
+// ── Выбор одного значения из списка ──────────────────────────────────────────
 
 function PickerModal({
 	open,
 	title,
 	items,
 	current,
-	color = '#fab387',
+	tone,
 	onClose,
 	onSelect,
 }: {
@@ -868,58 +618,28 @@ function PickerModal({
 	title: string;
 	items: string[];
 	current: string;
-	color?: string;
+	tone: 'warning' | 'success';
 	onClose: () => void;
 	onSelect: (t: string) => void;
 }) {
-	const gray40 = greyColor(40);
-
+	const activeClass = tone === 'warning' ? 'border-warning/40 bg-warning/10 text-warning' : 'border-success/40 bg-success/10 text-success';
 	return (
-		<Box sx={{ display: open ? 'block' : 'none', position: 'fixed', inset: 0, bgcolor: 'rgba(0,0,0,0.5)', zIndex: 9999 }} onClick={onClose}>
-			<Box
-				sx={{
-					position: 'absolute',
-					top: '50%',
-					left: '50%',
-					transform: 'translate(-50%, -50%)',
-					bgcolor: greyColor(15),
-					border: `1px solid ${gray40}`,
-					borderRadius: 2,
-					p: 2,
-					minWidth: 280,
-				}}
-				onClick={(e) => e.stopPropagation()}
-			>
-				<Typography variant='caption' fontWeight={600} sx={{ fontSize: 12, mb: 1.5, display: 'block' }}>
-					{title}
-				</Typography>
-				<Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
-					{items.map((t) => (
-						<Box
-							key={t}
-							onClick={() => onSelect(t)}
-							sx={{
-								px: 1.5,
-								py: 0.6,
-								cursor: 'pointer',
-								borderRadius: 0.75,
-								fontFamily: 'monospace',
-								fontSize: 13,
-								color: current === t ? color : '#cdd6f4',
-								bgcolor: current === t ? `${color}18` : 'transparent',
-								border: `1px solid ${current === t ? `${color}55` : gray40}`,
-								'&:hover': { bgcolor: 'rgba(255,255,255,0.05)' },
-							}}
-						>
-							{t}
-						</Box>
-					))}
-				</Box>
-			</Box>
-		</Box>
+		<BuilderDialog open={open} onClose={onClose} title={<span className='font-mono'>{title}</span>} className='max-w-xs'>
+			<div className='flex flex-col gap-1'>
+				{items.map((t) => (
+					<button
+						key={t}
+						type='button'
+						onClick={() => onSelect(t)}
+						className={cn(
+							'rounded border px-3 py-1.5 text-left font-mono text-[0.8125rem] hover:bg-ws-hover',
+							current === t ? activeClass : 'border-border text-ws-1',
+						)}
+					>
+						{t}
+					</button>
+				))}
+			</div>
+		</BuilderDialog>
 	);
-}
-
-function OutputTypePickerModal(props: { open: boolean; current: string; onClose: () => void; onSelect: (t: string) => void }) {
-	return <PickerModal {...props} title='outputType:' items={OUTPUT_TYPES} color='#fab387' />;
 }

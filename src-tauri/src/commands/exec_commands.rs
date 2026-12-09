@@ -133,7 +133,10 @@ mod tests {
     fn реестр(pids: &[u32]) -> Mutex<Vec<RunningProcess>> {
         Mutex::new(
             pids.iter()
-                .map(|p| RunningProcess { node_id: format!("n{}", p), pid: Some(*p) })
+                .map(|p| RunningProcess {
+                    node_id: format!("n{}", p),
+                    pid: Some(*p),
+                })
                 .collect(),
         )
     }
@@ -144,7 +147,10 @@ mod tests {
     #[test]
     fn процесс_уходит_из_реестра() {
         let r = реестр(&[100, 200]);
-        assert!(!unregister_process(&r, 100), "остался ещё один — реестр не пуст");
+        assert!(
+            !unregister_process(&r, 100),
+            "остался ещё один — реестр не пуст"
+        );
         let left = r.lock().unwrap();
         assert_eq!(left.len(), 1);
         assert_eq!(left[0].pid, Some(200));
@@ -180,7 +186,10 @@ mod tests {
         .join();
 
         assert!(r.is_poisoned());
-        assert!(unregister_process(&r, 7), "учёт продолжается несмотря на отравление");
+        assert!(
+            unregister_process(&r, 7),
+            "учёт продолжается несмотря на отравление"
+        );
     }
 }
 
@@ -190,7 +199,10 @@ pub async fn exec_command(
     args: ExecCommandArgs,
     app: tauri::AppHandle,
     exec_state: tauri::State<'_, ExecState>,
-    processing_state: tauri::State<'_, std::sync::Mutex<super::processing_commands::ProcessingState>>,
+    processing_state: tauri::State<
+        '_,
+        std::sync::Mutex<super::processing_commands::ProcessingState>,
+    >,
 ) -> Result<ExecOutput, String> {
     // Подготавливаем Send + 'static данные для блокирующей таски.
     // Sync-команды Tauri выполняются на главном потоке и блокируют WebView event-loop,
@@ -207,11 +219,9 @@ pub async fn exec_command(
         .map_err(|e| format!("ProcessingState lock poisoned: {}", e))?
         .lane_flag(&super::processing_commands::lane_name(lane));
 
-    tokio::task::spawn_blocking(move || {
-        exec_command_blocking(args, app, running, abort_flag)
-    })
-    .await
-    .map_err(|e| format!("exec task panicked: {}", e))?
+    tokio::task::spawn_blocking(move || exec_command_blocking(args, app, running, abort_flag))
+        .await
+        .map_err(|e| format!("exec task panicked: {}", e))?
 }
 
 #[allow(unused_assignments)]
@@ -389,7 +399,10 @@ fn exec_command_blocking(
         // Проверяем abort-флаги напрямую — без отдельного monitor-потока,
         // он создавал deadlock при normal completion (бесконечный loop без выхода).
         if abort_flag.load(Ordering::Relaxed) {
-            println!("[Exec] Abort signal received, killing process {}", child_pid);
+            println!(
+                "[Exec] Abort signal received, killing process {}",
+                child_pid
+            );
 
             // Отправляем событие отмены
             if let Some(ref node_id) = args.node_id {
@@ -417,7 +430,10 @@ fn exec_command_blocking(
                 killed = false;
                 // Процесс завершился
                 let exit_code = status.code().unwrap_or(-1);
-                println!("[Exec] Process {} finished with exit code: {}", cmd, exit_code);
+                println!(
+                    "[Exec] Process {} finished with exit code: {}",
+                    cmd, exit_code
+                );
 
                 // Собираем вывод
                 let stdout_output = stdout_handle.join().unwrap_or_default();

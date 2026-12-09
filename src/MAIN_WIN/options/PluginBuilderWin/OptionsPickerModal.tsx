@@ -1,7 +1,9 @@
+// Выбор опций автокомплита: #-теги, $-маски, специальные значения.
 import { useState } from 'react';
-import { Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Stack, Tooltip, Typography } from '@mui/material';
-import { greyColor } from '@/Store/Color/grayColor';
+import { Button } from '@kit/ui/button';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
 import { HASH_OPTIONS, PATTERN_OPTIONS, SPECIAL_OPTIONS } from './types';
+import { BuilderDialog, ToggleChip, dialogButtonClass } from './jsonUi';
 
 interface OptionsPickerModalProps {
 	open: boolean;
@@ -12,8 +14,6 @@ interface OptionsPickerModalProps {
 }
 
 export function OptionsPickerModal({ open, title = 'Выбор опций', currentOptions, onClose, onApply }: OptionsPickerModalProps) {
-	const gray40 = greyColor(40);
-	const gray60 = greyColor(60);
 	const [selected, setSelected] = useState<string[]>(currentOptions);
 
 	const toggle = (val: string) => {
@@ -25,61 +25,54 @@ export function OptionsPickerModal({ open, title = 'Выбор опций', curr
 		onClose();
 	};
 
-	const renderSection = (label: string, items: { value: string; desc: string }[] | string[], colorMap?: Record<string, string>) => (
-		<Box sx={{ mb: 1.5 }}>
-			<Typography variant='caption' sx={{ color: gray60, display: 'block', mb: 0.5, fontWeight: 600 }}>
-				{label}
-			</Typography>
-			<Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
+	const renderSection = (label: string, items: { value: string; desc: string }[] | string[]) => (
+		<div className='mb-3'>
+			<div className='mb-1 text-xs font-semibold text-ws-3'>{label}</div>
+			<div className='flex flex-wrap gap-1'>
 				{items.map((item) => {
 					const value = typeof item === 'string' ? item : item.value;
 					const desc = typeof item === 'string' ? '' : item.desc;
-					const isSelected = selected.includes(value);
 					const chip = (
-						<Chip
-							key={value}
-							label={value}
-							size='small'
-							color={isSelected ? 'primary' : 'default'}
-							onClick={() => toggle(value)}
-							sx={{ cursor: 'pointer', fontSize: 10 }}
-						/>
+						<ToggleChip key={value} active={selected.includes(value)} onClick={() => toggle(value)}>
+							{value}
+						</ToggleChip>
 					);
 					return desc ? (
-						<Tooltip key={value} title={desc}>
-							{chip}
+						<Tooltip key={value}>
+							<TooltipTrigger asChild>{chip}</TooltipTrigger>
+							<TooltipContent className='max-w-xs text-xs'>{desc}</TooltipContent>
 						</Tooltip>
 					) : (
 						chip
 					);
 				})}
-			</Box>
-		</Box>
+			</div>
+		</div>
 	);
 
 	return (
-		<Dialog open={open} onClose={onClose} maxWidth='sm' fullWidth>
-			<DialogTitle sx={{ fontSize: 14, py: 1.5, pb: 1 }}>{title}</DialogTitle>
-			<DialogContent sx={{ p: 2 }}>
-				{renderSection('#-теги (динамические источники)', HASH_OPTIONS)}
-				{renderSection('$-паттерны (маски имён)', PATTERN_OPTIONS)}
-				{renderSection('Специальные', SPECIAL_OPTIONS)}
-			</DialogContent>
-			<DialogActions>
-				<Stack direction='row' justifyContent='space-between' width='100%' alignItems='center'>
-					<Typography variant='caption' sx={{ opacity: 0.5 }}>
-						Выбрано: {selected.length}
-					</Typography>
-					<Box>
-						<Button size='small' onClick={onClose} sx={{ mr: 0.5 }}>
+		<BuilderDialog
+			open={open}
+			onClose={onClose}
+			title={title}
+			className='max-w-xl'
+			footer={
+				<div className='flex w-full items-center justify-between'>
+					<span className='text-xs text-ws-4'>Выбрано: {selected.length}</span>
+					<div className='flex gap-2'>
+						<Button variant='ghost' className={dialogButtonClass} onClick={onClose}>
 							Отмена
 						</Button>
-						<Button size='small' variant='contained' onClick={handleApply}>
+						<Button className={dialogButtonClass} onClick={handleApply}>
 							Применить
 						</Button>
-					</Box>
-				</Stack>
-			</DialogActions>
-		</Dialog>
+					</div>
+				</div>
+			}
+		>
+			{renderSection('#-теги (динамические источники)', HASH_OPTIONS)}
+			{renderSection('$-паттерны (маски имён)', PATTERN_OPTIONS)}
+			{renderSection('Специальные', SPECIAL_OPTIONS)}
+		</BuilderDialog>
 	);
 }

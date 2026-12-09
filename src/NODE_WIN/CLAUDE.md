@@ -67,3 +67,48 @@ afterFlowCommit(() => cascadeValidation(id));   // utils/afterFlowCommit.ts
 Тип выходного коннектора считается **двумя путями**: пин (`OutputHandle`) и ребро (`getPropertyData` → `computedOutput`). Для `addLink` / `addPathLink` тип берётся из `value[0]` независимо от `outputType`.
 
 Групповое вкл/выкл выделенных нод: кликнутая нода задаёт направление, применяется ко всем `selected`.
+
+## Интерфейс: kit/ui и Tailwind (с 2026-12 — openspec/changes/move-node-win-to-tailwind)
+
+NODE_WIN на Tailwind и `kit/ui` — копии элементов сайта (`innovation-hub/components/ui`). Цель — окна плагинов
+выглядят одинаково здесь и на сайте. MUI в окне нет. Компоненты главного окна на MUI сюда не тянуть: у NODE_WIN свои
+версии в `shared/` (а главному окну, наоборот, нельзя брать компоненты NODE_WIN — там нет Tailwind).
+
+**Переписываем вид, а не поведение.** Состояние, обработчики, хуки, вызовы `useFlowActions` / `afterFlowCommit`,
+`memo`, имена компонентов и их props не меняются. Меняется только JSX и стили. Нашли ошибку поведения — записать в
+`openspec/changes/move-node-win-to-tailwind/tasks.md` («Найдено при сверке»), не чинить по ходу.
+
+**Элементы** — `@kit/ui/<имя>`; склейка классов — `cn` из `@kit/ui/cn`; иконки — `lucide-react`. `@mui/*` и
+`@emotion/*` в `src/NODE_WIN/` и `kit/ui/` запрещены (`npm run node-win:check`).
+
+| MUI | kit/ui / Tailwind |
+|---|---|
+| `Box`, `Stack`, `Paper`, `Divider` | `div` + классы (`flex`, `flex-col`, `gap-*`, `bg-ws-panel`, `border border-border`), `Separator` |
+| `Typography` | `span` / `p` / `div` + `text-sm` (body2), `text-xs` (caption), `text-base font-semibold` (h6), `text-muted-foreground` |
+| `Button`, `IconButton` | `Button` (`variant="ghost"`, `size="icon"`) |
+| `TextField`, `InputBase`, `OutlinedInput`, `Input` | `Input`, `Textarea`, `NumberInput` (числа — только он) |
+| `Select` + `MenuItem` | `Select`, `SelectTrigger`, `SelectContent`, `SelectItem` |
+| `Menu` | `DropdownMenu` |
+| `Dialog*`, `Modal` | `Dialog`, `DialogContent`, `DialogHeader`, `DialogTitle`, `DialogFooter` |
+| `Popover`, `Popper` + `ClickAwayListener` | `Popover` + `PopoverAnchor` / `PopoverTrigger`, `PopoverContent` (закрытие по клику снаружи — `onOpenChange`) |
+| `Tooltip` | `Tooltip`, `TooltipTrigger`, `TooltipContent` (один `TooltipProvider` — в `index.tsx`) |
+| `Checkbox`, `Switch`, `FormControlLabel` | `Checkbox`, `Switch`, `Label` |
+| `Slider` | `Slider` |
+| `Tabs`, `Tab` | `Tabs`, `TabsList`, `TabsTrigger`, `TabsContent` |
+| `ToggleButtonGroup`, `ToggleButton` | `ToggleGroup`, `ToggleGroupItem` |
+| `Chip` | `Badge` |
+| `Autocomplete` с метками | поле ноды — `ChipAutocompleteProperty` (маски, пути, история); выбор из списка в окне плагина — `ChipSelect` (`kit/ui/chip-select`). Оба из частей `kit/ui/chip-field`: `ChipBox`, `Chip`, `ChipOptionRow` (пояснение справа: описание маски, расширения типа) — вид правится там |
+| `List`, `ListItem`, `ListItemButton` | `div` / `button` + классы |
+| `Collapse` | `Collapsible`; `Zoom` — без анимации |
+
+**`sx` → `className`.** Значения `sx`, которые считаются в коде (ширина, позиция, цвет группы), — в `style`. Цвета —
+только токены темы (`bg-ws-node`, `bg-ws-control`, `text-ws-1…5`, `border-border`, `text-primary`,
+`text-destructive`), не hex. Исключение — цвета групп нод и типов из словарей (`colorTypes_store`, `greyColor`):
+они остаются инлайн-стилем. `useTheme()` и `theme.palette` заменяются токенами.
+
+**Внутри нод.** Обёртка ноды держит класс `node-shell` — на нём правило в `node-win.css`, которое гасит переходы,
+тени и анимации у всего внутри (мерцание полотна). В файлах `nodes/` не писать `shadow-*`, `transition-*`,
+`animate-*` (кроме `*-none`). Фокус внутри нод — рамкой, не кольцом.
+
+**Окна настроек (`*Edit`).** Всё, что окно берёт у программы (кадр превью, шрифты, сведения о файле), — через объект
+`host` (`nodes/properties/host.tsx`, хук `useWindowHost()`), без прямых `commands.*` и сторов внутри окна.

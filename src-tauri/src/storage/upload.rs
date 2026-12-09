@@ -179,10 +179,9 @@ pub fn check_logical_name(name: &str) -> Result<(), StorageError> {
     }
     // Те же символы, что запрещает бэкенд: разделители путей, запретное в Windows
     // и управляющие байты.
-    if let Some(ch) = trimmed
-        .chars()
-        .find(|c| matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control())
-    {
+    if let Some(ch) = trimmed.chars().find(|c| {
+        matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control()
+    }) {
         let shown = if ch.is_control() {
             "управляющий символ".to_string()
         } else {
@@ -365,7 +364,10 @@ mod tests {
         let err = choose_strategy(6 * GB, 96 * MB, &caps(false)).unwrap_err();
         match err {
             StorageError::Unsupported(m) => {
-                assert!(m.contains("5 ГиБ"), "сообщение должно объяснять причину: {m}");
+                assert!(
+                    m.contains("5 ГиБ"),
+                    "сообщение должно объяснять причину: {m}"
+                );
                 assert!(m.contains("6.0 ГБ"), "и называть размер файла: {m}");
             }
             other => panic!("ожидался Unsupported, получили {other:?}"),
@@ -400,8 +402,16 @@ mod tests {
         assert_eq!(parts[0].offset, 0);
         assert_eq!(parts[0].len, 32 * MB);
         assert_eq!(parts[1].offset, 32 * MB);
-        assert_eq!(parts[1].len, 32 * MB, "все части кроме последней равны — этого требует R2");
-        assert_eq!(parts[2].len, 6 * MB, "хвост меньше, и это единственная неравная часть");
+        assert_eq!(
+            parts[1].len,
+            32 * MB,
+            "все части кроме последней равны — этого требует R2"
+        );
+        assert_eq!(
+            parts[2].len,
+            6 * MB,
+            "хвост меньше, и это единственная неравная часть"
+        );
         assert_eq!(
             parts.iter().map(|p| p.len).sum::<i64>(),
             70 * MB,
@@ -413,7 +423,11 @@ mod tests {
     fn файл_меньше_части_едет_одной_частью() {
         let parts = plan_parts(3 * MB, 32 * MB);
         assert_eq!(parts.len(), 1);
-        assert_eq!(parts[0].len, 3 * MB, "минимум 5 МиБ к ЕДИНСТВЕННОЙ части не относится");
+        assert_eq!(
+            parts[0].len,
+            3 * MB,
+            "минимум 5 МиБ к ЕДИНСТВЕННОЙ части не относится"
+        );
     }
 
     #[test]
@@ -425,13 +439,20 @@ mod tests {
 
     #[test]
     fn пустой_файл_частей_не_даёт() {
-        assert!(plan_parts(0, 32 * MB).is_empty(), "complete без частей не примут");
+        assert!(
+            plan_parts(0, 32 * MB).is_empty(),
+            "complete без частей не примут"
+        );
     }
 
     /// Размер части растёт вместе с файлом, иначе упираемся в потолок 10 000.
     #[test]
     fn размер_части_растёт_чтобы_влезть_в_потолок() {
-        assert_eq!(part_size_for(10 * GB), DEFAULT_PART, "тут удваивать незачем");
+        assert_eq!(
+            part_size_for(10 * GB),
+            DEFAULT_PART,
+            "тут удваивать незачем"
+        );
 
         // 500 ГиБ базовой частью — это 16 000 частей, протокол столько не примет.
         let big = part_size_for(500 * GB);
@@ -441,7 +462,11 @@ mod tests {
             "и вырасти достаточно: частей {} при потолке {MAX_PARTS}",
             parts_count(500 * GB, big)
         );
-        assert_eq!(big % DEFAULT_PART, 0, "часть выросла удвоением базовой, а не произвольно");
+        assert_eq!(
+            big % DEFAULT_PART,
+            0,
+            "часть выросла удвоением базовой, а не произвольно"
+        );
         assert!(big >= MIN_PART, "и осталась не меньше минимума протокола");
     }
 
@@ -453,7 +478,10 @@ mod tests {
         // она смотрит MIME, а не кодек внутри.
         assert_eq!(guess_content_type("master_hap.mov"), "video/quicktime");
         assert_eq!(guess_content_type("proj.aep"), "application/octet-stream");
-        assert_eq!(guess_content_type("без-расширения"), "application/octet-stream");
+        assert_eq!(
+            guess_content_type("без-расширения"),
+            "application/octet-stream"
+        );
     }
 
     #[test]
@@ -473,12 +501,24 @@ mod tests {
     fn имя_с_запрещённым_символом_не_доходит_до_заливки() {
         let err = check_logical_name("2026-08-17T20:42:18.165Z_123.mp4").unwrap_err();
         let msg = err.to_string();
-        assert!(msg.contains(':'), "в сообщении должен быть виден сам символ: {msg}");
+        assert!(
+            msg.contains(':'),
+            "в сообщении должен быть виден сам символ: {msg}"
+        );
 
-        for bad in [r"a\b.mp4", "a/b.mp4", "a*b.mp4", "a?b.mp4", "a\"b.mp4", "a<b.mp4", "a>b.mp4", "a|b.mp4"] {
-            assert!(check_logical_name(bad).is_err(), "должно отклоняться: {bad}");
+        for bad in [
+            r"a\b.mp4", "a/b.mp4", "a*b.mp4", "a?b.mp4", "a\"b.mp4", "a<b.mp4", "a>b.mp4",
+            "a|b.mp4",
+        ] {
+            assert!(
+                check_logical_name(bad).is_err(),
+                "должно отклоняться: {bad}"
+            );
         }
-        assert!(check_logical_name("файл\u{1}.mp4").is_err(), "управляющий символ");
+        assert!(
+            check_logical_name("файл\u{1}.mp4").is_err(),
+            "управляющий символ"
+        );
     }
 
     #[test]
@@ -500,9 +540,18 @@ mod tests {
         assert!(check_logical_name("файл.").is_err(), "точка в конце");
         // Пробел в конце бэкенд СРЕЗАЕТ, а не отвергает — значит и мы пропускаем:
         // отклонять то, что он принимает, нельзя.
-        assert!(check_logical_name("файл ").is_ok(), "пробел бэкенд срезает сам");
-        assert!(check_logical_name("con").is_err(), "зарезервировано в Windows");
-        assert!(check_logical_name("com1.mp4").is_err(), "com1 зарезервировано");
+        assert!(
+            check_logical_name("файл ").is_ok(),
+            "пробел бэкенд срезает сам"
+        );
+        assert!(
+            check_logical_name("con").is_err(),
+            "зарезервировано в Windows"
+        );
+        assert!(
+            check_logical_name("com1.mp4").is_err(),
+            "com1 зарезервировано"
+        );
         // `com0` и `common` не зарезервированы — правило не должно быть шире чужого.
         assert!(check_logical_name("com0.mp4").is_ok());
         assert!(check_logical_name("common.mp4").is_ok());

@@ -103,7 +103,8 @@ impl StorageService {
             let Some((old_owner, old_project)) = stored.get(pid) else {
                 // Новый проект: каталог ещё никуда не ехал, запоминаем как есть.
                 let (pid, o, p) = (pid.clone(), owner.clone(), project.clone());
-                self.with_sync(move |s| s.index.set_project_dir(&pid, &o, &p)).await?;
+                self.with_sync(move |s| s.index.set_project_dir(&pid, &o, &p))
+                    .await?;
                 continue;
             };
             if old_owner == owner && old_project == project {
@@ -111,6 +112,15 @@ impl StorageService {
             }
             let from = root.join(old_owner).join(old_project);
             let to = root.join(owner).join(project);
+            // Папки, которых нет в программе, не трогаем: зеркало может делить другая
+            // программа, и двигать её каталоги — не наше дело. Пару не обновляем —
+            // добавят папку «+ из облака», и перенос (или запись уже сделанного
+            // кем-то переезда) пройдёт тогда. Смотрим ОБА конца: после смены
+            // владельца окно может прислать новый путь папки раньше, чем каталог
+            // переехал, и по одному старому концу перенос бы застрял.
+            if !self.in_scope(&from) && !self.in_scope(&to) {
+                continue;
+            }
             match self.relocate_one(pid, &from, &to, owner, project).await {
                 Outcome::Moved => moved += 1,
                 Outcome::Conflict => {
@@ -151,7 +161,11 @@ impl StorageService {
             .with_sync(|s| s.index.project_dirs())
             .await?
             .into_iter()
-            .map(|(project_id, (owner_dir, project_dir))| ProjectDirRow { project_id, owner_dir, project_dir })
+            .map(|(project_id, (owner_dir, project_dir))| ProjectDirRow {
+                project_id,
+                owner_dir,
+                project_dir,
+            })
             .collect();
         rows.sort_by(|a, b| a.project_id.cmp(&b.project_id));
         Ok(rows)
@@ -159,7 +173,13 @@ impl StorageService {
 
     /// Каталоги, которые не смогли переехать из-за занятого места.
     pub fn dir_conflicts(&self) -> Vec<DirConflict> {
-        let mut out: Vec<DirConflict> = self.dir_conflicts.lock().unwrap().values().cloned().collect();
+        let mut out: Vec<DirConflict> = self
+            .dir_conflicts
+            .lock()
+            .unwrap()
+            .values()
+            .cloned()
+            .collect();
         out.sort_by(|a, b| a.old_path.cmp(&b.old_path));
         out
     }
@@ -174,9 +194,14 @@ impl StorageService {
     ) -> Outcome {
         // Лок индекса — на всё время переезда: это и есть пауза заливки (см. шапку).
         let g = self.sync.lock().await;
-        let Some(s) = g.as_ref() else { return Outcome::Failed };
+        let Some(s) = g.as_ref() else {
+            return Outcome::Failed;
+        };
 
-        match s.index.project_has_live_transfers(project_id, STALE_TRANSFER_SECS) {
+        match s
+            .index
+            .project_has_live_transfers(project_id, STALE_TRANSFER_SECS)
+        {
             Ok(false) => {}
             Ok(true) => return Outcome::Busy,
             Err(e) => {
@@ -210,15 +235,26 @@ impl StorageService {
                 crate::commands::fs_remove::rename_with_retry(from, to)
             };
             if let Err(e) = res {
-                eprintln!("[storage] перенос каталога {} → {}: {e}", from.display(), to.display());
+                eprintln!(
+                    "[storage] перенос каталога {} → {}: {e}",
+                    from.display(),
+                    to.display()
+                );
                 return Outcome::Failed;
             }
-            println!("[storage] каталог проекта переехал: {} → {}", from.display(), to.display());
+            println!(
+                "[storage] каталог проекта переехал: {} → {}",
+                from.display(),
+                to.display()
+            );
         }
         // Старого нет: либо переехали раньше и упали до записи пары, либо каталога
         // на диске не было вовсе. В обоих случаях достаточно выправить записи.
 
-        let (a, b) = (from.to_string_lossy().to_string(), to.to_string_lossy().to_string());
+        let (a, b) = (
+            from.to_string_lossy().to_string(),
+            to.to_string_lossy().to_string(),
+        );
         if let Err(e) = s.index.rebase_local_paths(&a, &b) {
             // Диск переехал, пару не пишем: следующий тик увидит «старого нет» и
             // выправит записи заново.

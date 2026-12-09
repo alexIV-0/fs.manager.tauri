@@ -1,5 +1,9 @@
 /**
- * Редактор описания. Два режима, одна панель кнопок:
+ * Редактор описания. Tailwind-версия src/components/markdown/MarkdownEditor.tsx
+ * (openspec/changes/move-node-win-to-tailwind, задача 6.1): логика (Tiptap, история,
+ * сериализация, картинки) — общая с главным окном, меняется только обвязка.
+ *
+ * Два режима, одна панель кнопок:
  *
  *   • `rich` (по умолчанию) — правка сразу в отрисованном виде (Tiptap/ProseMirror);
  *   • `md` — текст markdown слева, превью справа.
@@ -17,7 +21,6 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, TextField } from '@mui/material';
 import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { TableKit } from '@tiptap/extension-table';
@@ -25,21 +28,36 @@ import Highlight from '@tiptap/extension-highlight';
 import Image from '@tiptap/extension-image';
 import clipboard from 'tauri-plugin-clipboard-api';
 import { readText as readClipboardText } from '@tauri-apps/plugin-clipboard-manager';
-import { greyColor } from '@/Store/Color/grayColor';
+import { Button } from '@kit/ui/button';
+import { Checkbox } from '@kit/ui/checkbox';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@kit/ui/dialog';
+import { Input } from '@kit/ui/input';
+import { Label } from '@kit/ui/label';
+import { NumberInput } from '@kit/ui/number-input';
+import { cn } from '@kit/ui/cn';
 import { commands, unwrap } from '@/Utils/specta';
-import MarkdownView, { markdownProseSx } from './MarkdownView';
-import MarkdownToolbar, { type ViewMode } from './MarkdownToolbar';
-import { useMarkdownHistory } from './useMarkdownHistory';
-import { prepareImage } from './prepareImage';
-import { DESCRIPTION_SIZE_WARN } from './markdownFormat';
-import { createTextApi } from './editorApi';
-import { useDescriptionFontSize } from './useDescriptionFontSize';
-import { createTiptapApi } from './tiptapApi';
-import { docToMarkdown, type DocNode } from './markdownSerialize';
-import { markdownToEditorHtml } from './markdownToHtml';
-import { BlockAttrs, Details, DetailsSummary, DescTableCell, DescTableHeader, DescTaskItem, DescTaskList, TextColor } from './tiptapExtensions';
-import type { TextState } from './markdownCommands';
+import { useMarkdownHistory } from '@/components/markdown/useMarkdownHistory';
+import { prepareImage } from '@/components/markdown/prepareImage';
+import { DESCRIPTION_SIZE_WARN } from '@/components/markdown/markdownFormat';
+import { createTextApi } from '@/components/markdown/editorApi';
+import { useDescriptionFontSize } from '@/components/markdown/useDescriptionFontSize';
+import { createTiptapApi } from '@/components/markdown/tiptapApi';
+import { docToMarkdown, type DocNode } from '@/components/markdown/markdownSerialize';
+import { markdownToEditorHtml } from '@/components/markdown/markdownToHtml';
+import {
+	BlockAttrs,
+	Details,
+	DetailsSummary,
+	DescTableCell,
+	DescTableHeader,
+	DescTaskItem,
+	DescTaskList,
+	TextColor,
+} from '@/components/markdown/tiptapExtensions';
+import type { TextState } from '@/components/markdown/markdownCommands';
 import { humanSize } from '@/Utils/format';
+import MarkdownView, { MarkdownProseStyles, proseVars } from './MarkdownView';
+import MarkdownToolbar, { type ViewMode } from './MarkdownToolbar';
 
 interface MarkdownEditorProps {
 	value: string;
@@ -50,6 +68,28 @@ interface MarkdownEditorProps {
 }
 
 const IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'tif', 'tiff'];
+
+/**
+ * Служебное оформление полотна редактора: в превью этого нет и быть не должно.
+ * Типографика самого текста — общая с просмотрщиком (`MarkdownView`, класс `nw-prose-pm`).
+ */
+const CANVAS_CSS = `
+.nw-prose-pm .ProseMirror {
+	width: var(--nw-pm-width, 100%);
+	min-height: 100%;
+	padding: 12px 16px;
+	outline: none;
+}
+.nw-prose-pm .ProseMirror table { min-width: 360px; }
+.nw-prose-pm .ProseMirror .selectedCell:after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	background-color: hsl(var(--primary) / 0.13);
+	pointer-events: none;
+}
+.nw-prose-pm .ProseMirror td, .nw-prose-pm .ProseMirror th { position: relative; }
+`;
 
 /** `data:...;base64,...` → Blob, без fetch (CSP на `data:` может не пустить). */
 function dataUrlToBlob(dataUrl: string): Blob {
@@ -357,38 +397,14 @@ export function MarkdownEditor({ value, onChange, loadKey, minHeight = 420 }: Ma
 
 	const bytes = new TextEncoder().encode(md).length;
 	const sizeWarn = bytes > DESCRIPTION_SIZE_WARN;
-	const gray30 = greyColor(30);
 
 	const richCanvas = (
-		<Box
-			sx={{
-				flex: 1,
-				minWidth: 0,
-				overflow: 'auto',
-				display: 'flex',
-				justifyContent: narrow ? 'center' : 'flex-start',
-				backgroundColor: greyColor(14),
-				'& .ProseMirror': {
-					...markdownProseSx(narrow ? 380 : 820, fontSize),
-					width: narrow ? 380 : '100%',
-					minHeight: '100%',
-					padding: '12px 16px',
-					outline: 'none',
-				},
-				// Служебное оформление полотна: в превью этого нет и быть не должно.
-				'& .ProseMirror table': { minWidth: '360px' },
-				'& .ProseMirror .selectedCell:after': {
-					content: '""',
-					position: 'absolute',
-					inset: 0,
-					backgroundColor: '#89b4fa22',
-					pointerEvents: 'none',
-				},
-				'& .ProseMirror td, & .ProseMirror th': { position: 'relative' },
-			}}
+		<div
+			className={cn('nw-prose-pm flex min-w-0 flex-1 overflow-auto bg-background', narrow ? 'justify-center' : 'justify-start')}
+			style={{ ...proseVars(narrow ? 380 : 820, fontSize), '--nw-pm-width': narrow ? '380px' : '100%' } as React.CSSProperties}
 		>
-			<EditorContent editor={editor} style={{ width: '100%', display: 'flex', justifyContent: narrow ? 'center' : 'flex-start' }} />
-		</Box>
+			<EditorContent editor={editor} className={cn('flex w-full', narrow ? 'justify-center' : 'justify-start')} />
+		</div>
 	);
 
 	const textArea = (
@@ -404,55 +420,28 @@ export function MarkdownEditor({ value, onChange, loadKey, minHeight = 420 }: Ma
 				void handleImagePaste(e.clipboardData);
 			}}
 			placeholder='Описание проекта. Здесь виден сам markdown — тот же текст, что уедет на сайт.'
-			style={{
-				flex: 1,
-				minWidth: 0,
-				resize: 'none',
-				border: 'none',
-				outline: 'none',
-				padding: '10px 12px',
-				backgroundColor: greyColor(12),
-				color: greyColor(85),
-				fontFamily: 'monospace',
-				fontSize: Math.max(12, fontSize - 2),
-				lineHeight: 1.55,
-				tabSize: 2,
-			}}
+			className='min-w-0 flex-1 resize-none border-none bg-ws-well px-3 py-2.5 font-mono leading-[1.55] text-ws-2 outline-none [tab-size:2] placeholder:text-muted-foreground'
+			style={{ fontSize: Math.max(12, fontSize - 2) }}
 		/>
 	);
 
 	const preview = (
-		<Box
-			sx={{
-				flex: 1,
-				minWidth: 0,
-				overflow: 'auto',
-				borderLeft: `1px solid ${gray30}`,
-				display: 'flex',
-				justifyContent: narrow ? 'center' : 'flex-start',
-				backgroundColor: greyColor(14),
-			}}
-		>
-			<Box sx={{ width: narrow ? 380 : '100%', maxWidth: '100%', p: '10px 14px' }}>
+		<div className={cn('flex min-w-0 flex-1 overflow-auto border-l border-border bg-background', narrow ? 'justify-center' : 'justify-start')}>
+			<div className='max-w-full px-3.5 py-2.5' style={{ width: narrow ? 380 : '100%' }}>
 				<MarkdownView maxWidth={narrow ? 380 : 820} fontSize={fontSize}>
 					{md}
 				</MarkdownView>
-			</Box>
-		</Box>
+			</div>
+		</div>
 	);
 
 	return (
-		<Box
-			sx={{
-				display: 'flex',
-				flexDirection: 'column',
-				minHeight,
-				height: '100%',
-				border: `1px solid ${gray30}`,
-				borderRadius: '4px',
-				overflow: 'hidden',
-			}}
-		>
+		<div className='flex h-full flex-col overflow-hidden rounded border border-border' style={{ minHeight }}>
+			<MarkdownProseStyles />
+			<style href='nw-md-canvas' precedence='nw-prose'>
+				{CANVAS_CSS}
+			</style>
+
 			<MarkdownToolbar
 				api={api}
 				onLink={openLink}
@@ -473,7 +462,7 @@ export function MarkdownEditor({ value, onChange, loadKey, minHeight = 420 }: Ma
 				sizeWarn={sizeWarn}
 			/>
 
-			<Box sx={{ flex: 1, display: 'flex', minHeight: 0 }}>
+			<div className='flex min-h-0 flex-1'>
 				{mode === 'rich' ? (
 					richCanvas
 				) : (
@@ -482,105 +471,121 @@ export function MarkdownEditor({ value, onChange, loadKey, minHeight = 420 }: Ma
 						{preview}
 					</>
 				)}
-			</Box>
+			</div>
 
 			{/* Ссылка */}
-			<Dialog open={linkOpen} onClose={() => setLinkOpen(false)} maxWidth='sm' fullWidth>
-				<DialogTitle sx={{ fontSize: 14 }}>Ссылка</DialogTitle>
-				<DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: 1 }}>
-					<TextField label='Текст' size='small' value={linkText} onChange={(e) => setLinkText(e.target.value)} autoFocus />
-					<TextField label='Адрес' size='small' value={linkUrl} onChange={(e) => setLinkUrl(e.target.value)} placeholder='https://' />
+			<Dialog open={linkOpen} onOpenChange={setLinkOpen}>
+				<DialogContent aria-describedby={undefined} className='max-w-[600px] gap-3 p-5'>
+					<DialogHeader>
+						<DialogTitle className='text-sm'>Ссылка</DialogTitle>
+					</DialogHeader>
+					<div className='flex flex-col gap-4 pt-1'>
+						<div className='flex flex-col gap-1.5'>
+							<Label htmlFor='md-link-text'>Текст</Label>
+							<Input id='md-link-text' variant='box' className='h-9' value={linkText} onChange={(e) => setLinkText(e.target.value)} autoFocus />
+						</div>
+						<div className='flex flex-col gap-1.5'>
+							<Label htmlFor='md-link-url'>Адрес</Label>
+							<Input
+								id='md-link-url'
+								variant='box'
+								className='h-9'
+								value={linkUrl}
+								onChange={(e) => setLinkUrl(e.target.value)}
+								placeholder='https://'
+							/>
+						</div>
+					</div>
+					<DialogFooter className='gap-2'>
+						<Button size='sm' variant='ghost' onClick={() => setLinkOpen(false)}>
+							Отмена
+						</Button>
+						<Button
+							size='sm'
+							disabled={!linkUrl.trim()}
+							onClick={() => {
+								api.link(linkText.trim(), linkUrl.trim());
+								setLinkOpen(false);
+							}}
+						>
+							Вставить
+						</Button>
+					</DialogFooter>
 				</DialogContent>
-				<DialogActions>
-					<Button size='small' onClick={() => setLinkOpen(false)}>
-						Отмена
-					</Button>
-					<Button
-						size='small'
-						variant='contained'
-						disabled={!linkUrl.trim()}
-						onClick={() => {
-							api.link(linkText.trim(), linkUrl.trim());
-							setLinkOpen(false);
-						}}
-					>
-						Вставить
-					</Button>
-				</DialogActions>
 			</Dialog>
 
 			{/* Таблица */}
-			<Dialog open={tableOpen} onClose={() => setTableOpen(false)}>
-				<DialogTitle sx={{ fontSize: 14 }}>Таблица</DialogTitle>
-				<DialogContent sx={{ display: 'flex', gap: 2, alignItems: 'center', pt: 1 }}>
-					<TextField
-						label='Столбцов'
-						size='small'
-						type='number'
-						value={cols}
-						onChange={(e) => setCols(Number(e.target.value))}
-						sx={{ width: 110 }}
-					/>
-					<TextField
-						label='Строк'
-						size='small'
-						type='number'
-						value={rows}
-						onChange={(e) => setRows(Number(e.target.value))}
-						sx={{ width: 110 }}
-					/>
-					<FormControlLabel
-						control={<Checkbox size='small' checked={header} onChange={(e) => setHeader(e.target.checked)} />}
-						label='Шапка'
-					/>
+			<Dialog open={tableOpen} onOpenChange={setTableOpen}>
+				<DialogContent aria-describedby={undefined} className='w-auto gap-3 p-5'>
+					<DialogHeader>
+						<DialogTitle className='text-sm'>Таблица</DialogTitle>
+					</DialogHeader>
+					<div className='flex items-end gap-4 pt-1'>
+						<div className='flex flex-col gap-1.5'>
+							<Label htmlFor='md-table-cols'>Столбцов</Label>
+							<NumberInput id='md-table-cols' variant='box' className='w-[110px]' value={cols} onChange={(v) => setCols(v ?? 0)} />
+						</div>
+						<div className='flex flex-col gap-1.5'>
+							<Label htmlFor='md-table-rows'>Строк</Label>
+							<NumberInput id='md-table-rows' variant='box' className='w-[110px]' value={rows} onChange={(v) => setRows(v ?? 0)} />
+						</div>
+						<div className='flex h-9 items-center gap-2'>
+							<Checkbox id='md-table-header' checked={header} onCheckedChange={(v) => setHeader(v === true)} />
+							<Label htmlFor='md-table-header'>Шапка</Label>
+						</div>
+					</div>
+					<DialogFooter className='gap-2'>
+						<Button size='sm' variant='ghost' onClick={() => setTableOpen(false)}>
+							Отмена
+						</Button>
+						<Button
+							size='sm'
+							onClick={() => {
+								api.table(cols, rows, header);
+								setTableOpen(false);
+							}}
+						>
+							Вставить
+						</Button>
+					</DialogFooter>
 				</DialogContent>
-				<DialogActions>
-					<Button size='small' onClick={() => setTableOpen(false)}>
-						Отмена
-					</Button>
-					<Button
-						size='small'
-						variant='contained'
-						onClick={() => {
-							api.table(cols, rows, header);
-							setTableOpen(false);
-						}}
-					>
-						Вставить
-					</Button>
-				</DialogActions>
 			</Dialog>
 
 			{/* Блок кода */}
-			<Dialog open={codeOpen} onClose={() => setCodeOpen(false)}>
-				<DialogTitle sx={{ fontSize: 14 }}>Блок кода</DialogTitle>
-				<DialogContent sx={{ pt: 1 }}>
-					<TextField
-						label='Язык'
-						size='small'
-						value={codeLang}
-						onChange={(e) => setCodeLang(e.target.value)}
-						placeholder='ts, json, bash…'
-						autoFocus
-					/>
+			<Dialog open={codeOpen} onOpenChange={setCodeOpen}>
+				<DialogContent aria-describedby={undefined} className='w-auto gap-3 p-5'>
+					<DialogHeader>
+						<DialogTitle className='text-sm'>Блок кода</DialogTitle>
+					</DialogHeader>
+					<div className='flex flex-col gap-1.5 pt-1'>
+						<Label htmlFor='md-code-lang'>Язык</Label>
+						<Input
+							id='md-code-lang'
+							variant='box'
+							className='h-9'
+							value={codeLang}
+							onChange={(e) => setCodeLang(e.target.value)}
+							placeholder='ts, json, bash…'
+							autoFocus
+						/>
+					</div>
+					<DialogFooter className='gap-2'>
+						<Button size='sm' variant='ghost' onClick={() => setCodeOpen(false)}>
+							Отмена
+						</Button>
+						<Button
+							size='sm'
+							onClick={() => {
+								api.codeBlock(codeLang.trim());
+								setCodeOpen(false);
+							}}
+						>
+							Вставить
+						</Button>
+					</DialogFooter>
 				</DialogContent>
-				<DialogActions>
-					<Button size='small' onClick={() => setCodeOpen(false)}>
-						Отмена
-					</Button>
-					<Button
-						size='small'
-						variant='contained'
-						onClick={() => {
-							api.codeBlock(codeLang.trim());
-							setCodeOpen(false);
-						}}
-					>
-						Вставить
-					</Button>
-				</DialogActions>
 			</Dialog>
-		</Box>
+		</div>
 	);
 }
 

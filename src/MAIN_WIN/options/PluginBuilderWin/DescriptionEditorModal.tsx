@@ -1,7 +1,8 @@
-import { useState, useEffect } from 'react';
-import { Button, Dialog, DialogActions, DialogContent, DialogTitle } from '@mui/material';
-import { greyColor } from '@/Store/Color/grayColor';
+// Окно правки description плагина (rich text).
+import { useEffect, useState } from 'react';
+import { Button } from '@kit/ui/button';
 import { RichTextEditor } from '@/components/RichTextEditor';
+import { BuilderDialog, dialogButtonClass } from './jsonUi';
 
 interface DescriptionEditorModalProps {
 	open: boolean;
@@ -11,7 +12,6 @@ interface DescriptionEditorModalProps {
 }
 
 export function DescriptionEditorModal({ open, value, onClose, onChange }: DescriptionEditorModalProps) {
-	const gray60 = greyColor(60);
 	const [localValue, setLocalValue] = useState(value);
 
 	useEffect(() => {
@@ -26,19 +26,25 @@ export function DescriptionEditorModal({ open, value, onClose, onChange }: Descr
 	};
 
 	return (
-		<Dialog open={open} onClose={onClose} maxWidth='md' fullWidth>
-			<DialogTitle sx={{ fontSize: 13, py: 1, pb: 0.75, color: gray60 }}>description — Rich Text</DialogTitle>
-			<DialogContent sx={{ p: 2 }}>
-				<RichTextEditor key={open ? 'open' : 'closed'} value={localValue} onChange={setLocalValue} minHeight={240} />
-			</DialogContent>
-			<DialogActions>
-				<Button size='small' onClick={onClose}>
-					Закрыть
-				</Button>
-				<Button size='small' variant='contained' onClick={handleSaveAndClose}>
-					Сохранить и закрыть
-				</Button>
-			</DialogActions>
-		</Dialog>
+		<BuilderDialog
+			open={open}
+			onClose={onClose}
+			hostsMui
+			title='description — Rich Text'
+			titleClassName='text-xs font-medium text-ws-3'
+			className='max-w-3xl'
+			footer={
+				<>
+					<Button variant='ghost' className={dialogButtonClass} onClick={onClose}>
+						Закрыть
+					</Button>
+					<Button className={dialogButtonClass} onClick={handleSaveAndClose}>
+						Сохранить и закрыть
+					</Button>
+				</>
+			}
+		>
+			<RichTextEditor key={open ? 'open' : 'closed'} value={localValue} onChange={setLocalValue} minHeight={240} />
+		</BuilderDialog>
 	);
 }

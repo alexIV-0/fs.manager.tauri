@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Node, useReactFlow } from '@xyflow/react';
 import { nanoid } from 'nanoid';
-import { getNodeDefinitions } from '../definitions';
+import { findAddableDefinition } from '../definitions';
 import { Property } from '../definitions/types';
 import { isValueValid } from '../utils/validation';
 import { getPropertyValueAndType } from '../utils/getPropertyData';
@@ -75,9 +75,9 @@ export function useQuickAdd() {
 		(defId: string) => {
 			// Ищем по id (`type@version`), а не по type: при двух версиях одного плагина
 			// поиск по type всегда возвращал первую, и выбрать вторую было нельзя.
-			// Фолбэк по type — для списка недавних, он хранит именно тип.
-			const defs = getNodeDefinitions();
-			const nodeReference = defs.find((node) => (node.id ?? node.type) === defId) ?? defs.find((node) => node.type === defId);
+			// Фолбэк по type — для списка недавних, он хранит именно тип. У плагина ставится
+			// всегда последняя линия: тип старой линии из недавних ведёт на новую.
+			const nodeReference = findAddableDefinition(defId);
 			if (!nodeReference) return;
 
 			// Нода-одиночка уже на холсте — второй такой во флоу быть не должно.

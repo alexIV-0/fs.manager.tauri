@@ -1,29 +1,28 @@
 import { memo, useState, useEffect, useCallback, useMemo } from 'react';
-import {
-	Box,
-	Button,
-	Checkbox,
-	Chip,
-	CircularProgress,
-	IconButton,
-	InputAdornment,
-	List,
-	ListItem,
-	Modal,
-	Stack,
-	TextField,
-	Tooltip,
-	Typography,
-} from '@mui/material';
-import { BookmarkPlus, Check, LogIn, LogOut, Save, Search, Trash2, X } from 'lucide-react';
+import { Badge } from '@kit/ui/badge';
+import { Button } from '@kit/ui/button';
+import { Checkbox } from '@kit/ui/checkbox';
+import { Dialog, DialogContent, DialogTitle } from '@kit/ui/dialog';
+import { Input } from '@kit/ui/input';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
+import { cn } from '@kit/ui/cn';
+import { BookmarkPlus, Check, CloudUpload, FileOutput, Loader2, LogIn, LogOut, Save, Search, Trash2, X } from 'lucide-react';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@kit/ui/tabs';
 import { useNodes, useReactFlow } from '@xyflow/react';
 import { nanoid } from 'nanoid';
 import { migrateTimecodeSeconds } from '../utils/migrateTimecodeSeconds';
-import { defGray, greyColor } from '@/Store/Color/grayColor';
 import { joinPath } from '@/Utils/joinPath';
 import { tauriAPI } from '@/Utils/tauri-api';
 import { commands, unwrap } from '@/Utils/specta';
 import { basename, dirname } from '@/Utils/path';
+import { usePathStore } from '@/Store/Node/usePathStore';
+import { fromPlaygroundGraph, toPlaygroundGraph, type DescriptionLookup, type FlowGraph } from '@/Utils/playgroundGraph';
+import { loadPluginDescriptions } from '@/Utils/presetApi';
+import { buildPresetFile, parsePresetFile, presetFileName, PRESET_FILE_FORMAT } from '@/Utils/presetFile';
+import LibraryPresetsTab from './presets/LibraryPresetsTab';
+import LibrarySaveDialog from './presets/LibrarySaveDialog';
+import DraftsTab from './presets/DraftsTab';
+import { addFlow, applyFlowKeepingProject, reportIsEmpty } from './presets/presetFlow';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -103,6 +102,47 @@ function isValidPresetFlow(flow: any): boolean {
 	return flow.nodes.some((n: any) => n.type === 'mainSearch') && flow.nodes.some((n: any) => n.type === 'description');
 }
 
+// ── Вид ───────────────────────────────────────────────────────────────────────
+
+/** Кнопка-значок с подсказкой (вместо MUI IconButton + Tooltip). span — чтобы подсказка
+ *  работала и у выключенной кнопки. */
+function IconAction({
+	title,
+	onClick,
+	disabled,
+	children,
+}: {
+	title: string;
+	onClick: () => void;
+	disabled?: boolean;
+	children: React.ReactNode;
+}) {
+	return (
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<span className='inline-flex shrink-0'>
+					<Button
+						variant='ghost'
+						size='icon'
+						onClick={onClick}
+						disabled={disabled}
+						className='h-[30px] w-[30px] rounded-full text-ws-2 hover:bg-ws-1/10 hover:text-ws-1 [&_svg]:size-[18px]'
+					>
+						{children}
+					</Button>
+				</span>
+			</TooltipTrigger>
+			<TooltipContent className='text-xs'>{title}</TooltipContent>
+		</Tooltip>
+	);
+}
+
+/** Текстовая кнопка строки пресета (Apply / Add / Update). */
+const ROW_BUTTON = 'h-[22px] min-w-0 px-2 py-0.5 text-[0.7rem] uppercase text-ws-4 hover:bg-ws-1/10 hover:text-ws-2';
+
+/** Метка-тег пресета. */
+const TAG = 'h-5 cursor-default rounded-full px-1.5 py-0 text-[0.65rem] font-normal';
+
 // ── SaveNameModal ─────────────────────────────────────────────────────────────
 
 interface SaveNameModalProps {
@@ -113,8 +153,6 @@ interface SaveNameModalProps {
 
 function SaveNameModal({ open, onClose, onConfirm }: SaveNameModalProps) {
 	const [value, setValue] = useState('');
-	const gray15 = greyColor(15);
-	const gray40 = greyColor(40);
 
 	useEffect(() => {
 		if (open) setValue('');
@@ -125,27 +163,20 @@ function SaveNameModal({ open, onClose, onConfirm }: SaveNameModalProps) {
 	};
 
 	return (
-		<Modal open={open} onClose={onClose}>
-			<Box
-				sx={{
-					position: 'absolute',
-					top: '50%',
-					left: '50%',
-					transform: 'translate(-50%, -50%)',
-					width: 500,
-					bgcolor: gray15,
-					border: `1px solid ${gray40}`,
-					borderRadius: 2,
-					boxShadow: 24,
-					p: 3,
-				}}
+		<Dialog
+			open={open}
+			onOpenChange={(next) => {
+				if (!next) onClose();
+			}}
+		>
+			<DialogContent
+				aria-describedby={undefined}
+				showClose={false}
+				className='w-[500px] max-w-[500px] gap-0 rounded-sm border-border bg-ws-panel p-6 sm:rounded-sm'
 			>
-				<Typography variant='subtitle1' mb={2} fontWeight={500}>
-					Save current flow as preset
-				</Typography>
-				<Stack direction='row' spacing={1} alignItems='center'>
-					<TextField
-						size='small'
+				<DialogTitle className='mb-4 text-base font-medium tracking-normal'>Save current flow as preset</DialogTitle>
+				<div className='flex flex-row items-center gap-2'>
+					<Input
 						placeholder='Preset name...'
 						value={value}
 						onChange={(e) => setValue(e.target.value)}
@@ -154,23 +185,17 @@ function SaveNameModal({ open, onClose, onConfirm }: SaveNameModalProps) {
 							if (e.key === 'Escape') onClose();
 						}}
 						autoFocus
-						fullWidth
+						className='h-9'
 					/>
-					<Tooltip title='Save'>
-						<span>
-							<IconButton size='small' onClick={handleConfirm} disabled={!value.trim()}>
-								<Check size={18} />
-							</IconButton>
-						</span>
-					</Tooltip>
-					<Tooltip title='Cancel'>
-						<IconButton size='small' onClick={onClose}>
-							<X size={18} />
-						</IconButton>
-					</Tooltip>
-				</Stack>
-			</Box>
-		</Modal>
+					<IconAction title='Save' onClick={handleConfirm} disabled={!value.trim()}>
+						<Check size={18} />
+					</IconAction>
+					<IconAction title='Cancel' onClick={onClose}>
+						<X size={18} />
+					</IconAction>
+				</div>
+			</DialogContent>
+		</Dialog>
 	);
 }
 
@@ -190,14 +215,17 @@ function PresetsModal({ open, onClose }: PresetsModalProps) {
 	const [loading, setLoading] = useState(false);
 	const [saveModalOpen, setSaveModalOpen] = useState(false);
 	const [saveMode, setSaveMode] = useState<'all' | 'selected'>('all');
+	// Библиотека сайта и черновики (add-preset-library): вкладка, описания сборок для перевода
+	// графа, окно «В библиотеку», строка-итог импорта/экспорта файлов сайта.
+	const [tab, setTab] = useState<'local' | 'library' | 'drafts'>('local');
+	const [lookup, setLookup] = useState<DescriptionLookup | null>(null);
+	const [libSaveOpen, setLibSaveOpen] = useState(false);
+	const [notice, setNotice] = useState<string | null>(null);
+	const currentPath = usePathStore((s) => s.path);
+	const addPath = usePathStore((s) => s.addPath);
 
 	const allNodes = useNodes();
 	const selectedNodeCount = useMemo(() => allNodes.filter((n) => n.selected).length, [allNodes]);
-
-	const gray15 = greyColor(15);
-	const gray40 = greyColor(40);
-	const gray30 = greyColor(30);
-	const gray60 = greyColor(60);
 
 	const loadPresets = useCallback(async () => {
 		setLoading(true);
@@ -215,7 +243,13 @@ function PresetsModal({ open, onClose }: PresetsModalProps) {
 			setActiveTags(new Set());
 			setSaveModalOpen(false);
 			setSaveMode('all');
+			setNotice(null);
+			setLookup(null);
 			loadPresets();
+			// Описания установленных сборок v2 — для перевода графа в формат сайта и обратно.
+			loadPluginDescriptions()
+				.then(setLookup)
+				.catch(() => setLookup(() => undefined));
 		}
 	}, [open, loadPresets]);
 
@@ -350,15 +384,36 @@ function PresetsModal({ open, onClose }: PresetsModalProps) {
 	const handleImport = useCallback(async () => {
 		const files = unwrap(await commands.selectFiles({
 			multiSelect: true,
-			filters: [{ name: 'JSON Flow Files', extensions: ['json'] }],
+			filters: [{ name: 'JSON Flow Files / yuver-preset', extensions: ['json'] }],
 		}));
 		if (!files?.length) return;
 		const dir = await getPressetDir();
 		let imported = 0;
+		const skipped: string[] = [];
 		for (const filePath of files) {
 			try {
 				const raw = unwrap(await commands.readFileSync(filePath));
-				const flow = JSON.parse(raw);
+				const parsedJson = JSON.parse(raw);
+				// Файл сайта (`yuver-preset`, add-preset-library design Д6) — переводим в граф окна нод.
+				if (parsedJson?.format === PRESET_FILE_FORMAT) {
+					const parsed = parsePresetFile(parsedJson);
+					if (!parsed.ok || !lookup) {
+						skipped.push(`${basename(filePath)}: ${parsed.ok ? 'плагины ещё не прочитаны' : parsed.problem}`);
+						continue;
+					}
+					const { flow: converted, report } = fromPlaygroundGraph(parsed.file.graph, lookup);
+					if (!converted.nodes.length) {
+						skipped.push(`${basename(filePath)}: ни одна нода не переносится в программу`);
+						continue;
+					}
+					if (!reportIsEmpty(report)) skipped.push(`${basename(filePath)}: не перенесено нод ${report.nodes.length}`);
+					const finalName = await getUniqueName(dir, parsed.file.name);
+					const flowFile = { nodes: converted.nodes, edges: converted.edges, viewport: { x: 0, y: 0, zoom: 1 } };
+					unwrap(await commands.writeFileAtomic(joinPath(dir, `${finalName}.json`), JSON.stringify(flowFile, null, 2)));
+					imported++;
+					continue;
+				}
+				const flow = parsedJson;
 				if (!isValidPresetFlow(flow)) continue;
 				const baseName = basename(filePath, '.json');
 				const finalName = await getUniqueName(dir, baseName);
@@ -370,7 +425,35 @@ function PresetsModal({ open, onClose }: PresetsModalProps) {
 			}
 		}
 		if (imported > 0) loadPresets();
-	}, [loadPresets]);
+		setNotice(skipped.length ? `Загружено: ${imported}. ${skipped.join('; ')}` : imported ? `Загружено: ${imported}` : null);
+	}, [loadPresets, lookup]);
+
+	// ── Export selected as site files (yuver-preset) ──────────────────────────
+	const handleExportForSite = useCallback(async () => {
+		if (!selected.size || !lookup) return;
+		const folders = unwrap(await commands.selectFolders({ multiSelect: false }));
+		if (!folders?.length) return;
+		const done: string[] = [];
+		const problems: string[] = [];
+		for (const preset of presets) {
+			if (!selected.has(preset.name)) continue;
+			try {
+				const flow = JSON.parse(unwrap(await commands.readFileSync(preset.filePath))) as FlowGraph;
+				const { graph, report } = toPlaygroundGraph({ nodes: flow.nodes ?? [], edges: flow.edges ?? [] }, lookup);
+				if (!graph.nodes.length) {
+					problems.push(`${preset.name}: нет нод плагинов v2`);
+					continue;
+				}
+				const file = buildPresetFile({ name: preset.name, description: preset.description, graph });
+				unwrap(await commands.writeFileAtomic(joinPath(folders[0], presetFileName(preset.name)), JSON.stringify(file, null, 2)));
+				done.push(preset.name);
+				if (report.nodes.length) problems.push(`${preset.name}: не перенесено нод ${report.nodes.length}`);
+			} catch (e) {
+				problems.push(`${preset.name}: ${e instanceof Error ? e.message : String(e)}`);
+			}
+		}
+		setNotice(`Выгружено для сайта: ${done.length}${problems.length ? `. ${problems.join('; ')}` : ''}`);
+	}, [selected, presets, lookup]);
 
 	// ── Export selected to folder ─────────────────────────────────────────────
 	const handleExport = useCallback(async () => {
@@ -418,127 +501,121 @@ function PresetsModal({ open, onClose }: PresetsModalProps) {
 
 	return (
 		<>
-			<Modal open={open} onClose={onClose}>
-				<Box
-					sx={{
-						position: 'absolute',
-						top: '50%',
-						left: '50%',
-						transform: 'translate(-50%, -50%)',
-						width: '80vw',
-						maxWidth: 800,
-						maxHeight: '85vh',
-						display: 'flex',
-						flexDirection: 'column',
-						bgcolor: gray15,
-						border: `1px solid ${gray40}`,
-						borderRadius: 2,
-						boxShadow: 24,
-						overflow: 'hidden',
-					}}
+			<Dialog
+				open={open}
+				onOpenChange={(next) => {
+					if (!next) onClose();
+				}}
+			>
+				<DialogContent
+					aria-describedby={undefined}
+					showClose={false}
+					className='flex max-h-[85vh] w-[80vw] max-w-[800px] flex-col gap-0 overflow-hidden rounded-sm border-border bg-ws-panel p-0 sm:rounded-sm'
 				>
+					<Tabs value={tab} onValueChange={(v) => setTab(v as typeof tab)} className='flex min-h-0 flex-1 flex-col'>
 					{/* Header */}
-					<Box sx={{ p: 2, pb: 1.5, flexShrink: 0 }}>
-						<Typography variant='h6' mb={1.5}>
-							Pressets
-						</Typography>
+					<div className='shrink-0 p-4 pb-3'>
+						<div className='mb-3 flex items-center gap-3'>
+							<DialogTitle className='text-base font-semibold tracking-normal'>Pressets</DialogTitle>
+							<TabsList className='h-8'>
+								<TabsTrigger value='local' className='text-xs'>
+									На этом компьютере
+								</TabsTrigger>
+								<TabsTrigger value='library' className='text-xs'>
+									Библиотека
+								</TabsTrigger>
+								<TabsTrigger value='drafts' className='text-xs'>
+									Черновики
+								</TabsTrigger>
+							</TabsList>
+							<div className='ml-auto'>
+								<IconAction title='В библиотеку сайта (весь граф или выделенное)' onClick={() => setLibSaveOpen(true)}>
+									<CloudUpload size={18} />
+								</IconAction>
+							</div>
+						</div>
 
 						{/* Search + action buttons */}
-						<Stack direction='row' spacing={1} alignItems='center'>
-							<TextField
-								size='small'
-								placeholder='Search...'
-								value={search}
-								onChange={(e) => setSearch(e.target.value)}
-								fullWidth
-								variant='standard'
-								InputProps={{
-									startAdornment: (
-										<InputAdornment position='start'>
-											<Search size={16} />
-										</InputAdornment>
-									),
-									disableUnderline: false,
+						{tab === 'local' && (
+						<div className='flex flex-row items-center gap-2'>
+							<div className='relative flex-1'>
+								<Search size={16} className='pointer-events-none absolute left-1 top-1/2 -translate-y-1/2 text-muted-foreground' />
+								<Input placeholder='Search...' value={search} onChange={(e) => setSearch(e.target.value)} className='h-8 pl-7' />
+							</div>
+							<IconAction
+								title='Save current flow'
+								onClick={() => {
+									setSaveMode('all');
+									setSaveModalOpen(true);
 								}}
-								sx={{
-									'& .MuiInput-underline:before': { borderBottomColor: gray30 },
-									'& .MuiInput-underline:hover:not(.Mui-disabled):before': { borderBottomColor: gray40 },
+							>
+								<Save size={18} />
+							</IconAction>
+							<IconAction
+								title='Сохраняем только выделенные ноды'
+								disabled={selectedNodeCount < 2}
+								onClick={() => {
+									setSaveMode('selected');
+									setSaveModalOpen(true);
 								}}
-							/>
-							<Tooltip title='Save current flow'>
-								<IconButton
-									size='small'
-									onClick={() => {
-										setSaveMode('all');
-										setSaveModalOpen(true);
-									}}
-								>
-									<Save size={18} />
-								</IconButton>
-							</Tooltip>
-							<Tooltip title='Сохраняем только выделенные ноды'>
-								<span>
-									<IconButton
-										size='small'
-										disabled={selectedNodeCount < 2}
-										onClick={() => {
-											setSaveMode('selected');
-											setSaveModalOpen(true);
-										}}
-									>
-										<BookmarkPlus size={18} />
-									</IconButton>
-								</span>
-							</Tooltip>
-							<Tooltip title='Import presets'>
-								<IconButton size='small' onClick={handleImport}>
-									<LogIn size={18} style={{ transform: 'rotate(90deg)' }} />
-								</IconButton>
-							</Tooltip>
-							<Tooltip title={selected.size ? `Export ${selected.size} preset(s)` : 'Select presets to export'}>
-								<span>
-									<IconButton size='small' onClick={handleExport} disabled={!selected.size}>
-										<LogOut size={18} style={{ transform: 'rotate(-90deg)' }} />
-									</IconButton>
-								</span>
-							</Tooltip>
-						</Stack>
+							>
+								<BookmarkPlus size={18} />
+							</IconAction>
+							<IconAction title='Import presets' onClick={handleImport}>
+								<LogIn size={18} className='rotate-90' />
+							</IconAction>
+							<IconAction
+								title={selected.size ? `Export ${selected.size} preset(s)` : 'Select presets to export'}
+								onClick={handleExport}
+								disabled={!selected.size}
+							>
+								<LogOut size={18} className='-rotate-90' />
+							</IconAction>
+							<IconAction
+								title={selected.size ? `Выгрузить ${selected.size} для сайта (yuver-preset)` : 'Отметьте пресеты, чтобы выгрузить для сайта'}
+								onClick={handleExportForSite}
+								disabled={!selected.size || !lookup}
+							>
+								<FileOutput size={18} />
+							</IconAction>
+						</div>
+						)}
 
 						{/* Tag filter row */}
-						{allTags.length > 0 && (
-							<Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', pt: 1.5 }}>
+						{tab === 'local' && allTags.length > 0 && (
+							<div className='flex flex-wrap gap-1 pt-3'>
 								{allTags.map((tag) => (
-									<Chip
+									<Badge
 										key={tag}
-										label={`#${tag}`}
-										size='small'
-										variant={activeTags.has(tag) ? 'filled' : 'outlined'}
+										role='button'
+										variant='outline'
 										onClick={() => toggleTag(tag)}
-										sx={{
-											height: 20,
-											cursor: 'pointer',
-											color: activeTags.has(tag) ? undefined : gray60,
-											borderColor: activeTags.has(tag) ? undefined : gray30,
-											'& .MuiChip-label': { px: 0.8, fontSize: '0.65rem' },
-										}}
-									/>
+										className={cn(
+											TAG,
+											'cursor-pointer',
+											activeTags.has(tag)
+												? 'border-transparent bg-ws-1/15 text-ws-1 hover:bg-ws-1/20'
+												: 'border-border text-ws-3 hover:bg-ws-1/[0.06]',
+										)}
+									>
+										#{tag}
+									</Badge>
 								))}
-							</Box>
+							</div>
 						)}
-					</Box>
+						{notice && <p className='pt-2 text-xs text-ws-3'>{notice}</p>}
+					</div>
 
 					{/* List */}
-					<Box sx={{ flex: 1, overflow: 'auto', px: 2, pb: 2 }}>
+					<TabsContent value='local' className='mt-0 flex-1 overflow-auto px-4 pb-4'>
 						{loading ? (
-							<Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
-								<CircularProgress size={24} />
-							</Box>
+							<div className='flex justify-center py-8'>
+								<Loader2 className='h-6 w-6 animate-spin text-primary' />
+							</div>
 						) : filtered.length === 0 ? (
-							<Typography variant='body2' sx={{ opacity: 0.5, py: 3, textAlign: 'center' }}>
-								{search || activeTags.size ? 'No matching presets' : 'No presets yet'}
-							</Typography>
+							<p className='py-6 text-center text-sm opacity-50'>{search || activeTags.size ? 'No matching presets' : 'No presets yet'}</p>
 						) : (
-							<List dense disablePadding>
+							<ul>
 								{filtered.map((preset) => (
 									<PresetListItem
 										key={preset.filePath}
@@ -552,11 +629,46 @@ function PresetsModal({ open, onClose }: PresetsModalProps) {
 										onUpdate={() => handleUpdatePreset(preset)}
 									/>
 								))}
-							</List>
+							</ul>
 						)}
-					</Box>
-				</Box>
-			</Modal>
+					</TabsContent>
+
+					<TabsContent value='library' className='mt-0 flex min-h-0 flex-1 flex-col'>
+						{tab === 'library' && (
+							<LibraryPresetsTab
+								lookup={lookup}
+								onApply={(flow) => {
+									applyFlowKeepingProject(reactFlow, flow);
+									onClose();
+								}}
+								onAdd={(flow) => {
+									addFlow(reactFlow, flow);
+									onClose();
+								}}
+								onOpenDraft={(path) => {
+									addPath(path);
+									onClose();
+								}}
+							/>
+						)}
+					</TabsContent>
+
+					<TabsContent value='drafts' className='mt-0 flex min-h-0 flex-1 flex-col'>
+						{tab === 'drafts' && (
+							<DraftsTab
+								currentPath={currentPath}
+								onOpen={(path) => {
+									addPath(path);
+									onClose();
+								}}
+							/>
+						)}
+					</TabsContent>
+					</Tabs>
+				</DialogContent>
+			</Dialog>
+
+			<LibrarySaveDialog open={libSaveOpen} onClose={() => setLibSaveOpen(false)} lookup={lookup} />
 
 			{/* Save name modal — separate, small, on top */}
 			<SaveNameModal open={saveModalOpen} onClose={() => setSaveModalOpen(false)} onConfirm={handleSaveConfirm} />
@@ -581,52 +693,31 @@ function PresetListItem({ preset, isSelected, onToggleSelect, onDelete, onRename
 	const [editing, setEditing] = useState(false);
 	const [editValue, setEditValue] = useState(preset.name);
 
-	const gray30 = greyColor(30);
-	const gray80 = greyColor(80);
-	const gray50 = greyColor(50);
-
 	const commitRename = () => {
 		setEditing(false);
 		onRename(editValue);
 	};
 
 	return (
-		<ListItem
-			sx={{
-				mb: 0.5,
-				p: 0.5,
-				pl: 0.5,
-				pr: 0.5,
-				minHeight: 48,
-				cursor: 'default',
-				bgcolor: isSelected ? 'action.selected' : 'transparent',
-				borderRadius: 1,
-				border: '1px solid',
-				borderColor: isSelected ? gray50 : gray30,
-				'&:hover': { bgcolor: isSelected ? 'action.selected' : 'action.hover' },
-				transition: 'background-color 0.2s, border-color 0.2s',
-				display: 'flex',
-				alignItems: 'flex-start',
-				gap: 0.5,
-			}}
+		<li
+			className={cn(
+				'mb-1 flex min-h-12 cursor-default items-start gap-1 rounded border p-1 transition-colors',
+				isSelected ? 'border-ws-4 bg-ws-1/[0.16] hover:bg-ws-1/[0.16]' : 'border-border bg-transparent hover:bg-ws-1/[0.08]',
+			)}
 		>
 			{/* Checkbox for export selection */}
 			<Checkbox
-				edge='start'
 				checked={isSelected}
-				onChange={onToggleSelect}
+				onCheckedChange={() => onToggleSelect()}
 				onClick={(e) => e.stopPropagation()}
-				size='small'
-				disableRipple
 				tabIndex={-1}
-				sx={{ p: 0.5, ml: 0.5, mt: 0.25, flexShrink: 0, color: gray50 }}
+				className='ml-1 mt-2 shrink-0 border-ws-4'
 			/>
 
 			{/* Name / Description / Tags */}
-			<Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 0.25, py: 0.5 }}>
+			<div className='flex min-w-0 flex-1 flex-col gap-0.5 py-1'>
 				{editing ? (
-					<TextField
-						size='small'
+					<Input
 						value={editValue}
 						onChange={(e) => setEditValue(e.target.value)}
 						onBlur={commitRename}
@@ -639,22 +730,11 @@ function PresetListItem({ preset, isSelected, onToggleSelect, onDelete, onRename
 						}}
 						onClick={(e) => e.stopPropagation()}
 						autoFocus
-						variant='standard'
-						sx={{ mb: 0.25 }}
+						className='mb-0.5 h-7'
 					/>
 				) : (
-					<Typography
-						variant='body1'
-						sx={{
-							fontWeight: 500,
-							color: gray80,
-							cursor: 'text',
-							overflow: 'hidden',
-							textOverflow: 'ellipsis',
-							whiteSpace: 'nowrap',
-							userSelect: 'none',
-							'&:hover': { textDecoration: 'underline' },
-						}}
+					<p
+						className='cursor-text select-none truncate text-base font-medium text-ws-2 hover:underline'
 						onDoubleClick={(e) => {
 							e.stopPropagation();
 							setEditing(true);
@@ -662,130 +742,98 @@ function PresetListItem({ preset, isSelected, onToggleSelect, onDelete, onRename
 						}}
 					>
 						{preset.name}
-					</Typography>
+					</p>
 				)}
 
 				{/* Double-click on description → apply preset */}
 				{preset.description && (
-					<Typography
-						variant='caption'
-						color='text.secondary'
+					<span
 						onDoubleClick={(e) => {
 							e.stopPropagation();
 							onApply();
 						}}
-						sx={{
-							overflow: 'hidden',
-							textOverflow: 'ellipsis',
-							userSelect: 'none',
-							cursor: 'pointer',
-							'&:hover': { opacity: 0.8 },
-						}}
+						className='cursor-pointer select-none overflow-hidden text-ellipsis text-xs text-muted-foreground hover:opacity-80'
 					>
 						{preset.description}
-					</Typography>
+					</span>
 				)}
 
 				{preset.tags.length > 0 && (
-					<Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', mt: 0.25 }}>
+					<div className='mt-0.5 flex flex-wrap gap-1'>
 						{preset.tags.map((tag) => (
-							<Chip
-								key={tag}
-								label={`#${tag}`}
-								size='small'
-								variant='outlined'
-								sx={{ height: 18, '& .MuiChip-label': { px: 0.8, fontSize: '0.65rem' } }}
-							/>
+							<Badge key={tag} variant='outline' className={cn(TAG, 'h-[18px] border-border text-ws-2')}>
+								#{tag}
+							</Badge>
 						))}
-					</Box>
+					</div>
 				)}
-			</Box>
+			</div>
 
 			{/* Right side: Apply / Add / Update + Delete */}
-			<Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mt: 0.25, flexShrink: 0 }}>
-				<Tooltip title={preset.valid ? 'Replace flow with this preset' : 'Preset has no mainSearch/description'}>
-					<span>
+			<div className='mt-0.5 flex shrink-0 items-center gap-1'>
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<span className='inline-flex'>
+							<Button
+								variant='ghost'
+								disabled={!preset.valid}
+								onClick={(e) => {
+									e.stopPropagation();
+									onApply();
+								}}
+								className={ROW_BUTTON}
+							>
+								Apply
+							</Button>
+						</span>
+					</TooltipTrigger>
+					<TooltipContent className='text-xs'>
+						{preset.valid ? 'Replace flow with this preset' : 'Preset has no mainSearch/description'}
+					</TooltipContent>
+				</Tooltip>
+				<Tooltip>
+					<TooltipTrigger asChild>
 						<Button
-							size='small'
-							variant='text'
-							disabled={!preset.valid}
+							variant='ghost'
 							onClick={(e) => {
 								e.stopPropagation();
-								onApply();
+								onAdd();
 							}}
-							sx={{
-								minWidth: 0,
-								px: 1,
-								py: 0.25,
-								fontSize: '0.7rem',
-								height: 22,
-								color: gray50,
-								'&:hover': { color: gray80 },
-							}}
+							className={ROW_BUTTON}
 						>
-							Apply
+							Add
 						</Button>
-					</span>
+					</TooltipTrigger>
+					<TooltipContent className='text-xs'>Append preset nodes to current flow (excluding mainSearch & description)</TooltipContent>
 				</Tooltip>
-				<Tooltip title='Append preset nodes to current flow (excluding mainSearch & description)'>
-					<Button
-						size='small'
-						variant='text'
-						onClick={(e) => {
-							e.stopPropagation();
-							onAdd();
-						}}
-						sx={{
-							minWidth: 0,
-							px: 1,
-							py: 0.25,
-							fontSize: '0.7rem',
-							height: 22,
-							color: gray50,
-							'&:hover': { color: gray80 },
-						}}
-					>
-						Add
-					</Button>
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<Button
+							variant='ghost'
+							onClick={(e) => {
+								e.stopPropagation();
+								onUpdate();
+							}}
+							className={ROW_BUTTON}
+						>
+							Update
+						</Button>
+					</TooltipTrigger>
+					<TooltipContent className='text-xs'>Overwrite this preset with current flow</TooltipContent>
 				</Tooltip>
-				<Tooltip title='Overwrite this preset with current flow'>
-					<Button
-						size='small'
-						variant='text'
-						onClick={(e) => {
-							e.stopPropagation();
-							onUpdate();
-						}}
-						sx={{
-							minWidth: 0,
-							px: 1,
-							py: 0.25,
-							fontSize: '0.7rem',
-							height: 22,
-							color: gray50,
-							'&:hover': { color: gray80 },
-						}}
-					>
-						Update
-					</Button>
-				</Tooltip>
-				<IconButton
-					size='small'
+				<Button
+					variant='ghost'
+					size='icon'
 					onClick={(e) => {
 						e.stopPropagation();
 						onDelete();
 					}}
-					sx={{
-						p: 0.5,
-						flexShrink: 0,
-						color: defGray,
-						'&:hover': { color: 'error.main', backgroundColor: 'transparent' },
-					}}
+					className='h-[26px] w-[26px] shrink-0 rounded-full p-1 text-ws-4 hover:bg-transparent hover:text-destructive [&_svg]:size-[18px]'
 				>
 					<Trash2 strokeWidth={1.2} size={18} />
-				</IconButton>
-			</Box>
-		</ListItem>
+				</Button>
+			</div>
+		</li>
 	);
 }
 

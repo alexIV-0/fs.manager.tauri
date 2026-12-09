@@ -6,7 +6,7 @@ import { getSignal } from './utils/processingAbort';
 import { sendFindItemToRegistrationProcessDatabase } from './utils/sendFindItemToRegistrationProcessDatabase';
 import { basename } from '@/Utils/path';
 import { commands, unwrap } from '@/Utils/specta';
-import type { RunStampInfo } from '@/Utils/timeStamp';
+import type { RunStampInfo } from '@kit/utils/timeStamp';
 import { ensureLocal } from '@/Utils/storageSeam';
 import { joinPath } from '@/Utils/joinPath';
 import { buildProjectDescription, fillItemDescription, listInFolder, selectFolderForScan } from './utils/singleFolderScan';

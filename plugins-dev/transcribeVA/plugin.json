@@ -1,19 +1,10 @@
 {
 	"id": "transcribeVA",
 	"name": "TranscribeVA to text",
-	"version": "0.1",
-	"apiVersion": 1,
-	"type": [
-		"nodeui",
-		"processing"
-	],
+	"version": "0.2",
+	"apiVersion": 2,
 	"description": "Делаем транскрипцию аудио в текст. с таймкодами или просто в текст. модели для обработки подключаются отдельно",
-	"main": "transcribeVA.js",
-	"ui": "ui.json",
-	"copyAssets": [
-		"whisper"
-	],
-	"external": [],
+	"copyAssets": ["whisper"],
 	"cost": "0",
 	"costUnit": "run",
 	"resourcePool": "local"

@@ -1,13 +1,11 @@
 {
 	"id": "checkFolder",
 	"name": "Check Folder",
-	"version": "0.1",
-	"apiVersion": 1,
-	"type": ["nodeui", "processing"],
+	"version": "0.2",
+	"apiVersion": 2,
 	"description": "Проверяет, что в папке лежит всё нужное (каких типов файлов и сколько, включая вложенные папки). Саму папку не меняет и передаёт дальше как есть.",
-	"main": "checkFolder.js",
-	"ui": "ui.json",
-	"external": [],
+	"colorType": "helpers",
+	"window": { "width": 980, "height": 700 },
 	"cost": "0",
 	"costUnit": "run"
 }

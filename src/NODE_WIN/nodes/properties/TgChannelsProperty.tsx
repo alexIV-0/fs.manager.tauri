@@ -10,12 +10,25 @@ import { Property } from '@/NODE_WIN/definitions/types';
 import { commands, unwrap } from '@/Utils/specta';
 import { usePathStore } from '@/Store/Node/usePathStore';
 import { useNodeId, useReactFlow } from '@xyflow/react';
-import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography } from '@mui/material';
+import { Button } from '@kit/ui/button';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@kit/ui/dialog';
+import { Input } from '@kit/ui/input';
+import { Label } from '@kit/ui/label';
 import { Plus, Search } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import ChipAutocompleteProperty from './ChipAutocompleteProperty';
 
 const PLATFORM = 'telegram';
+
+// Окно диалога как у MUI `maxWidth='sm'`: до 600 px, по высоте не больше окна — тело
+// прокручивается, заголовок и кнопки остаются на месте.
+const DIALOG_CLASS = 'flex max-h-[calc(100vh-4rem)] max-w-[600px] flex-col border-border';
+const DIALOG_BODY_CLASS = 'flex min-h-0 flex-col gap-3 overflow-y-auto';
+
+// Текстовая кнопка под полем (бывший `Button variant='text'` MUI). Кнопка живёт внутри ноды,
+// поэтому фокус — рамкой: кольцо kit/ui это box-shadow, а его в нодах гасит node-win.css.
+const LINK_BUTTON =
+	'h-7 gap-1 px-2 text-xs font-medium text-primary hover:bg-primary/10 hover:text-primary focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-0 focus-visible:outline-ring [&_svg]:size-3.5';
 
 interface Props {
 	property: Property;
@@ -152,71 +165,62 @@ export default function TgChannelsProperty({ property, onChange }: Props) {
 		<>
 			<ChipAutocompleteProperty property={property} onChange={onChange} />
 
-			<Stack px='12px' gap={0.5}>
-				<Stack direction='row' gap={0.5} flexWrap='wrap'>
-					<Button
-						size='small'
-						variant='text'
-						startIcon={<Search size={14} />}
-						onClick={discoverChannels}
-						disabled={discoverBusy}
-					>
+			<div className='flex flex-col gap-1 px-3'>
+				<div className='flex flex-row flex-wrap gap-1'>
+					<Button variant='ghost' size='sm' className={LINK_BUTTON} onClick={discoverChannels} disabled={discoverBusy}>
+						<Search size={14} />
 						{discoverBusy ? 'Поиск…' : 'Найти мои каналы'}
 					</Button>
 					<Button
-						size='small'
-						variant='text'
-						startIcon={<Plus size={14} />}
+						variant='ghost'
+						size='sm'
+						className={LINK_BUTTON}
 						onClick={() => {
 							setError('');
 							setChatText('');
 							setOpen(true);
 						}}
 					>
+						<Plus size={14} />
 						Добавить вручную
 					</Button>
-				</Stack>
-				{status && (
-					<Typography variant='caption' color='text.secondary'>
-						{status}
-					</Typography>
-				)}
-			</Stack>
+				</div>
+				{status && <span className='text-xs text-muted-foreground'>{status}</span>}
+			</div>
 
-			<Dialog open={open} onClose={() => setOpen(false)} fullWidth maxWidth='sm'>
-				<DialogTitle>Добавить канал Telegram</DialogTitle>
-				<DialogContent>
-					<Stack gap={1.5} mt={0.5}>
-						<Typography variant='body2' color='text.secondary'>
+			<Dialog open={open} onOpenChange={(o) => !o && setOpen(false)}>
+				<DialogContent showClose={false} aria-describedby={undefined} className={DIALOG_CLASS}>
+					<DialogHeader>
+						<DialogTitle>Добавить канал Telegram</DialogTitle>
+					</DialogHeader>
+
+					<div className={DIALOG_BODY_CLASS}>
+						<p className='text-sm text-muted-foreground'>
 							1. Добавь бота <b>администратором</b> канала с правом «Публиковать сообщения».
 							<br />
 							2. Введи <code>@username</code> канала (публичный) или числовой <code>id</code> (приватный,
 							вид <code>-100…</code>). Можно вставить ссылку <code>t.me/username</code>.
-						</Typography>
+						</p>
 
-						<TextField
-							label='@username  /  id  /  t.me/username'
-							value={chatText}
-							onChange={(e) => setChatText(e.target.value)}
-							fullWidth
-							autoFocus
-						/>
+						<div className='flex flex-col gap-1.5'>
+							<Label htmlFor='tg-channel-chat' className='text-xs font-normal text-muted-foreground'>
+								@username  /  id  /  t.me/username
+							</Label>
+							<Input id='tg-channel-chat' value={chatText} onChange={(e) => setChatText(e.target.value)} autoFocus />
+						</div>
 
-						{error && (
-							<Typography variant='body2' color='error'>
-								{error}
-							</Typography>
-						)}
-					</Stack>
+						{error && <p className='text-sm text-destructive'>{error}</p>}
+					</div>
+
+					<DialogFooter>
+						<Button variant='ghost' onClick={() => setOpen(false)} disabled={busy}>
+							Отмена
+						</Button>
+						<Button onClick={addChannel} disabled={busy}>
+							{busy ? 'Проверка…' : 'Добавить'}
+						</Button>
+					</DialogFooter>
 				</DialogContent>
-				<DialogActions>
-					<Button onClick={() => setOpen(false)} disabled={busy}>
-						Отмена
-					</Button>
-					<Button onClick={addChannel} disabled={busy} variant='contained'>
-						{busy ? 'Проверка…' : 'Добавить'}
-					</Button>
-				</DialogActions>
 			</Dialog>
 		</>
 	);

@@ -32,25 +32,4 @@ export interface PostRoute {
 // `autoPostTG/…`, `autoPostYT/…`), и копии разъехались: у VK и YT `videoId` был разных
 // типов, а `postedFileSet` в плагинах игнорировал платформу — файл, запощенный в VK,
 // считался запощенным и для Telegram. Живёт только эта копия.
-export interface PostRecord {
-	ts: number;
-	publishedAt: number;
-	project?: string;
-	platform: string;
-	account: string;
-	file: string;
-	mode: string;
-
-	// Локаторы площадок: каждая заполняет своё, чужие поля отсутствуют.
-	ownerId?: number; // VK
-	videoId?: number | string; // VK — числовой, YouTube — строковый
-	postId?: number; // VK
-	chatId?: string | number; // Telegram (@username или числовой id)
-	channel?: string; // Telegram — читаемое имя канала
-	messageId?: number; // Telegram
-
-	permalink: string;
-	status: string;
-	/** Текст ошибки при `status: 'failed'` — Telegram пишет по записи на КАНАЛ. */
-	error?: string;
-}
+export type { PostRecord } from '@kit/posting/postLog';

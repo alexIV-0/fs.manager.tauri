@@ -1,11 +1,13 @@
+// Панель настроек самой ноды (верх ui.json): label, colorType, размеры, type, output.
 import { useState } from 'react';
-import { Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Stack, TextField, Typography } from '@mui/material';
-import { NumInput } from '@/components/NumInput';
 import { X } from 'lucide-react';
-import { greyColor } from '@/Store/Color/grayColor';
+import { Button } from '@kit/ui/button';
+import { NumberInput } from '@kit/ui/number-input';
+import { cn } from '@kit/ui/cn';
 import { colorTypes_store } from '@/Store/Color/colorTypes_store';
 import type { UiJsonData } from './types';
 import { toCamelCase } from './types';
+import { BuilderDialog, EditButton, JsonField, ToggleChip, dialogButtonClass, jsonInputClass } from './jsonUi';
 
 interface NodeSettingsPanelProps {
 	uiJson: UiJsonData;
@@ -13,37 +15,14 @@ interface NodeSettingsPanelProps {
 	onClose: () => void;
 }
 
-function JsonField({ label, children }: { label: string; children: React.ReactNode }) {
-	const gray60 = greyColor(60);
-	return (
-		<Stack direction='row' gap={0} alignItems='flex-start' sx={{ py: 0.2, px: 0.5, '&:hover': { bgcolor: 'rgba(255,255,255,0.015)' } }}>
-			<Box sx={{ width: 16, flexShrink: 0 }} />
-			<Box
-				component='span'
-				sx={{
-					color: '#89b4fa',
-					fontFamily: 'monospace',
-					fontSize: 12,
-					minWidth: 90,
-					textAlign: 'right',
-					mr: 0.5,
-					pt: 0.3,
-				}}
-			>
-				"{label}"
-			</Box>
-			<Box component='span' sx={{ color: gray60, fontFamily: 'monospace', fontSize: 12, mx: 0.5, pt: 0.3 }}>
-				:
-			</Box>
-			<Box sx={{ ml: 1, flex: 1, minWidth: 0 }}>{children}</Box>
-		</Stack>
-	);
-}
-
 const ALLOWED_COLOR_TYPES = ['ffmpeg', 'main', 'helpers', 'ai', 'afterEffect', 'moho', 'ffprobe', 'default'];
 
+const keyCol = 'min-w-[90px] text-right';
+const lineInput = cn(jsonInputClass, 'border-b border-transparent text-xs focus:border-ring');
+const numClass = 'h-6 w-[64px] border-transparent shadow-none focus-within:border-ring';
+const numInputClass = 'px-1 font-mono text-xs text-warning';
+
 export function NodeSettingsPanel({ uiJson, onChange, onClose }: NodeSettingsPanelProps) {
-	const gray40 = greyColor(40);
 	const colorTypes = colorTypes_store((s) => s.colorTypes);
 	const colorTypeKeys = Object.keys(colorTypes).filter((k) => ALLOWED_COLOR_TYPES.includes(k));
 
@@ -55,37 +34,19 @@ export function NodeSettingsPanel({ uiJson, onChange, onClose }: NodeSettingsPan
 
 	const setData = (key: string, value: unknown) => onChange({ ...uiJson, data: { ...data, [key]: value } });
 
-	const inp = (w: number) => ({
-		background: 'transparent',
-		border: 'none',
-		outline: 'none',
-		color: '#fab387',
-		fontFamily: 'monospace',
-		fontSize: 12,
-		width: w,
-		padding: '2px 4px',
-	});
-
 	return (
-		<Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-			{/* Header */}
-			<Stack
-				direction='row'
-				justifyContent='space-between'
-				alignItems='center'
-				sx={{ px: 1.5, py: 1, borderBottom: `1px solid ${gray40}`, flexShrink: 0 }}
-			>
-				<Box component='span' sx={{ color: '#89b4fa', fontFamily: 'monospace', fontSize: 12 }}>
-					node
-				</Box>
-				<IconButton size='small' onClick={onClose} sx={{ p: 0.25 }}>
-					<X size={14} />
-				</IconButton>
-			</Stack>
+		<div className='flex h-full flex-col'>
+			{/* Шапка */}
+			<div className='flex shrink-0 items-center justify-between border-b border-border px-3 py-2'>
+				<span className='font-mono text-xs text-info'>node</span>
+				<Button variant='ghost' size='icon' className='h-6 w-6' onClick={onClose} aria-label='Закрыть'>
+					<X className='!size-3.5' />
+				</Button>
+			</div>
 
-			{/* JSON fields */}
-			<Box sx={{ flex: 1, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 0 }}>
-				<JsonField label='label'>
+			{/* Поля */}
+			<div className='flex flex-1 flex-col overflow-auto'>
+				<JsonField label='label' small labelClassName={keyCol}>
 					<input
 						value={data.label}
 						onChange={(e) => {
@@ -93,192 +54,124 @@ export function NodeSettingsPanel({ uiJson, onChange, onClose }: NodeSettingsPan
 							setData('label', v);
 							onChange({ ...uiJson, type: toCamelCase(v), data: { ...data, label: v } });
 						}}
-						style={{ ...inp(140), color: '#cdd6f4' }}
+						className={cn(lineInput, 'w-[140px] text-ws-1')}
 					/>
 				</JsonField>
 
-				<JsonField label='colorType'>
-					<Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
-						<Box
-							sx={{
-								width: 10,
-								height: 10,
-								borderRadius: '50%',
-								bgcolor: (colorTypes[data.colorType] as string) ?? '#555',
-								flexShrink: 0,
+				<JsonField label='colorType' small labelClassName={keyCol}>
+					{/* Цвет группы — из словаря, инлайн-стилем */}
+					<span
+						className='h-2.5 w-2.5 shrink-0 rounded-full'
+						style={{ backgroundColor: (colorTypes[data.colorType] as string) ?? 'hsl(var(--ws-text-5))' }}
+					/>
+					<span className='font-mono text-xs text-success'>"{data.colorType}"</span>
+					<EditButton onClick={() => setColorModalOpen(true)} />
+				</JsonField>
+
+				<JsonField label='width' small labelClassName={keyCol}>
+					<NumberInput
+						value={uiJson.width}
+						onCommit={(v) => v !== null && onChange({ ...uiJson, width: v })}
+						allowEmpty={false}
+						className={numClass}
+						inputClassName={numInputClass}
+					/>
+				</JsonField>
+
+				<JsonField label='height' small labelClassName={keyCol}>
+					<NumberInput
+						value={uiJson.height}
+						onCommit={(v) => v !== null && onChange({ ...uiJson, height: v })}
+						allowEmpty={false}
+						className={numClass}
+						inputClassName={numInputClass}
+					/>
+				</JsonField>
+
+				<JsonField label='type' small labelClassName={keyCol}>
+					<input value={uiJson.type} onChange={(e) => onChange({ ...uiJson, type: e.target.value })} className={cn(lineInput, 'w-[140px] text-ws-1')} />
+					<span className='font-mono text-[0.625rem] text-ws-5'>auto: {toCamelCase(data.label)}</span>
+				</JsonField>
+
+				<JsonField label='position' small labelClassName={keyCol}>
+					<span className='font-mono text-xs text-ws-4'>{`{ x: ${uiJson.position.x}, y: ${uiJson.position.y} }`}</span>
+				</JsonField>
+
+				{/* output — выбор в окне */}
+				<JsonField label='output' small labelClassName={keyCol}>
+					{data.output?.sourceProperty ? (
+						<span className='font-mono text-xs'>
+							<span className='text-info'>{'{ '}sourceProperty</span>
+							<span className='mx-1 text-ws-4'>:</span>
+							<span className='text-success'>"{data.output.sourceProperty}"</span>
+							<span className='text-info'>{' }'}</span>
+						</span>
+					) : (
+						<span className='font-mono text-xs italic text-ws-4'>{'{}'}</span>
+					)}
+					<EditButton onClick={() => setOutputModalOpen(true)} />
+				</JsonField>
+			</div>
+
+			{/* Выбор colorType */}
+			<BuilderDialog open={colorModalOpen} onClose={() => setColorModalOpen(false)} title='colorType:' className='max-w-sm'>
+				<div className='flex flex-wrap gap-1'>
+					{colorTypeKeys.map((k) => (
+						<ToggleChip
+							key={k}
+							active={data.colorType === k}
+							onClick={() => {
+								setData('colorType', k);
+								setColorModalOpen(false);
 							}}
-						/>
-						<Box component='span' sx={{ color: '#a6e3a1', fontFamily: 'monospace', fontSize: 12 }}>
-							"{data.colorType}"
-						</Box>
-						<Button size='small' onClick={() => setColorModalOpen(true)} sx={{ minWidth: 20, p: 0.25, color: '#cdd6f4', fontSize: 11 }}>
-							✎
+						>
+							{k}
+						</ToggleChip>
+					))}
+				</div>
+			</BuilderDialog>
+
+			{/* Выбор параметра-источника output */}
+			<BuilderDialog
+				open={outputModalOpen}
+				onClose={() => setOutputModalOpen(false)}
+				title='output.sourceProperty:'
+				className='max-w-sm'
+				footer={
+					data.output?.sourceProperty ? (
+						<Button
+							variant='ghost'
+							className={dialogButtonClass}
+							onClick={() => {
+								setData('output', undefined);
+								setOutputModalOpen(false);
+							}}
+						>
+							Сбросить
 						</Button>
-					</Box>
-				</JsonField>
-
-				<JsonField label='width'>
-					<NumInput value={uiJson.width} onChange={(v) => onChange({ ...uiJson, width: v })} integer style={inp(60)} />
-				</JsonField>
-
-				<JsonField label='height'>
-					<NumInput value={uiJson.height} onChange={(v) => onChange({ ...uiJson, height: v })} integer style={inp(60)} />
-				</JsonField>
-
-				<JsonField label='type'>
-					<input
-						value={uiJson.type}
-						onChange={(e) => onChange({ ...uiJson, type: e.target.value })}
-						style={{ ...inp(140), color: '#cdd6f4' }}
-					/>
-					<Box component='span' sx={{ color: greyColor(60), fontFamily: 'monospace', fontSize: 10, ml: 1, opacity: 0.5 }}>
-						auto: {toCamelCase(data.label)}
-					</Box>
-				</JsonField>
-
-				<JsonField label='position'>
-					<Box
-						component='span'
-						sx={{ color: greyColor(60), fontFamily: 'monospace', fontSize: 12 }}
-					>{`{ x: ${uiJson.position.x}, y: ${uiJson.position.y} }`}</Box>
-				</JsonField>
-
-				{/* output — modal picker */}
-				<JsonField label='output'>
-					<Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-						{data.output?.sourceProperty ? (
-							<Box>
-								<Box component='span' sx={{ color: '#89b4fa', fontFamily: 'monospace', fontSize: 12 }}>
-									{'{'}
-								</Box>
-								<Box component='span' sx={{ color: '#89b4fa', fontFamily: 'monospace', fontSize: 12, ml: 0.5 }}>
-									sourceProperty
-								</Box>
-								<Box component='span' sx={{ color: gray40, mx: 0.5 }}>
-									:
-								</Box>
-								<Box component='span' sx={{ color: '#a6e3a1', fontFamily: 'monospace', fontSize: 12 }}>
-									"{data.output.sourceProperty}"
-								</Box>
-								<Box component='span' sx={{ color: '#89b4fa', fontFamily: 'monospace', fontSize: 12 }}>
-									{'}'}
-								</Box>
-							</Box>
-						) : (
-							<Box component='span' sx={{ color: greyColor(60), fontFamily: 'monospace', fontSize: 12, fontStyle: 'italic' }}>
-								{'{}'}
-							</Box>
-						)}
-						<Button size='small' onClick={() => setOutputModalOpen(true)} sx={{ minWidth: 20, p: 0.25, color: '#cdd6f4', fontSize: 11 }}>
-							✎
-						</Button>
-					</Box>
-				</JsonField>
-			</Box>
-
-			{/* Color picker modal */}
-			{colorModalOpen && (
-				<Box sx={{ position: 'fixed', inset: 0, bgcolor: 'rgba(0,0,0,0.5)', zIndex: 9999 }} onClick={() => setColorModalOpen(false)}>
-					<Box
-						sx={{
-							position: 'absolute',
-							top: '50%',
-							left: '50%',
-							transform: 'translate(-50%, -50%)',
-							bgcolor: greyColor(15),
-							border: `1px solid ${gray40}`,
-							borderRadius: 2,
-							p: 2,
-							minWidth: 280,
-						}}
-						onClick={(e) => e.stopPropagation()}
-					>
-						<Typography variant='caption' fontWeight={600} sx={{ fontSize: 12, mb: 1, display: 'block' }}>
-							colorType:
-						</Typography>
-						<Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
-							{colorTypeKeys.map((k) => (
-								<Chip
-									key={k}
-									label={k}
-									size='small'
-									color={data.colorType === k ? 'primary' : 'default'}
-									onClick={() => {
-										setData('colorType', k);
-										setColorModalOpen(false);
-									}}
-									sx={{ cursor: 'pointer', fontSize: 10 }}
-								/>
-							))}
-						</Box>
-					</Box>
-				</Box>
-			)}
-
-			{/* Output source picker modal */}
-			{outputModalOpen && (
-				<Box sx={{ position: 'fixed', inset: 0, bgcolor: 'rgba(0,0,0,0.5)', zIndex: 9999 }} onClick={() => setOutputModalOpen(false)}>
-					<Box
-						sx={{
-							position: 'absolute',
-							top: '50%',
-							left: '50%',
-							transform: 'translate(-50%, -50%)',
-							bgcolor: greyColor(15),
-							border: `1px solid ${gray40}`,
-							borderRadius: 2,
-							p: 2,
-							minWidth: 280,
-						}}
-						onClick={(e) => e.stopPropagation()}
-					>
-						<Typography variant='caption' fontWeight={600} sx={{ fontSize: 12, mb: 1, display: 'block' }}>
-							output.sourceProperty:
-						</Typography>
-						<Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, mb: 1 }}>
-							{props.map((p) => (
-								<Box
-									key={p.id}
-									onClick={() => {
-										setData('output', { sourceProperty: p.id });
-										setOutputModalOpen(false);
-									}}
-									sx={{
-										px: 1,
-										py: 0.5,
-										cursor: 'pointer',
-										borderRadius: 0.5,
-										fontSize: 12,
-										fontFamily: 'monospace',
-										bgcolor: data.output?.sourceProperty === p.id ? 'rgba(144,202,249,0.15)' : 'transparent',
-										border: `1px solid ${data.output?.sourceProperty === p.id ? '#90caf9' : gray40}`,
-										'&:hover': { bgcolor: 'rgba(255,255,255,0.04)' },
-									}}
-								>
-									{p.id}
-								</Box>
-							))}
-							{props.length === 0 && (
-								<Typography variant='caption' sx={{ opacity: 0.4 }}>
-									нет параметров
-								</Typography>
+					) : undefined
+				}
+			>
+				<div className='flex flex-col gap-1'>
+					{props.map((p) => (
+						<button
+							key={p.id}
+							type='button'
+							onClick={() => {
+								setData('output', { sourceProperty: p.id });
+								setOutputModalOpen(false);
+							}}
+							className={cn(
+								'rounded border px-2 py-1 text-left font-mono text-xs hover:bg-ws-hover',
+								data.output?.sourceProperty === p.id ? 'border-primary bg-primary/15' : 'border-border',
 							)}
-						</Box>
-						{data.output?.sourceProperty && (
-							<Button
-								size='small'
-								onClick={() => {
-									setData('output', undefined);
-									setOutputModalOpen(false);
-								}}
-								sx={{ fontSize: 10 }}
-							>
-								Сбросить
-							</Button>
-						)}
-					</Box>
-				</Box>
-			)}
-		</Box>
+						>
+							{p.id}
+						</button>
+					))}
+					{props.length === 0 && <span className='text-xs text-ws-4'>нет параметров</span>}
+				</div>
+			</BuilderDialog>
+		</div>
 	);
 }

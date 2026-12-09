@@ -27,14 +27,14 @@ git checkout <коммит>^ -- 'ideasAndTest/+MIGRATION_NOTES.md'
 |---|---|---|
 | `CLAUDE.md` | всегда, в каждой сессии и в каждом субагенте | команды проверки, 4 окна/realm'а, IPC, дублированные источники истины, жёсткие правила, указатель на `ideasAndTest/` |
 | `src-tauri/CLAUDE.md` | при работе с файлами `src-tauri/` | новая команда = 3 места + `cargo test export_bindings`, тест-страж двух списков, экспорт биндингов, соглашения по модулям |
-| `plugins-dev/CLAUDE.md` | при работе с файлами `plugins-dev/` | пересборка обязательна, **доставка = отдельный канал** (`app_data/plugins`, релиз плагины не несёт), состав плагина, ловушка «ровно одна экспортированная функция», `_item`/`_description`, маски |
+| `plugins-dev/CLAUDE.md` | при работе с файлами `plugins-dev/` | пересборка обязательна; **формат v2** — основной: договор `kit/plugin/contract.ts`, виды полей, `ctx`, `hosts`, линии и `upgrade`, мины, `plugins:check` и случаи `scripts/plugin-cases/`; **доставка = отдельный канал** (`app_data/plugins`, релиз плагины не несёт); в конце — старый формат v1 (ловушка «ровно одна экспортированная функция», `_item`/`_description`, маски) |
 | `src/NODE_WIN/CLAUDE.md` | при работе с файлами `src/NODE_WIN/` | controlled flow и единая точка изменений, каскад через `setTimeout(0)`, `useUpdateNodeInternals`, мерцание от `box-shadow`, движок `controlType` |
 
 ## Процедуры: скиллы
 
 | файл | вызов | о чём |
 |---|---|---|
-| `.claude/skills/new-plugin/SKILL.md` | `/new-plugin` | скаффолд плагина: вводные → спека `_template/*.md` + аналог → 3 файла → мины → `plug:build` → проверка. Компонент React не нужен, всё рендерит `GenericNode` |
+| `.claude/skills/new-plugin/SKILL.md` | `/new-plugin` | плагин v2 или перевод v1 → v2: вводные (`hosts`) → `plugins-dev/CLAUDE.md` + договор + аналог → заготовка `_template/` (`plugin.json`, `node.ts`, `run.ts`, `case.mjs`) → мины → `plug:build`, `tsc -p plugins-dev`, `plugins:check`. Компонент React не нужен: ноду строит переходник из `node.json` |
 | `.claude/skills/to-main/SKILL.md` | `/to-main` | предмёрж-гейт: проверки (`tsc`/`cargo check`/`cargo test`), дрифт по диффу, подтверждение, мёрж; версию не бампить — это делает CI |
 | `.claude/skills/security-audit` | `/security-audit` | **внешний** (Cloudflare), в git не входит — симлинк на `.agents/skills/`; установка и обновление — `.claude/SKILLS_SETUP.md` |
 
@@ -68,7 +68,7 @@ rm .claude/GENERATED_FILES.md
 | факт | дом |
 |---|---|
 | три места регистрации команды, тест-страж, экспорт биндингов | `src-tauri/CLAUDE.md` |
-| `apply_vars` как дубль масок | `src-tauri/CLAUDE.md` |
+| маски — только на фронте (`apply_vars` в Rust удалён 2026-09-17) | `src-tauri/CLAUDE.md` |
 | `resolveCallable` и форма экспорта плагина | `plugins-dev/CLAUDE.md` |
 | грабли React Flow (каскад, мерцание, рамка выделения) | `src/NODE_WIN/CLAUDE.md` |
 | команды проверки | корневой `CLAUDE.md` |
@@ -78,7 +78,7 @@ rm .claude/GENERATED_FILES.md
 
 ## Проверенные факты (по коду, не по памяти)
 
-- `apply_vars` — `src-tauri/src/commands/db_analytics.rs:131`; маски — `src/Utils/masks.ts:83`; маркеры таблицы — `plugins-dev/_template/ui.md:378`.
+- `apply_vars` удалён из Rust 2026-09-17 (`src-tauri/CLAUDE.md`); маски — `src/Utils/masks.ts:83`; маркеры таблицы — `plugins-dev/_template/ui.md:378`.
 - Два списка команд: `collect_commands!` — `src-tauri/src/lib.rs:51`, `generate_handler!` — `:452`; тест-страж — `:724`; экспорт в `"../src/bindings.ts"` — `:249` (под `#[cfg(debug_assertions)]`).
 - Rust-тестов ~96 (`#[test]`), плотнее всего в `src-tauri/src/storage/`. Фронт-тестов и линтера нет.
 - `resolveCallable` — `src/PROCESSING/processItem.ts:635`; кастомные рендереры нод — `src/NODE_WIN/hooks/useFlowTypes.tsx:12` (всё остальное → `GenericNode`).

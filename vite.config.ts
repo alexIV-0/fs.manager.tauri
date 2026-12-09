@@ -50,6 +50,8 @@ export default defineConfig(() => {
 		resolve: {
 			alias: {
 				'@': path.join(__dirname, 'src'),
+				// Общее для NODE_WIN и окон плагинов: kit/ui (openspec/changes/move-node-win-to-tailwind).
+				'@kit': path.join(__dirname, 'kit'),
 				// Полифил-модули для плагинов. plugin:// протокол на лету переписывает
 				// `from "node:fs"` → `from "@plugin-api/fs"` и т.д.
 				'@plugin-api/fs-promises': path.join(__dirname, 'src/PluginAPI/fs-promises.ts'),

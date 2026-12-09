@@ -1,0 +1,42 @@
+{
+  "set": 13,
+  "status": "current",
+  "builds": [
+    {
+      "id": "fileInfo",
+      "line": "0.2",
+      "build": 1,
+      "hash": "a0d9d2dce35d33032c66d17011c0d241edd83aff0334a87c0e1dcb270e09830d",
+      "apiVersion": 2,
+      "minApp": "0.4.0",
+      "keyId": "22d357d6f39caa36dc0a8516bbc979d46fc8f5363ac493de5283d4e3c3343062",
+      "signature": "2IEQiFtB5sfMhgAQz2OXBwZVJSN0D05B81JsmgFCqZ/0EBQQ7QHzfUq3EDxQ2tOvOCkTgICITtFVZSvJJcclCQ==",
+      "buildJson": "{\"apiVersion\":2,\"build\":1,\"hash\":\"a0d9d2dce35d33032c66d17011c0d241edd83aff0334a87c0e1dcb270e09830d\",\"id\":\"fileInfo\",\"line\":\"0.2\",\"minApp\":\"0.4.0\",\"version\":\"0.2.1\"}",
+      "archive": "archives/fileInfo@0.2.1.zip"
+    },
+    {
+      "id": "overlayAndOffset",
+      "line": "0.2",
+      "build": 1,
+      "hash": "8502df81eb0ac7a5088b5901ea39439cf34f527456eddf0bc5724ca1e0f0efee",
+      "apiVersion": 2,
+      "minApp": "0.4.0",
+      "keyId": "22d357d6f39caa36dc0a8516bbc979d46fc8f5363ac493de5283d4e3c3343062",
+      "signature": "rGGSFNRW9IaCqmYCsWU3MfG50kD7+echQySFcoiezrcns1q0r5vxxf0WInHnYK4VRsw4VDUpxTjetSCKpftjDw==",
+      "buildJson": "{\"apiVersion\":2,\"build\":1,\"hash\":\"8502df81eb0ac7a5088b5901ea39439cf34f527456eddf0bc5724ca1e0f0efee\",\"id\":\"overlayAndOffset\",\"line\":\"0.2\",\"minApp\":\"0.4.0\",\"version\":\"0.2.1\"}",
+      "archive": "archives/overlayAndOffset@0.2.1.zip"
+    },
+    {
+      "id": "genericFixture",
+      "line": "0.1",
+      "build": 1,
+      "hash": "44e44f7c87cad186c21d17d81a1bd4cf73d5eacb8557c645c82ef36f242d8e16",
+      "apiVersion": 2,
+      "minApp": "0.4.0",
+      "keyId": "22d357d6f39caa36dc0a8516bbc979d46fc8f5363ac493de5283d4e3c3343062",
+      "signature": "pk7riecUQRSBvTeg6hKx7acpKm3K64zWvvzgBO9+x37EtntIus6aB25kzT2rjAH5x1OGaphWHOAtsO2MfkmLBw==",
+      "buildJson": "{\"apiVersion\":2,\"build\":1,\"hash\":\"44e44f7c87cad186c21d17d81a1bd4cf73d5eacb8557c645c82ef36f242d8e16\",\"id\":\"genericFixture\",\"line\":\"0.1\",\"minApp\":\"0.4.0\",\"version\":\"0.1.1\"}",
+      "archive": "archives/genericFixture@0.1.1.zip"
+    }
+  ]
+}

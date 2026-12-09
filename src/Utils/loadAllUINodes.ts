@@ -8,11 +8,14 @@
 //     возвращает ui.json содержимое для всех загруженных плагинов
 //   - localStorage['plugins-data'] — состояния enabled/disabled пользователя
 //   - localStorage['typeOfNodes'] — переопределение colorType (раскладка по группам)
+//   - плагины v2 приходят с `node.json` и переводятся в тот же вид (`pluginNodeV2.ts`)
 //
 // Используется в NODE_WIN (на старте окна) и в MainTopPanel (Docs модалка).
 
 import { loadFromLocalStorage } from './loadSaveToLS';
 import type { PluginUINode } from '@/types/global';
+import type { NodeDescription } from '../../kit/plugin/contract';
+import { PLUGIN_API_V2, uiNodeFromDescription } from './pluginNodeV2';
 
 export interface CollectedUINode extends PluginUINode {
 	pluginEnabled: boolean;
@@ -74,8 +77,30 @@ function readColorOverrides(): Map<string, string> {
 	return overrides;
 }
 
+/**
+ * Плагин v2 приходит из Rust с сырым `node.json` (`data.node`, пометка
+ * `data.apiVersion: 2`). Здесь он переводится в прежний вид UI-ноды — дальше по коду
+ * NODE_WIN разницы между v1 и v2 нет. Сломанное описание пропускается с предупреждением:
+ * одна кривая сборка не должна унести всю палитру.
+ */
+function fromV2(node: RustUINode): RustUINode | null {
+	try {
+		const desc = node.data?.node as NodeDescription;
+		const ui = uiNodeFromDescription(desc, {
+			colorType: node.ui_type ?? node.data?.colorType,
+			cost: node.data?.cost,
+			costUnit: node.data?.costUnit,
+		});
+		return { ...node, type: ui.type, width: ui.width, height: ui.height, data: ui.data };
+	} catch (e) {
+		console.warn(`[loadAllUINodes] node.json плагина ${node.plugin_id}@${node.plugin_version} не разобран — нода пропущена:`, e);
+		return null;
+	}
+}
+
 export async function loadAllUINodes(): Promise<CollectedUINode[]> {
-	const rust = (await window.tauriAPI.invoke<RustUINode[]>('plugins:get-all-ui-nodes')) ?? [];
+	const raw = (await window.tauriAPI.invoke<RustUINode[]>('plugins:get-all-ui-nodes')) ?? [];
+	const rust = raw.map((n) => (n.data?.apiVersion === PLUGIN_API_V2 ? fromV2(n) : n)).filter((n): n is RustUINode => n !== null);
 	const enabledMap = readEnabledMap();
 	const colorOverrides = readColorOverrides();
 

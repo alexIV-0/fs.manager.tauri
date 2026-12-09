@@ -10,7 +10,7 @@ export const searchTypes = [...mediaTypes, ...containerTypes, ...specialTypes];
 
 // Список масок для автокомплита выводится из единого источника (src/Utils/masks.ts).
 // НЕ править руками — добавляй/убирай маски в MASKS.
-export { GLOBAL_MASK_TOKENS as filePathNamePattern } from '@/Utils/masks';
+export { GLOBAL_MASK_TOKENS as filePathNamePattern } from '@kit/utils/masks';
 
 // export const automatizationTypes = [
 // 	'autoreaction',

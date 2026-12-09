@@ -16,27 +16,28 @@
 
 import { DDMProperty } from '@/NODE_WIN/definitions/types';
 import { commands, unwrap } from '@/Utils/specta';
+import { selectedVaultTeam } from '@/Utils/vaultTeam';
 import {
 	SERVICE_ADD_OPTION,
 	SERVICE_REFRESH_OPTION,
 	getVendorService,
 	serviceSlugFromOptions,
 } from '@/Utils/vendorServices';
-import {
-	Alert,
-	Button,
-	Dialog,
-	DialogActions,
-	DialogContent,
-	DialogTitle,
-	Snackbar,
-	Stack,
-	TextField,
-	Tooltip,
-	Typography,
-} from '@mui/material';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Button } from '@kit/ui/button';
+import { cn } from '@kit/ui/cn';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@kit/ui/dialog';
+import { Input } from '@kit/ui/input';
+import { Label } from '@kit/ui/label';
+import { Textarea } from '@kit/ui/textarea';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import SimpleDDMProperty from './SimpleDDM';
+
+// Окно диалога как у MUI `maxWidth='sm'`: до 600 px, по высоте не больше окна — тело
+// прокручивается, заголовок и кнопки остаются на месте.
+const DIALOG_CLASS = 'flex max-h-[calc(100vh-4rem)] max-w-[600px] flex-col border-border';
+const DIALOG_BODY_CLASS = 'flex min-h-0 flex-col gap-3 overflow-y-auto';
 
 interface Props {
 	property: DDMProperty;
@@ -80,7 +81,7 @@ export default function ServiceAccountDDM({ property, onChange }: Props) {
 		if (!slug) return;
 		let alive = true;
 		commands
-			.vaultList(slug)
+			.vaultList(slug, null)
 			.then((r) => {
 				if (alive) setMetas(unwrap(r) as AccountMeta[]);
 			})
@@ -116,7 +117,7 @@ export default function ServiceAccountDDM({ property, onChange }: Props) {
 			// Метку не передаём: сайт присылает все доступные машине учётки сервиса, а
 			// какую взять — решает это самое поле. Иначе не собрать флоу: прогнать
 			// локально тестовым ключом и отправить в работу основным.
-			const report = unwrap(await commands.vaultSyncFromSite([slug], null));
+			const report = unwrap(await commands.vaultSyncFromSite([slug], null, selectedVaultTeam()));
 			setRefreshKey((k) => k + 1);
 			const parts: string[] = [];
 			if (report.issued.length) parts.push(`получено ${report.issued.length}`);
@@ -212,28 +213,28 @@ export default function ServiceAccountDDM({ property, onChange }: Props) {
 		(opt: string) => {
 			const meta = metas.find((m) => m.label === opt);
 			if (!meta) return null;
+			// Цвет пометки — класс темы: «сайт» — акцентом, «локально» — приглушённо, «истёк» — ошибкой.
 			const chips: Array<{ text: string; color: string; title: string }> = [];
 			if (meta.source === 'site') {
-				chips.push({ text: 'сайт', color: 'rgba(120,180,255,0.75)', title: 'Ключ выдан сайтом, у копии есть срок' });
+				chips.push({ text: 'сайт', color: 'text-primary/75', title: 'Ключ выдан сайтом, у копии есть срок' });
 			} else {
-				chips.push({ text: 'локально', color: 'rgba(255,255,255,0.35)', title: 'Заведена на этой машине, на сайт не уезжает' });
+				chips.push({ text: 'локально', color: 'text-foreground/35', title: 'Заведена на этой машине, на сайт не уезжает' });
 			}
 			if (meta.expired) {
-				chips.push({ text: 'истёк', color: '#ff6b6b', title: 'Срок копии вышел — нужен новый запрос к сайту' });
+				chips.push({ text: 'истёк', color: 'text-destructive', title: 'Срок копии вышел — нужен новый запрос к сайту' });
 			}
 			return (
-				<Stack direction='row' gap={0.5} sx={{ pointerEvents: 'none' }}>
+				<div className='pointer-events-none flex flex-row gap-1'>
 					{chips.map((c) => (
-						<Tooltip key={c.text} title={c.title}>
-							<Typography sx={{ fontSize: 10, color: c.color, lineHeight: '18px' }}>{c.text}</Typography>
+						<Tooltip key={c.text}>
+							<TooltipTrigger asChild>
+								<span className={cn('text-[0.625rem] leading-[18px]', c.color)}>{c.text}</span>
+							</TooltipTrigger>
+							<TooltipContent>{c.title}</TooltipContent>
 						</Tooltip>
 					))}
-					{meta.hint && (
-						<Typography sx={{ fontSize: 10, color: 'rgba(255,255,255,0.28)', lineHeight: '18px' }}>
-							{meta.hint}
-						</Typography>
-					)}
-				</Stack>
+					{meta.hint && <span className='text-[0.625rem] leading-[18px] text-foreground/30'>{meta.hint}</span>}
+				</div>
 			);
 		},
 		[metas],
@@ -250,72 +251,127 @@ export default function ServiceAccountDDM({ property, onChange }: Props) {
 				optionAdornment={optionAdornment}
 			/>
 
-			<Dialog open={open} onClose={() => setOpen(false)} fullWidth maxWidth='sm'>
-				<DialogTitle>Учётка: {service.name}</DialogTitle>
-				<DialogContent>
-					<Stack gap={1.5} mt={0.5}>
-						{service.note && (
-							<Typography variant='body2' color='text.secondary'>
-								{service.note}
-							</Typography>
-						)}
+			<Dialog open={open} onOpenChange={(o) => !o && setOpen(false)}>
+				<DialogContent showClose={false} aria-describedby={undefined} className={DIALOG_CLASS}>
+					<DialogHeader>
+						<DialogTitle>Учётка: {service.name}</DialogTitle>
+					</DialogHeader>
 
-						<TextField
-							label='Метка'
-							helperText='Как учётка называется в ноде. В проект уезжает только она, ключ — никогда.'
-							value={label}
-							onChange={(e) => setLabel(e.target.value)}
-							fullWidth
-							autoFocus
-						/>
+					<div className={DIALOG_BODY_CLASS}>
+						{service.note && <p className='text-sm text-muted-foreground'>{service.note}</p>}
 
-						<TextField
-							label='Адрес установки (необязательно)'
-							placeholder='https://comfy-a.local'
-							helperText='Нужен, когда за одним слагом стоит несколько своих серверов: у каждой учётки свой адрес. У вендора с одним публичным API оставь пустым — адрес знает плагин.'
-							value={baseUrl}
-							onChange={(e) => setBaseUrl(e.target.value)}
-							fullWidth
-						/>
+						<div className='flex flex-col gap-1.5'>
+							<Label htmlFor='service-account-label' className='text-xs font-normal text-muted-foreground'>
+								Метка
+							</Label>
+							<Input id='service-account-label' value={label} onChange={(e) => setLabel(e.target.value)} autoFocus />
+							<p className='text-xs text-muted-foreground'>
+								Как учётка называется в ноде. В проект уезжает только она, ключ — никогда.
+							</p>
+						</div>
+
+						<div className='flex flex-col gap-1.5'>
+							<Label htmlFor='service-account-base-url' className='text-xs font-normal text-muted-foreground'>
+								Адрес установки (необязательно)
+							</Label>
+							<Input
+								id='service-account-base-url'
+								placeholder='https://comfy-a.local'
+								value={baseUrl}
+								onChange={(e) => setBaseUrl(e.target.value)}
+							/>
+							<p className='text-xs text-muted-foreground'>
+								Нужен, когда за одним слагом стоит несколько своих серверов: у каждой учётки свой адрес. У
+								вендора с одним публичным API оставь пустым — адрес знает плагин.
+							</p>
+						</div>
 
 						{service.fields.map((f) => (
-							<TextField
-								key={f.name}
-								label={f.label}
-								placeholder={f.placeholder}
-								value={values[f.name] ?? ''}
-								onChange={(e) => setValues((v) => ({ ...v, [f.name]: e.target.value }))}
-								multiline={f.multiline}
-								minRows={f.multiline ? 3 : undefined}
-								fullWidth
-							/>
+							<div key={f.name} className='flex flex-col gap-1.5'>
+								<Label htmlFor={`service-account-${f.name}`} className='text-xs font-normal text-muted-foreground'>
+									{f.label}
+								</Label>
+								{f.multiline ? (
+									<Textarea
+										id={`service-account-${f.name}`}
+										placeholder={f.placeholder}
+										value={values[f.name] ?? ''}
+										onChange={(e) => setValues((v) => ({ ...v, [f.name]: e.target.value }))}
+										rows={3}
+									/>
+								) : (
+									<Input
+										id={`service-account-${f.name}`}
+										placeholder={f.placeholder}
+										value={values[f.name] ?? ''}
+										onChange={(e) => setValues((v) => ({ ...v, [f.name]: e.target.value }))}
+									/>
+								)}
+							</div>
 						))}
 
-						<Typography variant='caption' color='text.secondary'>
+						<p className='text-xs text-muted-foreground'>
 							Значения уходят в хранилище учётных данных ОС (Keychain / Credential Manager) и на
 							сайт не отправляются. Метка, совпавшая с существующей, перезапишет её.
-						</Typography>
+						</p>
 
-						{error && <Alert severity='error'>{error}</Alert>}
-					</Stack>
+						{error && (
+							<div role='alert' className='rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm text-destructive'>
+								{error}
+							</div>
+						)}
+					</div>
+
+					<DialogFooter>
+						<Button variant='ghost' onClick={() => setOpen(false)} disabled={busy}>
+							Отмена
+						</Button>
+						<Button onClick={save} disabled={busy}>
+							Сохранить
+						</Button>
+					</DialogFooter>
 				</DialogContent>
-				<DialogActions>
-					<Button onClick={() => setOpen(false)} disabled={busy}>
-						Отмена
-					</Button>
-					<Button variant='contained' onClick={save} disabled={busy}>
-						Сохранить
-					</Button>
-				</DialogActions>
 			</Dialog>
 
-			<Snackbar
-				open={!!toast}
-				autoHideDuration={6000}
-				onClose={() => setToast('')}
-				message={toast}
-				anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
-			/>
+			<Toast message={toast} onClose={() => setToast('')} />
 		</>
+	);
+}
+
+/**
+ * Короткое сообщение внизу окна — замена `Snackbar` MUI (в kit/ui своего нет).
+ * Как прежде: само прячется через 6 с и по щелчку мимо. В портале: внутри ноды
+ * `position: fixed` считался бы от сдвинутого полотна, а не от окна.
+ */
+function Toast({ message, onClose }: { message: string; onClose: () => void }) {
+	const boxRef = useRef<HTMLDivElement>(null);
+	// Последний `onClose` — в ref: вызывающий передаёт новую стрелку на каждый рендер,
+	// и таймер не должен из-за этого начинаться заново.
+	const onCloseRef = useRef(onClose);
+	onCloseRef.current = onClose;
+
+	useEffect(() => {
+		if (!message) return;
+		const timer = window.setTimeout(() => onCloseRef.current(), 6000);
+		const onClick = (e: MouseEvent) => {
+			if (!boxRef.current?.contains(e.target as Node)) onCloseRef.current();
+		};
+		document.addEventListener('click', onClick);
+		return () => {
+			window.clearTimeout(timer);
+			document.removeEventListener('click', onClick);
+		};
+	}, [message]);
+
+	if (!message) return null;
+	return createPortal(
+		<div
+			ref={boxRef}
+			role='status'
+			className='fixed bottom-6 left-1/2 z-50 max-w-[560px] -translate-x-1/2 rounded-md border border-border bg-popover px-4 py-3 text-sm text-popover-foreground'
+		>
+			{message}
+		</div>,
+		document.body,
 	);
 }

@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { commands, unwrap } from '@/Utils/specta';
-import { Box, IconButton, List } from '@mui/material';
+import { Button } from '@kit/ui/button';
+import { Input } from '@kit/ui/input';
 import { plugin_Store, PluginItem } from '@/Store/MainWin/plugin_store';
 import { typeOfNodes_store } from '@/Store/MainWin/pathPattern_store';
-import { Plus } from 'lucide-react';
+import { Plus, Search } from 'lucide-react';
 
-import { MyStyledSearch } from '@/MAIN_WIN/Universal/MyStyledSearch';
-import { defGray, greyColor } from '@/Store/Color/grayColor';
+import { greyColor } from '@/Store/Color/grayColor';
 import { compareNodeGroups } from '@/Utils/nodeGroupOrder';
 import { AppUpdaterAccordion } from './AppUpdaterAccordion';
 import { useStore } from 'zustand';
@@ -16,6 +16,9 @@ import { PluginInstallDialog, type InstallRow } from './PluginInstallDialog';
 import { ensureLocal } from '@/Utils/storageSeam';
 import { PluginTypeAccordion } from './PluginTypeAccordion';
 import { pluginKey, usePluginNodeTypes, UNTYPED_GROUP } from './usePluginNodeTypes';
+import { PluginCatalogBlock } from './PluginCatalogBlock';
+import { usePluginCatalogStatus } from './usePluginCatalogStatus';
+import { buildsByLine } from '@/Utils/pluginBuildText';
 
 /** Группа версий одного плагина (то, что отдаёт стор). */
 type PluginGroup = { id: string; plugins: PluginItem[] };
@@ -39,6 +42,13 @@ export const PluginSortableList: React.FC = () => {
 
 	// Получаем методы из стора
 	const { setSearchQuery, getFilteredGroups, addOrUpdatePlugin } = plugin_Store();
+
+	// Каталог: какой набор действует и откуда каждая сборка (use-plugin-catalog, 5.5).
+	// Строка списка — плагин и линия (`version` в списке — это линия), сборки линии —
+	// по тому же ключу `id@линия`. Пока состояние не прочитано — `null`: пометок нет,
+	// удалять с диска нечего.
+	const catalog = usePluginCatalogStatus();
+	const lineBuilds = useMemo(() => (catalog.status ? buildsByLine(catalog.status.builds) : null), [catalog.status]);
 
 	// Тип ноды каждого плагина — та же раскладка, что в боковой панели NODE_WIN
 	const nodeTypes = usePluginNodeTypes(plugins);
@@ -138,7 +148,9 @@ export const PluginSortableList: React.FC = () => {
 				setRow(filePath, { stage: 'installing' });
 				const pluginInfo = await window.plugins.installPlugin(localPath);
 				addOrUpdatePlugin(pluginInfo);
-				setRow(filePath, { stage: 'done', message: `${pluginInfo.id}@${pluginInfo.version}` });
+				// Ручная сборка встаёт отдельной папкой `<id>@<линия>.dev` и перекрывает
+				// остальные сборки этой линии, пока её не снимут.
+				setRow(filePath, { stage: 'done', message: `${pluginInfo.id} ${pluginInfo.version} — вручную` });
 			} catch (err: any) {
 				console.error(`[PluginSortableList] Failed to install plugin from ${filePath}:`, err);
 				setRow(filePath, { stage: 'error', message: String(err?.message ?? err) });
@@ -148,85 +160,57 @@ export const PluginSortableList: React.FC = () => {
 
 	// Если идет загрузка, показываем скелетон или заглушку
 	if (isLoading) {
-		return <Box sx={{ p: 2, textAlign: 'center', color: 'text.secondary' }}>Загрузка плагинов...</Box>;
+		return <div className='p-4 text-center text-muted-foreground'>Загрузка плагинов...</div>;
 	}
 
 	return (
-		<Box
-			sx={{
-				width: '100%',
-				height: '100%',
-				display: 'flex',
-				flexDirection: 'column',
-				overflow: 'hidden',
-			}}
-		>
+		<div className='flex h-full w-full flex-col overflow-hidden'>
 			<PluginInstallDialog rows={installRows} onClose={() => setInstallRows([])} />
+
+			{/* Каталог плагинов: набор, подключение, последняя проверка, «Проверить сейчас» */}
+			<div className='shrink-0 px-4 pt-4'>
+				<PluginCatalogBlock
+					status={catalog.status}
+					loadError={catalog.loadError}
+					checkingNow={catalog.checkingNow}
+					manualCheck={catalog.manualCheck}
+					onCheckNow={catalog.checkNow}
+				/>
+			</div>
 
 			{/* App updater accordion — показывается только если установлен плагин updater */}
 			{hasUpdaterPlugin && (
-				<Box sx={{ px: 2, pt: 2, flexShrink: 0 }}>
+				<div className='shrink-0 px-4'>
 					<AppUpdaterAccordion />
-				</Box>
+				</div>
 			)}
 
 			{/* Шапка с поиском и добавлением */}
-			<Box
-				sx={{
-					p: 2,
-					display: 'flex',
-					gap: 1,
-					alignItems: 'center',
-					borderBottom: '1px solid',
-					borderColor: 'divider',
-					flexShrink: 0,
-				}}
-			>
-				<MyStyledSearch value={searchQuery} onChange={handleSearch} placeholder='Поиск плагинов...' />
-				<IconButton
+			<div className='flex shrink-0 items-center gap-2 border-b border-border p-4'>
+				<div className='relative flex-1'>
+					<Search strokeWidth={0.5} size={20} className='pointer-events-none absolute left-0 top-1/2 -translate-y-1/2 text-ws-3' />
+					<Input
+						value={searchQuery}
+						onChange={(e) => handleSearch(e.target.value)}
+						placeholder='Поиск плагинов...'
+						className='h-9 pl-7 text-base md:text-sm'
+					/>
+				</div>
+				<Button
+					variant='ghost'
+					size='icon'
 					onClick={handleAddPlugin}
-					disableRipple
-					sx={{
-						p: 0.5,
-						color: defGray,
-						'&:hover': {
-							color: greyColor(75),
-							backgroundColor: 'transparent !important',
-						},
-						'&.Mui-disabled': {
-							color: greyColor(30),
-						},
-					}}
+					className='h-auto w-auto p-1 text-ws-3 hover:bg-transparent hover:text-ws-2 active:scale-100 disabled:text-ws-5 [&_svg]:size-auto'
 					title='Добавить плагин (.fsmplug)'
 				>
 					<Plus strokeWidth={2} size={24} />
-				</IconButton>
-			</Box>
+				</Button>
+			</div>
 
 			{/* Список: аккордеон на каждый тип ноды */}
-			<Box
-				sx={{
-					flex: 1,
-					overflow: 'auto',
-					p: 2,
-					'&::-webkit-scrollbar': {
-						width: '8px',
-					},
-					'&::-webkit-scrollbar-thumb': {
-						backgroundColor: 'rgba(0,0,0,0.2)',
-						borderRadius: '4px',
-					},
-				}}
-			>
+			<div className='flex-1 overflow-auto p-4 [&::-webkit-scrollbar-thumb]:rounded [&::-webkit-scrollbar-thumb]:bg-black/20 [&::-webkit-scrollbar]:w-2'>
 				{typeGroups.length > 0 ? (
-					<List
-						disablePadding
-						sx={{
-							display: 'flex',
-							flexDirection: 'column',
-							gap: 0.75,
-						}}
-					>
+					<div className='flex flex-col gap-1.5'>
 						{typeGroups.map(({ nodeType, color, rows }) => (
 							<PluginTypeAccordion
 								key={nodeType}
@@ -241,27 +225,20 @@ export const PluginSortableList: React.FC = () => {
 										key={pluginKey(plugin)}
 										plugin={plugin}
 										isMainVersion={isMainVersion}
+										builds={lineBuilds ? (lineBuilds.get(pluginKey(plugin)) ?? []) : null}
+										currentSet={catalog.status?.currentSet ?? null}
+										starterSet={catalog.status?.starterSet ?? null}
 									/>
 								))}
 							</PluginTypeAccordion>
 						))}
-					</List>
+					</div>
 				) : (
-					<Box
-						sx={{
-							p: 4,
-							textAlign: 'center',
-							color: 'text.secondary',
-							bgcolor: 'background.paper',
-							borderRadius: 1,
-							border: '1px dashed',
-							borderColor: 'divider',
-						}}
-					>
+					<div className='rounded border border-dashed border-border bg-card p-8 text-center text-muted-foreground'>
 						{searchQuery ? 'Ничего не найдено' : 'Список плагинов пуст. Нажмите + чтобы добавить тестовый плагин'}
-					</Box>
+					</div>
 				)}
-			</Box>
-		</Box>
+			</div>
+		</div>
 	);
 };

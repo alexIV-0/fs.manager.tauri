@@ -6,7 +6,8 @@
 // Аргументы ffmpeg по этим настройкам строит buildEncodeArgs.
 
 import { useEffect, useState } from 'react';
-import { MenuItem, Select } from '@mui/material';
+import { cn } from '@kit/ui/cn';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@kit/ui/select';
 import {
 	EncodeSettings,
 	VIDEO_PRESETS,
@@ -16,10 +17,10 @@ import {
 	videoCodecsForContainer,
 	pixFmtsFor,
 	type VideoCodecId,
-} from '@/Utils/ffmpegCaps';
+} from '@kit/media/ffmpegCaps';
 import { pickHwEncoder, HW_DEFAULT_BITRATE_MBPS, type HwCaps } from '@/Utils/hwaccel';
 import { ensureHwCaps } from '@/Utils/hwCapsLoad';
-import { CheckRow, GearHint, LabeledRow, NumBox, gearSelSx } from './GearPopover';
+import { CheckRow, GearHint, LabeledRow, NumBox, gearSelClass } from './GearPopover';
 
 const CODEC_LABELS: Record<string, string> = {
 	h264: 'H.264', h265: 'H.265', vp9: 'VP9', av1: 'AV1', prores: 'ProRes', dnxhd: 'DNxHD', hap: 'Hap', hap_q: 'Hap Q', copy: 'Copy',
@@ -34,7 +35,8 @@ export default function EncodeSettingsPanel({ value, onChange }: { value: Encode
 	const canAlpha = alphaAvailable(value.container, value.codec);
 	const wantAlpha = canAlpha && Boolean(value.alpha);
 	const pixFmts = pixFmtsFor(value.codec, wantAlpha);
-	const selSx = { ...gearSelSx, minWidth: 150 };
+	const selClass = cn(gearSelClass, 'min-w-[150px]');
+	const itemClass = 'font-mono text-[0.8125rem]';
 
 	// Возможности железа ЭТОЙ машины. Спрашиваем при открытии попапа: панель — редкий
 	// экран, а ответ кеширован в Rust по версии ffmpeg, так что это чтение файла.
@@ -57,46 +59,53 @@ export default function EncodeSettingsPanel({ value, onChange }: { value: Encode
 		<>
 			<LabeledRow label='container'>
 				<Select
-					size='small'
 					value={value.container}
-					onChange={(e) => {
-						const c = e.target.value;
+					onValueChange={(c) => {
 						const cs: VideoCodecId[] = videoCodecsForContainer(c).filter((x) => x !== 'copy');
 						onChange({ ...value, container: c, codec: cs.includes(value.codec) ? value.codec : (cs[0] ?? 'h264') });
 					}}
-					sx={selSx}
 				>
-					{ENCODE_CONTAINERS.map((c) => (
-						<MenuItem key={c} value={c}>
-							{c === 'original' ? 'original (как у источника)' : c.toUpperCase()}
-						</MenuItem>
-					))}
+					<SelectTrigger className={selClass}>
+						<SelectValue />
+					</SelectTrigger>
+					<SelectContent>
+						{ENCODE_CONTAINERS.map((c) => (
+							<SelectItem key={c} value={c} className={itemClass}>
+								{c === 'original' ? 'original (как у источника)' : c.toUpperCase()}
+							</SelectItem>
+						))}
+					</SelectContent>
 				</Select>
 			</LabeledRow>
 
 			<LabeledRow label='codec'>
-				<Select
-					size='small'
-					value={value.codec}
-					onChange={(e) => onChange({ ...value, codec: e.target.value as VideoCodecId })}
-					sx={selSx}
-				>
-					{codecs.map((c) => (
-						<MenuItem key={c} value={c}>
-							{CODEC_LABELS[c] ?? c}
-						</MenuItem>
-					))}
+				<Select value={value.codec} onValueChange={(c) => onChange({ ...value, codec: c as VideoCodecId })}>
+					<SelectTrigger className={selClass}>
+						<SelectValue />
+					</SelectTrigger>
+					<SelectContent>
+						{codecs.map((c) => (
+							<SelectItem key={c} value={c} className={itemClass}>
+								{CODEC_LABELS[c] ?? c}
+							</SelectItem>
+						))}
+					</SelectContent>
 				</Select>
 			</LabeledRow>
 
 			{caps?.preset && (
 				<LabeledRow label='preset'>
-					<Select size='small' value={value.preset} onChange={(e) => onChange({ ...value, preset: e.target.value })} sx={selSx}>
-						{VIDEO_PRESETS.map((p) => (
-							<MenuItem key={p} value={p}>
-								{p}
-							</MenuItem>
-						))}
+					<Select value={value.preset} onValueChange={(p) => onChange({ ...value, preset: p })}>
+						<SelectTrigger className={selClass}>
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent>
+							{VIDEO_PRESETS.map((p) => (
+								<SelectItem key={p} value={p} className={itemClass}>
+									{p}
+								</SelectItem>
+							))}
+						</SelectContent>
 					</Select>
 				</LabeledRow>
 			)}
@@ -134,16 +143,19 @@ export default function EncodeSettingsPanel({ value, onChange }: { value: Encode
 			{pixFmts.length > 0 && (
 				<LabeledRow label='pix_fmt'>
 					<Select
-						size='small'
 						value={pixFmts.includes(value.pixFmt) ? value.pixFmt : pixFmts[0]}
-						onChange={(e) => onChange({ ...value, pixFmt: e.target.value })}
-						sx={selSx}
+						onValueChange={(p) => onChange({ ...value, pixFmt: p })}
 					>
-						{pixFmts.map((p) => (
-							<MenuItem key={p} value={p}>
-								{p}
-							</MenuItem>
-						))}
+						<SelectTrigger className={selClass}>
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent>
+							{pixFmts.map((p) => (
+								<SelectItem key={p} value={p} className={itemClass}>
+									{p}
+								</SelectItem>
+							))}
+						</SelectContent>
 					</Select>
 				</LabeledRow>
 			)}

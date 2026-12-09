@@ -11,10 +11,10 @@
  * и блок-схем (их вырежет `tooltipSanitizeSchema` при показе), зато есть цвет.
  */
 
-import { useState, useEffect } from 'react';
-import { Button, Dialog, DialogActions, DialogContent, DialogTitle } from '@mui/material';
-import { greyColor } from '@/Store/Color/grayColor';
+import { useEffect, useState } from 'react';
+import { Button } from '@kit/ui/button';
 import { MarkdownMiniEditor } from '@/components/markdown/MarkdownMiniEditor';
+import { BuilderDialog, dialogButtonClass } from './jsonUi';
 
 interface TooltipEditorModalProps {
 	open: boolean;
@@ -24,7 +24,6 @@ interface TooltipEditorModalProps {
 }
 
 export function TooltipEditorModal({ open, value, onClose, onChange }: TooltipEditorModalProps) {
-	const gray60 = greyColor(60);
 	const [localValue, setLocalValue] = useState(value);
 
 	useEffect(() => {
@@ -39,29 +38,35 @@ export function TooltipEditorModal({ open, value, onClose, onChange }: TooltipEd
 	};
 
 	return (
-		<Dialog open={open} onClose={onClose} maxWidth='sm' fullWidth>
-			<DialogTitle sx={{ fontSize: 13, py: 1, pb: 0.75, color: gray60 }}>tooltip — Markdown</DialogTitle>
-			<DialogContent sx={{ p: 2 }}>
-				{/* key: при открытии модалки редактор пересобирается — иначе история правок
-				    и выделение остаются от предыдущего свойства. */}
-				<MarkdownMiniEditor
-					key={open ? 'open' : 'closed'}
-					value={localValue}
-					onChange={setLocalValue}
-					minRows={6}
-					maxRows={18}
-					onSubmit={handleSaveAndClose}
-					onCancel={onClose}
-				/>
-			</DialogContent>
-			<DialogActions>
-				<Button size='small' onClick={onClose}>
-					Закрыть
-				</Button>
-				<Button size='small' variant='contained' onClick={handleSaveAndClose}>
-					Сохранить и закрыть
-				</Button>
-			</DialogActions>
-		</Dialog>
+		<BuilderDialog
+			open={open}
+			onClose={onClose}
+			hostsMui
+			title='tooltip — Markdown'
+			titleClassName='text-xs font-medium text-ws-3'
+			className='max-w-xl'
+			footer={
+				<>
+					<Button variant='ghost' className={dialogButtonClass} onClick={onClose}>
+						Закрыть
+					</Button>
+					<Button className={dialogButtonClass} onClick={handleSaveAndClose}>
+						Сохранить и закрыть
+					</Button>
+				</>
+			}
+		>
+			{/* key: при открытии окна редактор пересобирается — иначе история правок
+			    и выделение остаются от предыдущего свойства. */}
+			<MarkdownMiniEditor
+				key={open ? 'open' : 'closed'}
+				value={localValue}
+				onChange={setLocalValue}
+				minRows={6}
+				maxRows={18}
+				onSubmit={handleSaveAndClose}
+				onCancel={onClose}
+			/>
+		</BuilderDialog>
 	);
 }

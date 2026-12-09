@@ -6,12 +6,16 @@
 //   • папка моделей  → folderPath_store(whisper) (её сканирует #whisperModels и плагин)
 // Пользователь в любой момент может переопределить путь вручную.
 
-import { greenColor, greyColor, redColor, cyanColor, yellowColor } from '@/Store/Color/grayColor';
 import { folderPath_store, programPathPattern_store } from '@/Store/MainWin/pathPattern_store';
 import { commands, unwrap } from '@/Utils/specta';
-import { Box, Button, CircularProgress, FormControlLabel, IconButton, LinearProgress, Switch, TextField, Tooltip, Typography } from '@mui/material';
+import { Button } from '@kit/ui/button';
+import { cn } from '@kit/ui/cn';
+import { Input } from '@kit/ui/input';
+import { NumberInput } from '@kit/ui/number-input';
+import { Switch } from '@kit/ui/switch';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
 import { listen } from '@tauri-apps/api/event';
-import { CheckCircle2, Download, FolderInput, Trash2 } from 'lucide-react';
+import { CheckCircle2, Download, FolderInput, Loader2, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { FfmpegInstallResult, FfmpegStatus, WhisperModel } from '@/bindings';
 
@@ -24,6 +28,34 @@ type DepsProgress = {
 	total: number | null;
 	percent: number;
 };
+
+// ── Оформление ──────────────────────────────────────────────────────────────────
+const OUTLINE_BUTTON = 'h-8 gap-1.5 border-primary/70 px-3 text-[0.8125rem] text-ws-1';
+const LINK_BUTTON = 'h-7 gap-1 px-2 text-xs font-medium text-primary hover:bg-primary/10 hover:text-primary [&_svg]:size-3.5';
+const ICON_BUTTON = 'h-auto w-auto text-ws-3 hover:bg-transparent hover:text-ws-1 active:scale-100 [&_svg]:size-auto';
+const FIELD_INPUT = 'h-8 px-0 text-xs md:text-xs';
+
+/** Полоса хода: `value` — проценты; `null` — ход неизвестен (полоса пульсирует). */
+function ProgressBar({ value, className }: { value: number | null; className?: string }) {
+	return (
+		<div className={cn('w-full overflow-hidden rounded-full bg-secondary', className)}>
+			<div
+				className={cn('h-full rounded-full bg-primary transition-[width]', value === null && 'w-full animate-pulse opacity-60')}
+				style={value === null ? undefined : { width: `${Math.min(100, Math.max(0, value))}%` }}
+			/>
+		</div>
+	);
+}
+
+/** Поле с мелкой подписью над ним (вместо поля с плавающей меткой). */
+function LabeledField({ label, width, children }: { label: string; width: number; children: React.ReactNode }) {
+	return (
+		<label className='flex flex-col gap-0.5' style={{ width }}>
+			<span className='text-[0.6875rem] text-ws-4'>{label}</span>
+			{children}
+		</label>
+	);
+}
 
 /** Привязывает путь к записи стора по имени (ffmpeg/ffprobe/whisper). */
 function connectPath(store: typeof programPathPattern_store | typeof folderPath_store, name: string, path: string) {
@@ -85,60 +117,49 @@ export function FfmpegDownloadSection() {
 	const installed = status?.installed;
 
 	return (
-		<Box sx={{ px: 1, pb: 1 }}>
-			<Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
-				<Button
-					variant='outlined'
-					size='small'
-					disabled={busy}
-					onClick={handleDownload}
-					startIcon={busy ? <CircularProgress size={16} /> : <Download size={16} />}
-					sx={{ textTransform: 'none', borderColor: cyanColor(60), color: greyColor(90) }}
-				>
+		<div className='px-2 pb-2'>
+			<div className='flex flex-wrap items-center gap-3'>
+				<Button variant='outline' size='sm' disabled={busy} onClick={handleDownload} className={OUTLINE_BUTTON}>
+					{busy ? <Loader2 className='animate-spin' /> : <Download />}
 					{busy ? 'Скачивание…' : 'Скачать ffmpeg + ffprobe'}
 				</Button>
 
 				{installed && (
-					<Tooltip title={status?.version ?? ''}>
-						<Typography variant='caption' sx={{ color: greenColor(75), display: 'flex', alignItems: 'center', gap: 0.5 }}>
-							<CheckCircle2 size={14} /> установлен
-						</Typography>
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<span className='flex items-center gap-1 text-xs text-success'>
+								<CheckCircle2 size={14} /> установлен
+							</span>
+						</TooltipTrigger>
+						{status?.version && <TooltipContent className='max-w-sm text-xs'>{status.version}</TooltipContent>}
 					</Tooltip>
 				)}
-			</Box>
+			</div>
 
 			{busy && progress && (
-				<Box sx={{ mt: 1 }}>
-					<Typography variant='caption' sx={{ color: greyColor(70) }}>
-						{progress.text}
-					</Typography>
-					<LinearProgress
-						variant={progress.percent > 0 ? 'determinate' : 'indeterminate'}
-						value={progress.percent}
-						sx={{ mt: 0.5, height: 4, borderRadius: 2 }}
-					/>
-				</Box>
+				<div className='mt-2'>
+					<span className='text-xs text-ws-3'>{progress.text}</span>
+					<ProgressBar value={progress.percent > 0 ? progress.percent : null} className='mt-1 h-1' />
+				</div>
 			)}
 
 			{result && (
-				<Box sx={{ mt: 1 }}>
+				<div className='mt-2'>
 					{result.ok ? (
-						<Typography variant='caption' sx={{ color: greenColor(75) }}>
+						<span className='text-xs text-success'>
 							✅ {result.version} — {result.source}
 							{result.missingOptional.length > 0 && (
-								<Box component='span' sx={{ color: yellowColor(70), display: 'block' }}>
-									⚠️ нет необязательных: {result.missingOptional.join(', ')}
-								</Box>
+								<span className='block text-warning'>⚠️ нет необязательных: {result.missingOptional.join(', ')}</span>
 							)}
-						</Typography>
+						</span>
 					) : (
-						<Typography variant='caption' sx={{ color: redColor(75) }}>
+						<span className='text-xs text-destructive'>
 							❌ сборка не содержит обязательных возможностей: {result.missingRequired.join(', ')}
-						</Typography>
+						</span>
 					)}
-				</Box>
+				</div>
 			)}
-		</Box>
+		</div>
 	);
 }
 
@@ -259,42 +280,30 @@ export function WhisperModelsSection() {
 	const pendingCount = models.filter((m) => !m.downloaded).length;
 
 	return (
-		<Box sx={{ px: 1, pb: 1 }}>
-			<Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1, flexWrap: 'wrap' }}>
-				<Typography variant='caption' sx={{ color: greyColor(60) }}>
-					Папка моделей: {dir || '…'}
-				</Typography>
+		<div className='px-2 pb-2'>
+			<div className='mb-2 flex flex-wrap items-center gap-2'>
+				<span className='text-xs text-ws-3'>Папка моделей: {dir || '…'}</span>
 				{dir && !isConnected && (
-					<Button
-						size='small'
-						variant='text'
-						onClick={handleConnect}
-						startIcon={<FolderInput size={14} />}
-						sx={{ textTransform: 'none', color: cyanColor(70), py: 0 }}
-					>
+					<Button variant='ghost' size='sm' onClick={handleConnect} className={LINK_BUTTON}>
+						<FolderInput />
 						подключить
 					</Button>
 				)}
 				{isConnected && (
-					<Typography variant='caption' sx={{ color: greenColor(75), display: 'flex', alignItems: 'center', gap: 0.5 }}>
+					<span className='flex items-center gap-1 text-xs text-success'>
 						<CheckCircle2 size={13} /> подключена
-					</Typography>
+					</span>
 				)}
-				<Box sx={{ flex: 1 }} />
+				<div className='flex-1' />
 				{pendingCount > 0 && (
-					<Button
-						size='small'
-						variant='outlined'
-						onClick={handleDownloadAll}
-						startIcon={<Download size={14} />}
-						sx={{ textTransform: 'none', borderColor: cyanColor(60), color: greyColor(90), py: 0 }}
-					>
+					<Button variant='outline' size='sm' onClick={handleDownloadAll} className={cn(OUTLINE_BUTTON, 'h-7 [&_svg]:size-3.5')}>
+						<Download />
 						Скачать всё ({pendingCount})
 					</Button>
 				)}
-			</Box>
+			</div>
 
-			<Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.25 }}>
+			<div className='flex flex-col gap-0.5'>
 				{models.map((m) => {
 					const isActive = downloading.has(m.filename);
 					const isDeleting = deleting.has(m.filename);
@@ -302,105 +311,82 @@ export function WhisperModelsSection() {
 					const prog = progressByFile[m.filename];
 					const err = errorByFile[m.filename];
 					return (
-						<Box
-							key={m.filename}
-							sx={{
-								py: 0.5,
-								px: 1,
-								borderRadius: 1,
-								bgcolor: greyColor(12),
-							}}
-						>
-							<Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-								<Typography variant='body2' sx={{ flex: 1, color: greyColor(90) }}>
+						<div key={m.filename} className='rounded bg-ws-well px-2 py-1'>
+							<div className='flex items-center gap-2'>
+								<span className='flex-1 text-sm text-ws-1'>
 									{m.name}
-									{m.recommended && (
-										<Box component='span' sx={{ ml: 1, fontSize: 11, color: cyanColor(70) }}>
-											рекоменд.
-										</Box>
-									)}
-								</Typography>
-								<Typography variant='caption' sx={{ color: greyColor(55), minWidth: 64, textAlign: 'right' }}>
-									{m.sizeLabel}
-								</Typography>
+									{m.recommended && <span className='ml-2 text-[0.6875rem] text-primary'>рекоменд.</span>}
+								</span>
+								<span className='min-w-16 text-right text-xs text-ws-4'>{m.sizeLabel}</span>
 
 								{m.downloaded ? (
 									<>
-										<Tooltip title='скачано'>
-											<CheckCircle2 size={18} color={greenColor(70)} />
+										<Tooltip>
+											<TooltipTrigger asChild>
+												<span className='inline-flex text-success'>
+													<CheckCircle2 size={18} />
+												</span>
+											</TooltipTrigger>
+											<TooltipContent className='text-xs'>скачано</TooltipContent>
 										</Tooltip>
 										{/* Подтверждение прямо в строке: два шага защищают от случайного
 										    клика, но не блокируют окно, как это делает confirm(). */}
 										{isConfirming ? (
 											<>
 												<Button
-													size='small'
-													variant='text'
+													variant='ghost'
+													size='sm'
 													onClick={() => deleteOne(m)}
-													sx={{ minWidth: 0, px: 0.5, py: 0, fontSize: 11, textTransform: 'none', color: redColor(75) }}
+													className='h-auto px-1 py-0 text-[0.6875rem] text-destructive hover:bg-destructive/10 hover:text-destructive'
 												>
 													удалить?
 												</Button>
 												<Button
-													size='small'
-													variant='text'
+													variant='ghost'
+													size='sm'
 													onClick={() => setConfirmDelete(null)}
-													sx={{ minWidth: 0, px: 0.5, py: 0, fontSize: 11, textTransform: 'none', color: greyColor(60) }}
+													className='h-auto px-1 py-0 text-[0.6875rem] text-ws-3 hover:bg-ws-hover hover:text-ws-1'
 												>
 													нет
 												</Button>
 											</>
 										) : (
-											<Tooltip title={`Удалить с диска (${m.sizeLabel})`}>
-												<IconButton
-													size='small'
-													disabled={isDeleting}
-													onClick={() => setConfirmDelete(m.filename)}
-													sx={{ p: 0.25 }}
-												>
-													{isDeleting ? <CircularProgress size={14} /> : <Trash2 size={15} color={greyColor(70)} />}
-												</IconButton>
+											<Tooltip>
+												<TooltipTrigger asChild>
+													<Button
+														variant='ghost'
+														size='icon'
+														disabled={isDeleting}
+														onClick={() => setConfirmDelete(m.filename)}
+														className={cn(ICON_BUTTON, 'p-0.5')}
+													>
+														{isDeleting ? <Loader2 size={14} className='animate-spin' /> : <Trash2 size={15} />}
+													</Button>
+												</TooltipTrigger>
+												<TooltipContent className='text-xs'>{`Удалить с диска (${m.sizeLabel})`}</TooltipContent>
 											</Tooltip>
 										)}
 									</>
 								) : (
-									<Button
-										size='small'
-										variant='text'
-										disabled={isActive}
-										onClick={() => downloadOne(m)}
-										sx={{ minWidth: 0, p: 0.5 }}
-									>
-										{isActive ? <CircularProgress size={16} /> : <Download size={16} color={greyColor(80)} />}
+									<Button variant='ghost' size='icon' disabled={isActive} onClick={() => downloadOne(m)} className={cn(ICON_BUTTON, 'p-1 text-ws-2')}>
+										{isActive ? <Loader2 size={16} className='animate-spin text-primary' /> : <Download size={16} />}
 									</Button>
 								)}
-							</Box>
+							</div>
 
 							{isActive && (
-								<Box sx={{ mt: 0.5 }}>
-									<LinearProgress
-										variant={prog && prog.percent > 0 ? 'determinate' : 'indeterminate'}
-										value={prog?.percent ?? 0}
-										sx={{ height: 3, borderRadius: 2 }}
-									/>
-									{prog?.text && (
-										<Typography variant='caption' sx={{ color: greyColor(60), fontSize: 10 }}>
-											{prog.text}
-										</Typography>
-									)}
-								</Box>
+								<div className='mt-1'>
+									<ProgressBar value={prog && prog.percent > 0 ? prog.percent : null} className='h-[3px]' />
+									{prog?.text && <span className='text-[0.625rem] text-ws-3'>{prog.text}</span>}
+								</div>
 							)}
 
-							{err && (
-								<Typography variant='caption' sx={{ display: 'block', color: redColor(75), wordBreak: 'break-all', fontSize: 10 }}>
-									❌ {err}
-								</Typography>
-							)}
-						</Box>
+							{err && <span className='block break-all text-[0.625rem] text-destructive'>❌ {err}</span>}
+						</div>
 					);
 				})}
-			</Box>
-		</Box>
+			</div>
+		</div>
 	);
 }
 
@@ -465,97 +451,64 @@ export function FontsSection() {
 	};
 
 	return (
-		<Box sx={{ px: 1, pb: 1 }}>
-			<Typography variant='caption' sx={{ color: greyColor(60), display: 'block', mb: 1 }}>
+		<div className='px-2 pb-2'>
+			<p className='mb-2 text-xs text-ws-3'>
 				Шрифты приложения — нужны титрам на машине, где шрифт не установлен в систему. Скачать можно только{' '}
 				<b>свободные</b> шрифты с Google Fonts; фирменный или платный кладите в эту папку файлом (.ttf/.otf).
-			</Typography>
+			</p>
 
-			<Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center', mb: 1 }}>
-				<TextField
-					label='Название семейства'
-					value={family}
-					placeholder='Roboto'
-					size='small'
-					disabled={busy}
-					onKeyDown={(e) => {
-						if (e.key === 'Enter') handleDownload();
-					}}
-					onChange={(e) => setFamily(e.target.value)}
-					sx={{ width: 240, '& .MuiInputBase-input': { fontSize: 12 }, '& label': { fontSize: 12 } }}
-				/>
-				<Button
-					variant='outlined'
-					size='small'
-					disabled={busy || !family.trim()}
-					onClick={handleDownload}
-					startIcon={busy ? <CircularProgress size={16} /> : <Download size={16} />}
-					sx={{ textTransform: 'none', borderColor: cyanColor(60), color: greyColor(90) }}
-				>
+			<div className='mb-2 flex flex-wrap items-end gap-2'>
+				<LabeledField label='Название семейства' width={240}>
+					<Input
+						value={family}
+						placeholder='Roboto'
+						disabled={busy}
+						onKeyDown={(e) => {
+							if (e.key === 'Enter') handleDownload();
+						}}
+						onChange={(e) => setFamily(e.target.value)}
+						className={FIELD_INPUT}
+					/>
+				</LabeledField>
+				<Button variant='outline' size='sm' disabled={busy || !family.trim()} onClick={handleDownload} className={OUTLINE_BUTTON}>
+					{busy ? <Loader2 className='animate-spin' /> : <Download />}
 					{busy ? 'Скачивание…' : 'Скачать с Google Fonts'}
 				</Button>
-				<Button
-					variant='text'
-					size='small'
-					startIcon={<FolderInput size={14} />}
-					onClick={() => dir && commands.shellOpenPath(dir).catch(() => {})}
-					sx={{ textTransform: 'none', color: cyanColor(70) }}
-				>
+				<Button variant='ghost' size='sm' onClick={() => dir && commands.shellOpenPath(dir).catch(() => {})} className={LINK_BUTTON}>
+					<FolderInput />
 					Открыть папку
 				</Button>
-			</Box>
+			</div>
 
 			{progress && progress.phase === 'download' && (
-				<Box sx={{ mb: 1 }}>
-					<LinearProgress
-						variant={progress.total ? 'determinate' : 'indeterminate'}
-						value={progress.percent}
-						sx={{ height: 6, borderRadius: 3 }}
-					/>
-					<Typography variant='caption' sx={{ color: greyColor(55) }}>
-						{progress.text}
-					</Typography>
-				</Box>
+				<div className='mb-2'>
+					<ProgressBar value={progress.total ? progress.percent : null} className='h-1.5' />
+					<span className='text-xs text-ws-4'>{progress.text}</span>
+				</div>
 			)}
 
-			{msg && (
-				<Typography variant='caption' sx={{ color: msg.startsWith('✅') ? greenColor(70) : redColor(70), display: 'block', mb: 0.5 }}>
-					{msg}
-				</Typography>
-			)}
+			{msg && <span className={cn('mb-1 block text-xs', msg.startsWith('✅') ? 'text-success' : 'text-destructive')}>{msg}</span>}
 
 			{files.length === 0 ? (
-				<Typography variant='caption' sx={{ color: greyColor(45) }}>
-					Папка пуста — используются только системные шрифты.
-				</Typography>
+				<span className='text-xs text-ws-5'>Папка пуста — используются только системные шрифты.</span>
 			) : (
-				<Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
+				<div className='flex flex-wrap gap-1'>
 					{files.map((f) => (
-						<Box
-							key={f}
-							sx={{
-								display: 'flex',
-								alignItems: 'center',
-								gap: 0.5,
-								px: 0.75,
-								py: 0.25,
-								border: `1px solid ${greyColor(30)}`,
-								borderRadius: 1,
-							}}
-						>
-							<Typography variant='caption' sx={{ color: greyColor(80) }}>
-								{f}
-							</Typography>
-							<Tooltip title='Удалить'>
-								<IconButton size='small' onClick={() => handleDelete(f)} sx={{ color: greyColor(50) }}>
-									<Trash2 size={12} />
-								</IconButton>
+						<div key={f} className='flex items-center gap-1 rounded border border-border px-1.5 py-0.5'>
+							<span className='text-xs text-ws-2'>{f}</span>
+							<Tooltip>
+								<TooltipTrigger asChild>
+									<Button variant='ghost' size='icon' onClick={() => handleDelete(f)} className={cn(ICON_BUTTON, 'p-1 text-ws-4')}>
+										<Trash2 size={12} />
+									</Button>
+								</TooltipTrigger>
+								<TooltipContent className='text-xs'>Удалить</TooltipContent>
 							</Tooltip>
-						</Box>
+						</div>
 					))}
-				</Box>
+				</div>
 			)}
-		</Box>
+		</div>
 	);
 }
 
@@ -621,57 +574,58 @@ export function TgServerSection() {
 	};
 
 	const field = (label: string, key: keyof TgServerCfg, placeholder = '', width = 180) => (
-		<TextField
-			label={label}
-			value={String((cfg as any)[key] ?? '')}
-			placeholder={placeholder}
-			size='small'
-			onChange={(e) => save({ [key]: key === 'port' ? Number(e.target.value) || 0 : e.target.value } as any)}
-			sx={{ width, '& .MuiInputBase-input': { fontSize: 12 }, '& label': { fontSize: 12 } }}
-		/>
+		<LabeledField label={label} width={width}>
+			{key === 'port' ? (
+				// Порт — число: только NumberInput. Пустое поле — 0, как было (Number('') || 0).
+				<NumberInput
+					value={cfg.port}
+					placeholder={placeholder}
+					onChange={(v) => save({ port: v ?? 0 })}
+					className='h-8 w-full text-xs'
+					inputClassName='px-0'
+				/>
+			) : (
+				<Input
+					value={String((cfg as any)[key] ?? '')}
+					placeholder={placeholder}
+					onChange={(e) => save({ [key]: e.target.value } as any)}
+					className={FIELD_INPUT}
+				/>
+			)}
+		</LabeledField>
 	);
 
 	return (
-		<Box sx={{ px: 1, pb: 1 }}>
-			<Typography variant='caption' sx={{ color: greyColor(60), display: 'block', mb: 1 }}>
+		<div className='px-2 pb-2'>
+			<p className='mb-2 text-xs text-ws-3'>
 				Локальный Bot API server — снимает лимит Telegram 20/50 МБ → до 2 ГБ. Нужен бинарь (скачать ниже или
 				указать путь), <code>api_id</code>/<code>api_hash</code> с my.telegram.org и форум-группы с ботом-админом.
-			</Typography>
+			</p>
 
-			<FormControlLabel
-				control={<Switch size='small' checked={cfg.enabled} onChange={(e) => save({ enabled: e.target.checked })} />}
-				label={<Typography variant='caption' sx={{ color: greyColor(85) }}>Включить (стартовать при обработке)</Typography>}
-				sx={{ mb: 0.5 }}
-			/>
+			<label className='mb-1 flex w-fit cursor-pointer items-center gap-2'>
+				<Switch size='sm' checked={cfg.enabled} onCheckedChange={(checked) => save({ enabled: checked })} />
+				<span className='text-xs text-ws-2'>Включить (стартовать при обработке)</span>
+			</label>
 
-			<Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mb: 1 }}>
+			<div className='mb-2 flex flex-wrap gap-2'>
 				{field('api_id', 'apiId', '1234567', 130)}
 				{field('api_hash', 'apiHash', 'a1b2c3…', 240)}
 				{field('Порт', 'port', '8081', 90)}
-			</Box>
+			</div>
 
-			<Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center', mb: 1 }}>
-				<Button
-					variant='outlined'
-					size='small'
-					disabled={busy}
-					onClick={handleDownload}
-					startIcon={busy ? <CircularProgress size={16} /> : <Download size={16} />}
-					sx={{ textTransform: 'none', borderColor: cyanColor(60), color: greyColor(90) }}
-				>
+			<div className='mb-2 flex flex-wrap items-center gap-2'>
+				<Button variant='outline' size='sm' disabled={busy} onClick={handleDownload} className={OUTLINE_BUTTON}>
+					{busy ? <Loader2 className='animate-spin' /> : <Download />}
 					{busy ? 'Скачивание…' : 'Скачать бинарь (под мою ОС)'}
 				</Button>
-				<Typography variant='caption' sx={{ color: greyColor(55) }}>
-					из релиза tg-bot-api-builds
-				</Typography>
-			</Box>
+				<span className='text-xs text-ws-4'>из релиза tg-bot-api-builds</span>
+			</div>
 
-			<Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center', mb: 0.5 }}>
+			<div className='mb-1 flex flex-wrap items-end gap-2'>
 				{field('Путь к telegram-bot-api', 'binPath', '/…/telegram-bot-api', 420)}
 				<Button
-					variant='text'
-					size='small'
-					startIcon={<FolderInput size={14} />}
+					variant='ghost'
+					size='sm'
 					onClick={async () => {
 						try {
 							const picked = unwrap(await commands.selectFiles({ multiSelect: false } as any));
@@ -680,36 +634,26 @@ export function TgServerSection() {
 							/* отмена выбора — ок */
 						}
 					}}
-					sx={{ textTransform: 'none', color: cyanColor(70) }}
+					className={LINK_BUTTON}
 				>
+					<FolderInput />
 					Указать файл
 				</Button>
 				{cfg.binPath && (
-					<Typography variant='caption' sx={{ color: greenColor(75), display: 'flex', alignItems: 'center', gap: 0.5 }}>
+					<span className='flex items-center gap-1 text-xs text-success'>
 						<CheckCircle2 size={14} /> путь задан
-					</Typography>
+					</span>
 				)}
-			</Box>
+			</div>
 
 			{busy && progress && (
-				<Box sx={{ mt: 1 }}>
-					<Typography variant='caption' sx={{ color: greyColor(70) }}>{progress.text}</Typography>
-					<LinearProgress
-						variant={progress.percent > 0 ? 'determinate' : 'indeterminate'}
-						value={progress.percent}
-						sx={{ mt: 0.5, height: 4, borderRadius: 2 }}
-					/>
-				</Box>
+				<div className='mt-2'>
+					<span className='text-xs text-ws-3'>{progress.text}</span>
+					<ProgressBar value={progress.percent > 0 ? progress.percent : null} className='mt-1 h-1' />
+				</div>
 			)}
 
-			{msg && (
-				<Typography
-					variant='caption'
-					sx={{ display: 'block', mt: 0.5, color: msg.startsWith('✅') ? greenColor(75) : redColor(75), wordBreak: 'break-all' }}
-				>
-					{msg}
-				</Typography>
-			)}
-		</Box>
+			{msg && <span className={cn('mt-1 block break-all text-xs', msg.startsWith('✅') ? 'text-success' : 'text-destructive')}>{msg}</span>}
+		</div>
 	);
 }

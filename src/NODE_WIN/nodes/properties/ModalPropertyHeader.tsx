@@ -14,7 +14,6 @@
 // у свойства из `ui.json` ключ всегда `id`, label только показывается.
 
 import { useCallback } from 'react';
-import { Stack } from '@mui/material';
 import { useReactFlow, useUpdateNodeInternals } from '@xyflow/react';
 import { CustomNodeData, Property, isDynamicProperty, isPropertyTextEditable } from '@/NODE_WIN/definitions/types';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
@@ -77,13 +76,13 @@ export default function ModalPropertyHeader({ property }: ModalPropertyHeaderPro
 
 	return (
 		// `position: relative` — якорь для InputHandle, он позиционируется абсолютно.
-		<Stack direction='row' alignItems='center' position='relative' gap={1}>
+		<div className='relative flex flex-row items-center gap-2'>
 			{property.isInput && <InputHandle property={property} />}
 
 			<PropertyLabelEditor label={controlProps?.label ?? ''} canRename={canRename} onSave={handleSaveLabel} />
 
 			{/* Галочка «на сайт» приходит отсюда же — своей у компонентов больше нет. */}
 			<TooltipOrDelete isDynamic={isDynamic} tooltip={tooltip} onDelete={handleDelete} property={property} />
-		</Stack>
+		</div>
 	);
 }

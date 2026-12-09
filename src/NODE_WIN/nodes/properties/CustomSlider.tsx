@@ -1,10 +1,10 @@
 import { SliderProperty, CustomNodeData, Property, isDynamicProperty, isPropertyTextEditable } from '@/NODE_WIN/definitions/types';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { useCascadeValidation } from '@/NODE_WIN/hooks/useCascadeValidation';
-import { Box, Slider, Stack, TextField, Typography } from '@mui/material';
+import { Input } from '@kit/ui/input';
+import { Slider } from '@kit/ui/slider';
 import { useReactFlow, useUpdateNodeInternals } from '@xyflow/react';
 import { memo, useState, useCallback, useEffect } from 'react';
-import { greyColor } from '@/Store/Color/grayColor';
 import { colorTypes_store } from '@/Store/Color/colorTypes_store';
 import InputHandle from '../components/InputHandle';
 import PropertyLabelEditor from './PropertyLabelEditor';
@@ -81,7 +81,7 @@ function CustomSlider({ property, onChange }: CustomSliderProps) {
 
 	// Слайдер отдаёт значения кратные step, но для float step вида 0.1 всплывает
 	// плавающая точка (0.30000000000000004) — приводим к формату.
-	const handleSliderChange = (_event: Event, value: number | number[]) => {
+	const handleSliderChange = (value: number | number[]) => {
 		const newValue = clampForFormat(typeof value === 'number' ? value : value[0], config);
 		setActualValue(newValue);
 		setInputValue(formatNumeric(newValue, config));
@@ -134,58 +134,45 @@ function CustomSlider({ property, onChange }: CustomSliderProps) {
 	}, [controlProps.value, configKey]);
 
 	return (
-		<Stack direction='column' px='12px' className='nodrag' gap={0.5}>
-			<Stack direction='row' alignItems='center' position='relative' gap={1}>
+		<div className='nodrag flex flex-col gap-1 px-3'>
+			<div className='relative flex flex-row items-center gap-2'>
 				{property.isInput && <InputHandle property={property} />}
 
 				<PropertyLabelEditor label={controlProps?.label ?? ''} canRename={canRename} onSave={handleSaveLabel} />
 
 				<TooltipOrDelete isDynamic={isDynamic} tooltip={tooltip} onDelete={handleDelete} property={property} />
-			</Stack>
+			</div>
 
-			<Box sx={{ display: 'flex', alignItems: 'center', gap: 2, width: '100%' }}>
+			<div className='flex w-full items-center gap-4'>
 				{showMinMaxLabels && (
-					<Typography sx={{ color: '#ffffff4a', fontWeight: 'bold', fontSize: '1rem', minWidth: '30px', whiteSpace: 'nowrap', flexShrink: 0 }}>
-						{formatNumeric(minValue, config)}
-					</Typography>
+					<span className='min-w-[30px] shrink-0 whitespace-nowrap text-base font-bold text-ws-5'>{formatNumeric(minValue, config)}</span>
 				)}
 
-				<Box sx={{ flex: 1, display: 'flex', alignItems: 'center', gap: 1 }}>
-					<Slider min={minValue} max={maxValue} value={sliderValue} onChange={handleSliderChange} step={config.step} size='small' />
+				<div className='flex flex-1 items-center gap-2'>
+					<Slider min={minValue} max={maxValue} value={[sliderValue]} onValueChange={handleSliderChange} step={config.step} />
 
 					{allowManualInput ? (
-						<TextField
+						<Input
 							value={isFocused ? inputValue : formatNumeric(actualValue, config)}
 							onChange={handleInputChange}
 							onBlur={handleInputBlur}
 							onFocus={handleInputFocus}
 							onKeyDown={handleKeyDown}
-							size='small'
-							sx={{
-								width: config.format === 'timecode' ? '106px' : '70px',
-								'& .MuiInputBase-input': {
-									fontFamily: 'monospace',
-									fontSize: '1rem',
-									padding: '4px 8px',
-									textAlign: 'right',
-									color: greyColor(85),
-								},
-							}}
+							className='h-auto shrink-0 px-2 py-1 text-right font-mono text-base text-ws-2 md:text-base'
+							style={{ width: config.format === 'timecode' ? '106px' : '70px' }}
 						/>
 					) : (
-						<Typography sx={{ color: defColor, fontSize: '1rem', minWidth: '40px', textAlign: 'right', whiteSpace: 'nowrap' }}>
+						<span className='min-w-[40px] whitespace-nowrap text-right text-base' style={{ color: defColor }}>
 							{formatNumeric(actualValue, config)}
-						</Typography>
+						</span>
 					)}
-				</Box>
+				</div>
 
 				{showMinMaxLabels && (
-					<Typography sx={{ color: '#ffffff4a', fontWeight: 'bold', fontSize: '1rem', minWidth: '30px', whiteSpace: 'nowrap', flexShrink: 0 }}>
-						{formatNumeric(maxValue, config)}
-					</Typography>
+					<span className='min-w-[30px] shrink-0 whitespace-nowrap text-base font-bold text-ws-5'>{formatNumeric(maxValue, config)}</span>
 				)}
-			</Box>
-		</Stack>
+			</div>
+		</div>
 	);
 }
 

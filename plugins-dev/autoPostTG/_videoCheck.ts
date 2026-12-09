@@ -3,7 +3,7 @@
 //   • есть видеопоток
 // 2 ГБ возможны только через self-hosted telegram-bot-api — отложено (см. план).
 
-import type { PluginContext } from '../../src/PluginAPI/host';
+import type { MachineContext } from '../../kit/plugin/define';
 
 // Сервисы приходят параметром из ctx точки входа через границу модуля —
 // у файла не остаётся собственного состояния, плагин кэшируется.
@@ -16,7 +16,7 @@ export interface CheckResult {
 const MB = 1024 * 1024;
 export const TG_MAX_BYTES = 50 * MB;
 
-export async function videoCheck(file: string, ctx: PluginContext): Promise<CheckResult> {
+export async function videoCheck(file: string, ctx: MachineContext['machine']): Promise<CheckResult> {
 	const { ffmpeg, fs } = ctx;
 	let size = 0;
 	try {

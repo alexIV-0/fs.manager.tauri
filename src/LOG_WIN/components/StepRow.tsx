@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Box, Typography } from '@mui/material';
+import { cn } from '@kit/ui/cn';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { SourceFilter, StepInfo } from '../types';
 import { STEP_COLOR, elapsed, fmtCost } from '../utils';
@@ -31,76 +31,50 @@ export function StepRow({ step, levelFilter, sourceFilter, search }: StepRowProp
 	const stepElapsed = step.startTime ? elapsed(step.startTime, step.endTime) : null;
 
 	return (
-		<Box sx={{ borderLeft: `2px solid ${color}33`, ml: 1.5, mb: '1px' }}>
-			<Box
+		<div className={cn('mb-px ml-3 border-l-2', color.border)}>
+			<div
 				onClick={() => expandable && setOpen((v) => !v)}
-				sx={{
-					display: 'flex',
-					alignItems: 'center',
-					gap: 0.75,
-					px: 1,
-					py: '4px',
-					cursor: expandable ? 'pointer' : 'default',
-					'&:hover': expandable ? { bgcolor: 'action.hover' } : {},
-					borderRadius: 0.5,
-				}}
+				className={cn('flex items-center gap-1.5 rounded-2 px-2 py-1', expandable ? 'cursor-pointer hover:bg-ws-hover' : 'cursor-default')}
 			>
 				{expandable ? (
 					open ? (
-						<ChevronDown size={12} style={{ color: '#666', flexShrink: 0 }} />
+						<ChevronDown size={12} className='shrink-0 text-ws-5' />
 					) : (
-						<ChevronRight size={12} style={{ color: '#666', flexShrink: 0 }} />
+						<ChevronRight size={12} className='shrink-0 text-ws-5' />
 					)
 				) : (
-					<Box sx={{ width: 12, flexShrink: 0 }} />
+					<span className='w-3 shrink-0' />
 				)}
 
 				<StepSquare status={step.status} />
 
-				<Typography sx={{ fontFamily: 'Consolas, monospace', fontSize: 12, flex: 1, color: 'text.primary' }}>
+				<span className='flex-1 font-mono text-xs text-foreground'>
 					{step.label}
-					{step.pluginId && step.pluginId !== step.label && (
-						<Box component='span' sx={{ color: 'text.disabled', ml: 0.5, fontSize: 10 }}>
-							({step.pluginId})
-						</Box>
-					)}
-				</Typography>
+					{step.pluginId && step.pluginId !== step.label && <span className='ml-1 text-[0.625rem] text-ws-4'>({step.pluginId})</span>}
+				</span>
 
-				{step.errorCount > 0 && (
-					<Box component='span' sx={{ color: '#f85149', fontSize: 10, mr: 0.5 }}>
-						{step.errorCount} err
-					</Box>
-				)}
+				{step.errorCount > 0 && <span className='mr-1 text-[0.625rem] text-destructive'>{step.errorCount} err</span>}
 
 				{stepElapsed && (
-					<Box component='span' sx={{ color: 'text.disabled', fontSize: 10, fontFamily: 'Consolas, monospace' }}>
+					<span className='font-mono text-[0.625rem] text-ws-4'>
 						{stepElapsed}
-						{step.finalCost !== undefined && (
-							<Box component='span' sx={{ ml: 0.5, color: '#3fb950' }}>
-								/ {fmtCost(step.finalCost)}
-							</Box>
-						)}
-					</Box>
+						{step.finalCost !== undefined && <span className='ml-1 text-success'>/ {fmtCost(step.finalCost)}</span>}
+					</span>
 				)}
 
-				<Box
-					component='span'
-					sx={{ fontSize: 10, color, ml: 0.5, minWidth: 48, textAlign: 'right', textTransform: 'uppercase', fontWeight: 600 }}
-				>
-					{step.status}
-				</Box>
-			</Box>
+				<span className={cn('ml-1 min-w-[48px] text-right text-[0.625rem] font-semibold uppercase', color.text)}>{step.status}</span>
+			</div>
 
 			{open && (filteredLogs.length > 0 || hasSubSteps) && (
-				<Box sx={{ pl: 2.5, pb: 0.5 }}>
+				<div className='pb-1 pl-5'>
 					{filteredLogs.map((e) => (
 						<LogLine key={e.id} entry={e} />
 					))}
 					{subSteps.map((sub) => (
 						<StepRow key={sub.stepId} step={sub} levelFilter={levelFilter} sourceFilter={sourceFilter} search={search} />
 					))}
-				</Box>
+				</div>
 			)}
-		</Box>
+		</div>
 	);
 }

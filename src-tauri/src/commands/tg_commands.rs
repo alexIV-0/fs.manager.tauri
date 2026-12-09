@@ -229,8 +229,7 @@ fn topic_name_from_msg(m: &Value) -> Option<String> {
             .and_then(|n| n.as_str())
             .map(str::to_string)
     };
-    from(m)
-        .or_else(|| m.get("reply_to_message").and_then(from))
+    from(m).or_else(|| m.get("reply_to_message").and_then(from))
 }
 
 /// Авто-обнаружение чатов-источников для СБОРА (плагин autoTGcollect) через `getUpdates`.
@@ -339,7 +338,11 @@ pub async fn tg_get_updates(token: String, offset: Option<i64>) -> Result<Value,
 /// Возвращает `dest_path`. >20МБ на облаке → getFile вернёт ошибку «file is too big».
 #[tauri::command]
 #[specta::specta]
-pub async fn tg_fetch_file(token: String, file_id: String, dest_path: String) -> Result<String, String> {
+pub async fn tg_fetch_file(
+    token: String,
+    file_id: String,
+    dest_path: String,
+) -> Result<String, String> {
     let info = tg_call(
         &format!("{}/bot{}/getFile", tg_base(), token),
         &[("file_id", file_id.as_str())],
@@ -372,7 +375,10 @@ pub async fn tg_fetch_file(token: String, file_id: String, dest_path: String) ->
     if !res.status().is_success() {
         return Err(format!("download: HTTP {}", res.status()));
     }
-    let bytes = res.bytes().await.map_err(|e| format!("download body: {}", e.without_url()))?;
+    let bytes = res
+        .bytes()
+        .await
+        .map_err(|e| format!("download body: {}", e.without_url()))?;
     std::fs::write(&dest_path, &bytes).map_err(|e| format!("write file: {}", e))?;
     Ok(dest_path)
 }
@@ -381,7 +387,11 @@ pub async fn tg_fetch_file(token: String, file_id: String, dest_path: String) ->
 /// в окне ~48ч (мы удаляем сразу после скачивания). Best-effort на стороне вызывающего.
 #[tauri::command]
 #[specta::specta]
-pub async fn tg_delete_message(token: String, chat_id: i64, message_id: i64) -> Result<bool, String> {
+pub async fn tg_delete_message(
+    token: String,
+    chat_id: i64,
+    message_id: i64,
+) -> Result<bool, String> {
     let chat = chat_id.to_string();
     let msg = message_id.to_string();
     tg_call(
@@ -396,7 +406,12 @@ pub async fn tg_delete_message(token: String, chat_id: i64, message_id: i64) -> 
 /// `emoji` должен быть из стандартного набора реакций Telegram (напр. 👍).
 #[tauri::command]
 #[specta::specta]
-pub async fn tg_set_reaction(token: String, chat_id: i64, message_id: i64, emoji: String) -> Result<bool, String> {
+pub async fn tg_set_reaction(
+    token: String,
+    chat_id: i64,
+    message_id: i64,
+    emoji: String,
+) -> Result<bool, String> {
     let body = json!({
         "chat_id": chat_id,
         "message_id": message_id,
@@ -425,7 +440,11 @@ pub async fn tg_set_reaction(token: String, chat_id: i64, message_id: i64, emoji
 /// папки проекта. Дубли по имени Telegram НЕ предотвращает — вызывающий сам проверяет каталог.
 #[tauri::command]
 #[specta::specta]
-pub async fn tg_create_forum_topic(token: String, chat_id: i64, name: String) -> Result<Value, String> {
+pub async fn tg_create_forum_topic(
+    token: String,
+    chat_id: i64,
+    name: String,
+) -> Result<Value, String> {
     let body = json!({ "chat_id": chat_id, "name": &name });
     let res = super::http_client::api()
         .post(&format!("{}/bot{}/createForumTopic", tg_base(), token))
@@ -505,9 +524,12 @@ pub fn tg_server_start(
     if !work_dir.trim().is_empty() {
         cmd.arg(format!("--dir={}", work_dir));
     }
-    let child = cmd
-        .spawn()
-        .map_err(|e| format!("не удалось запустить telegram-bot-api ({}): {}", bin_path, e))?;
+    let child = cmd.spawn().map_err(|e| {
+        format!(
+            "не удалось запустить telegram-bot-api ({}): {}",
+            bin_path, e
+        )
+    })?;
     *guard = Some(child);
     tg_set_base(&base);
     Ok(base)

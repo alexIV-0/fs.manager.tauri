@@ -84,11 +84,23 @@ pub fn set_global_mirror_root(root: Option<PathBuf>) {
 /// `false`, если зеркало не настроено: тогда «под зеркалом» нет ничего, и все пути
 /// локальные.
 pub fn under_global_mirror(path: &Path) -> bool {
-    let Ok(g) = MIRROR_ROOT.lock() else { return false };
+    let Ok(g) = MIRROR_ROOT.lock() else {
+        return false;
+    };
     match g.as_ref() {
         Some(root) => under_mirror(root, path),
         None => false,
     }
+}
+
+/// Лежит ли путь внутри хотя бы одной из папок (или совпадает с ней).
+///
+/// Сравнение то же, что у `under_mirror`: по сегментам и без учёта регистра на
+/// macOS/Windows. Нужно охвату синхронизации (`StorageService::in_scope`): там
+/// корнями служат папки владельцев, добавленные в программу через «+ из облака».
+/// Пустой список — внутри нет ничего.
+pub fn under_any(roots: &[PathBuf], path: &Path) -> bool {
+    roots.iter().any(|r| under_mirror(r, path))
 }
 
 /// Отрезать корень зеркала. `None` — путь не под зеркалом.
@@ -224,7 +236,14 @@ mod tests {
     /// Один владелец «Мегафон» с проектом «Реклама Q3» (id `proj1`).
     fn dirs() -> MirrorDirs {
         MirrorDirs::build(
-            &[RemoteUser { id: "u1".into(), email: "Мегафон".into(), full_name: String::new(), display_name: String::new(), company_title: None, team_title: None }],
+            &[RemoteUser {
+                id: "u1".into(),
+                email: "Мегафон".into(),
+                full_name: String::new(),
+                display_name: String::new(),
+                company_title: None,
+                team_title: None,
+            }],
             &[RemoteProject {
                 id: "proj1".into(),
                 name: "Реклама Q3".into(),
@@ -248,13 +267,19 @@ mod tests {
     fn путь_строится_именами_а_не_идентификаторами() {
         let p = mirror_path(&root(), &dirs(), "proj1", "IN/sub", "a.mov").unwrap();
         // Именно так папка выглядит у человека — без UUID.
-        assert_eq!(p, PathBuf::from("/Users/x/Mirror/Мегафон/Реклама Q3/IN/sub/a.mov"));
+        assert_eq!(
+            p,
+            PathBuf::from("/Users/x/Mirror/Мегафон/Реклама Q3/IN/sub/a.mov")
+        );
     }
 
     #[test]
     fn корень_проекта_без_лишнего_слэша() {
         let p = mirror_path(&root(), &dirs(), "proj1", "", "options.json").unwrap();
-        assert_eq!(p, PathBuf::from("/Users/x/Mirror/Мегафон/Реклама Q3/options.json"));
+        assert_eq!(
+            p,
+            PathBuf::from("/Users/x/Mirror/Мегафон/Реклама Q3/options.json")
+        );
     }
 
     #[test]
@@ -302,7 +327,10 @@ mod tests {
     #[test]
     fn похожее_имя_рядом_не_считается_вложенным() {
         // /Users/x/Mirror-old начинается той же строкой, но это другой каталог.
-        assert!(!under_mirror(&root(), Path::new("/Users/x/Mirror-old/Мегафон/a.mov")));
+        assert!(!under_mirror(
+            &root(),
+            Path::new("/Users/x/Mirror-old/Мегафон/a.mov")
+        ));
     }
 
     #[test]
@@ -344,15 +372,27 @@ mod tests {
             classify(&root(), &d, Path::new("/Users/x/Mirror/Мегафон")),
             // Первый уровень — владелец; `client_id` здесь читается как «id
             // верхнего уровня», см. шапку layout.rs.
-            Some(MirrorNode::Client { client_id: "u1".into() })
+            Some(MirrorNode::Client {
+                client_id: "u1".into()
+            })
         );
         assert_eq!(
             classify(&root(), &d, Path::new("/Users/x/Mirror/Мегафон/Реклама Q3")),
-            Some(MirrorNode::Folder { project_id: "proj1".into(), folder_path: String::new() })
+            Some(MirrorNode::Folder {
+                project_id: "proj1".into(),
+                folder_path: String::new()
+            })
         );
         assert_eq!(
-            classify(&root(), &d, Path::new("/Users/x/Mirror/Мегафон/Реклама Q3/IN/sub")),
-            Some(MirrorNode::Folder { project_id: "proj1".into(), folder_path: "IN/sub".into() })
+            classify(
+                &root(),
+                &d,
+                Path::new("/Users/x/Mirror/Мегафон/Реклама Q3/IN/sub")
+            ),
+            Some(MirrorNode::Folder {
+                project_id: "proj1".into(),
+                folder_path: "IN/sub".into()
+            })
         );
         // Не наш путь — не классифицируем вовсе, чтобы вызывающий пошёл на диск.
         assert_eq!(classify(&root(), &d, Path::new("/Users/x/Work")), None);
@@ -362,6 +402,36 @@ mod tests {
             classify(&root(), &d, Path::new("/Users/x/Mirror/Неизвестный")),
             Some(MirrorNode::Unknown)
         );
+    }
+
+    #[test]
+    fn охват_по_папкам_владельцев() {
+        let roots = vec![PathBuf::from("/Users/x/Mirror/Мегафон")];
+        assert!(under_any(
+            &roots,
+            Path::new("/Users/x/Mirror/Мегафон/Реклама Q3/IN/a.mov")
+        ));
+        assert!(under_any(&roots, Path::new("/Users/x/Mirror/Мегафон")));
+        // Соседний владелец и папка с тем же началом имени — не внутри.
+        assert!(!under_any(
+            &roots,
+            Path::new("/Users/x/Mirror/Билайн/Проект/a.mov")
+        ));
+        assert!(!under_any(
+            &roots,
+            Path::new("/Users/x/Mirror/Мегафон-старый/П/a.mov")
+        ));
+        // Пустой список: в охвате нет ничего, а не всё.
+        assert!(!under_any(
+            &[],
+            Path::new("/Users/x/Mirror/Мегафон/П/a.mov")
+        ));
+        // Регистр на macOS/Windows не важен — это та же папка.
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        assert!(under_any(
+            &roots,
+            Path::new("/users/x/mirror/МЕГАФОН/П/a.mov")
+        ));
     }
 
     #[test]

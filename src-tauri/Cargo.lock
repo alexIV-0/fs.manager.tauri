@@ -1472,7 +1472,7 @@ dependencies = [
 
 [[package]]
 name = "fs-manager-tauri"
-version = "0.3.22"
+version = "0.4.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -1483,7 +1483,9 @@ dependencies = [
  "md-5",
  "notify",
  "reqwest 0.12.28",
+ "ring",
  "rusqlite",
+ "semver",
  "serde",
  "serde_json",
  "sha1",

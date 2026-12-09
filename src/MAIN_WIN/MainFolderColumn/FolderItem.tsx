@@ -1,4 +1,7 @@
-import { Checkbox, IconButton, ListItem, ListItemText, Tooltip, Typography } from '@mui/material';
+import { Button } from '@kit/ui/button';
+import { Checkbox } from '@kit/ui/checkbox';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
+import { cn } from '@kit/ui/cn';
 import { Cloud, ListRestart, X } from 'lucide-react';
 import { memo, useEffect, useRef, useState } from 'react';
 import { mainFolders_stor } from '@/Store/MainWin/mainFolders_store';
@@ -10,6 +13,10 @@ import { greenColor } from '@/Store/Color/grayColor';
 import { ownerDisplayName, storage_store } from '@/Store/MainWin/storage_store';
 import { syncNow, dropOwnerLocal } from '@/Utils/storageSeam';
 import { basename } from '@/Utils/path';
+
+/** Кнопки строки: появляются при наведении на строку, стоят поверх неё справа. */
+const ROW_ICON_BUTTON =
+	'absolute top-1/2 h-auto w-auto -translate-y-1/2 rounded-full p-px text-ws-1 opacity-0 transition-opacity duration-300 hover:bg-ws-1/10 hover:text-ws-1 group-hover:opacity-100 [&_svg]:size-auto';
 
 type FolderItemProps = {
 	obj: any;
@@ -145,104 +152,73 @@ export const FolderItem = memo(function FolderItem({ obj, isActive = false, onCl
 	const idleHighlight = obj.active && allProjectsOff;
 
 	return (
-		<ListItem
-			disablePadding
+		<li
 			ref={listItemRef}
-			style={{ '--hover-bg': idleHighlight ? 'rgba(255, 191, 0, 0.25)' : '#ffffff0b' } as React.CSSProperties}
-			sx={{
-				height: '34px',
-				backgroundColor:
-					isActive && idleHighlight
-						? 'rgba(255, 191, 0, 0.25)'
-						: isActive
-							? isColumnFocused
-								? '#007bff4c'
-								: 'rgba(150,150,150,0.22)'
-							: idleHighlight
-								? 'rgba(255, 191, 0, 0.15)'
-								: 'transparent',
-				position: 'relative',
-				'&:hover': {
-					backgroundColor: 'var(--hover-bg)',
-				},
-				'&:hover .removeProjectButton': {
-					opacity: 1,
-				},
-			}}
+			className={cn(
+				'group relative flex h-[34px] w-full items-center text-left',
+				isActive && idleHighlight
+					? 'bg-warning/25'
+					: isActive
+						? isColumnFocused
+							? 'bg-primary/30'
+							: 'bg-muted-foreground/[0.22]'
+						: idleHighlight
+							? 'bg-warning/15'
+							: 'bg-transparent',
+				// Наведение перекрывает и подсветку выбранной строки — как было.
+				idleHighlight ? 'hover:bg-warning/25' : 'hover:bg-ws-1/[0.04]',
+			)}
 			onClick={handleMainClick}
 		>
-			<Checkbox checked={obj.active} onClick={handleChekboxClick} />
+			<Checkbox checked={obj.active} onClick={handleChekboxClick} className='mx-3' />
 
-			<ListItemText
-				sx={{
-					whiteSpace: 'nowrap',
-					textOverflow: 'ellipsis',
-					width: '100%',
-					overflow: 'hidden',
-					cursor: 'pointer',
-					...(isActive && { '& .MuiListItemText-primary': { color: '#64afffff', fontWeight: 600 } }),
-				}}
+			<div
+				className={cn(
+					'my-1 w-full min-w-0 flex-auto cursor-pointer truncate text-base',
+					isActive && 'font-semibold text-primary',
+				)}
 			>
 				{ownerDisplayName(name, team)}
 				{team !== undefined && (
-					<Typography
-						component='span'
-						sx={{ ml: 0.75, fontSize: 10, color: 'text.disabled', whiteSpace: 'nowrap' }}
-					>
-						{team ?? 'Личное'}
-					</Typography>
+					<span className='ml-1.5 whitespace-nowrap text-[0.625rem] font-normal text-ws-4'>{team ?? 'Личное'}</span>
 				)}
-			</ListItemText>
+			</div>
 			{/* Единственное отличие облачной папки от локальной — значок. Поведение
 			    (чекбокс, on/off all, обход при обработке) полностью общее: меняется
 			    только место, откуда берутся файлы.
 			    Стоит на месте кнопки удаления и раньше неё в разметке — поэтому при
 			    наведении появляющиеся иконки перекрывают его, а не толкают строку. */}
 			{obj.online && (
-				<Tooltip title='Папка в облачном хранилище' placement='left' arrow>
-					<Cloud
-						size={20}
-						strokeWidth={1}
-						style={{
-							position: 'absolute',
-							top: '50%',
-							right: 8,
-							transform: 'translateY(-50%)',
-							color: greenColor(65),
-						}}
-					/>
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<Cloud
+							size={20}
+							strokeWidth={1}
+							className='absolute right-[8px] top-1/2 -translate-y-1/2'
+							style={{ color: greenColor(65) }}
+						/>
+					</TooltipTrigger>
+					<TooltipContent side='left' className='text-xs'>
+						Папка в облачном хранилище
+					</TooltipContent>
 				</Tooltip>
 			)}
-			<IconButton
-				className='removeProjectButton'
+			<Button
+				variant='ghost'
+				size='icon'
 				onClick={handleReloadFolders}
-				sx={{
-					p: '1px',
-					position: 'absolute',
-					top: '50%',
-					right: '30px',
-					transform: 'translateY(-50%)',
-					opacity: 0,
-					transition: 'opacity 0.3s',
-				}}
+				className={cn(ROW_ICON_BUTTON, 'right-[30px]')}
 			>
 				<ListRestart strokeWidth={1} />
-			</IconButton>
-			<IconButton
-				className='removeProjectButton'
+			</Button>
+			<Button
+				variant='ghost'
+				size='icon'
 				onClick={handleRemoveClick}
-				sx={{
-					p: '1px',
-					position: 'absolute',
-					top: '50%',
-					right: '4px',
-					transform: 'translateY(-50%)',
-					opacity: 0,
-					transition: 'opacity 0.3s',
-				}}
+				className={cn(ROW_ICON_BUTTON, 'right-[4px]')}
 			>
 				<X strokeWidth={1} />
-			</IconButton>
-		</ListItem>
+			</Button>
+		</li>
 	);
 });

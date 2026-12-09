@@ -1,6 +1,7 @@
 import { runProcessing } from '@/PROCESSING/runProcessing';
 import { abortNow } from '@/PROCESSING/utils/processingAbort';
 import { RUN_PROCESSING } from '@/PROCESSING/runLanes';
+import { clearPluginCache } from '@/PluginAPI/loader';
 import { startPostScheduler, stopPostScheduler } from '@/PROCESSING/autoPost/scheduler';
 import { usePostingAvailable } from '@/PROCESSING/autoPost/usePostingAvailable';
 import { usePosting_store } from '@/Store/Processing/usePosting_store';
@@ -8,20 +9,21 @@ import { startWorker, stopWorkerNow, stopWorkerSoft } from '@/PROCESSING/remoteW
 import { useWorkerAvailable } from '@/PROCESSING/remoteWorker/useWorkerAvailable';
 import { useWorker_store } from '@/Store/Processing/useWorker_store';
 import { commands } from '@/Utils/specta';
-import { greenColor, greyColor, steelColor } from '@/Store/Color/grayColor';
 import { setActiveFolders_store } from '@/Store/MainWin/activeFolder_store';
 import { isScanningStore } from '@/Store/MainWin/isScaning_store';
 import { mainFolders_stor } from '@/Store/MainWin/mainFolders_store';
 import { pathPattern_store, programPathPattern_store, typeOfFile_store, typeOfNodes_store } from '@/Store/MainWin/pathPattern_store';
 import { appSettings_client } from '@/Store/Settings/appSettings_client';
-import ThemeWrapper from '@/theme/ThemeWrapper';
-import { Box, IconButton } from '@mui/material';
+import { Button } from '@kit/ui/button';
+import { TooltipProvider } from '@kit/ui/tooltip';
+import { cn } from '@kit/ui/cn';
 import { RotateCw } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { CurentProjectFolder } from './ProjectFolderColumn/CurentProjectFolder';
 import { storage_store } from '@/Store/MainWin/storage_store';
 import { useStorageChanged } from './Storage/useStorageChanged';
+import { pushSyncScope, watchSyncScope } from './Storage/syncScope';
 import { HydrateGateOverlay } from './Storage/HydrateGateOverlay';
 import { useSettingsSync } from './Storage/useSettingsSync';
 
@@ -29,20 +31,47 @@ import { MainTopPanel } from './MainTopPanel';
 import { ProjectFolderColumn } from './ProjectFolderColumn/ProjectFolderColumn';
 import { GlobalMenuProvider } from './FileExplorerColumn/ContextMenu/GlobalMenuContext';
 
-import { bottomBoxStyle } from './mainStyles';
 import StatusBar from './statusBar';
 import { rebuildColorTypes } from '@/Store/Color/buildColorTypes';
 import { useStatusBar_Store } from '@/Store/Processing/useStatusBar_Store';
 // 🔥 ОБНОВЛЕННЫЙ ИМПОРТ - добавьте initializePlugins
 import { initializePlugins } from '@/Store/MainWin/plugin_store';
 import { MainFolderColumn } from './MainFolderColumn/MainFolderColumn';
-import MyButton from './Universal/myButton';
 import PostingStatusLine from './PostingStatusLine';
-import StatusRow from './Universal/StatusRow';
 import WorkerStatusLine from './WorkerStatusLine';
-import MyDivider from './Universal/myDivider';
+import MyDivider from '@/components/myDivider';
 import { useColumnTabNavigation } from './hooks/useColumnTabNavigation';
 import { useKeyboardShortcut } from '@/hooks/useKeyboardShortcut';
+
+// ── Нижняя панель раннеров ──────────────────────────────────────────────────
+// Три раннера (обработка, воркер, постинг) — три одинаковые строки и одинаковые кнопки.
+// Стили собраны здесь, чтобы строки не расходились: раньше у обработки не было приглушения
+// в простое, и это читалось как «другой шрифт», хотя размер везде одинаковый.
+
+/** Кнопка раннера: тянется на всю доступную ширину, текст в одну строку с многоточием. */
+const RUN_BTN = 'h-9 min-w-0 flex-1 px-3';
+/** «Идёт / остановка запрошена»: зелёная и серо-стальная подложки кнопок остановки. */
+const RUN_BTN_GREEN = 'bg-success text-primary-foreground hover:bg-success/80';
+const RUN_BTN_STEEL = 'bg-ws-4 text-primary-foreground hover:bg-ws-3';
+
+function RunButton({ text, onClick, disabled, className }: { text: string; onClick: () => void; disabled?: boolean; className?: string }) {
+	return (
+		<Button className={cn(RUN_BTN, className)} onClick={onClick} disabled={disabled}>
+			<span className='truncate'>{text}</span>
+		</Button>
+	);
+}
+
+/** Одна строка нижней панели: подпись раннера слева, его статус справа, `trailing` — правый край. */
+function RunnerRow({ label, children, trailing }: { label: string; children: ReactNode; trailing?: ReactNode }) {
+	return (
+		<div className='flex min-w-0 items-center gap-2 overflow-hidden px-2.5 py-0.5'>
+			<span className='shrink-0 text-[0.7rem] font-bold uppercase tracking-[0.5px] text-ws-4'>{label}</span>
+			<div className='min-w-0 flex-1 overflow-hidden'>{children}</div>
+			{trailing}
+		</div>
+	);
+}
 
 export default function AppMain() {
 	const isRunningRef = useRef(false);
@@ -50,8 +79,16 @@ export default function AppMain() {
 	// Поднимаем хранилище тем же способом, что и в прошлый раз (демо или живое).
 	// Без этого после перезапуска облачная папка молча выглядит обычной локальной:
 	// колонка читает диск, значков нет, синхронизатор простаивает.
+	//
+	// Охват синхронизации (облачные папки первой колонки) — ДО подключения: иначе
+	// первый обход зеркала не знал бы, какие папки наши (`syncScope.ts`).
 	useEffect(() => {
-		void storage_store.getState().autoConnect();
+		const stop = watchSyncScope();
+		void (async () => {
+			await pushSyncScope();
+			await storage_store.getState().autoConnect();
+		})();
+		return stop;
 	}, []);
 
 	// Tab / Shift+Tab — переключение фокуса между колонками
@@ -71,14 +108,6 @@ export default function AppMain() {
 	// Режим воркера: есть плагин-адаптер очереди — показываем кнопки, нет — прячем.
 	const workerReady = useWorkerAvailable();
 	const { isWorking, stopRequested } = useWorker_store();
-
-	const bgLoading = greyColor(15);
-	const bgLoadingBar = greyColor(30);
-	const bgMain = greyColor(18);
-	const colorGreen70 = greenColor(70);
-	const colorGreen95 = greenColor(95);
-	const colorSteel50 = steelColor(50);
-	const colorSteel70 = steelColor(70);
 
 	// 🔥 состояние загрузки плагинов
 	const [pluginsLoaded, setPluginsLoaded] = useState(false);
@@ -122,9 +151,12 @@ export default function AppMain() {
 	// `/delta`, отдельного поллинга нет).
 	useSettingsSync();
 
-	// Живое обновление списка плагинов после сборки/загрузки из PluginBuilder.
+	// Живое обновление списка плагинов после сборки/загрузки из PluginBuilder
+	// и после установки/смены набора каталога (use-plugin-catalog): кеш разрешений
+	// линий гасим, чтобы новый прогон взял сборку нового набора.
 	useEffect(() => {
 		const unlistenP = listen('plugins-changed', () => {
+			clearPluginCache();
 			initializePlugins().catch((err) => console.error('plugins-changed reinit failed:', err));
 		});
 		return () => {
@@ -226,65 +258,22 @@ export default function AppMain() {
 	// 🔥 пока плагины не загрузились, не рендерим интерфейс
 	if (!pluginsLoaded) {
 		return (
-			<ThemeWrapper>
-				<Box
-					sx={{
-						width: '100vw',
-						height: '100vh',
-						backgroundColor: bgLoading,
-						display: 'flex',
-						justifyContent: 'center',
-						alignItems: 'center',
-						flexDirection: 'column',
-					}}
-				>
-					<div style={{ fontSize: '18px', marginBottom: '20px' }}>Loading plugins...</div>
-					{/* Можно добавить индикатор загрузки */}
-					<div style={{ width: '200px', height: '4px', backgroundColor: bgLoadingBar, borderRadius: '2px' }}>
-						<div
-							style={{
-								width: '100%',
-								height: '100%',
-								backgroundColor: colorGreen70,
-								animation: 'pulse 1.5s ease-in-out infinite',
-								borderRadius: '2px',
-							}}
-						/>
-					</div>
-					<style>{`
-						@keyframes pulse {
-							0% { opacity: 0.6; }
-							50% { opacity: 1; }
-							100% { opacity: 0.6; }
-						}
-					`}</style>
-				</Box>
-			</ThemeWrapper>
+			<div className='flex h-screen w-screen flex-col items-center justify-center bg-ws-well text-ws-1'>
+				<div className='mb-5 text-lg'>Loading plugins...</div>
+				{/* Можно добавить индикатор загрузки */}
+				<div className='h-1 w-[200px] rounded-[2px] bg-ws-control'>
+					<div className='h-full w-full animate-pulse rounded-[2px] bg-success' />
+				</div>
+			</div>
 		);
 	}
 
 	return (
-		<ThemeWrapper>
-			<Box
-				sx={{
-					width: '100vw',
-					height: '100vh',
-					backgroundColor: bgMain,
-					display: 'flex',
-					flexDirection: 'column',
-					boxSizing: 'border-box',
-				}}
-			>
+		// Один TooltipProvider на всё главное окно — подсказки kit/ui без него не работают.
+		<TooltipProvider delayDuration={300}>
+			<div className='flex h-screen w-screen flex-col bg-ws-panel text-ws-1'>
 				<MainTopPanel />
-				<Box
-					sx={{
-						display: 'flex',
-						flexDirection: 'row',
-						flex: 1,
-						minHeight: 0,
-						overflow: 'hidden',
-					}}
-				>
+				<div className='flex min-h-0 flex-1 flex-row overflow-hidden'>
 					<GlobalMenuProvider>
 						<MainFolderColumn />
 						{/* Колонки одни и те же для локальных и облачных папок. Раньше
@@ -296,139 +285,102 @@ export default function AppMain() {
 						<ProjectFolderColumn />
 						<CurentProjectFolder />
 					</GlobalMenuProvider>
-				</Box>
+				</div>
 				{/* Пауза перед копированием облачного: окно одно на всю программу, потому
 				    что копирование зовут из меню файла, меню папки, Ctrl+V и дропа. */}
 				<HydrateGateOverlay />
-				<Box sx={{ ...bottomBoxStyle, mt: '5px', zIndex: 10 }}>
+				<div className='z-10 mt-1'>
 					<MyDivider disablePadding />
-					{/* Три раннера — три одинаковые строки. Общий StatusRow, чтобы они не расходились
+					{/* Три раннера — три одинаковые строки. Общий RunnerRow, чтобы они не расходились
 					    по стилю: раньше у обработки не было приглушения в простое, и это читалось как
 					    «другой шрифт», хотя размер везде одинаковый. */}
-					<StatusRow
+					<RunnerRow
 						label='обработка'
-						active={isScanning}
 						trailing={
-							<IconButton onClick={reLoadExtension}>
+							<Button
+								variant='ghost'
+								size='icon'
+								className='rounded-full text-ws-3 hover:bg-ws-1/10 hover:text-ws-1 [&_svg]:size-6'
+								onClick={reLoadExtension}
+							>
 								<RotateCw />
-							</IconButton>
+							</Button>
 						}
 					>
 						<StatusBar />
-					</StatusRow>
+					</RunnerRow>
 					<MyDivider disablePadding />
 					{/* ── Воркер: виден только когда есть плагин очереди ── */}
 					{workerReady && (
 						<>
-							<StatusRow label='воркер' active={isWorking}>
+							<RunnerRow label='воркер'>
 								<WorkerStatusLine />
-							</StatusRow>
+							</RunnerRow>
 							<MyDivider disablePadding />
 						</>
 					)}
 					{/* ── Постинг: виден только когда есть finder + постер ── */}
 					{postingReady && (
 						<>
-							<StatusRow label='постинг' active={isPosting}>
+							<RunnerRow label='постинг'>
 								<PostingStatusLine />
-							</StatusRow>
+							</RunnerRow>
 							<MyDivider disablePadding />
 						</>
 					)}
-					<Box
-						sx={{
-							display: 'flex',
-							gap: '5px',
-							p: '5px',
-							overflow: 'hidden',
-						}}
-					>
+					<div className='flex gap-1 overflow-hidden p-1'>
 						{!isScanning ? (
 							// Локальный прогон и режим воркера работают одновременно: полосы разные
 							// (стоп одного не трогает процессы другого), а семафоры пулов общие —
 							// тяжёлые шаги встают в общую очередь, и `local: 1` остаётся единицей на
 							// машину. Области тоже не пересекаются: локальный скан пропускает
 							// зеркальные папки, воркер берёт только задачи очереди.
-							<MyButton onClick={startButtClick} innerText={'START LOCAL PROCESS'} />
+							<RunButton onClick={startButtClick} text={'START LOCAL PROCESS'} />
 						) : (
-							<Box sx={{ display: 'flex', flex: 20, flexDirection: 'row', gap: '5px' }}>
-								<MyButton
-									sx={{ backgroundColor: colorGreen70, '&:hover': { bgcolor: colorGreen95 } }}
-									onClick={stopButtNowClick}
-									innerText={'Stop at current plugin'}
-								/>
-								<MyButton
-									sx={
-										isScanningProcess
-											? { backgroundColor: colorGreen70, '&:hover': { bgcolor: colorGreen95 } }
-											: { backgroundColor: colorSteel50, '&:hover': { bgcolor: colorSteel70 } }
-									}
+							<div className='flex flex-[20] flex-row gap-1'>
+								<RunButton className={RUN_BTN_GREEN} onClick={stopButtNowClick} text={'Stop at current plugin'} />
+								<RunButton
+									className={isScanningProcess ? RUN_BTN_GREEN : RUN_BTN_STEEL}
 									onClick={stopAfterProcessButtClick}
-									innerText={isScanningProcess ? 'Stop after current block' : 'Stop scheduled — click to cancel'}
+									text={isScanningProcess ? 'Stop after current block' : 'Stop scheduled — click to cancel'}
 								/>
-							</Box>
+							</div>
 						)}
-					</Box>
+					</div>
 					{workerReady && (
-						<Box
-							sx={{
-								display: 'flex',
-								gap: '5px',
-								p: '0 5px 5px 5px',
-								overflow: 'hidden',
-							}}
-						>
+						<div className='flex gap-1 overflow-hidden px-1 pb-1'>
 							{!isWorking ? (
-								<MyButton onClick={startWorker} innerText={'START ONLINE WORKER'} />
+								<RunButton onClick={startWorker} text={'START ONLINE WORKER'} />
 							) : (
-								<Box sx={{ display: 'flex', flex: 20, flexDirection: 'row', gap: '5px' }}>
-									<MyButton
-										sx={{ backgroundColor: colorGreen70, '&:hover': { bgcolor: colorGreen95 } }}
+								<div className='flex flex-[20] flex-row gap-1'>
+									<RunButton
+										className={RUN_BTN_GREEN}
 										onClick={stopWorkerNow}
 										// Аварийная: рвёт обработку и возвращает задачу в очередь, чтобы
 										// её не ждали 15 минут до протухания аренды.
-										innerText={'Stop now and release task'}
+										text={'Stop now and release task'}
 									/>
-									<MyButton
-										sx={
-											stopRequested
-												? { backgroundColor: colorSteel50, '&:hover': { bgcolor: colorSteel70 } }
-												: { backgroundColor: colorGreen70, '&:hover': { bgcolor: colorGreen95 } }
-										}
+									<RunButton
+										className={stopRequested ? RUN_BTN_STEEL : RUN_BTN_GREEN}
 										onClick={stopWorkerSoft}
-										innerText={stopRequested ? 'Finishing current task…' : 'Stop after current task'}
+										text={stopRequested ? 'Finishing current task…' : 'Stop after current task'}
 										disabled={stopRequested}
 									/>
-								</Box>
+								</div>
 							)}
-						</Box>
+						</div>
 					)}
 					{postingReady && (
-						<Box
-							sx={{
-								display: 'flex',
-								gap: '5px',
-								p: '0 5px 5px 5px',
-								overflow: 'hidden',
-							}}
-						>
+						<div className='flex gap-1 overflow-hidden px-1 pb-1'>
 							{!isPosting ? (
-								<MyButton
-									// sx={{ backgroundColor: colorSteel50, '&:hover': { bgcolor: colorSteel70 } }}
-									onClick={startPostingClick}
-									innerText={'START POSTING'}
-								/>
+								<RunButton onClick={startPostingClick} text={'START POSTING'} />
 							) : (
-								<MyButton
-									sx={{ backgroundColor: colorGreen70, '&:hover': { bgcolor: colorGreen95 } }}
-									onClick={stopPostingClick}
-									innerText={'Stop posting'}
-								/>
+								<RunButton className={RUN_BTN_GREEN} onClick={stopPostingClick} text={'Stop posting'} />
 							)}
-						</Box>
+						</div>
 					)}
-				</Box>
-			</Box>
-		</ThemeWrapper>
+				</div>
+			</div>
+		</TooltipProvider>
 	);
 }

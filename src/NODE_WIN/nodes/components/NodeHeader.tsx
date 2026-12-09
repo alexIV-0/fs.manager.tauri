@@ -1,10 +1,11 @@
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { useCascadeValidation } from '@/NODE_WIN/hooks/useCascadeValidation';
 import { complimentColor } from '@/NODE_WIN/utils/complimentColor';
-import { getMultiVersionPlugins } from '@/NODE_WIN/definitions';
+import { getMultiVersionPlugins, useNodeDefinitionsRevision } from '@/NODE_WIN/definitions';
 import { colorTypes_store } from '@/Store/Color/colorTypes_store';
 import { defGray } from '@/Store/Color/grayColor';
-import { IconButton, Stack, Typography } from '@mui/material';
+import { Button } from '@kit/ui/button';
+import { cn } from '@kit/ui/cn';
 import { useNodesData, useReactFlow } from '@xyflow/react';
 import { Power, X } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
@@ -18,6 +19,12 @@ import { afterFlowCommit } from '@/NODE_WIN/utils/afterFlowCommit';
 // Нода переключаема, если не unique (или явно disablable) — та же логика,
 // что и для показа кнопки Power в шапке.
 const isToggleable = (n: { data: any }) => !n.data.isUnique || n.data.disablable;
+
+// Кнопки-иконки шапки: цвет — инлайн (контрастный к цвету шапки), притушены до наведения.
+// Без фона на hover, без нажатия-масштаба; фокус — обводкой, не кольцом (кольцо = тень,
+// а тени внутри ноды гасит node-win.css). Размер иконки задаёт сама иконка.
+const HEADER_ICON_BUTTON =
+	'h-[26px] w-[26px] rounded-full p-0 opacity-55 hover:bg-transparent hover:opacity-100 active:scale-100 disabled:opacity-30 focus-visible:outline focus-visible:outline-1 focus-visible:outline-current [&_svg]:size-auto';
 
 function NodeHeader() {
 	const nodeId = useNodeContext();
@@ -123,12 +130,15 @@ function NodeHeader() {
 		}
 	}, [node.data.isValid, node.data.colorType, colorTypes, defColor, isDisabled]);
 
+	// Ревизия: после `plugins-changed` линий у плагина может стать больше или меньше.
+	const definitionsRevision = useNodeDefinitionsRevision();
 	const showVersion = useMemo(() => {
 		const pid = node.data?.pluginId;
 		const pver = node.data?.pluginVersion;
 		if (!pid || !pver) return null;
 		return getMultiVersionPlugins().has(pid) ? pver : null;
-	}, [node.data?.pluginId, node.data?.pluginVersion]);
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [node.data?.pluginId, node.data?.pluginVersion, definitionsRevision]);
 
 	// Правый край шапки показывает финальность: зелёный (цвет main-нод) — результат витка,
 	// серый — тупик, чей результат нигде не учитывается, однотонная шапка — нода отдаёт дальше
@@ -144,31 +154,24 @@ function NodeHeader() {
 	}, [hasOutgoing, isFinal, backgroundColor, colorTypes.main]);
 
 	return (
-		<Stack
-			className='node-header'
-			direction={'row'}
-			alignItems={'center'}
-			p={'6px 14px'}
-			// Переменные — для скина `site` (nodes/skinSite.css): притемняет тот же фон поверх.
-			style={{ '--node-header-bg': headerBackground, '--node-type-color': backgroundColor } as React.CSSProperties}
-			sx={{ background: headerBackground, transition: 'none' }}
-			borderRadius={'4px 4px 0 0'}
-			color={textColor}
+		<div
+			className='flex flex-row items-center rounded-t-[14px] px-3.5 py-2.5'
+			style={{ background: headerBackground, transition: 'none', color: textColor }}
 		>
 			{(!node.data.isUnique || (node.data as any).disablable) && (
-				<IconButton
+				<Button
+					variant='ghost'
+					size='icon'
 					onClick={handleToggleDisabled}
-					size='small'
-					sx={{ color: textColor, opacity: isDisabled ? 0.5 : 1, mr: 0.5, ml: -0.5 }}
+					className={cn(HEADER_ICON_BUTTON, '-ml-1 mr-1')}
+					style={{ color: textColor }}
 					title={isDisabled ? 'Включить ноду' : 'Выключить ноду'}
 				>
 					<Power size={16} strokeWidth={2} />
-				</IconButton>
+				</Button>
 			)}
 			{showVersion && (
-				<Typography sx={{ fontSize: '14px', fontWeight: 600, opacity: 0.35, mr: 1, ml: -0.5, lineHeight: 1, userSelect: 'none' }}>
-					{showVersion}
-				</Typography>
+				<span className='-ml-1 mr-2 select-none text-[1.3rem] font-semibold leading-none opacity-35'>{showVersion}</span>
 			)}
 			<NodeName />
 			<span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center' }}>
@@ -177,11 +180,11 @@ function NodeHeader() {
 			<NodeFinalFlag textColor={textColor} />
 			<NodeEncodeSettings textColor={textColor} />
 			{node.data.isUnique ? null : (
-				<IconButton onClick={handleRemove} size='small' sx={{ color: textColor }}>
+				<Button variant='ghost' size='icon' onClick={handleRemove} className={HEADER_ICON_BUTTON} style={{ color: textColor }}>
 					<X />
-				</IconButton>
+				</Button>
 			)}
-		</Stack>
+		</div>
 	);
 }
 

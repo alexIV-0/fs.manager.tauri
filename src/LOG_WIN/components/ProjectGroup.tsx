@@ -1,9 +1,11 @@
 import { useState } from 'react';
-import { Box, Chip, Typography } from '@mui/material';
+import { Badge } from '@kit/ui/badge';
+import { cn } from '@kit/ui/cn';
 import { ChevronDown, ChevronRight, Folder } from 'lucide-react';
 import type { ProcessingItemGroup, SourceFilter } from '../types';
 import { effectiveCounts } from '../utils';
 import { ItemAccordion } from './ItemAccordion';
+import { COUNT_BADGE } from './SectionHeader';
 
 interface ProjectGroupProps {
 	projectName: string;
@@ -22,45 +24,29 @@ export function ProjectGroup({ projectName, items, expandedItems, onToggleItem, 
 	const isRunning = items.some((g) => g.status === 'running');
 
 	return (
-		<Box sx={{ mb: '1px' }}>
+		<div className='mb-px'>
 			{/* Заголовок проекта */}
-			<Box
+			<div
 				onClick={() => setOpen((v) => !v)}
-				sx={{
-					display: 'flex',
-					alignItems: 'center',
-					gap: 0.75,
-					p: '6px 5px 6px 10px',
-					cursor: 'pointer',
-					bgcolor: 'rgba(255,255,255,0.03)',
-					borderBottom: '1px solid',
-					borderColor: 'divider',
-					'&:hover': { bgcolor: 'rgba(255,255,255,0.06)' },
-				}}
+				className='flex cursor-pointer items-center gap-1.5 border-b bg-foreground/[0.03] py-1.5 pl-2.5 pr-1 hover:bg-foreground/[0.06]'
 			>
 				{' '}
 				├
-				<Folder size={14} style={{ color: isRunning ? '#58a6ff' : hasError ? '#f85149' : '#8b949e', flexShrink: 0 }} />
-				<Typography sx={{ fontFamily: 'Consolas, monospace', fontSize: 15, fontWeight: 600, color: 'text.secondary', flex: 1 }}>
-					{projectName}
-				</Typography>
-				<Chip label={items.length} size='small' sx={{ height: 16, fontSize: 10 }} />
+				<Folder size={14} className={cn('shrink-0', isRunning ? 'text-info' : hasError ? 'text-destructive' : 'text-ws-3')} />
+				<span className='flex-1 font-mono text-[0.9375rem] font-semibold text-ws-3'>{projectName}</span>
+				<Badge variant='secondary' className={COUNT_BADGE}>
+					{items.length}
+				</Badge>
 				{hasError && (
-					<Chip
-						label={`${itemsWithErrors.length} err`}
-						size='small'
-						sx={{ height: 16, fontSize: 10, bgcolor: 'rgba(248,81,73,0.2)', color: '#f85149' }}
-					/>
+					<Badge variant='secondary' className={cn(COUNT_BADGE, 'bg-destructive/20 text-destructive hover:bg-destructive/20')}>
+						{`${itemsWithErrors.length} err`}
+					</Badge>
 				)}
-				{open ? (
-					<ChevronDown size={12} style={{ color: '#666', flexShrink: 0 }} />
-				) : (
-					<ChevronRight size={12} style={{ color: '#666', flexShrink: 0 }} />
-				)}
-			</Box>
+				{open ? <ChevronDown size={12} className='shrink-0 text-ws-5' /> : <ChevronRight size={12} className='shrink-0 text-ws-5' />}
+			</div>
 
 			{open && (
-				<Box sx={{ pl: 2 }}>
+				<div className='pl-4'>
 					{items.map((g) => (
 						<ItemAccordion
 							key={g.itemId}
@@ -72,8 +58,8 @@ export function ProjectGroup({ projectName, items, expandedItems, onToggleItem, 
 							search={search}
 						/>
 					))}
-				</Box>
+				</div>
 			)}
-		</Box>
+		</div>
 	);
 }

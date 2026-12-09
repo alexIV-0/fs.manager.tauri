@@ -1,16 +1,10 @@
 {
 	"id": "AIcomfyUI",
 	"name": "AIcomfyUI",
-	"version": "0.2",
-	"apiVersion": 1,
-	"type": [
-		"nodeui",
-		"processing"
-	],
-	"description": "Берем настроенный flow для comfyUI, и отправляем его на сервер для обработки. На выходе получаем результат",
-	"main": "AIcomfyUI.js",
-	"ui": "ui.json",
-	"external": [],
+	"version": "0.3",
+	"apiVersion": 2,
+	"description": "Отправляет workflow на ComfyUI с именованными patch-входами и скачивает результат.",
+	"colorType": "ai",
 	"cost": "0",
 	"costUnit": "HH"
 }

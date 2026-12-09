@@ -10,12 +10,12 @@
 pub mod bulk;
 pub mod client;
 pub mod config;
+pub mod daemon;
 pub mod evict;
 pub mod index;
+pub mod layout;
 pub mod mock;
 pub mod mock_server;
-pub mod daemon;
-pub mod layout;
 pub mod paths;
 pub mod pending;
 pub mod provider;
@@ -27,14 +27,18 @@ pub mod upload;
 pub mod watcher;
 
 pub use bulk::{DownloadQueueStatus, SubtreePlan, SubtreeQueued};
-pub use pending::UploadQueueItem;
 pub use client::{StorageApi, StorageConfig};
 pub use evict::{EvictionPolicy, EvictionReport};
 pub use index::Index;
 pub use mock::MockApi;
 pub use paths::{classify, MirrorLocation, MirrorNode};
+pub use pending::UploadQueueItem;
 pub use provider::Provider;
-pub use service::{BrowseEntry, DirConflict, ProjectDirRow, MirrorName, LocalFileRow, NotUploadedRow, CopyReport, DeleteStage, DropOwnerReport, PathInfo, ProjectInfo, PurgeReport, RenameReport, EnsureResult, StorageService, SyncDetail, UploadResult};
+pub use service::{
+    BrowseEntry, CopyReport, DeleteStage, DirConflict, DropOwnerReport, EnsureResult, LocalFileRow,
+    MirrorName, NotUploadedRow, PathInfo, ProjectDirRow, ProjectInfo, PurgeReport, RenameReport,
+    StorageService, SyncDetail, UploadResult,
+};
 pub use state::{FileState, FolderAggregate, FolderBadge};
 pub use sync::Sync;
 pub use types::*;

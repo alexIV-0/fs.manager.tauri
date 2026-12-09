@@ -146,77 +146,39 @@ export function TextPreview({ filePath }: { filePath: string }) {
 		callback: (e) => { e.preventDefault(); handleSave(); },
 	});
 
-	const langBadge: React.CSSProperties = {
-		fontSize: 11,
-		fontFamily: 'monospace',
-		color: '#555',
-		background: '#1a1a1a',
-		border: '1px solid #2a2a2a',
-		borderRadius: 3,
-		padding: '1px 6px',
-		flexShrink: 0,
-	};
-
-	const btnSave: React.CSSProperties = {
-		padding: '2px 12px',
-		borderRadius: 3,
-		fontSize: 11,
-		cursor: 'pointer',
-		outline: 'none',
-		border: '1px solid #3a6a3a',
-		background: '#2a4a2a',
-		color: '#8fc88f',
-		flexShrink: 0,
-		WebkitAppRegion: 'no-drag',
-	} as React.CSSProperties;
+	// Шапка и кнопка Save — вне зоны перетаскивания окна (WebkitAppRegion — только в style).
+	const noDrag = { WebkitAppRegion: 'no-drag' } as React.CSSProperties;
 
 	return (
-		<div style={{ height: '100vh', display: 'flex', flexDirection: 'column', background: '#1e1e1e' }}>
+		<div className='flex h-screen flex-col bg-background'>
 			{/* Заголовок */}
 			<div
-				style={{
-					height: HEADER_H,
-					background: '#252526',
-					display: 'flex',
-					alignItems: 'center',
-					padding: '0 44px 0 12px',
-					gap: 8,
-					borderBottom: '1px solid #333',
-					flexShrink: 0,
-					position: 'relative',
-					zIndex: 1002,
-					WebkitAppRegion: 'no-drag',
-				} as any}
+				className='relative z-[1002] flex shrink-0 items-center gap-2 border-b border-border bg-ws-panel pl-3 pr-11'
+				style={{ height: HEADER_H, ...noDrag }}
 			>
 				{/* Слева: имя файла + маркер изменений (занимает всё доступное пространство) */}
-				<span
-					style={{
-						color: '#ccc',
-						fontSize: 13,
-						flex: 1,
-						fontFamily: 'monospace',
-						overflow: 'hidden',
-						textOverflow: 'ellipsis',
-						whiteSpace: 'nowrap',
-					}}
-				>
+				<span className='flex-1 truncate font-mono text-[0.8125rem] text-ws-2'>
 					{fileName}
-					{modified && <span style={{ color: '#f0a070', marginLeft: 6 }}>●</span>}
+					{modified && <span className='ml-1.5 text-warning'>●</span>}
 				</span>
 
 				{/* Справа: Save (если есть несохранённые) → язык файла у самого края */}
 				{modified && (
-					<button onClick={handleSave} style={btnSave}>
+					<button
+						onClick={handleSave}
+						className='shrink-0 cursor-pointer rounded-3 border border-success/40 bg-success/15 px-3 py-0.5 text-[0.6875rem] text-success outline-none'
+						style={noDrag}
+					>
 						Save
 					</button>
 				)}
-				<span style={langBadge}>{language}</span>
+				<span className='shrink-0 rounded-3 border border-border/60 bg-ws-well px-1.5 py-px font-mono text-[0.6875rem] text-ws-4'>{language}</span>
 			</div>
 
 			{/* Monaco Editor */}
 			<div
 				ref={editorRef}
-				style={{ flex: 1, overflow: 'hidden' }}
+				className='flex-1 overflow-hidden'
 				onKeyDown={(e) => e.stopPropagation()}
 				onKeyUp={(e) => e.stopPropagation()}
 			/>

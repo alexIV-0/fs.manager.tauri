@@ -5,18 +5,23 @@ import { formatClock } from '@/Utils/format';
 // HOT_BUFFER_FINISHED_LIMIT на Rust-стороне. Старые завершённые остаются в «Архиве» (на диске).
 export const LIVE_FINISHED_LIMIT = 40;
 
-export const LEVEL_COLOR: Record<string, string> = {
-	info: '#58a6ff',
-	warn: '#d29922',
-	error: '#f85149',
-	debug: '#8b949e',
+// Цвета — токены темы (src/ui-theme.css), классами Tailwind, а не hex: info / warning /
+// destructive / success и серые ws-*. Классы целиком строками — так их видит сборщик Tailwind.
+
+/** Цвет уровня лога: текст, подложка (чип фильтра), рамка (чип фильтра). */
+export const LEVEL_COLOR: Record<string, { text: string; bg: string; border: string }> = {
+	info: { text: 'text-info', bg: 'bg-info/15', border: 'border-info/25' },
+	warn: { text: 'text-warning', bg: 'bg-warning/15', border: 'border-warning/25' },
+	error: { text: 'text-destructive', bg: 'bg-destructive/15', border: 'border-destructive/25' },
+	debug: { text: 'text-ws-3', bg: 'bg-ws-3/15', border: 'border-ws-3/25' },
 };
 
-export const STEP_COLOR: Record<StepInfo['status'], string> = {
-	queued: '#555',
-	running: LEVEL_COLOR.warn,
-	done: '#3fb950',
-	error: LEVEL_COLOR.error,
+/** Цвет статуса шага: подпись (текст), квадратик (фон), линия слева у строки шага (рамка). */
+export const STEP_COLOR: Record<StepInfo['status'], { text: string; bg: string; border: string }> = {
+	queued: { text: 'text-ws-5', bg: 'bg-ws-5', border: 'border-l-ws-5/20' },
+	running: { text: 'text-warning', bg: 'bg-warning', border: 'border-l-warning/20' },
+	done: { text: 'text-success', bg: 'bg-success', border: 'border-l-success/20' },
+	error: { text: 'text-destructive', bg: 'bg-destructive', border: 'border-l-destructive/20' },
 };
 
 export function fmtCost(n: number): string {

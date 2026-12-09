@@ -1,8 +1,8 @@
 import { Property, CustomNodeData, isDynamicProperty } from '@/NODE_WIN/definitions/types';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { useCascadeValidation } from '@/NODE_WIN/hooks/useCascadeValidation';
-import { colorTypes_store } from '@/Store/Color/colorTypes_store';
-import { Stack, Typography, TextField } from '@mui/material';
+import { cn } from '@kit/ui/cn';
+import { Input } from '@kit/ui/input';
 import { useEdges, useNodesData, useReactFlow, useUpdateNodeInternals } from '@xyflow/react';
 import { useEffect, useState, useRef, useCallback } from 'react';
 
@@ -15,7 +15,6 @@ export default function LinkProperty({ property }: { property: Property }) {
 	const nodeId = useNodeContext();
 	const reactFlow = useReactFlow();
 	const updateNodeInternals = useUpdateNodeInternals();
-	const colorTypes = colorTypes_store((s) => s.colorTypes);
 	const edges = useEdges();
 	const { handleEdgeRemoval, handleNodePropertyChange } = useCascadeValidation();
 
@@ -130,49 +129,37 @@ export default function LinkProperty({ property }: { property: Property }) {
 	};
 
 	return (
-		<Stack direction={'column'} px={'12px'} className='nodrag'>
-			<Stack direction='row' alignItems='center' position='relative' gap={1}>
+		<div className='nodrag flex flex-col px-3'>
+			<div className='relative flex flex-row items-center gap-2'>
 				{property.isInput && <InputHandle property={property} />}
 
 				{isEditingLabel ? (
-					<TextField
-						inputRef={inputRef}
+					<Input
+						ref={inputRef}
 						value={labelValue}
 						onChange={(e) => setLabelValue(e.target.value)}
 						onBlur={handleLabelBlur}
 						onKeyDown={handleLabelKeyDown}
-						variant='standard'
-						size='small'
-						className='nodrag'
-						sx={{ fontSize: '14px', flex: 1 }}
-						slotProps={{ input: { style: { fontSize: '14px' } } }}
+						className='nodrag h-auto min-w-0 flex-1 px-0 py-0 text-sm md:text-sm'
 					/>
 				) : (
-					<Typography
-						variant='subtitle2'
-						className='nodrag'
-						fontWeight={400}
-						noWrap
-						color={colorTypes.default as string}
-						sx={{
-							cursor: editLabel ? 'text' : 'default',
-							flex: 1,
-							borderBottom: editLabel ? '1px dashed transparent' : 'none',
-							'&:hover': editLabel ? { borderBottomColor: 'rgba(255,255,255,0.3)' } : {},
-						}}
+					// Подпись — тот же вид, что у остальных свойств (PropertyLabelEditor).
+					<span
+						className={cn(
+							'nodrag min-w-0 flex-1 truncate text-[0.6875rem] font-semibold uppercase tracking-[0.09em] text-ws-3',
+							editLabel ? 'cursor-text border-b border-dashed border-transparent hover:border-ws-3' : 'cursor-default',
+						)}
 						onDoubleClick={handleLabelDoubleClick}
 					>
 						{labelValue}
-					</Typography>
+					</span>
 				)}
 
 				{/* Общий трейлинг: своя подсказка + корзина у динамического, tooltip у статического. */}
 				<TooltipOrDelete isDynamic={isDynamic} tooltip={tooltip} onDelete={handleDelete} property={property} />
-			</Stack>
+			</div>
 
-			<Typography variant='body1' sx={{ fontSize: '12px' }}>
-				{label || '...'}
-			</Typography>
-		</Stack>
+			<p className='text-xs'>{label || '...'}</p>
+		</div>
 	);
 }

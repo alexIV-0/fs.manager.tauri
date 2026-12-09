@@ -1238,9 +1238,9 @@ async accountDelete(mainFolderName: string, platform: string, name: string) : Pr
  * Хранилище ОС здесь не трогается вовсе: дропдаун открывается часто, а запрос к
  * связке — операция с возможным диалогом.
  */
-async vaultList(slug: string | null) : Promise<Result<VaultAccountMeta[], string>> {
+async vaultList(slug: string | null, taskId: string | null) : Promise<Result<VaultAccountMeta[], string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("vault_list", { slug }) };
+    return { status: "ok", data: await TAURI_INVOKE("vault_list", { slug, taskId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1268,24 +1268,43 @@ async vaultSave(slug: string, label: string, fields: Partial<{ [key in string]: 
 },
 /**
  * Достать поля секрета — только в момент вызова вендора.
- * 
- * Зеркало `account_get_token`: список отдаёт метаданные, секрет отдаёт отдельная
- * команда. Протухшую копию не отдаём вовсе — иначе TTL был бы украшением.
  */
-async vaultGetSecret(slug: string, label: string) : Promise<Result<Partial<{ [key in string]: string }>, string>> {
+async vaultGetSecret(slug: string, label: string, taskId: string | null) : Promise<Result<Partial<{ [key in string]: string }>, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("vault_get_secret", { slug, label }) };
+    return { status: "ok", data: await TAURI_INVOKE("vault_get_secret", { slug, label, taskId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
 },
 /**
- * Удалить учётку целиком. `false` — такой не было.
+ * Удалить учётку целиком, включая все её копии под задачи. `false` — такой не было.
  */
 async vaultDelete(slug: string, label: string) : Promise<Result<boolean, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("vault_delete", { slug, label }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Зовётся воркером в `finally` при done/error/released: ключ не переживает задачу.
+ */
+async vaultForgetTask(taskId: string) : Promise<Result<number, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("vault_forget_task", { taskId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Запрос плагина к сервису: ключ подставляется здесь и в ответ IPC не попадает.
+ */
+async vaultServiceRequest(req: VaultServiceRequest) : Promise<Result<VaultServiceResponse, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("vault_service_request", { req }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1301,28 +1320,21 @@ async vaultDelete(slug: string, label: string) : Promise<Result<boolean, string>
  * Секрет в renderer не возвращается ни в каком виде: сюда приезжает ответ сайта,
  * здесь же он кладётся в сейф, наружу уходит только отчёт «что с чем случилось».
  */
-async vaultSyncFromSite(services: string[], taskId: string | null) : Promise<Result<VaultSyncReport, string>> {
+async vaultSyncFromSite(services: string[], taskId: string | null, teamId: string | null) : Promise<Result<VaultSyncReport, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("vault_sync_from_site", { services, taskId }) };
+    return { status: "ok", data: await TAURI_INVOKE("vault_sync_from_site", { services, taskId, teamId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
 },
 /**
- * Отправить потребление сайту — в единицах, не в деньгах.
- * 
- * Звать сразу после ответа вендора, не дожидаясь конца задачи: вендор уже получил
- * свои деньги, и упади машина следом — расход всё равно должен быть учтён.
- * 
- * ⚠️ Ответ надо разбирать: `unpriced` и `noRate` означают, что строка НЕ записана
- * и расход надо прислать позже. Буфера переотправки здесь нет — он принадлежит
- * раннеру, который знает, когда повторить. Ошибка 403/404 — расход НЕ принят
- * (задача вне рамки токена или аренда не у этой машины), повтор ответит тем же.
+ * Отправить потребление сайту — в единицах и номерах работ, не в деньгах.
+ * Сбой сети и временно отсутствующий прайс сохраняются в `pending-usage.json`.
  */
-async vaultReportUsage(taskId: string, entries: VendorUsageEntry[]) : Promise<Result<VendorUsageResult, string>> {
+async vaultReportUsage(taskId: string | null, runId: string | null, entries: VendorUsageEntry[], jobs: VendorUsageJob[]) : Promise<Result<VendorUsageResult, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("vault_report_usage", { taskId, entries }) };
+    return { status: "ok", data: await TAURI_INVOKE("vault_report_usage", { taskId, runId, entries, jobs }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1785,6 +1797,72 @@ async storageQueueFailed(taskId: string, error: string) : Promise<Result<null, s
 async storageQueueRelease(taskId: string) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("storage_queue_release", { taskId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Библиотеки, доступные токену программы.
+ */
+async storagePresetsScopes() : Promise<Result<PresetHttp, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("storage_presets_scopes") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Папки и пресеты библиотеки `scope`.
+ */
+async storagePresetsList(scope: string) : Promise<Result<PresetHttp, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("storage_presets_list", { scope }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Пресет с графом текущей версии.
+ */
+async storagePresetsGet(id: string) : Promise<Result<PresetHttp, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("storage_presets_get", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Новый пресет в библиотеке.
+ */
+async storagePresetsCreate(body: JsonValue) : Promise<Result<PresetHttp, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("storage_presets_create", { body }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Новая версия пресета (граф и учётки).
+ */
+async storagePresetsVersion(id: string, body: JsonValue) : Promise<Result<PresetHttp, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("storage_presets_version", { id, body }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Название, описание, папка, видимость.
+ */
+async storagePresetsUpdate(id: string, body: JsonValue) : Promise<Result<PresetHttp, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("storage_presets_update", { id, body }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -2485,6 +2563,18 @@ async storageMarkDirty(paths: string[], ready: boolean | null) : Promise<Result<
 }
 },
 /**
+ * Задать охват синхронизации: папки владельцев, добавленные «+ из облака».
+ * 
+ * Главное окно присылает список целиком при запуске (до подключения) и на каждое
+ * изменение первой колонки. Слежка, полный обход, «Не в облаке», сверка правок и
+ * перенос каталогов смотрят только в эти папки; остальное содержимое зеркала
+ * программа не проверяет. Явные команды заливки охватом не ограничены.
+ * Возвращает, сколько папок в охвате.
+ */
+async storageSetScope(paths: string[]) : Promise<number> {
+    return await TAURI_INVOKE("storage_set_scope", { paths });
+},
+/**
  * Объявить готовыми всех накопившихся кандидатов: конец витка, писать больше некому.
  * 
  * Заливку выполняет демон на следующем пульсе (≤3 с) — команда только снимает
@@ -2519,6 +2609,9 @@ async pathJoin(segments: string[]) : Promise<Result<string, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Открыть окно редактора нод (или вывести вперёд уже открытое) и передать путь проекта.
+ */
 async openNodeWindow(data: string) : Promise<Result<boolean, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("open_node_window", { data }) };
@@ -2785,7 +2878,7 @@ async httpUpload(args: HttpUploadArgs) : Promise<Result<HttpResponse, string>> {
 },
 /**
  * Скачивает URL в локальный файл потоково (чанками). Возвращает количество записанных байт.
- * Если передан nodeId/statusText — эмитит прогресс в UI (статусбар/нода).
+ * Если передан nodeId/statusText — прогресс скачивания шлётся в статусбаре/ноде.
  */
 async httpDownload(args: HttpDownloadArgs) : Promise<Result<number, string>> {
     try {
@@ -2946,6 +3039,110 @@ async pluginBuild(pluginId: string) : Promise<Result<PluginBuildResult, string>>
 }
 },
 /**
+ * Описание ноды плагина v2 для конструктора: `read` — описание и закрытые пути, `write` —
+ * точечная правка `node.ts`, `create` — новый плагин из заготовки. Ответ скрипта — JSON
+ * в `stdout`; `payload` уходит ему в stdin. Только dev, как `plugin_build`.
+ */
+async pluginNodeSource(pluginId: string, action: string, payload: string | null) : Promise<Result<PluginBuildResult, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin_node_source", { pluginId, action, payload }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Ключ сборки для ноды графа: ручная → dev в dev-режиме → системная → закреплённый
+ * или текущий набор → starter → сохранённая сборка прошлого набора → остатки 0.3.
+ * В графе остаётся только линия — полный номер сборки живёт в разрешении, не в
+ * сохранённом флоу.
+ */
+async pluginResolve(id: string, line: string, setNumber: number | null) : Promise<Result<PluginResolution, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin_resolve", { id, line, setNumber }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Локальная установка набора из set.json (fixtures, dev-проверка). Сеть не
+ * участвует: архивы читаются с диска рядом с set.json. При успешной активации
+ * перезагружает списки плагинов и рассылает `plugins-changed` всем окнам.
+ */
+async pluginInstallLocalSet(setPath: string, activate: boolean) : Promise<Result<SetInstallReport, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin_install_local_set", { setPath, activate }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Обеспечить набор задачи (use-plugin-catalog, решение 3): набор есть среди
+ * скачанных или это starter — проверить целиком; нет — скачать как обычный виток,
+ * НО без смены текущего: локальные графы продолжают на своём наборе. Набор с
+ * другим номером или неполный — ошибка: задача уходит в `release` с причиной,
+ * а не выполняется на текущем/стартовом.
+ */
+async pluginEnsureSet(number: number) : Promise<Result<SetInstallReport, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin_ensure_set", { number }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Задача держит сборки своего набора от запуска до завершения (задача 4.4):
+ * смена current посреди выполнения не освобождает их для уборки.
+ */
+async pluginHoldSet(taskId: string, number: number) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin_hold_set", { taskId, number }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Снять удержание задачи: дальше работают обычные правила уборки.
+ */
+async pluginReleaseTask(taskId: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin_release_task", { taskId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Состояние каталога для «Настройки → Plugins»: номера current и starter, итог и
+ * время последней проверки, все сборки с источником (набор / starter / вручную /
+ * dev / 0.3 / системный), пометками «держит задача» и тем, какую выбирает resolver.
+ */
+async pluginCatalogStatus() : Promise<Result<PluginCatalogStatus, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin_catalog_status") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * «Проверить сейчас»: тот же запрос и тот же контур, что фоновый виток
+ * (`GET /api/storage/v1/plugins` → подписи → докачка → установка). Частичный набор
+ * не активируется. Ждёт идущий фоновый виток, а не запускает второй параллельно.
+ */
+async pluginCatalogCheckNow() : Promise<Result<PluginCatalogCheck, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin_catalog_check_now") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Вызывается init-скриптом при перехвате токена (если IPC доступен). Рассылает
  * событие в UI и закрывает окно. Внутренняя команда (не в TS-биндингах).
  */
@@ -2975,6 +3172,11 @@ export type AEResult = { success: boolean; data: JsonValue | null; error: string
  * его нет), поэтому при десериализации result.json по умолчанию None.
  */
 temp_script_path?: string | null }
+/**
+ * Какой набор действует для локальных графов: полученный с сайта, стартовый из
+ * установщика или никакой (только ручные/0.3/dev).
+ */
+export type ActiveSetSource = "current" | "starter" | "none"
 export type ArchiveDay = { date: string; items: number; bytes: number }
 /**
  * Одна строка листинга по ФАЙЛОВОМУ пути — то, чем колонки рисуют зеркало.
@@ -3009,6 +3211,34 @@ archived: boolean }
  * Хардкодить флаги нельзя: они меняются его релизами, а не нашими.
  */
 export type Capabilities = { apiVersion: number; multipart: boolean; rename: boolean; copy: boolean; sharing: boolean; clients?: boolean; originMtime?: boolean; contentHash?: boolean }
+/**
+ * Итог последнего обращения к каталогу (фоновый виток или «Проверить сейчас»).
+ */
+export type CatalogCheckResult = 
+/**
+ * Набор с сайта скачан, проверен и стал текущим.
+ */
+"installed" | 
+/**
+ * Сайт назначил тот же набор, что уже стоит: ничего не скачивалось.
+ */
+"unchanged" | 
+/**
+ * Сайт ответил, что набора для этой машины нет (404): работают current/starter.
+ */
+"noSet" | 
+/**
+ * Сеть, подпись, хеш или установка не удались: current не изменился.
+ */
+"failed" | 
+/**
+ * Каталог не синхронизируется: dev-программа без `YUVER_PLUGIN_CATALOG_LIVE=1`.
+ */
+"disabled" | 
+/**
+ * Хранилище не подключено: спросить сайт не с чем.
+ */
+"notConnected"
 export type ConnectionConfig = { 
 /**
  * Адрес сайта, например `https://hub.example.com`. Путь `/api/storage/v1`
@@ -3291,7 +3521,11 @@ nodeId?: string | null;
  * Префикс текста в статусбаре (напр. "⬇️ Скачивание result.mp3"). Само наличие
  * nodeId ИЛИ statusText включает показ прогресса; без них — тихое скачивание как раньше.
  */
-statusText?: string | null }
+statusText?: string | null; 
+/**
+ * Результат внешнего сервиса: только HTTPS, публичный DNS/IP и повторная проверка redirect.
+ */
+externalOnly?: boolean }
 export type HttpFetchArgs = { url: string; method?: string | null; headers?: ([string, string])[] | null; body?: string | null }
 export type HttpResponse = { status: number; ok: boolean; body: string }
 export type HttpUploadArgs = { url: string; headers?: ([string, string])[] | null; files?: UploadFile[] | null; fields?: UploadField[] | null }
@@ -3440,9 +3674,143 @@ mtime: number | null; fileId: string | null }
  * (success/stdout/stderr/error).
  */
 export type PluginBuildResult = { success: boolean; stdout: string; stderr: string; error?: string | null }
+/**
+ * Откуда сборка (для окна): набор с сайта, стартовый набор установщика, ручная
+ * `.fsmplug` (`.dev`), dev-папка разработчика, папка от 0.3, системный плагин бандла.
+ */
+export type PluginBuildSource = "set" | "starter" | "manual" | "dev" | "legacy" | "system"
+/**
+ * Одна сборка на диске или в ресурсах.
+ */
+export type PluginBuildStatus = { id: string; 
+/**
+ * Линия — то, что хранит граф (`0.2`, у системных — `1.0.0`).
+ */
+line: string; 
+/**
+ * Версия из имени папки: `0.2.1` (набор/starter), `0.2.dev` (вручную),
+ * `0.2` (0.3 или dev), `1.0.0` (системный).
+ */
+version: string; 
+/**
+ * Имя папки `<id>@<version>`. Для снятия ручной сборки:
+ * `plugin_manager_delete(id, version)` с этим `version` (`0.2.dev`).
+ */
+key: string; source: PluginBuildSource; 
+/**
+ * Resolver выбирает именно её для новых локальных запусков этой линии.
+ */
+active: boolean; 
+/**
+ * Входит в текущий набор с сайта.
+ */
+inCurrent: boolean; 
+/**
+ * Лежит в стартовом наборе установщика (ресурсы, только чтение).
+ */
+inStarter: boolean; 
+/**
+ * Незаконченные задачи, которые её держат («держит задача»).
+ */
+heldByTasks: string[]; 
+/**
+ * Путь для `plugin://` (с `starter/`/`system/` у ресурсов бандла).
+ */
+protocolPath: string; path: string }
+/**
+ * Ответ «Проверить сейчас»: итог этой проверки и свежий снимок состояния.
+ */
+export type PluginCatalogCheck = { result: CatalogCheckResult; error: string | null; 
+/**
+ * Что установлено и переиспользовано, если набор сменился.
+ */
+report: SetInstallReport | null; status: PluginCatalogStatus }
+/**
+ * Состояние каталога для «Настройки → Plugins» (`plugin_catalog_status`).
+ */
+export type PluginCatalogStatus = { 
+/**
+ * Номер текущего набора с сайта; `None` — ещё ни разу не получали.
+ */
+currentSet: number | null; 
+/**
+ * Номер стартового набора установщика; `None` — его нет в этой сборке программы.
+ */
+starterSet: number | null; 
+/**
+ * Стартовый набор есть, но не прошёл проверку подписи (тогда он не используется).
+ */
+starterError: string | null; activeSet: ActiveSetSource; 
+/**
+ * Ходит ли программа в каталог: release — да; dev — только с `YUVER_PLUGIN_CATALOG_LIVE=1`.
+ */
+syncEnabled: boolean; isDev: boolean; 
+/**
+ * Хранилище подключено (иначе спрашивать сайт не с чем).
+ */
+connected: boolean; 
+/**
+ * Виток идёт прямо сейчас.
+ */
+checking: boolean; 
+/**
+ * Время последней проверки и последнего успеха, мс Unix.
+ */
+lastCheckAt: number | null; lastSuccessAt: number | null; lastResult: CatalogCheckResult | null; lastError: string | null; 
+/**
+ * Номер, который сайт назначил машине при последнем ответе.
+ */
+siteSet: number | null; 
+/**
+ * Ревизия последнего успешно обработанного набора.
+ */
+pluginsRevision: string | null; builds: PluginBuildStatus[] }
+/**
+ * Необязательные файлы сборки v2 (`files` в plugin.json).
+ */
+export type PluginFilesV2 = { upgrade?: boolean | null; graph?: boolean | null; window?: boolean | null; windowCss?: boolean | null }
 export type PluginInfo = { id: string; version: string; name: string; description: string; type: string[]; hasUI: boolean; path: string; manifest: PluginManifest; uiType: string | null; cost: string; costUnit: string }
-export type PluginManifest = { id: string; name: string; description: string; version: string; apiVersion: number; type: string[]; main: string; ui: JsonValue | null; external: string[]; cost?: string; costUnit?: string; resourcePool?: string | null }
+/**
+ * Манифест плагина. Один тип на оба формата: у v2 (`PluginManifestV2` договора) нет
+ * `main`, `ui`, `type`, `external` — их подставляет `normalize_manifest` при загрузке,
+ * чтобы остальной код менеджера и фронта не различал форматы.
+ */
+export type PluginManifest = { id: string; name: string; description?: string; version: string; apiVersion: number; type?: string[]; main?: string; ui?: JsonValue | null; external?: string[]; 
+/**
+ * Где сборка может выполняться: `machine`, `site`. Машина грузит только с `machine`.
+ */
+hosts?: string[]; 
+/**
+ * На каких системах: `mac`, `win`, `linux`. Нет — на любых.
+ */
+platforms?: string[] | null; files?: PluginFilesV2 | null; colorType?: string | null; minApp?: string | null; 
+/**
+ * Номер сборки и хеш содержимого — ставят сборщик и каталог (add-plugin-catalog).
+ */
+build?: number | null; hash?: string | null; cost?: string; costUnit?: string; resourcePool?: string | null }
+export type PluginResolution = { 
+/**
+ * Ключ модуля и кеша: `<id>@<линия>.<сборка>` (или `.dev` у ручной).
+ */
+key: string; 
+/**
+ * Относительный путь для plugin://, включая `starter/`/`system/` ресурса.
+ */
+protocolPath: string; line: string; build: string; 
+/**
+ * Откуда сборка: `manual`, `dev`, `system`, `pinned`, `current`, `starter`,
+ * `previous` (сохранённая сборка прошлого набора), `0.3`.
+ */
+source: string; setNumber: number | null; path: string; heldByTask: boolean }
 export type PluginUINode = { id: string; type: string; position: JsonValue; width: number; height: number; plugin_id?: string | null; plugin_version?: string | null; plugin_path?: string | null; plugin_name?: string | null; ui_type?: string | null; data: JsonValue }
+/**
+ * Ответ API пресетов как есть: статус и тело (JSON; не JSON — строкой).
+ * 
+ * Отказ сайта — часть протокола, а не сбой: 404 на `scopes` значит «сайт без пресетов»,
+ * 400 `invalid-account` — какие ноды на локальных учётках. Окно показывает это словами,
+ * поэтому статус уходит наверх, а разбор тела живёт в TS (`src/Utils/presetApi.ts`).
+ */
+export type PresetHttp = { status: number; body: JsonValue }
 export type PreviewAudioResult = { 
 /**
  * Абсолютный путь к WAV в кэше (фронт превращает в asset-URL через toFileUrl).
@@ -3604,7 +3972,12 @@ export type QueueTask = { id: string; projectId: string; projectName?: string; o
 /**
  * Собранный сайтом объект обработки: `processingQueue`, шаги, `description`.
  */
-payload: JsonValue; attempts?: number; maxAttempts?: number; 
+payload: JsonValue; 
+/**
+ * Набор плагинов, на котором сайт собрал задачу (use-plugin-catalog): все ноды
+ * задачи разрешаются в его рамках; `None` — задача без плагинов каталога.
+ */
+pluginSet?: number | null; attempts?: number; maxAttempts?: number; 
 /**
  * До какого момента задача числится за этой машиной.
  */
@@ -3748,6 +4121,7 @@ kill_previous_instance: boolean | null }
 export type SearchEntry = { type?: string; ext?: string[] }
 export type SelectFilesOptions = { multiSelect?: boolean; filters?: DialogFilter[] | null }
 export type SelectFoldersOptions = { multiSelect?: boolean }
+export type SetInstallReport = { setNumber: number; installed: number; reused: number; activated: boolean }
 /**
  * Документ словарей целиком. Домен — массив, а не объект: порядок значим
  * (`getFileTypeByExt` возвращает ПЕРВОЕ совпадение).
@@ -4072,7 +4446,38 @@ owner?: string;
  * заводились с секретом, и прочитать их как «без ключа» значило бы сломать
  * работающие учётки при обновлении программы.
  */
-hasSecret?: boolean }
+hasSecret?: boolean; 
+/**
+ * Задача, которой выдана копия. Пусто — отладочная копия без задачи; у local всегда пусто.
+ */
+taskId?: string | null; 
+/**
+ * id учётки на сайте: одинаковые метки разных владельцев не подтверждают друг друга.
+ */
+accountId?: string; 
+/**
+ * Как подставлять ключ: bearer | header:<Имя> | query:<имя>. У ручной — bearer.
+ */
+authScheme?: string; 
+/**
+ * Разрешённые источники запроса. Пусто — только источник base_url учётки.
+ */
+apiOrigins?: string[] }
+export type VaultServiceBodyFile = { path: string; contentType?: string | null; 
+/**
+ * Задано — multipart/form-data с этим именем поля; иначе файл — всё тело.
+ */
+field?: string | null; name?: string | null }
+export type VaultServiceRequest = { taskId?: string | null; slug: string; 
+/**
+ * Метка из поля плагина `services:<слаг>`.
+ */
+label: string; method?: string | null; path: string; query?: Partial<{ [key in string]: JsonValue }>; json?: JsonValue | null; bodyFile?: VaultServiceBodyFile | null; headers?: Partial<{ [key in string]: string }>; 
+/**
+ * Канонические пути входов и tmp; заполняет JS-хозяин, не сам плагин.
+ */
+allowedPaths?: string[] }
+export type VaultServiceResponse = { status: number; headers: Partial<{ [key in string]: string }>; json: JsonValue | null; text: string | null }
 /**
  * Итог похода за ключами. Секретов здесь нет — только что с чем случилось.
  */
@@ -4097,7 +4502,15 @@ revoked: VaultSyncedAccount[];
  * Каталожная часть: адрес, состав учёток и поля секрета по каждому сервису.
  * Приходит и тогда, когда секрет не менялся, — адрес нужен всегда.
  */
-services: VendorServiceEndpoint[]; vaultRevision: number }
+services: VendorServiceEndpoint[]; 
+/**
+ * Команды владельца токена для отладки (без задачи).
+ */
+teams?: VendorTeam[]; 
+/**
+ * Доступны ли токену ключи сайта; вместе с teams управляет выбором команды в UI.
+ */
+siteKeysAllowed?: boolean; vaultRevision: number }
 /**
  * Пара «сервис + метка» в отчёте о синхронизации.
  */
@@ -4106,6 +4519,10 @@ export type VaultSyncedAccount = { slug: string; label: string }
  * Учётка сервиса в каталожной части ответа. Секрета здесь нет.
  */
 export type VendorAccountEndpoint = { label: string; 
+/**
+ * Не секрет: нужен для привязки копии и подтверждения версии конкретного владельца.
+ */
+accountId?: string; 
 /**
  * Адрес ЭТОЙ установки. У вендора с одним публичным API совпадает с
  * сервисным; у своих, поднятых по-разному, различается — и звать надо его.
@@ -4148,10 +4565,22 @@ export type VendorServiceEndpoint = { slug: string;
  */
 baseUrl?: string; 
 /**
+ * `bearer`, `header:<Имя>` или `query:<имя>`; не секрет.
+ */
+authScheme?: string; 
+/**
+ * Разрешённые источники запросов с ключом. Пусто — только источник base_url учётки.
+ */
+apiOrigins?: string[]; 
+/**
  * Учётки, доступные этой машине: все наши плюс учётка владельца задачи,
  * если задача названа. Чужие клиентские сюда не попадают никогда.
  */
 accounts?: VendorAccountEndpoint[]; secretFields?: VendorSecretField[] }
+/**
+ * Команда владельца машинного токена, доступная для отладки в программе.
+ */
+export type VendorTeam = { id: string; title: string }
 /**
  * Строка потребления: единицы, а не деньги. Цену считает сайт по своему прайсу.
  */
@@ -4165,6 +4594,12 @@ unit: string; units: number;
  * Считать «чей это расход» нам не нужно: владельца знает сайт.
  */
 account?: string | null }
+/**
+ * Работа внешнего сервиса из `ctx.services.billing` плагина v2.
+ * 
+ * Сумму узнаёт сайт по `job`; `amount`/`unit` — объём результата, а не деньги.
+ */
+export type VendorUsageJob = { service: string; account: string; job: string; model?: string | null; amount?: number | null; unit?: string | null }
 /**
  * Ответ `{action:"usage"}`. Разбирать обязательно: `unpriced` и `noRate` означают,
  * что строка НЕ записана — расход потерян и его надо прислать позже.

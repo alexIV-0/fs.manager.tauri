@@ -378,7 +378,9 @@ impl Index {
                     p.updated_at,
                     // Ответ бэкенда важнее: он источник истины. Своё добытое
                     // значение — только когда бэкенд молчит.
-                    p.user_id.clone().or_else(|| known_owners.get(&p.id).cloned()),
+                    p.user_id
+                        .clone()
+                        .or_else(|| known_owners.get(&p.id).cloned()),
                     p.is_archived as i64,
                     p.archived_at.clone(),
                     p.mirror_name.clone(),
@@ -540,7 +542,11 @@ impl Index {
     /// Передача, которая не обновлялась дольше `stale_after` секунд, не считается:
     /// после падения программы строка остаётся `active` навсегда, и проект не
     /// переехал бы никогда. Живая передача обновляет `updated_at` на каждом шаге.
-    pub fn project_has_live_transfers(&self, project_id: &str, stale_after: i64) -> Result<bool, String> {
+    pub fn project_has_live_transfers(
+        &self,
+        project_id: &str,
+        stale_after: i64,
+    ) -> Result<bool, String> {
         self.conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM transfers
@@ -1530,7 +1536,10 @@ impl Index {
     /// событием, и для истории — что этот путь удалён в облаке, а не «никогда не был».
     pub fn forget_local(&self, file_id: &str) -> Result<(), String> {
         self.conn
-            .execute("DELETE FROM local_state WHERE file_id = ?1", params![file_id])
+            .execute(
+                "DELETE FROM local_state WHERE file_id = ?1",
+                params![file_id],
+            )
             .map(|_| ())
             .map_err(|e| format!("forget local_state {file_id}: {e}"))
     }
@@ -1686,7 +1695,8 @@ impl Index {
             "re.folder_path".to_string()
         } else {
             "CASE WHEN re.folder_path = ?2 THEN '' \
-                  ELSE substr(re.folder_path, length(?2) + 2) END".to_string()
+                  ELSE substr(re.folder_path, length(?2) + 2) END"
+                .to_string()
         };
 
         let sql = format!(
@@ -1834,7 +1844,14 @@ impl Index {
                     (file_id, project_id, direction, local_path, bytes_total,
                      bytes_done, strategy, state, updated_at)
                  VALUES (?1,?2,?3,?4,?5,0,'single','queued',?6)",
-                params![file_id, project_id, direction, local_path, bytes_total, now_sec()],
+                params![
+                    file_id,
+                    project_id,
+                    direction,
+                    local_path,
+                    bytes_total,
+                    now_sec()
+                ],
             )
             .map_err(|e| format!("enqueue_transfer: {e}"))?;
         Ok(self.conn.last_insert_rowid())
@@ -2196,10 +2213,18 @@ mod tests {
         idx.finish_transfer(готово, None).unwrap();
         idx.finish_transfer(упало, Some("PUT вернул 403")).unwrap();
 
-        let ids: Vec<i64> = idx.list_transfers(50).unwrap().into_iter().map(|t| t.id).collect();
+        let ids: Vec<i64> = idx
+            .list_transfers(50)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.id)
+            .collect();
 
         assert!(ids.contains(&едет), "то, что едет, обязано быть в списке");
-        assert!(ids.contains(&упало), "ошибку скрывать нельзя — она повторится");
+        assert!(
+            ids.contains(&упало),
+            "ошибку скрывать нельзя — она повторится"
+        );
         assert!(
             !ids.contains(&готово),
             "успешно завершённое в списке не держим: он про то, что происходит сейчас"
@@ -2300,11 +2325,21 @@ mod tests {
 
         assert_eq!(st.upserted, 1);
         assert!(!st.needs_resync);
-        assert!(idx.list_dir("p1", "IN").unwrap().is_empty(), "из старой папки файл ушёл");
-        assert_eq!(idx.list_dir("p1", "Errors").unwrap().len(), 1, "в новой появился");
-        assert!(st.touched.contains(&("Errors".to_string(), "a.mov".to_string())));
         assert!(
-            st.touched.contains(&("IN".to_string(), "a.mov".to_string())),
+            idx.list_dir("p1", "IN").unwrap().is_empty(),
+            "из старой папки файл ушёл"
+        );
+        assert_eq!(
+            idx.list_dir("p1", "Errors").unwrap().len(),
+            1,
+            "в новой появился"
+        );
+        assert!(st
+            .touched
+            .contains(&("Errors".to_string(), "a.mov".to_string())));
+        assert!(
+            st.touched
+                .contains(&("IN".to_string(), "a.mov".to_string())),
             "старую папку тоже надо перерисовать: {:?}",
             st.touched
         );
@@ -2403,7 +2438,9 @@ mod tests {
 
         assert_eq!(idx.list_dir("p1", "IN/news").unwrap().len(), 1);
         assert!(idx.list_dir("p1", "IN/-news").unwrap().is_empty());
-        assert!(st.touched.contains(&("IN".to_string(), "-news".to_string())));
+        assert!(st
+            .touched
+            .contains(&("IN".to_string(), "-news".to_string())));
     }
 
     /// Перенос ФАЙЛА каскада не порождает: его путь — не префикс ни для кого.
@@ -2658,7 +2695,10 @@ mod tests {
         let archived = got.iter().find(|p| p.id == "p2").unwrap();
         assert!(!alive.is_archived);
         assert!(archived.is_archived);
-        assert_eq!(archived.archived_at.as_deref(), Some("2026-08-01T10:00:00.000Z"));
+        assert_eq!(
+            archived.archived_at.as_deref(),
+            Some("2026-08-01T10:00:00.000Z")
+        );
     }
 
     /// Поля папок команды: новый сайт их шлёт, старый — нет. Оба ответа обязаны
@@ -2680,7 +2720,10 @@ mod tests {
         let new_resp: ProjectsResponse = serde_json::from_str(new_site).unwrap();
         let old_resp: ProjectsResponse = serde_json::from_str(old_site).unwrap();
         assert_eq!(old_resp.projects[0].mirror_name, None);
-        assert!(!old_resp.projects[0].is_automation, "старый сайт поле не шлёт");
+        assert!(
+            !old_resp.projects[0].is_automation,
+            "старый сайт поле не шлёт"
+        );
 
         let mut idx = Index::open_in_memory().unwrap();
         idx.replace_projects(&new_resp).unwrap();
@@ -2695,7 +2738,14 @@ mod tests {
 
         idx.replace_projects(&old_resp).unwrap();
         let p3 = &idx.projects(None).unwrap()[0];
-        assert_eq!((p3.mirror_name.clone(), p3.created_by.clone(), p3.creator_tag.clone()), (None, None, None));
+        assert_eq!(
+            (
+                p3.mirror_name.clone(),
+                p3.created_by.clone(),
+                p3.creator_tag.clone()
+            ),
+            (None, None, None)
+        );
     }
 
     /// Сохранённая пара каталогов живёт отдельно от списка проектов: опрос
@@ -2704,7 +2754,8 @@ mod tests {
     fn пара_каталогов_переживает_обновление_списка() {
         let mut idx = Index::open_in_memory().unwrap();
         idx.set_project_dir("p1", "SpotWare", "test").unwrap();
-        idx.set_project_dir("p1", "SpotWare", "test (ivanov)").unwrap();
+        idx.set_project_dir("p1", "SpotWare", "test (ivanov)")
+            .unwrap();
         idx.replace_projects(&ProjectsResponse::default()).unwrap();
         assert_eq!(
             idx.project_dirs().unwrap().get("p1"),
@@ -2717,7 +2768,8 @@ mod tests {
     fn зависшая_передача_не_держит_проект() {
         let idx = Index::open_in_memory().unwrap();
         assert!(!idx.project_has_live_transfers("p1", 600).unwrap());
-        idx.enqueue_transfer(Some("f1"), "p1", "down", "/m/a", Some(1)).unwrap();
+        idx.enqueue_transfer(Some("f1"), "p1", "down", "/m/a", Some(1))
+            .unwrap();
         assert!(idx.project_has_live_transfers("p1", 600).unwrap());
         assert!(!idx.project_has_live_transfers("p2", 600).unwrap());
         idx.conn

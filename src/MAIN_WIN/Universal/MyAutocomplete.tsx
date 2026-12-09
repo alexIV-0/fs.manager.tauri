@@ -1,7 +1,10 @@
-import { IconButton, List, ListItem, ListItemButton, Paper, Popper, TextField } from '@mui/material';
 import { commands, unwrap } from '@/Utils/specta';
+import { cn } from '@kit/ui/cn';
+import { Input } from '@kit/ui/input';
+import { Popover, PopoverAnchor, PopoverContent } from '@kit/ui/popover';
 import { X } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+// Поле с метками — общие Tailwind-версии из NODE_WIN (те же props, что у прежних MUI-копий).
 import ChipAutocompleteContainer from '@/NODE_WIN/nodes/properties/ChipAutocompleteContainer';
 import ControlledChip from '@/NODE_WIN/nodes/properties/ControlledChip';
 import { userInputHistory_store } from '@/Store/Node/userInputHistory_store';
@@ -375,84 +378,77 @@ function MyAutocomplete(props: MyAutocompleteProps) {
 				/>
 			))}
 
-			<TextField
-				inputRef={inputRef}
-				variant='standard'
+			<Input
+				ref={inputRef}
 				value={inputValue}
 				onChange={handleInputChange}
 				onKeyDown={handleKeyDown}
 				placeholder='Выберите...'
 				onFocus={handleInputFocus}
 				autoComplete='off'
-				slotProps={{
-					input: { disableUnderline: true, style: { padding: 0 } },
-					htmlInput: {
-						autoComplete: 'off',
-						autoCorrect: 'off',
-						autoCapitalize: 'off',
-						spellCheck: false,
-						'data-1p-ignore': 'true',
-						'data-lpignore': 'true',
-						'data-form-type': 'other',
-					},
-				}}
-				sx={{ flex: '1 1 120px', minWidth: '80px' }}
+				autoCorrect='off'
+				autoCapitalize='off'
+				spellCheck={false}
+				data-1p-ignore='true'
+				data-lpignore='true'
+				data-form-type='other'
+				className='h-7 w-auto min-w-[80px] flex-[1_1_120px] border-0 bg-transparent p-0 text-sm text-ws-1 placeholder:text-ws-5 md:text-sm'
 			/>
 
-			<Popper
-				open={showDropdown && filteredOptions.length > 0}
-				anchorEl={getAnchorEl() as any}
-				placement='bottom-start'
-				style={{ zIndex: 1300 }}
-			>
-				<Paper
-					sx={{
-						width: boxRef.current?.getBoundingClientRect().width || 200,
-						maxHeight: 200,
-						overflowY: 'auto',
-					}}
+			{/* Закрытие по клику снаружи — в ChipAutocompleteContainer, Escape — в handleKeyDown,
+			    поэтому свои закрытия Radix здесь выключены. Фокус остаётся в поле ввода.
+			    Ширина — по рамке поля: якорь (getAnchorEl) берёт её левый и правый край. */}
+			<Popover open={showDropdown && filteredOptions.length > 0}>
+				<PopoverAnchor virtualRef={{ current: getAnchorEl() as any }} />
+				<PopoverContent
+					side='bottom'
+					align='start'
+					sideOffset={4}
+					role='listbox'
+					className='z-[1300] max-h-[200px] w-[var(--radix-popover-trigger-width)] overflow-y-auto rounded-lg border-foreground/10 p-1'
+					onOpenAutoFocus={(e) => e.preventDefault()}
+					onCloseAutoFocus={(e) => e.preventDefault()}
+					onInteractOutside={(e) => e.preventDefault()}
+					onEscapeKeyDown={(e) => e.preventDefault()}
 				>
-					<List dense>
-						{filteredOptions.map((opt, i) => {
-							const isFromHistory = historyValueSet.has(opt);
-							return (
-								<ListItem
-									key={opt}
-									disablePadding
-									secondaryAction={
-										isFromHistory ? (
-											<IconButton
-												edge='end'
-												size='small'
-												aria-label='Remove from history'
-												onMouseDown={(e) => {
-													// preventDefault — иначе ListItemButton получит mousedown и закроет дропдаун.
-													e.preventDefault();
-													e.stopPropagation();
-													handleRemoveFromHistory(opt);
-												}}
-												sx={{ mr: 0.25 }}
-											>
-												<X size={14} />
-											</IconButton>
-										) : null
-									}
-								>
-									<ListItemButton
-										selected={i === highlightedIndex}
+					{filteredOptions.map((opt, i) => {
+						const isFromHistory = historyValueSet.has(opt);
+						return (
+							<div
+								key={opt}
+								role='option'
+								aria-selected={i === highlightedIndex}
+								onMouseDown={(e) => {
+									e.preventDefault();
+									handleSelectOption(opt, true);
+								}}
+								className={cn(
+									'flex w-full cursor-pointer items-center rounded-sm py-1 pl-2 pr-1 text-sm',
+									i === highlightedIndex ? 'bg-ws-select/35 text-ws-1' : 'text-ws-2 hover:bg-ws-hover',
+								)}
+							>
+								<span className='min-w-0 flex-1 truncate'>{opt}</span>
+								{isFromHistory && (
+									<button
+										type='button'
+										tabIndex={-1}
+										aria-label='Remove from history'
+										className='ml-1 flex shrink-0 items-center justify-center rounded-sm p-0.5 text-ws-4 hover:text-ws-1'
 										onMouseDown={(e) => {
+											// preventDefault — иначе строка получит mousedown, выберет опцию и закроет дропдаун.
 											e.preventDefault();
-											handleSelectOption(opt, true);
+											e.stopPropagation();
+											handleRemoveFromHistory(opt);
 										}}
 									>
-										{opt}
-									</ListItemButton>
-								</ListItem>
-							);
-						})}
-					</List>
-				</Paper>
-			</Popper>
+										<X size={14} />
+									</button>
+								)}
+							</div>
+						);
+					})}
+				</PopoverContent>
+			</Popover>
 		</ChipAutocompleteContainer>
 	);
 }

@@ -1,14 +1,10 @@
 // src/NODE_WIN/nodes/properties/TitleEdit/sections/BackgroundSection.tsx
 
 import { memo, useCallback } from 'react';
-import { FormControlLabel, Switch, Typography } from '@mui/material';
-import { greyColor } from '@/Store/Color/grayColor';
-import { SectionAccordion, ColorRow, SliderRow } from './SectionUI';
+import { SectionAccordion, ColorRow, SliderRow, SwitchRow } from './SectionUI';
 import { SectionProps } from './sectionTypes';
 
 export const BackgroundSection = memo(function BackgroundSection({ settings, expanded, onToggle, onChange }: SectionProps) {
-	const labelColor = greyColor(55);
-
 	const update = useCallback(
 		(key: string, value: any) => {
 			onChange({ ...settings, background: { ...settings.background, [key]: value } });
@@ -18,14 +14,11 @@ export const BackgroundSection = memo(function BackgroundSection({ settings, exp
 
 	return (
 		<SectionAccordion title='Background' expanded={expanded} onToggle={onToggle}>
-			<FormControlLabel
-				control={<Switch size='small' checked={settings.background.enabled} onChange={(e) => update('enabled', e.target.checked)} />}
-				label={
-					<Typography fontSize={11} color={labelColor}>
-						Enabled
-					</Typography>
-				}
-				sx={{ mb: 1 }}
+			<SwitchRow
+				label='Enabled'
+				checked={settings.background.enabled}
+				onChange={(checked) => update('enabled', checked)}
+				className='mb-2'
 			/>
 
 			<ColorRow label='Color' value={settings.background.color} onChange={(v) => update('color', v)} />

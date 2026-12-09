@@ -13,7 +13,8 @@ import { useCascadeValidation } from '@/NODE_WIN/hooks/useCascadeValidation';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { colorTypes_store } from '@/Store/Color/colorTypes_store';
 import { typeOfFile_store } from '@/Store/MainWin/pathPattern_store';
-import { IconButton, Menu, MenuItem, Stack, Typography } from '@mui/material';
+import { Button } from '@kit/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@kit/ui/dropdown-menu';
 import { useReactFlow, useStore, useUpdateNodeInternals } from '@xyflow/react';
 import { Plus } from 'lucide-react';
 import { nanoid } from 'nanoid';
@@ -21,6 +22,7 @@ import { useCallback, useState, useRef } from 'react';
 import DDMonly from './DDMonly';
 import MyToolTip from './CustomTooltip';
 import { afterFlowCommit } from '@/NODE_WIN/utils/afterFlowCommit';
+import { linkCopy, repeatCopyTypes } from '@/NODE_WIN/utils/repeatCopy';
 
 interface AddNewPropertyProps {
 	property: Property;
@@ -106,23 +108,11 @@ export default function AddNewPropertyButton({ property }: AddNewPropertyProps) 
 			const baseLabel = `New ${type} ${count + 1}`;
 
 			switch (type) {
-				case 'Link':
-					return {
-						id: `dynLink_${nanoid(5)}`,
-						controlType: 'link',
-						controlProps: {
-							label: baseLabel,
-							tooltip: '',
-							value: '',
-							editLabel: true,
-						},
-						isInput: true,
-						isOutput: false,
-						acceptedTypes: ['all'],
-						isDynamic: true,
-						outputType: 'accepted',
-						required: true,
-					} satisfies Property;
+				case 'Link': {
+					// Под повторяемым входом ноды v2 копия принимает его типы, у нод v1 — любой.
+					const props = (reactFlow.getNode(nodeId)?.data as CustomNodeData | undefined)?.properties ?? [];
+					return linkCopy(`dynLink_${nanoid(5)}`, baseLabel, repeatCopyTypes(props, property.id));
+				}
 
 				case 'TextEdit':
 					return {
@@ -250,7 +240,7 @@ export default function AddNewPropertyButton({ property }: AddNewPropertyProps) 
 					} satisfies Property;
 			}
 		},
-		[getDynamicCount],
+		[getDynamicCount, nodeId, property.id, reactFlow],
 	);
 
 	// ── Добавляем новое свойство перед addLink ────────────────────────────────
@@ -291,47 +281,58 @@ export default function AddNewPropertyButton({ property }: AddNewPropertyProps) 
 	);
 
 	return (
-		<Stack direction='column' px='12px' className='nodrag' gap={0.5}>
-			<Stack direction='row' alignItems='center' position='relative' gap={1}>
+		<div className='nodrag flex flex-col gap-1 px-3'>
+			<div className='relative flex items-center gap-2'>
 				{/* Нередактируемый label */}
 				{label && (
-					<Typography
-						variant='subtitle2'
-						fontWeight={400}
-						noWrap
-						color={defColor}
-						sx={{ cursor: 'default', opacity: 0.7 }}
-					>
+					<span className='cursor-default truncate text-sm opacity-70' style={{ color: defColor }}>
 						{label}
-					</Typography>
+					</span>
 				)}
-				<MyToolTip tooltip={tooltip} ml='auto' />
-			</Stack>
+				<div className='ml-auto'>
+					<MyToolTip tooltip={tooltip} />
+				</div>
+			</div>
 
 			{/* Строка с кнопкой + и выпадашкой типов файлов */}
-			<Stack direction='row' alignItems='center' gap={1}>
+			<div className='flex items-center gap-2'>
 				{/* Кнопка + открывает меню выбора типа */}
-				<IconButton
-					ref={buttonRef}
-					size='small'
-					onClick={handleButtonClick}
-					className='nodrag'
-					sx={{
-						width: 22,
-						height: 22,
-						border: `1px solid ${defColor}`,
-						borderRadius: '4px',
-						padding: 0,
-						color: defColor,
-						'&:hover': {
-							backgroundColor: 'rgba(255,255,255,0.08)',
-							borderColor: '#fff',
-							color: '#fff',
-						},
-					}}
-				>
-					<Plus size={14} />
-				</IconButton>
+				<div className='relative flex'>
+					<Button
+						ref={buttonRef}
+						variant='ghost'
+						size='icon'
+						onClick={handleButtonClick}
+						className={ADD_BUTTON_CLASS}
+						style={{ '--prop-color': defColor } as React.CSSProperties}
+					>
+						<Plus size={14} />
+					</Button>
+
+					{/* Меню выбора типа добавляемого свойства. Открывает его handleButtonClick
+					    (при одном типе меню не нужно), поэтому триггер Radix — невидимая подложка
+					    под кнопкой: только место, откуда выезжает меню, клики идут в кнопку. */}
+					<DropdownMenu open={Boolean(menuAnchor)} onOpenChange={(open) => !open && handleCloseMenu()}>
+						<DropdownMenuTrigger asChild>
+							<span aria-hidden tabIndex={-1} className='pointer-events-none absolute inset-0' />
+						</DropdownMenuTrigger>
+						<DropdownMenuContent
+							align='start'
+							className='nodrag min-w-[130px]'
+							// Фокус после закрытия — в кнопку «+», а не в подложку.
+							onCloseAutoFocus={(e) => {
+								e.preventDefault();
+								buttonRef.current?.focus();
+							}}
+						>
+							{activeTypes.map((type) => (
+								<DropdownMenuItem key={type} onSelect={() => handleAdd(type)} className='text-[0.8125rem]'>
+									{type}
+								</DropdownMenuItem>
+							))}
+						</DropdownMenuContent>
+					</DropdownMenu>
+				</div>
 
 				{/* Выпадающий список типов файлов — только если это output source */}
 				{isOutputSource && (
@@ -341,41 +342,11 @@ export default function AddNewPropertyButton({ property }: AddNewPropertyProps) 
 						onChange={handleTypeChange}
 					/>
 				)}
-			</Stack>
-
-			{/* Меню выбора типа добавляемого свойства */}
-			<Menu
-				anchorEl={menuAnchor}
-				open={Boolean(menuAnchor)}
-				onClose={handleCloseMenu}
-				className='nodrag'
-				slotProps={{
-					paper: {
-						sx: {
-							backgroundColor: colorTypes.bg as string,
-							border: `1px solid rgba(255,255,255,0.1)`,
-							borderRadius: '6px',
-							minWidth: 130,
-							boxShadow: '0 4px 20px rgba(0,0,0,0.5)',
-						},
-					},
-				}}
-			>
-				{activeTypes.map((type) => (
-					<MenuItem
-						key={type}
-						onClick={() => handleAdd(type)}
-						dense
-						sx={{
-							fontSize: 13,
-							color: defColor,
-							'&:hover': { backgroundColor: 'rgba(255,255,255,0.07)' },
-						}}
-					>
-						{type}
-					</MenuItem>
-				))}
-			</Menu>
-		</Stack>
+			</div>
+		</div>
 	);
 }
+
+/** Квадратная «+» в цвет подписи (`--prop-color` — цвет из словаря), при наведении светлеет. */
+const ADD_BUTTON_CLASS =
+	'nodrag h-[22px] w-[22px] rounded border border-[color:var(--prop-color)] p-0 text-[color:var(--prop-color)] hover:border-ws-1 hover:bg-foreground/[0.08] hover:text-ws-1 [&_svg]:size-3.5';

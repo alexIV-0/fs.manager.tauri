@@ -1,13 +1,18 @@
 // src/NODE_WIN/nodes/properties/ConvertEdit/ConvertPanel.tsx
 
-import { memo, useRef, useCallback, useState, useEffect } from 'react';
-import { commands, unwrap } from '@/Utils/specta';
-import { Box, Button, Checkbox, Divider, MenuItem, Select, Tooltip, Typography } from '@mui/material';
-import { FolderOpen, X as XIcon } from 'lucide-react';
-import { greyColor } from '@/Store/Color/grayColor';
-import { typeOfFile_store } from '@/Store/MainWin/pathPattern_store';
-import { MyPopoverColor } from '@/MAIN_WIN/Universal/MyPopoverColor';
+import { memo, useRef, useCallback } from 'react';
+import { unwrap } from '@/Utils/specta';
+import { X as XIcon } from 'lucide-react';
+import { Button } from '@kit/ui/button';
+import { Checkbox } from '@kit/ui/checkbox';
+import { NumberInput as KitNumberInput } from '@kit/ui/number-input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@kit/ui/select';
+import { Separator } from '@kit/ui/separator';
+import { cn } from '@kit/ui/cn';
+import { MyPopoverColor } from '@/components/MyPopoverColor';
 import PanelSlider from '../PanelSlider';
+import { FilePickerButton, SectionLabel } from '../PanelUI';
+import { useWindowHost } from '../host';
 import {
 	ConvertSettings,
 	FrameSettings,
@@ -35,7 +40,7 @@ import {
 	defaultVideoFilter,
 	defaultAudioFilter,
 } from './types';
-import { alphaAvailable, pixFmtsFor, type VideoCodecId } from '@/Utils/ffmpegCaps';
+import { alphaAvailable, pixFmtsFor, type VideoCodecId } from '@kit/media/ffmpegCaps';
 import { CONVERT_THEME_FULL, type ConvertTheme } from './convertThemes';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -125,14 +130,16 @@ function pickLabels<T extends string>(labels: Record<T, string>, allowed?: reado
 }
 
 function ParamRow({ label, children }: { label: string; children: React.ReactNode }) {
-	const lc = greyColor(50);
 	return (
-		<Box sx={{ display: 'flex', alignItems: 'center', mb: 0.75, gap: 0.75 }}>
-			<Typography sx={{ fontSize: 11, color: lc, flexShrink: 0, minWidth: 72 }}>{label}</Typography>
-			<Box sx={{ flex: 1 }}>{children}</Box>
-		</Box>
+		<div className='mb-1.5 flex items-center gap-1.5'>
+			<span className='min-w-[72px] shrink-0 text-[0.6875rem] text-ws-4'>{label}</span>
+			<div className='flex-1'>{children}</div>
+		</div>
 	);
 }
+
+// Выпадашки — над модалкой: ModalShell стоит на z-index 9999 (как MenuProps zIndex 10000 у MUI).
+const POPUP_Z = 'z-[10000]';
 
 function StyledSelect<T extends string | number>({
 	value,
@@ -145,35 +152,30 @@ function StyledSelect<T extends string | number>({
 	options: readonly T[];
 	getLabel?: (v: T) => string;
 }) {
-	const bg = greyColor(20);
-	const border = greyColor(30);
-	const color = greyColor(80);
-	const menuBg = greyColor(18);
+	// Radix работает со строками — значение берём из options, чтобы число осталось числом.
 	return (
 		<Select
-			size='small'
-			value={value}
-			onChange={(e) => onChange(e.target.value as T)}
-			sx={{
-				fontSize: 11,
-				backgroundColor: bg,
-				color,
-				'& .MuiOutlinedInput-notchedOutline': { borderColor: border },
-				'& .MuiSvgIcon-root': { color },
-				'& .MuiSelect-select': { py: '3px', px: '8px' },
-				width: '100%',
+			value={String(value)}
+			onValueChange={(v) => {
+				const opt = options.find((o) => String(o) === v);
+				if (opt !== undefined) onChange(opt);
 			}}
-			MenuProps={{ sx: { zIndex: 10000 }, PaperProps: { sx: { backgroundColor: menuBg, color } } }}
 		>
-			{options.map((opt) => (
-				<MenuItem key={String(opt)} value={opt} sx={{ fontSize: 11, py: 0.4 }}>
-					{getLabel ? getLabel(opt) : String(opt)}
-				</MenuItem>
-			))}
+			<SelectTrigger className='h-7 w-full py-0 text-[0.6875rem] text-ws-2'>
+				<SelectValue />
+			</SelectTrigger>
+			<SelectContent className={POPUP_Z}>
+				{options.map((opt) => (
+					<SelectItem key={String(opt)} value={String(opt)} className='py-1 text-[0.6875rem]'>
+						{getLabel ? getLabel(opt) : String(opt)}
+					</SelectItem>
+				))}
+			</SelectContent>
 		</Select>
 	);
 }
 
+// Числа — только через NumberInput kit: границы min/max применяются при выходе из поля и по Enter.
 function NumberInput({
 	value,
 	min,
@@ -189,50 +191,93 @@ function NumberInput({
 	onChange: (v: number) => void;
 	suffix?: string;
 }) {
-	const [local, setLocal] = useState(String(value));
-
-	useEffect(() => {
-		setLocal(String(value));
-	}, [value]);
-
-	const commit = () => {
-		const v = parseFloat(local);
-		if (!isNaN(v)) {
-			const clamped = Math.min(max, Math.max(min, v));
-			onChange(clamped);
-			setLocal(String(clamped));
-		} else {
-			setLocal(String(value));
-		}
-	};
-
-	const bg = greyColor(20);
-	const border = greyColor(30);
-	const color = greyColor(80);
 	return (
-		<Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-			<input
-				type='text'
-				inputMode='decimal'
-				value={local}
-				onChange={(e) => setLocal(e.target.value)}
-				onBlur={commit}
-				onKeyDown={(e) => { if (e.key === 'Enter') commit(); }}
-				style={{
-					flex: 1,
-					fontSize: 11,
-					fontFamily: 'monospace',
-					backgroundColor: bg,
-					color,
-					border: `1px solid ${border}`,
-					borderRadius: 3,
-					padding: '3px 6px',
-					outline: 'none',
-					boxSizing: 'border-box',
+		<div className='flex items-center gap-1'>
+			<KitNumberInput
+				value={value}
+				min={min}
+				max={max}
+				step={step}
+				allowEmpty={false}
+				onCommit={(v) => {
+					if (v !== null) onChange(v);
 				}}
+				className='h-7 flex-1 text-[0.6875rem] text-ws-2'
+				inputClassName='font-mono'
 			/>
-			{suffix && <Typography sx={{ fontSize: 11, color: greyColor(40), flexShrink: 0 }}>{suffix}</Typography>}
-		</Box>
+			{suffix && <span className='shrink-0 text-[0.6875rem] text-ws-5'>{suffix}</span>}
+		</div>
+	);
+}
+
+// Маленькая кнопка-переключатель (формат, режим рамки, пресет пропорций).
+function PillButton({ active = false, onClick, children }: { active?: boolean; onClick: () => void; children: React.ReactNode }) {
+	return (
+		<button
+			type='button'
+			onClick={onClick}
+			className={cn(
+				'cursor-pointer whitespace-nowrap rounded-3 border px-1.5 py-0.5 text-[0.625rem] hover:border-ws-4 hover:text-ws-2',
+				active ? 'border-ws-4 bg-ws-bubble text-ws-2' : 'border-border bg-ws-control text-ws-4',
+			)}
+		>
+			{children}
+		</button>
+	);
+}
+
+/** Галочка в строке: снята — серая рамка, стоит — цвет акцента kit. */
+const CHECK_CLASS = 'pointer-events-none border-ws-4 data-[state=checked]:border-primary';
+
+// Галочка + подпись, кликабельна вся строка. Сама галочка клики не ловит — их ловит строка.
+function CheckLine({ checked, onToggle, children }: { checked: boolean; onToggle: () => void; children: React.ReactNode }) {
+	return (
+		<div className='flex cursor-pointer select-none items-center' onClick={onToggle}>
+			<Checkbox checked={checked} className={cn(CHECK_CLASS, 'mr-1')} />
+			<span className='text-[0.6875rem] text-ws-4'>{children}</span>
+		</div>
+	);
+}
+
+/** Кнопка «удалить фильтр» в шапке блока. */
+function RemoveButton({ onClick }: { onClick: () => void }) {
+	return (
+		<button
+			type='button'
+			onClick={onClick}
+			className='inline-flex h-[18px] w-[18px] cursor-pointer items-center justify-center rounded-3 border-none bg-ws-panel text-ws-4 hover:text-destructive'
+		>
+			<XIcon size={11} />
+		</button>
+	);
+}
+
+/** Шапка блока фильтра: галочка вкл/выкл + название + удалить. */
+function FilterBlockShell({
+	title,
+	enabled,
+	onToggle,
+	onRemove,
+	children,
+}: {
+	title: string;
+	enabled: boolean;
+	onToggle: () => void;
+	onRemove: () => void;
+	children: React.ReactNode;
+}) {
+	return (
+		<div className='mb-1.5 overflow-hidden rounded border border-border bg-ws-well'>
+			<div className={cn('flex items-center gap-1 px-2 py-[3px]', enabled && 'border-b border-border')}>
+				{/* Enable/Disable toggle */}
+				<div className='flex flex-1 cursor-pointer select-none items-center gap-1' onClick={onToggle}>
+					<Checkbox checked={enabled} className={cn(CHECK_CLASS, 'border-ws-5')} />
+					<span className={cn('text-[0.6875rem] font-medium', enabled ? 'text-ws-2' : 'text-ws-5')}>{title}</span>
+				</div>
+				<RemoveButton onClick={onRemove} />
+			</div>
+			{enabled && <div className='px-3 pb-1 pt-1.5'>{children}</div>}
+		</div>
 	);
 }
 
@@ -251,11 +296,6 @@ function FrameBlock({
 	sourceH?: number;
 	onChange: (f: FrameSettings) => void;
 }) {
-	const bg = greyColor(12);
-	const border = greyColor(22);
-	const label = greyColor(50);
-	const defC = greyColor(80);
-
 	// "Preserve proportions" is expressed as a 0 (auto) dimension: the non-zero field sets
 	// that side and the other is derived from the source aspect ratio at conversion time.
 	const autoAspect = frame.width === 0 || frame.height === 0;
@@ -269,119 +309,63 @@ function FrameBlock({
 			: onChange({ ...frame, width: 0, height: 0 }); // enter auto → clear both, user types one side
 
 	return (
-		<Box sx={{ mb: 1.25, border: `1px solid ${border}`, borderRadius: '4px', backgroundColor: bg, overflow: 'hidden' }}>
+		<div className='mb-2.5 overflow-hidden rounded border border-border bg-ws-well'>
 			{/* Header row */}
-			<Box sx={{ px: 1, py: 0.5, borderBottom: frame.mode === 'fixed' ? `1px solid ${border}` : 'none', display: 'flex', alignItems: 'center', gap: 0.75 }}>
-				<Typography sx={{ fontSize: 11, color: label, flexShrink: 0, minWidth: 72 }}>Frame size</Typography>
-				<Box sx={{ display: 'flex', gap: 0.4 }}>
-					{(['original', 'fixed'] as const).map((m) => {
-						const isActive = frame.mode === m;
-						return (
-							<Box
-								key={m}
-								component='button'
-								onClick={() => onChange({ ...frame, mode: m })}
-								sx={{
-									fontSize: 10,
-									px: '6px',
-									py: '2px',
-									borderRadius: '3px',
-									border: `1px solid ${isActive ? greyColor(55) : greyColor(28)}`,
-									backgroundColor: isActive ? greyColor(38) : greyColor(20),
-									color: isActive ? defC : label,
-									cursor: 'pointer',
-									whiteSpace: 'nowrap',
-									'&:hover': { color: defC, borderColor: greyColor(55) },
-								}}
-							>
-								{m === 'original' ? 'Original' : 'Fixed size'}
-							</Box>
-						);
-					})}
-				</Box>
-			</Box>
+			<div className={cn('flex items-center gap-1.5 px-2 py-1', frame.mode === 'fixed' && 'border-b border-border')}>
+				<span className='min-w-[72px] shrink-0 text-[0.6875rem] text-ws-4'>Frame size</span>
+				<div className='flex gap-[3px]'>
+					{(['original', 'fixed'] as const).map((m) => (
+						<PillButton key={m} active={frame.mode === m} onClick={() => onChange({ ...frame, mode: m })}>
+							{m === 'original' ? 'Original' : 'Fixed size'}
+						</PillButton>
+					))}
+				</div>
+			</div>
 
 			{frame.mode === 'fixed' && (
-				<Box sx={{ px: 1.5, pt: 0.75, pb: 0.75 }}>
+				<div className='px-3 py-1.5'>
 					{/* Aspect ratio presets */}
-					<Box sx={{ display: 'flex', gap: 0.5, mb: 0.75 }}>
+					<div className='mb-1.5 flex gap-1'>
 						{([
 							{ lbl: '16:9', w: 1920, h: 1080 },
 							{ lbl: '9:16', w: 1080, h: 1920 },
 							{ lbl: '1:1',  w: 1080, h: 1080 },
 						] as const).map(({ lbl, w, h }) => (
-							<Box
-								key={lbl}
-								component='button'
-								onClick={() => onChange({ ...frame, width: w, height: h })}
-								sx={{
-									fontSize: 10,
-									px: '6px',
-									py: '2px',
-									borderRadius: '3px',
-									border: `1px solid ${greyColor(30)}`,
-									backgroundColor: greyColor(20),
-									color: label,
-									cursor: 'pointer',
-									whiteSpace: 'nowrap',
-									'&:hover': { color: defC, borderColor: greyColor(50) },
-								}}
-							>
+							<PillButton key={lbl} onClick={() => onChange({ ...frame, width: w, height: h })}>
 								{lbl}
-							</Box>
+							</PillButton>
 						))}
-					</Box>
+					</div>
 
 					{/* W and H on one row, no spinners */}
-					<Box
-						sx={{
-							display: 'flex',
-							alignItems: 'center',
-							gap: 0.75,
-							mb: 0.75,
-							'& input[type=number]::-webkit-inner-spin-button': { display: 'none' },
-							'& input[type=number]::-webkit-outer-spin-button': { display: 'none' },
-							'& input[type=number]': { MozAppearance: 'textfield' },
-						}}
-					>
-						<Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexShrink: 0 }}>
-							<Typography sx={{ fontSize: 11, color: label }}>W</Typography>
-							<Box sx={{ width: 64 }}>
+					<div className='mb-1.5 flex items-center gap-1.5'>
+						<div className='flex shrink-0 items-center gap-1'>
+							<span className='text-[0.6875rem] text-ws-4'>W</span>
+							<div className='w-16'>
 								<NumberInput value={frame.width} min={0} max={9999} onChange={setW} />
-							</Box>
-							<Typography sx={{ fontSize: 11, color: frame.width === 0 ? defC : label }}>
+							</div>
+							<span className={cn('text-[0.6875rem]', frame.width === 0 ? 'text-ws-2' : 'text-ws-4')}>
 								{frame.width === 0 ? 'auto' : 'px'}
-							</Typography>
-						</Box>
-						<Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexShrink: 0, ml: 1.5 }}>
-							<Typography sx={{ fontSize: 11, color: label }}>H</Typography>
-							<Box sx={{ width: 64 }}>
+							</span>
+						</div>
+						<div className='ml-3 flex shrink-0 items-center gap-1'>
+							<span className='text-[0.6875rem] text-ws-4'>H</span>
+							<div className='w-16'>
 								<NumberInput value={frame.height} min={0} max={9999} onChange={setH} />
-							</Box>
-							<Typography sx={{ fontSize: 11, color: frame.height === 0 ? defC : label }}>
+							</div>
+							<span className={cn('text-[0.6875rem]', frame.height === 0 ? 'text-ws-2' : 'text-ws-4')}>
 								{frame.height === 0 ? 'auto' : 'px'}
-							</Typography>
-						</Box>
-					</Box>
+							</span>
+						</div>
+					</div>
 
 					{/* Preserve proportions — sets both sides to 0 (auto); type one side, the other follows the source aspect */}
-					<Box
-						sx={{ display: 'flex', alignItems: 'center', cursor: 'pointer', userSelect: 'none' }}
-						onClick={toggleAuto}
-					>
-						<Checkbox
-							size='small'
-							checked={autoAspect}
-							onChange={() => {}}
-							sx={{ p: 0, mr: 0.5, color: label, '&.Mui-checked': { color: defC } }}
-						/>
-						<Typography sx={{ fontSize: 11, color: label }}>
-							Preserve proportions <span style={{ color: greyColor(38) }}>(0 = auto side)</span>
-						</Typography>
-					</Box>
-				</Box>
+					<CheckLine checked={autoAspect} onToggle={toggleAuto}>
+						Preserve proportions <span className='text-ws-5'>(0 = auto side)</span>
+					</CheckLine>
+				</div>
 			)}
-		</Box>
+		</div>
 	);
 }
 
@@ -398,12 +382,7 @@ function VideoFilterBlock({
 	onChange: (u: VideoFilterItem) => void;
 	onRemove: () => void;
 }) {
-	const bg = greyColor(12);
-	const border = greyColor(22);
-	const label = greyColor(50);
-	const defC = greyColor(80);
-	const btnBg = greyColor(18);
-	const dimC = greyColor(35);
+	const host = useWindowHost();
 
 	const enabled = filter.enabled !== false;
 	const title = VIDEO_FILTER_LABELS[filter.type] ?? filter.type;
@@ -437,9 +416,9 @@ function VideoFilterBlock({
 									/>
 								) : (
 									<ParamRow label='Width px'>
-										<Box sx={{ width: 72 }}>
+										<div className='w-[72px]'>
 											<NumberInput value={filter.fixedW} min={1} max={7680} onChange={(v) => onChange({ ...filter, fixedW: v })} />
-										</Box>
+										</div>
 									</ParamRow>
 								)}
 								{!filter.lockAspect &&
@@ -454,28 +433,19 @@ function VideoFilterBlock({
 										/>
 									) : (
 										<ParamRow label='Height px'>
-											<Box sx={{ width: 72 }}>
+											<div className='w-[72px]'>
 												<NumberInput
 													value={filter.fixedH}
 													min={1}
 													max={7680}
 													onChange={(v) => onChange({ ...filter, fixedH: v })}
 												/>
-											</Box>
+											</div>
 										</ParamRow>
 									))}
-								<Box
-									sx={{ display: 'flex', alignItems: 'center', cursor: 'pointer', userSelect: 'none' }}
-									onClick={() => onChange({ ...filter, lockAspect: !filter.lockAspect })}
-								>
-									<Checkbox
-										size='small'
-										checked={filter.lockAspect}
-										onChange={() => {}}
-										sx={{ p: 0, mr: 0.5, color: label, '&.Mui-checked': { color: defC } }}
-									/>
-									<Typography sx={{ fontSize: 11, color: label }}>Lock aspect ratio</Typography>
-								</Box>
+								<CheckLine checked={filter.lockAspect} onToggle={() => onChange({ ...filter, lockAspect: !filter.lockAspect })}>
+									Lock aspect ratio
+								</CheckLine>
 							</>
 						)}
 					</>
@@ -577,13 +547,9 @@ function VideoFilterBlock({
 							step={0.5}
 							onChange={(v) => onChange({ ...filter, value: parseFloat(v.toFixed(2)) })}
 						/>
-						<Box
-							sx={{ display: 'flex', alignItems: 'center', cursor: 'pointer', userSelect: 'none' }}
-							onClick={() => onChange({ ...filter, smooth: !filter.smooth })}
-						>
-							<Checkbox size='small' checked={!!filter.smooth} onChange={() => {}} sx={{ p: 0, mr: 0.5, color: label, '&.Mui-checked': { color: defC } }} />
-							<Typography sx={{ fontSize: 11, color: label }}>Smooth (motion interpolation)</Typography>
-						</Box>
+						<CheckLine checked={!!filter.smooth} onToggle={() => onChange({ ...filter, smooth: !filter.smooth })}>
+							Smooth (motion interpolation)
+						</CheckLine>
 					</>
 				);
 			case 'unsharp': {
@@ -674,9 +640,9 @@ function VideoFilterBlock({
 			case 'position':
 				return (
 					<>
-						<Typography sx={{ fontSize: 10, color: dimC, mb: 0.75, fontStyle: 'italic' }}>
+						<p className='mb-1.5 text-[0.625rem] italic text-ws-5'>
 							Position the source inside the Frame canvas. Values outside 0–100 push the source past the frame edges.
-						</Typography>
+						</p>
 						<PanelSlider
 							label='X  (0 = left · 50 = center · 100 = right)'
 							value={filter.xPct}
@@ -741,29 +707,29 @@ function VideoFilterBlock({
 				);
 			case 'lut3d':
 				return (
-					<Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+					<div className='flex items-center gap-2'>
 						<Button
-							size='small'
-							variant='outlined'
+							size='sm'
+							variant='outline'
 							onClick={() =>
-								commands
-									.selectFiles({ multiSelect: false, filters: [{ name: 'LUT', extensions: ['cube', '3dl'] }] })
+								host.files
+									.pick({ multiSelect: false, filters: [{ name: 'LUT', extensions: ['cube', '3dl'] }] })
 									.then((r) => {
 										const p = unwrap(r);
 										if (p?.length) onChange({ ...filter, file: p[0] });
 									})
 									.catch(() => {})
 							}
-							sx={{ textTransform: 'none', fontSize: 11 }}
+							className='h-auto shrink-0 px-2 py-1 text-[0.6875rem] font-normal'
 						>
 							{filter.file ? 'Change .cube' : 'Select .cube…'}
 						</Button>
 						{filter.file && (
-							<Typography sx={{ fontSize: 10, color: label, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+							<span className='truncate text-[0.625rem] text-ws-4'>
 								{filter.file.split(/[/\\]/).pop()}
-							</Typography>
+							</span>
 						)}
-					</Box>
+					</div>
 				);
 			case 'vignette':
 				return (
@@ -772,10 +738,10 @@ function VideoFilterBlock({
 			case 'opacity':
 				return (
 					<>
-						<Typography sx={{ fontSize: 10, color: dimC, mb: 0.75, fontStyle: 'italic' }}>
+						<p className='mb-1.5 text-[0.625rem] italic text-ws-5'>
 							Multiplies the alpha channel (100 = opaque). Visible only in formats that keep transparency:
 							PNG / TIFF / WebP for images, alpha-capable codecs (ProRes 4444, Hap Alpha, VP9) for video.
-						</Typography>
+						</p>
 						<PanelSlider
 							label='Opacity (%)'
 							value={filter.alpha}
@@ -800,23 +766,21 @@ function VideoFilterBlock({
 			case 'cleanup':
 				return (
 					<>
-						<Box sx={{ display: 'flex', alignItems: 'center', cursor: 'pointer', userSelect: 'none' }} onClick={() => onChange({ ...filter, deblock: !filter.deblock })}>
-							<Checkbox size='small' checked={filter.deblock} onChange={() => {}} sx={{ p: 0, mr: 0.5, color: label, '&.Mui-checked': { color: defC } }} />
-							<Typography sx={{ fontSize: 11, color: label }}>Deblock (macroblock artifacts)</Typography>
-						</Box>
-						<Box sx={{ display: 'flex', alignItems: 'center', cursor: 'pointer', userSelect: 'none' }} onClick={() => onChange({ ...filter, chromaNr: !filter.chromaNr })}>
-							<Checkbox size='small' checked={filter.chromaNr} onChange={() => {}} sx={{ p: 0, mr: 0.5, color: label, '&.Mui-checked': { color: defC } }} />
-							<Typography sx={{ fontSize: 11, color: label }}>Chroma denoise</Typography>
-						</Box>
+						<CheckLine checked={filter.deblock} onToggle={() => onChange({ ...filter, deblock: !filter.deblock })}>
+							Deblock (macroblock artifacts)
+						</CheckLine>
+						<CheckLine checked={filter.chromaNr} onToggle={() => onChange({ ...filter, chromaNr: !filter.chromaNr })}>
+							Chroma denoise
+						</CheckLine>
 					</>
 				);
 			case 'bgcolor':
 				return (
-					<Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-						<Typography sx={{ fontSize: 11, color: label, flexShrink: 0 }}>Color</Typography>
+					<div className='flex items-center gap-2'>
+						<span className='shrink-0 text-[0.6875rem] text-ws-4'>Color</span>
 						<MyPopoverColor color={filter.color} onChange={(c) => onChange({ ...filter, color: c })} size={22} />
-						<Typography sx={{ fontSize: 10, color: label, fontFamily: 'monospace' }}>{filter.color}</Typography>
-					</Box>
+						<span className='font-mono text-[0.625rem] text-ws-4'>{filter.color}</span>
+					</div>
 				);
 			default:
 				return null;
@@ -824,35 +788,9 @@ function VideoFilterBlock({
 	};
 
 	return (
-		<Box sx={{ mb: 0.75, border: `1px solid ${border}`, borderRadius: '4px', backgroundColor: bg, overflow: 'hidden' }}>
-			<Box sx={{ display: 'flex', alignItems: 'center', px: 1, py: 0.4, borderBottom: enabled ? `1px solid ${border}` : 'none', gap: 0.5 }}>
-				{/* Enable/Disable toggle */}
-				<Box sx={{ display: 'flex', alignItems: 'center', cursor: 'pointer', flex: 1, userSelect: 'none', gap: 0.5 }} onClick={toggle}>
-					<Checkbox size='small' checked={enabled} onChange={() => {}} sx={{ p: 0, color: dimC, '&.Mui-checked': { color: defC } }} />
-					<Typography sx={{ fontSize: 11, fontWeight: 500, color: enabled ? defC : dimC }}>{title}</Typography>
-				</Box>
-				<Box
-					component='button'
-					onClick={onRemove}
-					sx={{
-						display: 'inline-flex',
-						alignItems: 'center',
-						justifyContent: 'center',
-						width: 18,
-						height: 18,
-						borderRadius: '3px',
-						border: 'none',
-						backgroundColor: btnBg,
-						color: label,
-						cursor: 'pointer',
-						'&:hover': { color: '#e06c75' },
-					}}
-				>
-					<XIcon size={11} />
-				</Box>
-			</Box>
-			{enabled && <Box sx={{ px: 1.5, pt: 0.75, pb: 0.5 }}>{body()}</Box>}
-		</Box>
+		<FilterBlockShell title={title} enabled={enabled} onToggle={toggle} onRemove={onRemove}>
+			{body()}
+		</FilterBlockShell>
 	);
 }
 
@@ -861,13 +799,6 @@ function VideoFilterBlock({
 // ─────────────────────────────────────────────────────────────────────────────
 
 function AudioFilterBlock({ filter, onChange, onRemove }: { filter: AudioFilterItem; onChange: (u: AudioFilterItem) => void; onRemove: () => void }) {
-	const bg = greyColor(12);
-	const border = greyColor(22);
-	const label = greyColor(50);
-	const defC = greyColor(80);
-	const btnBg = greyColor(18);
-	const dimC = greyColor(35);
-
 	const enabled = filter.enabled !== false;
 	const title = AUDIO_FILTER_LABELS[filter.type] ?? filter.type;
 	const toggle = () => onChange({ ...filter, enabled: !enabled } as AudioFilterItem);
@@ -997,34 +928,9 @@ function AudioFilterBlock({ filter, onChange, onRemove }: { filter: AudioFilterI
 	};
 
 	return (
-		<Box sx={{ mb: 0.75, border: `1px solid ${border}`, borderRadius: '4px', backgroundColor: bg, overflow: 'hidden' }}>
-			<Box sx={{ display: 'flex', alignItems: 'center', px: 1, py: 0.4, borderBottom: enabled ? `1px solid ${border}` : 'none', gap: 0.5 }}>
-				<Box sx={{ display: 'flex', alignItems: 'center', cursor: 'pointer', flex: 1, userSelect: 'none', gap: 0.5 }} onClick={toggle}>
-					<Checkbox size='small' checked={enabled} onChange={() => {}} sx={{ p: 0, color: dimC, '&.Mui-checked': { color: defC } }} />
-					<Typography sx={{ fontSize: 11, fontWeight: 500, color: enabled ? defC : dimC }}>{title}</Typography>
-				</Box>
-				<Box
-					component='button'
-					onClick={onRemove}
-					sx={{
-						display: 'inline-flex',
-						alignItems: 'center',
-						justifyContent: 'center',
-						width: 18,
-						height: 18,
-						borderRadius: '3px',
-						border: 'none',
-						backgroundColor: btnBg,
-						color: label,
-						cursor: 'pointer',
-						'&:hover': { color: '#e06c75' },
-					}}
-				>
-					<XIcon size={11} />
-				</Box>
-			</Box>
-			{enabled && <Box sx={{ px: 1.5, pt: 0.75, pb: 0.5 }}>{body()}</Box>}
-		</Box>
+		<FilterBlockShell title={title} enabled={enabled} onToggle={toggle} onRemove={onRemove}>
+			{body()}
+		</FilterBlockShell>
 	);
 }
 
@@ -1033,36 +939,25 @@ function AudioFilterBlock({ filter, onChange, onRemove }: { filter: AudioFilterI
 // ─────────────────────────────────────────────────────────────────────────────
 
 function AddFilterSelect<T extends string>({ labels, onAdd }: { labels: Record<T, string>; onAdd: (t: T) => void }) {
-	const bg = greyColor(18);
-	const border = greyColor(28);
-	const color = greyColor(60);
 	const entries = Object.entries(labels) as [T, string][];
+	// Значение всегда пустое: выбор пункта только добавляет фильтр, в поле остаётся «+ Add filter…».
 	return (
 		<Select
-			size='small'
-			displayEmpty
 			value=''
-			onChange={(e) => {
-				if (e.target.value) onAdd(e.target.value as T);
+			onValueChange={(v) => {
+				if (v) onAdd(v as T);
 			}}
-			renderValue={() => '+ Add filter…'}
-			sx={{
-				fontSize: 11,
-				backgroundColor: bg,
-				color,
-				'& .MuiOutlinedInput-notchedOutline': { borderColor: border, borderStyle: 'dashed' },
-				'& .MuiSvgIcon-root': { color },
-				'& .MuiSelect-select': { py: '3px', px: '8px' },
-				width: '100%',
-				mt: 0.5,
-			}}
-			MenuProps={{ sx: { zIndex: 10000 }, PaperProps: { sx: { backgroundColor: greyColor(18), color: greyColor(80) } } }}
 		>
-			{entries.map(([type, lbl]) => (
-				<MenuItem key={type} value={type} sx={{ fontSize: 11, py: 0.4 }}>
-					{lbl}
-				</MenuItem>
-			))}
+			<SelectTrigger variant='box' className='mt-1 h-7 w-full rounded-3 border-dashed border-border bg-ws-panel px-2 py-0 text-[0.6875rem] text-ws-3'>
+				<SelectValue placeholder='+ Add filter…' />
+			</SelectTrigger>
+			<SelectContent className={POPUP_Z}>
+				{entries.map(([type, lbl]) => (
+					<SelectItem key={type} value={type} className='py-1 text-[0.6875rem]'>
+						{lbl}
+					</SelectItem>
+				))}
+			</SelectContent>
 		</Select>
 	);
 }
@@ -1072,22 +967,20 @@ function AddFilterSelect<T extends string>({ labels, onAdd }: { labels: Record<T
 // ─────────────────────────────────────────────────────────────────────────────
 
 function SectionHeader({ label, checked, accentColor, onToggle }: { label: string; checked: boolean; accentColor: string; onToggle: () => void }) {
-	const defC = greyColor(80);
-	const dimC = greyColor(45);
 	return (
-		<Box sx={{ display: 'flex', alignItems: 'center', cursor: 'pointer', userSelect: 'none', mb: 1 }} onClick={onToggle}>
+		<div className='mb-2 flex cursor-pointer select-none items-center' onClick={onToggle}>
 			<Checkbox
-				size='small'
 				checked={checked}
-				onChange={() => {}}
-				sx={{ p: 0, mr: 0.5, color: dimC, '&.Mui-checked': { color: accentColor } }}
+				className={cn(CHECK_CLASS, 'mr-1')}
+				style={checked ? { backgroundColor: accentColor, borderColor: accentColor } : undefined}
 			/>
-			<Typography
-				sx={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.08em', textTransform: 'uppercase', color: checked ? accentColor : dimC }}
+			<span
+				className={cn('text-[0.6875rem] font-semibold uppercase tracking-[0.08em]', !checked && 'text-ws-4')}
+				style={checked ? { color: accentColor } : undefined}
 			>
 				{label}
-			</Typography>
-		</Box>
+			</span>
+		</div>
 	);
 }
 
@@ -1108,18 +1001,15 @@ interface ConvertPanelProps {
 	theme?: ConvertTheme;
 }
 
+/** Цвета секций VIDEO / AUDIO — токены темы (раньше #4a9fd4 и #e0a850). */
+const VIDEO_ACCENT = 'hsl(var(--primary))';
+const AUDIO_ACCENT = 'hsl(var(--warning))';
+
 function ConvertPanel({ settings, onChange, width, filePath, onSelectFile, sourceW, sourceH, theme = CONVERT_THEME_FULL }: ConvertPanelProps) {
-	const bg = greyColor(15);
-	const border = greyColor(25);
-	const labelColor = greyColor(50);
-	const defColor = greyColor(80);
-	const btnBg = greyColor(20);
-	const btnActiveBg = greyColor(38);
-	const btnBorder = greyColor(28);
-	const btnActiveBorder = greyColor(55);
+	const host = useWindowHost();
 
 	// ── Extension lists from store ─────────────────────────────────────────
-	const fileTypes = typeOfFile_store((s) => s.patternStore);
+	const fileTypes = host.useFileTypes();
 	const videoExts: string[] = fileTypes.find((e) => e.id === 'video')?.path ?? FALLBACK_VIDEO_CONTAINERS;
 	const filteredVideoExts = videoExts.filter((e) => !['ts', 'm2v', 'm4v'].includes(e));
 	const audioExts: string[] = fileTypes.find((e) => e.id === 'audio')?.path ?? [];
@@ -1140,18 +1030,14 @@ function ConvertPanel({ settings, onChange, width, filePath, onSelectFile, sourc
 	// can't: in WKWebView the File object has no `.path`, so the preview would get a
 	// bare filename and fail to load. Mirrors VideoAdjustPanel.
 	const selectPreviewFile = useCallback(() => {
-		commands
-			.selectFiles({
+		host.files
+			.pick({
 				multiSelect: false,
 				filters: [{ name: 'Media', extensions: ['mp4', 'mov', 'avi', 'mkv', 'webm', 'mts', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'tiff', 'mp3', 'wav', 'aac', 'flac'] }],
 			})
 			.then((r) => { const paths = unwrap(r); if (paths?.length > 0) onSelectFile(paths[0]); })
 			.catch(() => {});
-	}, [onSelectFile]);
-
-	const sectionLabel = (text: string) => (
-		<Typography sx={{ fontSize: 10, color: labelColor, mb: 0.8, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{text}</Typography>
-	);
+	}, [host, onSelectFile]);
 
 	// ── Setters ────────────────────────────────────────────────────────────
 
@@ -1262,58 +1148,24 @@ function ConvertPanel({ settings, onChange, width, filePath, onSelectFile, sourc
 	const imageLabels = pickLabels(IMAGE_FILTER_LABELS as Record<string, string>, theme.allowedImageFilters);
 	const audioLabels = pickLabels(AUDIO_FILTER_LABELS, theme.allowedAudioFilters);
 
-	// ── Render ─────────────────────────────────────────────────────────────
-
 	return (
-		<Box
-			className='nodrag'
-			sx={{
-				width,
-				minWidth: width,
-				maxWidth: width,
-				backgroundColor: bg,
-				borderLeft: `1px solid ${border}`,
-				display: 'flex',
-				flexDirection: 'column',
-				overflowY: 'auto',
-				overflowX: 'hidden',
-				flexShrink: 0,
-			}}
+		<div
+			className='nodrag flex shrink-0 flex-col overflow-y-auto overflow-x-hidden border-l border-border bg-ws-panel'
+			style={{ width, minWidth: width, maxWidth: width }}
 		>
 			{/* ── FILE ───────────────────────────────────────────────── */}
-			<Box sx={{ p: 1.5, pb: 1 }}>
-				{sectionLabel('Preview File')}
-				<Tooltip title='Select file for conversion preview' placement='left'>
-					<Button
-						size='small'
-						fullWidth
-						startIcon={<FolderOpen size={13} />}
-						onClick={selectPreviewFile}
-						sx={{
-							textTransform: 'none',
-							justifyContent: 'flex-start',
-							fontSize: 11,
-							px: 1,
-							py: 0.4,
-							color: filePath ? defColor : labelColor,
-							borderColor: filePath ? btnActiveBorder : btnBorder,
-							backgroundColor: btnBg,
-							'&:hover': { backgroundColor: btnActiveBg, borderColor: defColor },
-						}}
-						variant='outlined'
-					>
-						<Box component='span' sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-							{filePath ? fileBasename(filePath) : 'Select file…'}
-						</Box>
-					</Button>
-				</Tooltip>
-			</Box>
+			<div className='p-3 pb-2'>
+				<SectionLabel>Preview File</SectionLabel>
+				<FilePickerButton filePath={filePath} onClick={selectPreviewFile} tooltipTitle='Select file for conversion preview'>
+					{filePath ? fileBasename(filePath) : 'Select file…'}
+				</FilePickerButton>
+			</div>
 
-			<Divider sx={{ borderColor: border }} />
+			<Separator />
 
 			{/* ── OUTPUT EXTENSION (buttons) ─────────────────────────── */}
-			<Box sx={{ p: 1.5, pb: 1 }}>
-				{sectionLabel('Output Format')}
+			<div className='p-3 pb-2'>
+				<SectionLabel>Output Format</SectionLabel>
 				{[
 					{ key: 'video', exts: filteredVideoExts },
 					{ key: 'audio', exts: audioExts },
@@ -1321,62 +1173,45 @@ function ConvertPanel({ settings, onChange, width, filePath, onSelectFile, sourc
 				]
 					.filter(({ key, exts }) => exts.length > 0 && (!theme.sections || theme.sections.includes(key as 'video' | 'audio' | 'image')))
 					.map(({ key, exts }) => (
-						<Box key={key} sx={{ mb: 0.75 }}>
-							<Typography sx={{ fontSize: 9, color: labelColor, mb: 0.4, textTransform: 'uppercase', letterSpacing: '0.08em' }}>
-								{key}
-							</Typography>
-							<Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.4 }}>
-								{exts.map((e) => {
-									const isActive = settings.outputExtension === e;
-									return (
-										<Box
-											key={e}
-											component='button'
-											onClick={() => {
-												const newCompatVideo = VIDEO_CODECS_FOR_CONTAINER[e] ?? VIDEO_CODECS;
-												const newMode = imageExts.includes(e) ? 'image' : audioExts.includes(e) ? 'audio' : 'video';
-												const newCompatAudio = newMode === 'audio' ? (AUDIO_CODECS_FOR_EXT[e] ?? AUDIO_CODECS) : AUDIO_CODECS;
-												const fixedVideoCodec = newCompatVideo.includes(settings.video.codec)
-													? settings.video.codec
-													: (DEFAULT_VIDEO_CODEC_FOR_CONTAINER[e] ?? ('h264' as VideoCodec));
-												const fixedAudioCodec = newCompatAudio.includes(settings.audio.codec)
-													? settings.audio.codec
-													: (DEFAULT_AUDIO_CODEC_FOR_EXT[e] ?? ('aac' as AudioCodec));
-												onChange({
-													...settings,
-													outputExtension: e,
-													video: fixedVideoCodec !== settings.video.codec ? { ...settings.video, codec: fixedVideoCodec } : settings.video,
-													audio: fixedAudioCodec !== settings.audio.codec ? { ...settings.audio, codec: fixedAudioCodec } : settings.audio,
-												});
-											}}
-											sx={{
-												fontSize: 10,
-												px: '6px',
-												py: '2px',
-												borderRadius: '3px',
-												border: `1px solid ${isActive ? btnActiveBorder : btnBorder}`,
-												backgroundColor: isActive ? btnActiveBg : btnBg,
-												color: isActive ? defColor : labelColor,
-												cursor: 'pointer',
-												whiteSpace: 'nowrap',
-												'&:hover': { color: defColor, borderColor: btnActiveBorder },
-											}}
-										>
-											{e.toUpperCase()}
-										</Box>
-									);
-								})}
-							</Box>
-						</Box>
+						<div key={key} className='mb-1.5'>
+							<div className='mb-[3px] text-[0.5625rem] uppercase tracking-[0.08em] text-ws-4'>{key}</div>
+							<div className='flex flex-wrap gap-[3px]'>
+								{exts.map((e) => (
+									<PillButton
+										key={e}
+										active={settings.outputExtension === e}
+										onClick={() => {
+											const newCompatVideo = VIDEO_CODECS_FOR_CONTAINER[e] ?? VIDEO_CODECS;
+											const newMode = imageExts.includes(e) ? 'image' : audioExts.includes(e) ? 'audio' : 'video';
+											const newCompatAudio = newMode === 'audio' ? (AUDIO_CODECS_FOR_EXT[e] ?? AUDIO_CODECS) : AUDIO_CODECS;
+											const fixedVideoCodec = newCompatVideo.includes(settings.video.codec)
+												? settings.video.codec
+												: (DEFAULT_VIDEO_CODEC_FOR_CONTAINER[e] ?? ('h264' as VideoCodec));
+											const fixedAudioCodec = newCompatAudio.includes(settings.audio.codec)
+												? settings.audio.codec
+												: (DEFAULT_AUDIO_CODEC_FOR_EXT[e] ?? ('aac' as AudioCodec));
+											onChange({
+												...settings,
+												outputExtension: e,
+												video: fixedVideoCodec !== settings.video.codec ? { ...settings.video, codec: fixedVideoCodec } : settings.video,
+												audio: fixedAudioCodec !== settings.audio.codec ? { ...settings.audio, codec: fixedAudioCodec } : settings.audio,
+											});
+										}}
+									>
+										{e.toUpperCase()}
+									</PillButton>
+								))}
+							</div>
+						</div>
 					))}
-			</Box>
+			</div>
 
-			<Divider sx={{ borderColor: border }} />
+			<Separator />
 
 			{/* ── IMAGE mode ────────────────────────────────────────────── */}
 			{outputMode === 'image' && (
-				<Box sx={{ p: 1.5, pb: 1 }}>
-					{sectionLabel('Image Settings')}
+				<div className='p-3 pb-2'>
+					<SectionLabel>Image Settings</SectionLabel>
 					<PanelSlider
 						label='Quality'
 						value={image.quality}
@@ -1394,17 +1229,17 @@ function ConvertPanel({ settings, onChange, width, filePath, onSelectFile, sourc
 						/>
 					))}
 					{Object.keys(imageLabels).length > 0 && <AddFilterSelect labels={imageLabels} onAdd={(t) => addImageFilter(t as VideoFilterType)} />}
-				</Box>
+				</div>
 			)}
 
 			{/* ── VIDEO section ─────────────────────────────────────────── */}
 			{outputMode === 'video' && (
 				<>
-					<Box sx={{ p: 1.5, pb: 1 }}>
+					<div className='p-3 pb-2'>
 						<SectionHeader
 							label='VIDEO'
 							checked={video.enabled}
-							accentColor='#4a9fd4'
+							accentColor={VIDEO_ACCENT}
 							onToggle={() => setVideo({ ...video, enabled: !video.enabled })}
 						/>
 						{video.enabled && (
@@ -1445,14 +1280,13 @@ function ConvertPanel({ settings, onChange, width, filePath, onSelectFile, sourc
 								{videoAlphaAvail && (
 										<ParamRow label='Alpha'>
 											<Checkbox
-												size='small'
 												checked={!!video.alpha}
-												onChange={(e) => {
-													const alpha = e.target.checked;
+												onCheckedChange={(c) => {
+													const alpha = c === true;
 													const pfs = pixFmtsFor(video.codec as VideoCodecId, alpha);
 													setVideo({ ...video, alpha, pixFmt: pfs[0] });
 												}}
-												sx={{ p: 0 }}
+												className='border-ws-4 data-[state=checked]:border-primary'
 											/>
 										</ParamRow>
 									)}
@@ -1476,23 +1310,23 @@ function ConvertPanel({ settings, onChange, width, filePath, onSelectFile, sourc
 								{Object.keys(videoLabels).length > 0 && <AddFilterSelect labels={videoLabels} onAdd={addVideoFilter} />}
 							</>
 						)}
-					</Box>
-					<Divider sx={{ borderColor: border }} />
+					</div>
+					<Separator />
 				</>
 			)}
 
 			{/* ── AUDIO section ─────────────────────────────────────────── */}
 			{(outputMode === 'video' || outputMode === 'audio') && (
-				<Box sx={{ p: 1.5, pb: 1.5 }}>
+				<div className='p-3'>
 					{outputMode === 'audio' ? (
-						<Typography sx={{ fontSize: 10, color: labelColor, mb: 1, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+						<div className='mb-2 text-[0.625rem] uppercase tracking-[0.05em] text-ws-4'>
 							Audio
-						</Typography>
+						</div>
 					) : (
 						<SectionHeader
 							label='AUDIO'
 							checked={audio.enabled}
-							accentColor='#e0a850'
+							accentColor={AUDIO_ACCENT}
 							onToggle={() => setAudio({ ...audio, enabled: !audio.enabled })}
 						/>
 					)}
@@ -1554,9 +1388,9 @@ function ConvertPanel({ settings, onChange, width, filePath, onSelectFile, sourc
 							{Object.keys(audioLabels).length > 0 && <AddFilterSelect labels={audioLabels} onAdd={addAudioFilter} />}
 						</>
 					)}
-				</Box>
+				</div>
 			)}
-		</Box>
+		</div>
 	);
 }
 

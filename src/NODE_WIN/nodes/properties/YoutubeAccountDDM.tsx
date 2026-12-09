@@ -13,12 +13,20 @@
 import { DDMProperty } from '@/NODE_WIN/definitions/types';
 import { commands, unwrap } from '@/Utils/specta';
 import { usePathStore } from '@/Store/Node/usePathStore';
-import { Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography } from '@mui/material';
+import { Button } from '@kit/ui/button';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@kit/ui/dialog';
+import { Input } from '@kit/ui/input';
+import { Label } from '@kit/ui/label';
 import { useCallback, useState } from 'react';
 import SimpleDDMProperty from './SimpleDDM';
 
 const ADD_NEW = 'Добавить канал'; // совпадает с пунктом в plugins-dev/autoPostYT/ui.json
 const PLATFORM = 'youtube';
+
+// Окно диалога как у MUI `maxWidth='sm'`: до 600 px, по высоте не больше окна — тело
+// прокручивается, заголовок и кнопки остаются на месте.
+const DIALOG_CLASS = 'flex max-h-[calc(100vh-4rem)] max-w-[600px] flex-col border-border';
+const DIALOG_BODY_CLASS = 'flex min-h-0 flex-col gap-3 overflow-y-auto';
 
 interface Props {
 	property: DDMProperty;
@@ -131,56 +139,51 @@ export default function YoutubeAccountDDM({ property, onChange }: Props) {
 				isOptionDeletable={isDeletable}
 			/>
 
-			<Dialog open={addOpen} onClose={() => !busy && setAddOpen(false)} fullWidth maxWidth='sm'>
-				<DialogTitle>Добавить YouTube-канал</DialogTitle>
-				<DialogContent>
-					<Stack gap={1.5} mt={0.5}>
-						<Typography variant='body2' color='text.secondary'>
+			<Dialog open={addOpen} onOpenChange={(o) => !o && !busy && setAddOpen(false)}>
+				<DialogContent showClose={false} aria-describedby={undefined} className={DIALOG_CLASS}>
+					<DialogHeader>
+						<DialogTitle>Добавить YouTube-канал</DialogTitle>
+					</DialogHeader>
+
+					<div className={DIALOG_BODY_CLASS}>
+						<p className='text-sm text-muted-foreground'>
 							Нужны Client ID и Client Secret из твоего Google Cloud проекта (тип OAuth-клиента
 							Desktop app). Как их получить — см. гайд <code>YT_SETUP_2_USER.md</code>. После нажатия
 							«Войти» откроется браузер — выбери нужный канал и разреши доступ.
-						</Typography>
+						</p>
 
-						<TextField
-							label='Имя канала (как показывать в списке)'
-							value={name}
-							onChange={(e) => setName(e.target.value)}
-							fullWidth
-							autoFocus
-						/>
-						<TextField
-							label='Client ID'
-							value={clientId}
-							onChange={(e) => setClientId(e.target.value)}
-							fullWidth
-						/>
-						<TextField
-							label='Client Secret'
-							value={clientSecret}
-							onChange={(e) => setClientSecret(e.target.value)}
-							fullWidth
-						/>
+						<div className='flex flex-col gap-1.5'>
+							<Label htmlFor='yt-channel-name' className='text-xs font-normal text-muted-foreground'>
+								Имя канала (как показывать в списке)
+							</Label>
+							<Input id='yt-channel-name' value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+						</div>
+						<div className='flex flex-col gap-1.5'>
+							<Label htmlFor='yt-client-id' className='text-xs font-normal text-muted-foreground'>
+								Client ID
+							</Label>
+							<Input id='yt-client-id' value={clientId} onChange={(e) => setClientId(e.target.value)} />
+						</div>
+						<div className='flex flex-col gap-1.5'>
+							<Label htmlFor='yt-client-secret' className='text-xs font-normal text-muted-foreground'>
+								Client Secret
+							</Label>
+							<Input id='yt-client-secret' value={clientSecret} onChange={(e) => setClientSecret(e.target.value)} />
+						</div>
 
-						{busy && (
-							<Typography variant='body2' color='text.secondary'>
-								Открыт браузер — войди в Google и выбери канал…
-							</Typography>
-						)}
-						{error && (
-							<Typography variant='body2' color='error'>
-								{error}
-							</Typography>
-						)}
-					</Stack>
+						{busy && <p className='text-sm text-muted-foreground'>Открыт браузер — войди в Google и выбери канал…</p>}
+						{error && <p className='text-sm text-destructive'>{error}</p>}
+					</div>
+
+					<DialogFooter>
+						<Button variant='ghost' onClick={() => setAddOpen(false)} disabled={busy}>
+							Отмена
+						</Button>
+						<Button onClick={startAuth} disabled={busy}>
+							{busy ? 'Ожидание входа…' : 'Войти'}
+						</Button>
+					</DialogFooter>
 				</DialogContent>
-				<DialogActions>
-					<Button onClick={() => setAddOpen(false)} disabled={busy}>
-						Отмена
-					</Button>
-					<Button onClick={startAuth} disabled={busy} variant='contained'>
-						{busy ? 'Ожидание входа…' : 'Войти'}
-					</Button>
-				</DialogActions>
 			</Dialog>
 		</>
 	);

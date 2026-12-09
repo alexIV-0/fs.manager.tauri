@@ -1,8 +1,6 @@
 // src/NODE_WIN/nodes/properties/PanelSlider.tsx
 
 import { useRef, useState, useCallback, useEffect, memo } from 'react';
-import { Box, Typography } from '@mui/material';
-import { greyColor } from '@/Store/Color/grayColor';
 
 interface PanelSliderProps {
 	label: string;
@@ -20,13 +18,6 @@ function PanelSlider({ label, value, min, max, step = 1, noClamp = false, onChan
 	const isDragging = useRef(false);
 	const [isEditing, setIsEditing] = useState(false);
 	const [inputVal, setInputVal] = useState(String(value));
-
-	const labelColor = greyColor(55);
-	const defColor = greyColor(80);
-	const trackBg = greyColor(25);
-	const fillBg = greyColor(55);
-	const inputBg = greyColor(20);
-	const borderColor = greyColor(30);
 
 	// Синхронизируем inputVal когда value меняется снаружи
 	useEffect(() => {
@@ -112,9 +103,9 @@ function PanelSlider({ label, value, min, max, step = 1, noClamp = false, onChan
 	const percent = Math.min(100, Math.max(0, ((value - min) / (max - min)) * 100));
 
 	return (
-		<Box mb={1}>
-			<Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 0.3 }}>
-				<Typography sx={{ fontSize: 11, color: labelColor, userSelect: 'none' }}>{label}</Typography>
+		<div className='mb-2'>
+			<div className='mb-0.5 flex items-center justify-between'>
+				<span className='select-none text-[0.6875rem] text-ws-4'>{label}</span>
 
 				{/* Значение — клик для ручного ввода */}
 				{isEditing ? (
@@ -124,84 +115,37 @@ function PanelSlider({ label, value, min, max, step = 1, noClamp = false, onChan
 						onChange={(e) => setInputVal(e.target.value)}
 						onBlur={handleInputBlur}
 						onKeyDown={handleInputKeyDown}
-						style={{
-							width: 52,
-							fontSize: 11,
-							fontFamily: 'monospace',
-							textAlign: 'right',
-							backgroundColor: inputBg,
-							color: defColor,
-							border: `1px solid ${borderColor}`,
-							borderRadius: 3,
-							padding: '1px 4px',
-							outline: 'none',
-						}}
+						className='w-[52px] rounded-3 border border-border bg-ws-control px-1 py-px text-right font-mono text-[0.6875rem] text-ws-2 outline-none focus:border-ring'
 					/>
 				) : (
-					<Typography
-						sx={{
-							fontSize: 11,
-							color: defColor,
-							fontFamily: 'monospace',
-							userSelect: 'none',
-							cursor: 'text',
-							px: 0.5,
-							borderRadius: 0.5,
-							'&:hover': { backgroundColor: inputBg },
-						}}
+					<span
+						className='cursor-text select-none rounded-2 px-1 font-mono text-[0.6875rem] text-ws-2 hover:bg-ws-control'
 						onDoubleClick={handleDoubleClick}
 						title='Double click to edit'
 					>
 						{value}
-					</Typography>
+					</span>
 				)}
-			</Box>
+			</div>
 
 			{/* Track */}
-			<Box
+			<div
 				ref={trackRef}
 				onMouseDown={handleMouseDown}
 				onDoubleClick={handleDoubleClick}
-				sx={{
-					position: 'relative',
-					height: 4,
-					borderRadius: 2,
-					backgroundColor: trackBg,
-					cursor: isEditing ? 'default' : 'pointer',
-					userSelect: 'none',
-				}}
+				className={`relative h-1 select-none rounded-full bg-ws-bubble ${isEditing ? 'cursor-default' : 'cursor-pointer'}`}
 			>
 				{/* Fill */}
-				<Box
-					sx={{
-						position: 'absolute',
-						left: 0,
-						top: 0,
-						height: '100%',
-						width: `${percent}%`,
-						backgroundColor: fillBg,
-						borderRadius: 2,
-						pointerEvents: 'none',
-					}}
-				/>
+				<div className='pointer-events-none absolute left-0 top-0 h-full rounded-full bg-ws-4' style={{ width: `${percent}%` }} />
 
 				{/* Thumb */}
-				<Box
-					sx={{
-						position: 'absolute',
-						top: '50%',
-						left: `${percent}%`,
-						transform: 'translate(-50%, -50%)',
-						width: 12,
-						height: 12,
-						borderRadius: '50%',
-						backgroundColor: defColor,
-						pointerEvents: 'none',
-						boxShadow: '0 1px 4px rgba(0,0,0,0.5)',
-					}}
+				<div
+					className='pointer-events-none absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-ws-2'
+					// Тень — инлайн: файл лежит в nodes/, а там классы теней запрещены (node-win:check).
+					style={{ left: `${percent}%`, boxShadow: '0 1px 4px rgba(0,0,0,0.5)' }}
 				/>
-			</Box>
-		</Box>
+			</div>
+		</div>
 	);
 }
 

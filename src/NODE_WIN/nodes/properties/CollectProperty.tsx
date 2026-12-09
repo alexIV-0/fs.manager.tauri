@@ -8,11 +8,12 @@
 // заведён сразу, хоть MVP-содержимое и простое. Значение = объект { type }.
 
 import { memo, useCallback, useState } from 'react';
-import { Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
+import { Button } from '@kit/ui/button';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@kit/ui/dialog';
+import { ToggleGroup, ToggleGroupItem } from '@kit/ui/toggle-group';
 import { Inbox } from 'lucide-react';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { useUpdateFlow } from '@/NODE_WIN/hooks/useUpdateFlow';
-import { greyColor } from '@/Store/Color/grayColor';
 import { CollectSchemeProperty } from '@/NODE_WIN/definitions/types';
 import ModalPropertyHeader from './ModalPropertyHeader';
 
@@ -43,63 +44,57 @@ function CollectProperty({ property }: Props) {
 	}, [nodeId, property.id, draft, updateNodeProperty]);
 
 	return (
-		<Stack direction='column' px='12px' className='nodrag' gap={0.5}>
+		<div className='nodrag flex flex-col gap-1 px-3'>
 			<ModalPropertyHeader property={property} />
 
 			<Button
-				variant='outlined'
-				size='small'
-				startIcon={<Inbox size={16} strokeWidth={1.5} />}
+				variant='outline'
+				size='sm'
 				onClick={handleOpen}
-				sx={{
-					textTransform: 'none',
-					borderColor: greyColor(60),
-					color: greyColor(80),
-					fontSize: '1rem',
-					justifyContent: 'flex-start',
-					'&:hover': { borderColor: greyColor(80), color: greyColor(90), backgroundColor: greyColor(20) },
-				}}
+				className='nodrag h-8 justify-start border-ws-4 bg-transparent px-3 text-base font-normal text-ws-2 hover:border-ws-2 hover:bg-ws-hover hover:text-ws-1'
 			>
+				<Inbox size={16} strokeWidth={1.5} />
 				{`Собираем: ${currentType}`}
 			</Button>
 
-			<Dialog open={open} onClose={handleClose} fullWidth maxWidth='xs'>
-				<DialogTitle>Что собираем</DialogTitle>
-				<DialogContent>
-					<Stack gap={1.5} mt={0.5}>
-						<ToggleButtonGroup
+			<Dialog open={open} onOpenChange={(next) => !next && handleClose()}>
+				<DialogContent className='max-w-md' showClose={false} aria-describedby={undefined}>
+					<DialogHeader>
+						<DialogTitle>Что собираем</DialogTitle>
+					</DialogHeader>
+					<div className='flex flex-col gap-3'>
+						<ToggleGroup
+							type='single'
 							value={draft}
-							exclusive
-							size='small'
-							onChange={(_, v) => v && setDraft(v)}
-							sx={{ flexWrap: 'wrap' }}
+							onValueChange={(v) => v && setDraft(v)}
+							variant='outline'
+							size='sm'
+							className='flex-wrap justify-start'
 						>
 							{TYPES.map((t) => (
-								<ToggleButton key={t} value={t} sx={{ textTransform: 'none' }}>
+								<ToggleGroupItem key={t} value={t}>
 									{t}
-								</ToggleButton>
+								</ToggleGroupItem>
 							))}
-						</ToggleButtonGroup>
+						</ToggleGroup>
 
 						{draft === 'folder' ? (
-							<Typography variant='caption' color='text.secondary'>
+							<p className='text-xs text-muted-foreground'>
 								Несколько файлов в одну задачу (визард шагов) — фаза 2. Пока выбирай конкретный тип.
-							</Typography>
+							</p>
 						) : (
-							<Typography variant='caption' color='text.secondary'>
-								Собираем все «{draft}» из чата и кладём в IN.
-							</Typography>
+							<p className='text-xs text-muted-foreground'>Собираем все «{draft}» из чата и кладём в IN.</p>
 						)}
-					</Stack>
+					</div>
+					<DialogFooter>
+						<Button variant='ghost' onClick={handleClose}>
+							Отмена
+						</Button>
+						<Button onClick={handleSave}>OK</Button>
+					</DialogFooter>
 				</DialogContent>
-				<DialogActions>
-					<Button onClick={handleClose}>Отмена</Button>
-					<Button variant='contained' onClick={handleSave}>
-						OK
-					</Button>
-				</DialogActions>
 			</Dialog>
-		</Stack>
+		</div>
 	);
 }
 

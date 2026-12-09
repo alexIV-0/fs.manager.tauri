@@ -420,7 +420,7 @@ const sizeInputStyle: React.CSSProperties = {
 	fontFamily: 'monospace',
 	textAlign: 'center',
 	backgroundColor: 'rgba(0,0,0,0.7)',
-	color: '#fff',
+	color: 'hsl(var(--ws-text-1))',
 	border: '1px solid rgba(255,255,255,0.3)',
 	borderRadius: 3,
 	padding: '1px 4px',

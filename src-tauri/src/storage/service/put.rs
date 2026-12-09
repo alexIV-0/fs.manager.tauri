@@ -26,7 +26,10 @@ enum MultipartFail {
 impl MultipartFail {
     /// Ошибка, после которой возобновлять осмысленно.
     fn real(msg: String) -> Self {
-        MultipartFail::Real { msg, stalled: false }
+        MultipartFail::Real {
+            msg,
+            stalled: false,
+        }
     }
 }
 
@@ -69,8 +72,8 @@ impl StorageService {
         // объект оказался бы в бакете без строки в каталоге и без способа его удалить.
         crate::storage::upload::check_logical_name(&loc.name).map_err(|e| e.to_string())?;
 
-        let meta = std::fs::metadata(path)
-            .map_err(|e| format!("Нет файла {}: {e}", path.display()))?;
+        let meta =
+            std::fs::metadata(path).map_err(|e| format!("Нет файла {}: {e}", path.display()))?;
         let size = meta.len() as i64;
 
         // Стратегия и отказ — ДО передачи байтов. Если файл крупнее потолка
@@ -117,10 +120,7 @@ impl StorageService {
             self.emit_changed(&[key.clone()]);
             if is_mov_name(&loc.name) {
                 if let Ok(uploaded) = &res {
-                    if let Err(error) = self
-                        .ensure_mov_poster(&loc, path, &uploaded.s3_key)
-                        .await
-                    {
+                    if let Err(error) = self.ensure_mov_poster(&loc, path, &uploaded.s3_key).await {
                         // Poster — техническое украшение, а не часть транзакции файла:
                         // исходник уже в облаке и его успех откатывать нельзя.
                         eprintln!("[storage] MOV poster skipped after upload: {error}");
@@ -155,9 +155,8 @@ impl StorageService {
             .ok_or_else(|| "Хранилище не подключено".to_string())?;
         let poster_key = mov_poster_key(source_s3_key);
 
-        let settings = app.state::<std::sync::Mutex<
-            crate::commands::settings_commands::AppSettingsState,
-        >>();
+        let settings =
+            app.state::<std::sync::Mutex<crate::commands::settings_commands::AppSettingsState>>();
         let ffmpeg = crate::commands::ffmpeg_commands::resolve_program_path("ffmpeg", &settings);
         let local = path.to_string_lossy().to_string();
         let data_url = tokio::task::spawn_blocking(move || {
@@ -364,7 +363,15 @@ impl StorageService {
 
             match self
                 .multipart_run(
-                    loc, path, &specs, transfer_id, &session, accepted, size, content_type, &sha,
+                    loc,
+                    path,
+                    &specs,
+                    transfer_id,
+                    &session,
+                    accepted,
+                    size,
+                    content_type,
+                    &sha,
                     mtime,
                 )
                 .await
@@ -492,9 +499,9 @@ impl StorageService {
         let s3_key = session.s3_key.clone();
         let transfer_id = self
             .with_sync(move |s| {
-                let id = s
-                    .index
-                    .enqueue_transfer(None, &project_id, "up", &local_owned, Some(size))?;
+                let id =
+                    s.index
+                        .enqueue_transfer(None, &project_id, "up", &local_owned, Some(size))?;
                 s.index
                     .start_multipart_transfer(id, &upload_id, &s3_key, mtime)?;
                 Ok(id)
@@ -530,8 +537,7 @@ impl StorageService {
         let mut moved = 0usize;
         let stalled = |needed: usize, moved: usize| needed > 0 && moved == 0;
 
-        let done: std::collections::HashSet<i64> =
-            accepted.iter().map(|p| p.part_number).collect();
+        let done: std::collections::HashSet<i64> = accepted.iter().map(|p| p.part_number).collect();
         let done_bytes: i64 = specs
             .iter()
             .filter(|s| done.contains(&s.number))
@@ -583,9 +589,12 @@ impl StorageService {
             let done_now = sent.load(std::sync::atomic::Ordering::Relaxed);
             let number = spec.number;
             let etag_for_db = etag.clone();
-            self.with_sync(move |s| s.index.record_part(transfer_id, number, &etag_for_db, done_now))
-                .await
-                .map_err(MultipartFail::real)?;
+            self.with_sync(move |s| {
+                s.index
+                    .record_part(transfer_id, number, &etag_for_db, done_now)
+            })
+            .await
+            .map_err(MultipartFail::real)?;
             accepted.push(MultipartPart {
                 part_number: spec.number,
                 etag,
@@ -638,15 +647,13 @@ impl StorageService {
         let reader = tokio::io::AsyncReadExt::take(file, spec.len as u64);
 
         let sent2 = sent.clone();
-        let stream = futures_util::StreamExt::map(
-            tokio_util::io::ReaderStream::new(reader),
-            move |chunk| {
+        let stream =
+            futures_util::StreamExt::map(tokio_util::io::ReaderStream::new(reader), move |chunk| {
                 if let Ok(b) = &chunk {
                     sent2.fetch_add(b.len() as i64, std::sync::atomic::Ordering::Relaxed);
                 }
                 chunk
-            },
-        );
+            });
 
         let out = self
             .report_progress_while(
@@ -798,8 +805,11 @@ impl StorageService {
             .with_sync({
                 let pid = loc.project_id.clone();
                 move |s| {
-                    s.index
-                        .entry_by_path(&pid, crate::storage::types::SIDECAR_FOLDER, which.file_name())
+                    s.index.entry_by_path(
+                        &pid,
+                        crate::storage::types::SIDECAR_FOLDER,
+                        which.file_name(),
+                    )
                 }
             })
             .await?
@@ -894,7 +904,11 @@ impl StorageService {
             .await?;
         let Some(entry) = entry else { return Ok(()) };
 
-        let canonical_tail = format!("/{}/{}", crate::storage::types::SIDECAR_FOLDER, which.file_name());
+        let canonical_tail = format!(
+            "/{}/{}",
+            crate::storage::types::SIDECAR_FOLDER,
+            which.file_name()
+        );
         if entry
             .s3_key
             .as_deref()
@@ -1012,15 +1026,13 @@ impl StorageService {
             .map_err(|e| format!("open {}: {e}", path.display()))?;
         let sent = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(0));
         let sent2 = sent.clone();
-        let stream = futures_util::StreamExt::map(
-            tokio_util::io::ReaderStream::new(file),
-            move |chunk| {
+        let stream =
+            futures_util::StreamExt::map(tokio_util::io::ReaderStream::new(file), move |chunk| {
                 if let Ok(b) = &chunk {
                     sent2.fetch_add(b.len() as i64, std::sync::atomic::Ordering::Relaxed);
                 }
                 chunk
-            },
-        );
+            });
 
         // Счётчик крутится в памяти, поэтому опрашивать его надо ПОКА идёт запрос:
         // писать `bytes_done` после `send().await` — значит не показать прогресс
@@ -1056,14 +1068,22 @@ impl StorageService {
         // Без этого шага бэкенд про файл не узнает. Отдельная ветка ошибки: объект
         // в бакете уже лежит, и если `notify` не прошёл — это НЕ то же самое, что
         // «заливка не удалась». Сообщение должно это различать.
-        provider_notify(provider, loc, &presigned.s3_key, size, content_type, sha, mtime)
-            .await
-            .map_err(|e| {
-                format!(
-                    "Байты залиты, но подтверждение не прошло ({e}). \
+        provider_notify(
+            provider,
+            loc,
+            &presigned.s3_key,
+            size,
+            content_type,
+            sha,
+            mtime,
+        )
+        .await
+        .map_err(|e| {
+            format!(
+                "Байты залиты, но подтверждение не прошло ({e}). \
                      Объект есть в бакете, а каталог его не видит — поможет /reindex."
-                )
-            })
+            )
+        })
     }
 }
 
@@ -1139,4 +1159,3 @@ mod poster_tests {
         assert!(error.contains("app handle"));
     }
 }
-

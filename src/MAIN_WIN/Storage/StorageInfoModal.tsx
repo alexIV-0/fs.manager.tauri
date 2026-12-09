@@ -7,21 +7,14 @@
 // Раскрытие ленивое: один агрегирующий запрос на уровень. Сразу тянуть всё
 // дерево значило бы считать поддеревья, в которые человек не заглянет.
 
-import {
-	Box,
-	Button,
-	CircularProgress,
-	Dialog,
-	DialogContent,
-	DialogTitle,
-	Stack,
-	Tooltip,
-	Typography,
-} from '@mui/material';
-import { ChevronDown, ChevronRight, CircleHelp, Folder } from 'lucide-react';
+import { ChevronDown, ChevronRight, CircleHelp, Folder, Loader2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
 import type { SubtreeStats } from '@/bindings';
+import { Button } from '@kit/ui/button';
+import { cn } from '@kit/ui/cn';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@kit/ui/dialog';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
 import { commands } from '@/Utils/specta';
 import { humanSize } from '@/Utils/format';
 
@@ -89,157 +82,133 @@ export function StorageInfoModal({ open, projectId, rootPath, title, onClose, on
 			const isOpen = c.isFolder && expanded.has(childPath);
 
 			return (
-				<Box key={`${path}/${c.name}`}>
-					<Stack
-						direction='row'
-						alignItems='center'
-						spacing={1}
-						sx={{
-							py: '2px',
-							pl: `${8 + depth * 16}px`,
-							pr: 1,
+				<div key={`${path}/${c.name}`}>
+					<div
+						className={cn(
+							'flex items-center gap-2 py-0.5 pr-2 hover:bg-ws-hover',
 							// Служебные папки не прячем, но приглушаем: «проект 52 ГБ»
 							// включает логи и статистику, и это надо отличать от контента.
-							opacity: c.internal ? 0.45 : 1,
-							'&:hover': { bgcolor: 'action.hover' },
-						}}
+							c.internal && 'opacity-[0.45]',
+						)}
+						style={{ paddingLeft: 8 + depth * 16 }}
 					>
 						{c.isFolder ? (
-							<Box
-								onClick={() => toggle(childPath)}
-								sx={{ display: 'flex', cursor: 'pointer', width: 12 }}
-							>
+							<div onClick={() => toggle(childPath)} className='flex w-3 shrink-0 cursor-pointer'>
 								{isOpen ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
-							</Box>
+							</div>
 						) : (
-							<Box sx={{ width: 12 }} />
+							<div className='w-3 shrink-0' />
 						)}
 
-						{c.isFolder ? <Folder size={12} strokeWidth={1} opacity={0.6} /> : <Box sx={{ width: 12 }} />}
+						{c.isFolder ? (
+							<Folder size={12} strokeWidth={1} opacity={0.6} className='shrink-0' />
+						) : (
+							<div className='w-3 shrink-0' />
+						)}
 
-						<Typography
-							variant='caption'
-							noWrap
+						<span
 							onDoubleClick={() => c.isFolder && onNavigate?.(childPath)}
-							sx={{ flex: 1, fontSize: 12, cursor: c.isFolder ? 'pointer' : 'default' }}
+							className={cn('flex-1 truncate text-xs', c.isFolder ? 'cursor-pointer' : 'cursor-default')}
 						>
-							{c.name || <i style={{ opacity: 0.6 }}>файлы здесь</i>}
-						</Typography>
+							{c.name || <i className='opacity-60'>файлы здесь</i>}
+						</span>
 
-						<Typography variant='caption' sx={num}>
-							{c.files || '—'}
-						</Typography>
-						<Typography variant='caption' sx={num}>
-							{humanSize(c.bytes)}
-						</Typography>
-						<Typography variant='caption' sx={{ ...num, color: c.localBytes ? 'success.main' : 'text.disabled' }}>
-							{humanSize(c.localBytes)}
-						</Typography>
-					</Stack>
+						<span className={NUM}>{c.files || '—'}</span>
+						<span className={NUM}>{humanSize(c.bytes)}</span>
+						<span className={cn(NUM, c.localBytes ? 'text-success' : 'text-ws-4')}>{humanSize(c.localBytes)}</span>
+					</div>
 
 					{isOpen && renderLevel(childPath, depth + 1)}
 					{isOpen && loading.has(childPath) && (
-						<Box sx={{ pl: `${24 + depth * 16}px`, py: '2px' }}>
-							<CircularProgress size={10} />
-						</Box>
+						<div className='py-0.5' style={{ paddingLeft: 24 + depth * 16 }}>
+							<Loader2 size={10} className='animate-spin text-primary' />
+						</div>
 					)}
-				</Box>
+				</div>
 			);
 		});
 	};
 
 	return (
-		<Dialog open={open} onClose={onClose} maxWidth='sm' fullWidth>
-			{/* `component='div'`: по умолчанию DialogTitle — это `h2`, а внутри лежит
-			    `subtitle2`, то есть `h6`. Заголовок внутри заголовка — невалидный HTML,
-			    и React ругается в консоль на каждое открытие модалки. */}
-			<DialogTitle component='div' sx={{ pb: 1 }}>
-				<Typography variant='subtitle2'>{title ?? 'Информация'}</Typography>
-			</DialogTitle>
+		<Dialog
+			open={open}
+			onOpenChange={(v) => {
+				if (!v) onClose();
+			}}
+		>
+			<DialogContent
+				aria-describedby={undefined}
+				showClose={false}
+				className='flex max-h-[calc(100%-4rem)] max-w-[600px] flex-col gap-0 bg-popover p-0'
+			>
+				{/* Текст — прямо в `DialogTitle` (это `h2`), без вложенного заголовка:
+				    заголовок внутри заголовка — невалидный HTML, и React ругается в консоль
+				    на каждое открытие модалки. */}
+				<DialogHeader className='px-6 pb-2 pt-4 text-left'>
+					<DialogTitle className='text-sm font-medium leading-normal'>{title ?? 'Информация'}</DialogTitle>
+				</DialogHeader>
 
-			<DialogContent dividers sx={{ p: 0 }}>
-				{/* «Не знаю» и «пусто» — разные вещи. Показать «0 файлов» там, где мы
-				    просто не спрашивали, значит соврать. */}
-				{root && !root.known ? (
-					<Stack alignItems='center' spacing={1} sx={{ py: 3 }}>
-						<CircleHelp size={20} strokeWidth={1} opacity={0.5} />
-						<Typography variant='caption' sx={{ color: 'text.disabled' }}>
-							Этот проект ещё не синхронизирован — содержимое неизвестно
-						</Typography>
-						<Button
-							size='small'
-							onClick={() => {
-								if (projectId) void commands.storageCatchUp(projectId).then(() => load(rootPath));
-							}}
-						>
-							Загрузить дерево
-						</Button>
-					</Stack>
-				) : (
-					<>
-						<Stack
-							direction='row'
-							spacing={1}
-							sx={{ py: '4px', px: 1, borderBottom: '1px solid', borderColor: 'divider' }}
-						>
-							<Box sx={{ width: 24 }} />
-							<Typography variant='caption' sx={{ flex: 1, color: 'text.disabled', fontSize: 10 }}>
-								Папка
-							</Typography>
-							<Typography variant='caption' sx={{ ...num, color: 'text.disabled', fontSize: 10 }}>
-								Файлов
-							</Typography>
-							<Typography variant='caption' sx={{ ...num, color: 'text.disabled', fontSize: 10 }}>
-								Размер
-							</Typography>
-							<Tooltip title='Сколько из этого уже скачано на этот компьютер' arrow>
-								<Typography variant='caption' sx={{ ...num, color: 'text.disabled', fontSize: 10 }}>
-									Локально
-								</Typography>
-							</Tooltip>
-						</Stack>
-
-						<Box sx={{ maxHeight: 400, overflowY: 'auto' }}>
-							{loading.has(rootPath) && !root ? (
-								<Box sx={{ p: 2, textAlign: 'center' }}>
-									<CircularProgress size={14} />
-								</Box>
-							) : (
-								renderLevel(rootPath, 0)
-							)}
-						</Box>
-
-						{root && (
-							<Stack
-								direction='row'
-								spacing={1}
-								sx={{ py: '4px', px: 1, borderTop: '1px solid', borderColor: 'divider' }}
+				<div className='flex-auto overflow-y-auto border-y border-border'>
+					{/* «Не знаю» и «пусто» — разные вещи. Показать «0 файлов» там, где мы
+					    просто не спрашивали, значит соврать. */}
+					{root && !root.known ? (
+						<div className='flex flex-col items-center gap-2 py-6'>
+							<CircleHelp size={20} strokeWidth={1} opacity={0.5} />
+							<span className='text-xs text-ws-4'>Этот проект ещё не синхронизирован — содержимое неизвестно</span>
+							<Button
+								variant='ghost'
+								size='sm'
+								className='text-primary'
+								onClick={() => {
+									if (projectId) void commands.storageCatchUp(projectId).then(() => load(rootPath));
+								}}
 							>
-								<Box sx={{ width: 24 }} />
-								<Typography variant='caption' sx={{ flex: 1, fontSize: 11 }}>
-									Всего
-								</Typography>
-								<Typography variant='caption' sx={{ ...num, fontSize: 11 }}>
-									{root.files}
-								</Typography>
-								<Typography variant='caption' sx={{ ...num, fontSize: 11 }}>
-									{humanSize(root.bytes)}
-								</Typography>
-								<Typography variant='caption' sx={{ ...num, fontSize: 11, color: 'success.main' }}>
-									{humanSize(root.localBytes)}
-								</Typography>
-							</Stack>
-						)}
-					</>
-				)}
+								Загрузить дерево
+							</Button>
+						</div>
+					) : (
+						<>
+							<div className='flex gap-2 border-b border-border px-2 py-1'>
+								<div className='w-6 shrink-0' />
+								<span className='flex-1 text-[0.625rem] text-ws-4'>Папка</span>
+								<span className={cn(NUM, 'text-[0.625rem] text-ws-4')}>Файлов</span>
+								<span className={cn(NUM, 'text-[0.625rem] text-ws-4')}>Размер</span>
+								<Tooltip>
+									<TooltipTrigger asChild>
+										<span className={cn(NUM, 'text-[0.625rem] text-ws-4')}>Локально</span>
+									</TooltipTrigger>
+									<TooltipContent side='bottom' className='text-xs'>
+										Сколько из этого уже скачано на этот компьютер
+									</TooltipContent>
+								</Tooltip>
+							</div>
+
+							<div className='max-h-[400px] overflow-y-auto'>
+								{loading.has(rootPath) && !root ? (
+									<div className='flex justify-center p-4'>
+										<Loader2 size={14} className='animate-spin text-primary' />
+									</div>
+								) : (
+									renderLevel(rootPath, 0)
+								)}
+							</div>
+
+							{root && (
+								<div className='flex gap-2 border-t border-border px-2 py-1'>
+									<div className='w-6 shrink-0' />
+									<span className='flex-1 text-[0.6875rem]'>Всего</span>
+									<span className={NUM}>{root.files}</span>
+									<span className={NUM}>{humanSize(root.bytes)}</span>
+									<span className={cn(NUM, 'text-success')}>{humanSize(root.localBytes)}</span>
+								</div>
+							)}
+						</>
+					)}
+				</div>
 			</DialogContent>
 		</Dialog>
 	);
 }
 
-const num = {
-	width: 68,
-	textAlign: 'right' as const,
-	fontSize: 11,
-	fontVariantNumeric: 'tabular-nums' as const,
-};
+/** Числовая колонка: ширина под «999.9 ГБ», цифры одной ширины. */
+const NUM = 'w-[4.25rem] shrink-0 text-right text-[0.6875rem] tabular-nums';

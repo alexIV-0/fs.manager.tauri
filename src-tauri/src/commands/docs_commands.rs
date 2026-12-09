@@ -19,10 +19,7 @@ pub struct DocSection {
 }
 
 fn is_safe_segment(s: &str) -> bool {
-    !s.is_empty()
-        && !s.contains('/')
-        && !s.contains('\\')
-        && !s.contains("..")
+    !s.is_empty() && !s.contains('/') && !s.contains('\\') && !s.contains("..")
 }
 
 fn docs_root(app: &tauri::AppHandle) -> Option<PathBuf> {
@@ -30,7 +27,10 @@ fn docs_root(app: &tauri::AppHandle) -> Option<PathBuf> {
     #[cfg(debug_assertions)]
     {
         let manifest_dir = env!("CARGO_MANIFEST_DIR");
-        let candidate = PathBuf::from(manifest_dir).join("..").join("public").join("docs");
+        let candidate = PathBuf::from(manifest_dir)
+            .join("..")
+            .join("public")
+            .join("docs");
         if candidate.exists() {
             return Some(candidate);
         }
@@ -87,7 +87,10 @@ pub fn docs_list(app: tauri::AppHandle) -> Result<Vec<DocSection>, String> {
                 if !fname.to_lowercase().ends_with(".md") {
                     continue;
                 }
-                let display = fname.trim_end_matches(".md").trim_end_matches(".MD").to_string();
+                let display = fname
+                    .trim_end_matches(".md")
+                    .trim_end_matches(".MD")
+                    .to_string();
                 files.push(DocFile {
                     name: display,
                     file_name: fname,

@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
-import { Box, TextField, Typography } from '@mui/material';
-import { greyColor } from '@/Store/Color/grayColor';
-import MyTooltip from '@/MAIN_WIN/Universal/MyTooltip';
+import { Input } from '@kit/ui/input';
+import { NumberInput } from '@kit/ui/number-input';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
+import { HelpCircle } from 'lucide-react';
 
 // Универсальная строка настройки с выравниванием значений по одной вертикали:
 //
@@ -48,145 +48,84 @@ const DEFAULT_UNIT_WIDTH = 70;
 // Резервируется даже если trailing пустой, чтобы значение не смещалось.
 const TRAILING_WIDTH = 28;
 
-const numberFieldSx = (greyLight: string, greyHover: string, width: number) => ({
-	width,
-	'& .MuiInput-underline:before': { borderBottomColor: greyLight },
-	'& .MuiInput-underline:hover:not(.Mui-disabled):before': {
-		borderBottomColor: greyHover,
-	},
-	'& input': {
-		textAlign: 'right' as const,
-		fontSize: '0.92rem',
-		padding: '2px 0',
-	},
-	// прячем стрелочки у number-input
-	'& input[type=number]': { MozAppearance: 'textfield' },
-	'& input[type=number]::-webkit-inner-spin-button': {
-		WebkitAppearance: 'none',
-		margin: 0,
-	},
-	'& input[type=number]::-webkit-outer-spin-button': {
-		WebkitAppearance: 'none',
-		margin: 0,
-	},
-});
+// Дробные значения допустимы (минуты сканов — 0.5 = 30 сек), поэтому знаки после точки есть у всех строк.
+const NUMBER_DECIMALS = 3;
+
+/** Маленький «?» с подсказкой. Ставится в строке настроек рядом с параметром. */
+export function SettingHint({ text, size = 13 }: { text: string; size?: number }) {
+	if (!text) return null;
+	return (
+		<Tooltip delayDuration={300}>
+			<TooltipTrigger asChild>
+				<span className='ml-1 inline-flex cursor-help items-center text-ws-5 hover:text-ws-3'>
+					<HelpCircle size={size} strokeWidth={1.6} />
+				</span>
+			</TooltipTrigger>
+			<TooltipContent side='top' className='max-w-sm text-xs'>
+				{text}
+			</TooltipContent>
+		</Tooltip>
+	);
+}
 
 export default function MySettingRow(props: Props) {
 	const { label, tooltip, unit, valueWidth = DEFAULT_VALUE_WIDTH, unitWidth = DEFAULT_UNIT_WIDTH, trailing } = props;
 
-	const greyLight = greyColor(30);
-	const greyHover = greyColor(55);
-
-	const numericValue = props.type === 'number' ? props.value : 0;
-	const [numLocal, setNumLocal] = useState(props.type === 'number' ? String(props.value) : '');
-	useEffect(() => {
-		if (props.type === 'number') setNumLocal(Number.isFinite(props.value) ? String(props.value) : '');
-	}, [numericValue]);
-
-	const commitNum = () => {
+	// Пустое поле при выходе — 0 (как было: Number('') === 0), не меньше min.
+	const commitNum = (n: number | null) => {
 		if (props.type !== 'number') return;
-		const n = Number(numLocal);
-		if (Number.isFinite(n)) props.onChange(Math.max(props.min ?? 0, n));
-		else setNumLocal(Number.isFinite(props.value) ? String(props.value) : '');
+		props.onChange(Math.max(props.min ?? 0, n ?? 0));
 	};
 
 	let field: React.ReactNode;
 	if (props.type === 'number') {
 		field = (
-			<TextField
-				variant='standard'
-				type='number'
-				value={numLocal}
-				onChange={(e) => setNumLocal(e.target.value)}
-				onBlur={commitNum}
-				onKeyDown={(e) => { if (e.key === 'Enter') commitNum(); }}
-				sx={numberFieldSx(greyLight, greyHover, valueWidth)}
-			/>
+			<div style={{ width: valueWidth }}>
+				<NumberInput
+					value={Number.isFinite(props.value) ? props.value : null}
+					onCommit={commitNum}
+					min={props.min ?? 0}
+					decimals={NUMBER_DECIMALS}
+					// Пустое поле после выхода значит наименьшее значение — его и показываем подсказкой.
+					placeholder={String(Math.max(props.min ?? 0, 0))}
+					className='h-6 w-full text-sm'
+					inputClassName='px-0 text-right'
+				/>
+			</div>
 		);
 	} else if (props.type === 'text') {
 		field = (
-			<TextField
-				variant='standard'
+			<Input
 				value={props.value}
 				placeholder={props.placeholder}
 				onChange={(e) => props.onChange(e.target.value)}
-				sx={{
-					width: valueWidth,
-					'& .MuiInput-underline:before': { borderBottomColor: greyLight },
-					'& input': {
-						textAlign: 'right' as const,
-						fontSize: '0.92rem',
-						padding: '2px 0',
-					},
-				}}
+				className='h-6 px-0 py-0.5 text-right text-sm md:text-sm'
+				style={{ width: valueWidth }}
 			/>
 		);
 	} else {
-		field = <Box sx={{ width: valueWidth, display: 'flex', justifyContent: 'flex-end' }}>{props.node}</Box>;
+		field = (
+			<div className='flex justify-end' style={{ width: valueWidth }}>
+				{props.node}
+			</div>
+		);
 	}
 
 	return (
-		<Box
-			sx={{
-				display: 'flex',
-				alignItems: 'flex-end',
-				gap: 0.5,
-				py: 0.25,
-				minHeight: 24,
-				px: 0.75,
-				mx: -0.75, // компенсируем padding, чтобы раскладка сохранилась
-				borderRadius: '3px',
-				transition: 'background-color 120ms ease',
-				'&:hover': {
-					backgroundColor: 'rgba(255, 255, 255, 0.025)',
-				},
-				'&:focus-within': {
-					backgroundColor: 'rgba(255, 255, 255, 0.05)',
-				},
-			}}
-		>
-			<Typography
-				component='div'
-				sx={{
-					color: greyColor(75),
-					fontSize: '0.92rem',
-					lineHeight: 1.3,
-					flex: '0 0 auto',
-				}}
-			>
-				{label}
-			</Typography>
-			{tooltip && <MyTooltip text={tooltip} />}
-			<Box
-				sx={{
-					flex: 1,
-					borderBottom: `1px dotted ${greyColor(22)}`,
-					mx: 0.75,
-					mb: '4px',
-					minWidth: 12,
-				}}
-			/>
-			<Box sx={{ flex: `0 0 ${valueWidth}px`, display: 'flex', justifyContent: 'flex-end' }}>{field}</Box>
-			<Box
-				sx={{
-					flex: `0 0 ${unitWidth}px`,
-					pl: 0.75,
-					display: 'flex',
-					alignItems: 'center',
-				}}
-			>
-				{unit && <Typography sx={{ color: greyColor(55), fontSize: '0.85rem' }}>{unit}</Typography>}
-			</Box>
-			<Box
-				sx={{
-					flex: `0 0 ${TRAILING_WIDTH}px`,
-					display: 'flex',
-					justifyContent: 'center',
-					alignItems: 'center',
-				}}
-			>
+		// -mx компенсирует px, чтобы раскладка сохранилась
+		<div className='-mx-1.5 flex min-h-6 items-end gap-1 rounded px-1.5 py-0.5 transition-colors duration-100 focus-within:bg-foreground/[0.05] hover:bg-foreground/[0.025]'>
+			<div className='flex-none text-sm leading-[1.3] text-ws-2'>{label}</div>
+			{tooltip && <SettingHint text={tooltip} />}
+			<div className='mx-1.5 mb-1 min-w-3 flex-1 border-b border-dotted border-border/70' />
+			<div className='flex justify-end' style={{ flex: `0 0 ${valueWidth}px` }}>
+				{field}
+			</div>
+			<div className='flex items-center pl-1.5' style={{ flex: `0 0 ${unitWidth}px` }}>
+				{unit && <span className='text-[0.85rem] text-ws-4'>{unit}</span>}
+			</div>
+			<div className='flex items-center justify-center' style={{ flex: `0 0 ${TRAILING_WIDTH}px` }}>
 				{trailing}
-			</Box>
-		</Box>
+			</div>
+		</div>
 	);
 }

@@ -57,6 +57,30 @@ if (!pluginName) {
 	process.exit(1);
 }
 
+// Необязательные флаги сборки v1 (их используют build-system-plugins.mjs — системные
+// плагины в ресурсы установщика — и release-legacy-plugins.mjs — старые линии v1 в каталог):
+//   --out-root <dir>  куда класть <id>@<version>/ вместо distr-plugins/
+//   --release         без путей машины сборщика: без inline-карты исходников,
+//                     заголовки модулей (`// src/Utils/…`) — от корня (текущего
+//                     каталога), node_modules-ссылка не раскрывается в реальный путь
+//                     (preserveSymlinks) — как выпускная сборка v2 (releaseCodeOptions
+//                     в build-plugin-v2.js). Тот же исходник из любой папки — те же байты.
+const extraArgs = process.argv.slice(3);
+let outRoot = null;
+let releaseBuild = false;
+for (let i = 0; i < extraArgs.length; i++) {
+	if (extraArgs[i] === '--out-root') outRoot = extraArgs[++i];
+	else if (extraArgs[i] === '--release') releaseBuild = true;
+	else {
+		console.error(`❌ Неизвестный аргумент: ${extraArgs[i]}`);
+		process.exit(1);
+	}
+}
+if (extraArgs.includes('--out-root') && !outRoot) {
+	console.error('❌ --out-root требует папку');
+	process.exit(1);
+}
+
 if (pluginName.startsWith('_')) {
 	console.log(`⏭️  Skipping ${pluginName} (starts with _)`);
 	process.exit(0);
@@ -67,7 +91,29 @@ const pluginDevPath = path.join(root, 'plugins-dev', pluginName);
 const manifestPath = path.join(pluginDevPath, 'plugin.json');
 
 const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf-8'));
-const outDir = path.join(root, 'distr-plugins', `${manifest.id}@${manifest.version}`);
+
+// Формат v2 (openspec/changes/add-portable-plugins) собирается своим путём:
+// node.ts → node.json, run.ts → run.js и т. д. Ниже — v1, без изменений.
+if (manifest.apiVersion === 2 && (outRoot || releaseBuild)) {
+	console.error('❌ --out-root/--release — только для сборки v1 (системные плагины); v2 выпускает release-plugins.mjs');
+	process.exit(1);
+}
+
+if (manifest.apiVersion === 2) {
+	const { buildPluginV2, BuildError } = await import('./build-plugin-v2.js');
+	console.log(`🔨 Building plugin v2: ${manifest.id}@${manifest.version}`);
+	try {
+		const { outDir, files } = await buildPluginV2({ root, pluginDir: pluginDevPath, manifest });
+		const extra = Object.keys(files);
+		console.log(`✅ Done: ${outDir}${extra.length ? ` (+ ${extra.join(', ')})` : ''}`);
+		process.exit(0);
+	} catch (e) {
+		console.error(`❌ ${manifest.id}@${manifest.version}:\n${e instanceof BuildError ? e.message : (e?.stack ?? e)}`);
+		process.exit(1);
+	}
+}
+
+const outDir = path.join(outRoot ? path.resolve(root, outRoot) : path.join(root, 'distr-plugins'), `${manifest.id}@${manifest.version}`);
 
 await fs.mkdir(outDir, { recursive: true });
 
@@ -93,7 +139,8 @@ await esbuild.build({
 	format: 'esm',
 	// 'inline' (а не true): карта вшивается в .js как data-URI, отдельный .js.map не создаётся.
 	// Иначе бандл ссылается на //# sourceMappingURL=*.js.map, а plugin://-протокол .map не отдаёт → 404.
-	sourcemap: 'inline',
+	sourcemap: releaseBuild ? false : 'inline',
+	...(releaseBuild ? { absWorkingDir: root, preserveSymlinks: true } : {}),
 
 	treeShaking: true,
 	minify: false,

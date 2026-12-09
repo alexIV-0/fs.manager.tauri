@@ -2,9 +2,10 @@ import { JsonNavigatorProperty, CustomNodeData, Property, isDynamicProperty, isP
 import { commands, unwrap } from '@/Utils/specta';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { useCascadeValidation } from '@/NODE_WIN/hooks/useCascadeValidation';
-import { greyColor } from '@/Store/Color/grayColor';
 import { usePathStore } from '@/Store/Node/usePathStore';
-import { Box, InputBase, List, ListItem, ListItemButton, Paper, Popper, Stack, Typography } from '@mui/material';
+import { cn } from '@kit/ui/cn';
+import { Input } from '@kit/ui/input';
+import { Popover, PopoverAnchor, PopoverContent } from '@kit/ui/popover';
 import { useEdges, useNodesData, useReactFlow, useStore, useUpdateNodeInternals } from '@xyflow/react';
 import { ChevronRight, Braces, FileJson, Brackets, Search } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -420,253 +421,182 @@ function JsonNavigator({ property, onChange }: JsonNavigatorProps) {
 		});
 	}, [nodeId, property.id, reactFlow, handleEdgeRemoval, handleNodePropertyChange, updateNodeInternals]);
 
-	const borderColor = greyColor(25);
-	const bgColor = greyColor(15);
-	const hoverColor = greyColor(22);
-	const segColor = greyColor(80);
-	const sepColor = greyColor(40);
-	const typeColor = '#4a9eff';
-
 	const hasNextLevel = jsonData && keySegments.length > 0 && getKeysAtPath(jsonData, keySegments).length > 0;
 	const isAtLeaf = jsonData && keySegments.length > 0 && !hasNextLevel;
 
 	const searchResults = useMemo(() => (jsonData && searchQuery.length >= 2 ? searchJson(jsonData, searchQuery) : []), [jsonData, searchQuery]);
 	const isSearchActive = searchQuery.length >= 2;
 
+	// Строка выпадашки: ключ или найденный путь.
+	const ITEM_CLASS = 'flex w-full cursor-pointer items-center gap-2 px-3 py-[3px] text-ws-2 hover:bg-ws-hover hover:text-ws-1';
+
 	return (
-		<Stack direction='column' px='12px' className='nodrag' gap={0.5}>
-			<Stack direction='row' alignItems='center' gap={1}>
+		<div className='nodrag flex flex-col gap-1 px-3'>
+			<div className='relative flex items-center gap-2'>
 				{property.isInput && <InputHandle property={property} />}
 				<PropertyLabelEditor label={controlProps?.label ?? ''} canRename={canRename} onSave={handleSaveLabel} />
 				<TooltipOrDelete isDynamic={isDynamic} tooltip={tooltip} onDelete={handleDelete} property={property} />
-			</Stack>
+			</div>
 
-			{jsonLoadError && (
-				<Typography sx={{ fontSize: '1rem', color: greyColor(45), fontStyle: 'italic', px: '4px' }}>{jsonLoadError}</Typography>
-			)}
+			{jsonLoadError && <span className='px-1 text-sm italic text-ws-4'>{jsonLoadError}</span>}
 
-			<Box
-				ref={containerRef}
-				onClick={handleAppendClick}
-				sx={{
-					display: 'flex',
-					alignItems: 'center',
-					flexWrap: 'wrap',
-					gap: '2px',
-					minHeight: 32,
-					px: 1,
-					py: '4px',
-					border: `1px solid ${borderColor}`,
-					borderRadius: '4px',
-					backgroundColor: bgColor,
-					cursor: jsonData ? 'pointer' : 'default',
-					userSelect: 'none',
-					opacity: jsonData ? 1 : 0.5,
-				}}
-			>
-				{keySegments.length === 0 && (
-					<Typography sx={{ fontSize: '1.1rem', color: greyColor(40), flex: 1, pointerEvents: 'none' }}>
-						{jsonData ? 'Click to select key...' : 'Waiting for JSON...'}
-					</Typography>
-				)}
-
-				{keySegments.map((seg, i) => {
-					const isActive = activeKeyIndex === i;
-					const parentIsArr = i > 0 && isArrayAtPath(jsonData, keySegments.slice(0, i));
-					const displaySeg = parentIsArr ? `[${seg}]` : seg;
-					const segIsArr = isArrayAtPath(jsonData, keySegments.slice(0, i + 1));
-					return (
-						<Box key={i} sx={{ display: 'flex', alignItems: 'center', gap: '2px' }}>
-							{i > 0 && <ChevronRight size={12} color={sepColor} style={{ flexShrink: 0 }} />}
-							<Box
-								onClick={(e) => handleKeySegmentClick(i, e)}
-								sx={{
-									px: '4px',
-									py: '1px',
-									borderRadius: '3px',
-									fontSize: '1.1rem',
-									color: isActive ? '#fff' : segColor,
-									backgroundColor: isActive ? greyColor(35) : 'transparent',
-									cursor: jsonData ? 'pointer' : 'default',
-									display: 'flex',
-									alignItems: 'center',
-									gap: '4px',
-									'&:hover': jsonData ? { backgroundColor: greyColor(28), color: '#fff' } : {},
-									transition: 'background-color 0.15s',
-								}}
-							>
-								{i === 0 &&
-									(segIsArr ? (
-										<Brackets size={12} color={greyColor(50)} style={{ flexShrink: 0 }} />
-									) : (
-										<Braces size={12} color={greyColor(50)} style={{ flexShrink: 0 }} />
-									))}
-								{displaySeg}
-							</Box>
-						</Box>
-					);
-				})}
-
-				{/* Следующий уровень: стрелка если есть дети, :type если лист */}
-				{hasNextLevel && (
-					<Box onClick={(e) => e.stopPropagation()} sx={{ px: '2px', display: 'flex', alignItems: 'center', color: greyColor(35) }}>
-						<ChevronRight size={12} />
-					</Box>
-				)}
-				{isAtLeaf && inputType && (
-					<Typography sx={{ fontSize: '1rem', color: typeColor, fontStyle: 'italic', ml: '2px', pointerEvents: 'none' }}>
-						:{inputType}
-					</Typography>
-				)}
-			</Box>
-
-			{/* Backdrop — блокирует скролл канваса и клики вне дропдауна */}
-			{activeKeyIndex !== null && (
-				<Box onMouseDown={() => closeDropdown()} onWheel={(e) => e.stopPropagation()} sx={{ position: 'fixed', inset: 0, zIndex: 1299 }} />
-			)}
-
-			<Popper
-				open={activeKeyIndex !== null && Boolean(anchorEl)}
-				anchorEl={containerRef.current}
-				placement='bottom-start'
-				style={{ zIndex: 1300, width: containerRef.current?.offsetWidth }}
-				modifiers={[{ name: 'offset', options: { offset: [0, 4] } }]}
-			>
-				<Paper
-					ref={popperRef}
-					className='nowheel'
-					sx={{
-						width: '100%',
-						maxHeight: 320,
-						display: 'flex',
-						flexDirection: 'column',
-						backgroundColor: greyColor(18),
-						border: `1px solid ${borderColor}`,
-						transform: `scale(${zoom}) !important`,
-						transformOrigin: 'top left',
-					}}
-				>
-					{/* Поиск */}
-					<Box
-						sx={{
-							display: 'flex',
-							alignItems: 'center',
-							gap: 1,
-							px: 1.5,
-							py: 0.75,
-							borderBottom: `1px solid ${borderColor}`,
-						}}
+			{/* Закрытие — подложкой ниже и слушателем mousedown на документе, поэтому свои закрытия
+			    Radix выключены. Фокус в поиск ставит эффект выше, не Radix. */}
+			<Popover open={activeKeyIndex !== null && Boolean(anchorEl)}>
+				<PopoverAnchor asChild>
+					<div
+						ref={containerRef}
+						onClick={handleAppendClick}
+						className={cn(
+							'flex min-h-8 select-none flex-wrap items-center gap-0.5 rounded border border-foreground/10 bg-ws-control px-2 py-1',
+							jsonData ? 'cursor-pointer' : 'cursor-default opacity-50',
+						)}
 					>
-						<Search size={13} color={greyColor(50)} style={{ flexShrink: 0 }} />
-						<InputBase
-							inputRef={searchInputRef}
-							value={searchQuery}
-							onChange={(e) => setSearchQuery(e.target.value)}
-							placeholder='Search keys & values...'
-							onMouseDown={(e) => e.stopPropagation()}
-							sx={{ fontSize: '1.05rem', color: segColor, flex: 1, '& input': { padding: 0 } }}
-						/>
-					</Box>
+						{keySegments.length === 0 && (
+							<span className='pointer-events-none flex-1 text-sm text-ws-5'>
+								{jsonData ? 'Click to select key...' : 'Waiting for JSON...'}
+							</span>
+						)}
 
-					<List dense disablePadding sx={{ overflowY: 'auto', flex: 1 }}>
-						{isSearchActive ? (
-							searchResults.length === 0 ? (
-								<ListItem>
-									<Typography sx={{ fontSize: '1rem', color: greyColor(45), fontStyle: 'italic', py: 0.5 }}>No results</Typography>
-								</ListItem>
-							) : (
-								searchResults.map((result, idx) => (
-									<ListItem key={idx} disablePadding>
-										<ListItemButton
+						{keySegments.map((seg, i) => {
+							const isActive = activeKeyIndex === i;
+							const parentIsArr = i > 0 && isArrayAtPath(jsonData, keySegments.slice(0, i));
+							const displaySeg = parentIsArr ? `[${seg}]` : seg;
+							const segIsArr = isArrayAtPath(jsonData, keySegments.slice(0, i + 1));
+							return (
+								<div key={i} className='flex items-center gap-0.5'>
+									{i > 0 && <ChevronRight size={12} className='shrink-0 text-ws-5' />}
+									<div
+										onClick={(e) => handleKeySegmentClick(i, e)}
+										className={cn(
+											'flex items-center gap-1 rounded-sm px-1 py-px text-sm',
+											isActive ? 'bg-ws-select/35 text-ws-1' : 'text-ws-2',
+											jsonData ? 'cursor-pointer hover:bg-ws-hover hover:text-ws-1' : 'cursor-default',
+										)}
+									>
+										{i === 0 &&
+											(segIsArr ? (
+												<Brackets size={12} className='shrink-0 text-ws-4' />
+											) : (
+												<Braces size={12} className='shrink-0 text-ws-4' />
+											))}
+										{displaySeg}
+									</div>
+								</div>
+							);
+						})}
+
+						{/* Следующий уровень: стрелка если есть дети, :type если лист */}
+						{hasNextLevel && (
+							<div onClick={(e) => e.stopPropagation()} className='flex items-center px-0.5 text-ws-5'>
+								<ChevronRight size={12} />
+							</div>
+						)}
+						{isAtLeaf && inputType && <span className='pointer-events-none ml-0.5 text-sm italic text-primary'>:{inputType}</span>}
+					</div>
+				</PopoverAnchor>
+
+				{/* Backdrop — блокирует скролл канваса и клики вне дропдауна */}
+				{activeKeyIndex !== null && (
+					<div onMouseDown={() => closeDropdown()} onWheel={(e) => e.stopPropagation()} className='fixed inset-0 z-[1299]' />
+				)}
+
+				{/* Внешний слой — только место (ширина поля без масштаба); видимая выпадашка внутри
+				    масштабирована под zoom холста от левого верхнего угла — как раньше в Popper. */}
+				<PopoverContent
+					side='bottom'
+					align='start'
+					sideOffset={4}
+					className='z-[1300] w-auto rounded-none border-0 bg-transparent p-0 shadow-none'
+					style={{ width: containerRef.current?.offsetWidth }}
+					onOpenAutoFocus={(e) => e.preventDefault()}
+					onCloseAutoFocus={(e) => e.preventDefault()}
+					onInteractOutside={(e) => e.preventDefault()}
+					onEscapeKeyDown={(e) => e.preventDefault()}
+				>
+					<div
+						ref={popperRef}
+						className='nowheel flex max-h-[320px] w-full flex-col overflow-hidden rounded-md border border-foreground/10 bg-popover text-popover-foreground'
+						style={{ transform: `scale(${zoom})`, transformOrigin: 'top left' }}
+					>
+						{/* Поиск */}
+						<div className='flex items-center gap-2 border-b border-foreground/10 px-3 py-1.5'>
+							<Search size={13} className='shrink-0 text-ws-4' />
+							<Input
+								ref={searchInputRef}
+								value={searchQuery}
+								onChange={(e) => setSearchQuery(e.target.value)}
+								placeholder='Search keys & values...'
+								onMouseDown={(e) => e.stopPropagation()}
+								className='h-auto flex-1 border-0 bg-transparent p-0 text-sm text-ws-2 placeholder:text-ws-5 md:text-sm'
+							/>
+						</div>
+
+						<div className='flex-1 overflow-y-auto'>
+							{isSearchActive ? (
+								searchResults.length === 0 ? (
+									<div className='px-3 py-2 text-sm italic text-ws-4'>No results</div>
+								) : (
+									searchResults.map((result, idx) => (
+										<div
+											key={idx}
 											onMouseDown={(e) => {
 												e.preventDefault();
 												handleSelectSearchResult(result);
 											}}
-											sx={{
-												gap: 1,
-												py: '3px',
-												color: segColor,
-												'&:hover': { backgroundColor: hoverColor, color: '#fff' },
-											}}
+											className={ITEM_CLASS}
 										>
 											{result.isLeaf ? (
-												<FileJson size={13} color={greyColor(45)} style={{ flexShrink: 0 }} />
+												<FileJson size={13} className='shrink-0 text-ws-4' />
 											) : (
-												<Braces size={13} color={greyColor(55)} style={{ flexShrink: 0 }} />
+												<Braces size={13} className='shrink-0 text-ws-3' />
 											)}
-											<Box sx={{ flex: 1, minWidth: 0 }}>
-												<Typography sx={{ fontSize: '1.05rem', lineHeight: 1.3 }}>{result.displayPath}</Typography>
+											<div className='min-w-0 flex-1'>
+												<div className='text-sm leading-tight'>{result.displayPath}</div>
 												{result.valuePreview && (
-													<Typography
-														sx={{
-															fontSize: '0.9rem',
-															color: typeColor,
-															lineHeight: 1.2,
-															opacity: 0.8,
-														}}
-														noWrap
-													>
-														{result.valuePreview}
-													</Typography>
+													<div className='truncate text-xs leading-tight text-primary opacity-80'>{result.valuePreview}</div>
 												)}
-											</Box>
-										</ListItemButton>
-									</ListItem>
-								))
-							)
-						) : (
-							dropdownKeys.map((key) => {
-								const parentPath = keySegments.slice(0, activeKeyIndex ?? 0);
-								const parentIsArray = isArrayAtPath(jsonData, parentPath);
-								const pathToKey = [...parentPath, key];
-								const valType = getValueType(jsonData, pathToKey);
-								const isObj = valType === 'object';
-								const isArr = valType === 'array';
-								const displayKey = parentIsArray ? `[${key}]` : key;
+											</div>
+										</div>
+									))
+								)
+							) : (
+								dropdownKeys.map((key) => {
+									const parentPath = keySegments.slice(0, activeKeyIndex ?? 0);
+									const parentIsArray = isArrayAtPath(jsonData, parentPath);
+									const pathToKey = [...parentPath, key];
+									const valType = getValueType(jsonData, pathToKey);
+									const isObj = valType === 'object';
+									const isArr = valType === 'array';
+									const displayKey = parentIsArray ? `[${key}]` : key;
 
-								return (
-									<ListItem key={key} disablePadding>
-										<ListItemButton
+									return (
+										<div
+											key={key}
 											onMouseDown={(e) => {
 												e.preventDefault();
 												handleSelectKey(key);
 											}}
-											sx={{
-												gap: 1,
-												py: '3px',
-												color: segColor,
-												'&:hover': { backgroundColor: hoverColor, color: '#fff' },
-											}}
+											className={ITEM_CLASS}
 										>
 											{isArr ? (
-												<Brackets size={13} color={greyColor(55)} style={{ flexShrink: 0 }} />
+												<Brackets size={13} className='shrink-0 text-ws-3' />
 											) : isObj ? (
-												<Braces size={13} color={greyColor(55)} style={{ flexShrink: 0 }} />
+												<Braces size={13} className='shrink-0 text-ws-3' />
 											) : (
-												<FileJson size={13} color={greyColor(45)} style={{ flexShrink: 0 }} />
+												<FileJson size={13} className='shrink-0 text-ws-4' />
 											)}
-											<Typography sx={{ fontSize: '1.1rem', lineHeight: 1.4, flex: 1 }}>{displayKey}</Typography>
-											{!isObj && (
-												<Typography
-													sx={{
-														fontSize: '0.95rem',
-														color: typeColor,
-														fontStyle: 'italic',
-														flexShrink: 0,
-													}}
-												>
-													{valType}
-												</Typography>
-											)}
-										</ListItemButton>
-									</ListItem>
-								);
-							})
-						)}
-					</List>
-				</Paper>
-			</Popper>
-		</Stack>
+											<span className='flex-1 text-sm leading-snug'>{displayKey}</span>
+											{!isObj && <span className='shrink-0 text-xs italic text-primary'>{valType}</span>}
+										</div>
+									);
+								})
+							)}
+						</div>
+					</div>
+				</PopoverContent>
+			</Popover>
+		</div>
 	);
 }
 

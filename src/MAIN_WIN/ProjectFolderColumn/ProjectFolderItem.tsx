@@ -4,7 +4,11 @@ import { useColumnFocus_store } from '@/Store/MainWin/columnFocus_store';
 import { mainFolders_stor } from '@/Store/MainWin/mainFolders_store';
 import { prefetchDir, invalidateDirCache } from '@/Store/helpers/readDirContent';
 import { useColumnView_Store } from '@/Store/MainWin/useColumnView_store';
-import { ListItem, Checkbox, ListItemText, IconButton, TextField, Tooltip, Box } from '@mui/material';
+import { Button } from '@kit/ui/button';
+import { Checkbox } from '@kit/ui/checkbox';
+import { Input } from '@kit/ui/input';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
+import { cn } from '@kit/ui/cn';
 import { Archive, Settings, Workflow } from 'lucide-react';
 import { memo, useEffect, useRef, useState } from 'react';
 import useFoldersFromLS from '../hooks/useFoldersFromLS';
@@ -422,16 +426,13 @@ export const ProjectFolderItem = memo(function ProjectFolderItem({
 
 	return (
 		<>
-			<ListItem
+			<li
 				ref={listItemRef}
-				disablePadding
-				sx={{
-					height: '34px',
-					backgroundColor: isActive ? (isColumnFocused ? '#007bff4c' : 'rgba(150,150,150,0.22)') : 'transparent',
-					position: 'relative',
-					'&:hover': { backgroundColor: isActive && isColumnFocused ? '#007bff5c' : '#ffffff0b' },
-					'&:hover .removeProjectButton': { opacity: 1 },
-				}}
+				className={cn(
+					'group relative flex h-[34px] w-full items-center text-left',
+					isActive ? (isColumnFocused ? 'bg-primary/30' : 'bg-muted-foreground/[0.22]') : 'bg-transparent',
+					isActive && isColumnFocused ? 'hover:bg-primary/35' : 'hover:bg-ws-1/[0.04]',
+				)}
 				onClick={handleMainClick}
 				onContextMenu={(e) => handleContextMenu(e, handleMainClick)}
 				onMouseEnter={handleMouseEnter}
@@ -442,71 +443,67 @@ export const ProjectFolderItem = memo(function ProjectFolderItem({
 						e.stopPropagation();
 						toggleState(onOffVal);
 					}}
+					className='mx-3'
 				/>
 				{/* Архивный проект: обработка по нему не запускается вообще, и это должно
 			    быть видно до того, как человек начнёт искать, почему ничего не
 			    происходит. Значок перед именем, приглушённый — состояние, а не
 			    предупреждение: архив это нормальное положение дел. */}
 				{isArchived && (
-					<Tooltip title='В архиве на сайте — обработка не запускается' arrow>
-						<Archive size={18} strokeWidth={2} style={{ marginRight: 10, flexShrink: 0, opacity: 0.55 }} />
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Archive size={18} strokeWidth={2} className='mr-2.5 shrink-0 opacity-[0.55]' />
+						</TooltipTrigger>
+						<TooltipContent side='bottom' className='text-xs'>
+							В архиве на сайте — обработка не запускается
+						</TooltipContent>
 					</Tooltip>
 				)}
 				{(isAutomation || cloudInfo?.isAutomation) && !isEditing && (
-					<Tooltip title='Папка автоматики: в ней собран процесс обработки' arrow>
-						<Workflow size={14} strokeWidth={1.5} style={{ marginRight: 6, flexShrink: 0, opacity: 0.55 }} />
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Workflow size={14} strokeWidth={1.5} className='mr-1.5 shrink-0 opacity-[0.55]' />
+						</TooltipTrigger>
+						<TooltipContent side='bottom' className='text-xs'>
+							Папка автоматики: в ней собран процесс обработки
+						</TooltipContent>
 					</Tooltip>
 				)}
 				{isEditing ? (
-					<TextField
+					<Input
 						{...inputProps}
 						onKeyDown={(e) => {
 							inputProps.onKeyDown(e);
 							e.stopPropagation();
 						}}
-						variant='standard'
-						size='small'
 						onFocus={(e) => e.target.select()}
-						sx={{ flex: 1 }}
+						className='h-7 min-w-0 flex-1 px-0 py-0 text-base md:text-base'
 					/>
 				) : (
-					<ListItemText
+					<div
 						onDoubleClick={startEditing}
-						sx={{
-							whiteSpace: 'nowrap',
-							textOverflow: 'ellipsis',
-							width: '100%',
-							overflow: 'hidden',
-							cursor: 'pointer',
-							...(isActive && { '& .MuiListItemText-primary': { color: '#64afffff', fontWeight: 600 } }),
-						}}
+						className={cn(
+							'my-1 w-full min-w-0 flex-auto cursor-pointer truncate text-base',
+							isActive && 'font-semibold text-primary',
+						)}
 					>
 						{/* Облачный проект — имя с сайта (каталог может нести метку
 						    создателя), метка — серым рядом, как команда у владельца. */}
 						{cloudInfo?.name ?? name}
 						{cloudInfo?.creatorTag && (
-							<Box component='span' sx={{ ml: 0.75, color: 'text.disabled', fontSize: 11, fontWeight: 400 }}>
-								{cloudInfo.creatorTag}
-							</Box>
+							<span className='ml-1.5 text-[0.6875rem] font-normal text-ws-4'>{cloudInfo.creatorTag}</span>
 						)}
-					</ListItemText>
+					</div>
 				)}
-				<IconButton
-					className='removeProjectButton'
-					sx={{
-						p: '1px',
-						position: 'absolute',
-						top: '50%',
-						right: '2px',
-						transform: 'translateY(-50%)',
-						opacity: 0,
-						transition: 'opacity 0.3s',
-					}}
+				<Button
+					variant='ghost'
+					size='icon'
+					className='absolute right-[2px] top-1/2 h-auto w-auto -translate-y-1/2 rounded-full p-px text-ws-1 opacity-0 transition-opacity duration-300 hover:bg-ws-1/10 hover:text-ws-1 group-hover:opacity-100 [&_svg]:size-auto'
 					onClick={openOptions}
 				>
 					<Settings strokeWidth={1} size={20} />
-				</IconButton>
-			</ListItem>
+				</Button>
+			</li>
 
 			<FileFolderContextMenu
 				menuId={menuId}

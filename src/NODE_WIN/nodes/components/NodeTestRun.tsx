@@ -1,4 +1,5 @@
-import { IconButton, Tooltip } from '@mui/material';
+import { Button } from '@kit/ui/button';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
 import { useReactFlow, useStore } from '@xyflow/react';
 import { Database, Play } from 'lucide-react';
 import { memo, useCallback } from 'react';
@@ -24,6 +25,11 @@ function signaturesFor(nodes: any[], edges: any[], item: string): Map<string, st
 	sigMemo = { nodes, edges, item, sigs: computeSignatures(nodes, edges, item) };
 	return sigMemo.sigs;
 }
+
+// Кнопка-иконка шапки — тот же вид, что у кнопок в NodeHeader: притушена до наведения,
+// без фона и масштаба на нажатие, фокус — обводкой (тени внутри ноды гасит node-win.css).
+const HEADER_ICON_BUTTON =
+	'h-[26px] w-[26px] rounded-full p-0 opacity-55 hover:bg-transparent hover:opacity-100 active:scale-100 disabled:opacity-30 focus-visible:outline focus-visible:outline-1 focus-visible:outline-current [&_svg]:size-auto';
 
 function NodeTestRun({ textColor }: { textColor: string }) {
 	const nodeId = useNodeContext();
@@ -54,26 +60,38 @@ function NodeTestRun({ textColor }: { textColor: string }) {
 	return (
 		<>
 			{cacheState && (
-				<Tooltip
-					title={
-						cacheState === 'fresh'
-							? 'Результат запомнен — при тестовом запуске ниже по цепочке эта нода не пересчитывается'
-							: 'Настройки или вход изменились — при следующем тесте нода пересчитается'
-					}
-					placement='top'
-					arrow
-				>
-					<span style={{ display: 'flex', marginRight: 4, opacity: cacheState === 'fresh' ? 1 : 0.4, color: textColor }}>
-						<Database size={15} strokeWidth={2} />
-					</span>
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<span style={{ display: 'flex', marginRight: 4, opacity: cacheState === 'fresh' ? 1 : 0.4, color: textColor }}>
+							<Database size={15} strokeWidth={2} />
+						</span>
+					</TooltipTrigger>
+					{/* Портал — подсказка не должна масштабироваться с холстом и прятаться под соседней нодой. */}
+						<TooltipContent side='top' className='max-w-[300px] text-xs'>
+							{cacheState === 'fresh'
+								? 'Результат запомнен — при тестовом запуске ниже по цепочке эта нода не пересчитывается'
+								: 'Настройки или вход изменились — при следующем тесте нода пересчитается'}
+						</TooltipContent>
 				</Tooltip>
 			)}
-			<Tooltip title='Тестовый запуск: первый файл из IN, только нужная цепочка, без финальных действий' placement='top' arrow>
-				<span style={{ display: 'flex' }}>
-					<IconButton onClick={run} disabled={busy || !path} size='small' sx={{ color: textColor, opacity: busy ? 0.3 : 1, transition: 'none' }}>
-						<Play size={16} strokeWidth={2} />
-					</IconButton>
-				</span>
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<span style={{ display: 'flex' }}>
+						<Button
+							variant='ghost'
+							size='icon'
+							onClick={run}
+							disabled={busy || !path}
+							className={HEADER_ICON_BUTTON}
+							style={{ color: textColor, transition: 'none' }}
+						>
+							<Play size={16} strokeWidth={2} />
+						</Button>
+					</span>
+				</TooltipTrigger>
+					<TooltipContent side='top' className='max-w-[300px] text-xs'>
+						Тестовый запуск: первый файл из IN, только нужная цепочка, без финальных действий
+					</TooltipContent>
 			</Tooltip>
 		</>
 	);

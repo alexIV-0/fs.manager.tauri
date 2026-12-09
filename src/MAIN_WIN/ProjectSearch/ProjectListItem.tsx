@@ -1,11 +1,16 @@
-import { ListItem, ListItemText, Checkbox, Box, Chip, IconButton } from '@mui/material';
+import { badgeVariants } from '@kit/ui/badge';
+import { Button } from '@kit/ui/button';
+import { Checkbox } from '@kit/ui/checkbox';
+import { cn } from '@kit/ui/cn';
 import { memo } from 'react';
 import { AlertCircle, RotateCcw } from 'lucide-react';
-import { greyColor } from '@/Store/Color/grayColor';
 import { complimentColor } from '@/NODE_WIN/utils/complimentColor';
 import { withAlpha } from '@/Utils/color';
 import type { PluginInfo } from '../hooks/useProjectPlugins';
 import type { ColorTypesMap } from '@/Store/Color/colorTypes_store';
+
+/** Фокус чипа: кольцо только с клавиатуры, не после щелчка мышью. */
+const CHIP_FOCUS = 'focus:ring-0 focus:ring-offset-0 focus-visible:ring-2 focus-visible:ring-offset-1';
 
 /** Состояние чтения `options.json` конкретного проекта. */
 export type RowState = 'loading' | 'ok' | 'error';
@@ -46,100 +51,66 @@ export const ProjectListItem = memo(function ProjectListItem({
 	onRetry,
 }: ProjectListItemProps) {
 	return (
-		<ListItem
+		<li
 			onClick={onOpen}
-			sx={{
-				cursor: 'pointer',
-				borderBottom: `1px solid ${greyColor(80)}`,
-				'&:last-child': { borderBottom: 'none' },
-				'&:hover': { backgroundColor: 'rgba(0, 0, 0, 0.25)' },
-				py: 1,
-				display: 'flex',
-				alignItems: 'flex-start',
-				gap: 1,
-			}}
-			disablePadding
+			className='relative flex w-full cursor-pointer items-start gap-2 border-b border-border py-2 text-left last:border-b-0 hover:bg-black/25'
 		>
-			<Checkbox
-				checked={isActive}
-				onClick={(e) => e.stopPropagation()}
-				sx={{ mr: 0.5, flexShrink: 0, mt: 0.25 }}
-				size='small'
-				readOnly
-			/>
+			{/* Галочка только показывает: щелчок по ней ничего не меняет (правят в колонке проектов). */}
+			<Checkbox checked={isActive} onClick={(e) => e.stopPropagation()} className='ml-3 mr-1 mt-1 shrink-0' />
 
 			{/* Левая часть — имя папки */}
-			<Box sx={{ minWidth: '250px', maxWidth: '350px', flexShrink: 0 }}>
-				<ListItemText
-					primary={projectName}
-					sx={{
-						m: 0,
-						'& .MuiListItemText-primary': {
-							fontSize: '14px',
-							overflow: 'hidden',
-							textOverflow: 'ellipsis',
-							whiteSpace: 'nowrap',
-						},
-					}}
-				/>
-			</Box>
+			<div className='min-w-[250px] max-w-[350px] shrink-0'>
+				<div className='truncate text-sm'>{projectName}</div>
+			</div>
 
 			{/* Правая часть — плагины проекта на всю оставшуюся ширину */}
-			<Box
-				sx={{
-					display: 'flex',
-					gap: 0.5,
-					flexWrap: 'wrap',
-					alignContent: 'flex-start',
-					flex: 1,
-					minHeight: '24px',
-					alignItems: 'center',
-				}}
-				onClick={(e) => e.stopPropagation()}
-			>
+			<div className='flex min-h-[24px] flex-1 flex-wrap content-start items-center gap-1' onClick={(e) => e.stopPropagation()}>
 				{state === 'loading' ? (
-					<Box sx={{ fontSize: '11px', color: greyColor(40) }}>загрузка...</Box>
+					<div className='text-[0.6875rem] text-ws-5'>загрузка...</div>
 				) : state === 'error' ? (
-					<Box sx={{ display: 'flex', gap: 0.5, alignItems: 'center' }}>
-						<AlertCircle size={16} color='#ffc107' />
-						<Box sx={{ fontSize: '11px', color: greyColor(40) }}>ошибка загрузки</Box>
-						<IconButton
-							size='small'
+					<div className='flex items-center gap-1'>
+						<AlertCircle size={16} className='text-warning' />
+						<div className='text-[0.6875rem] text-ws-5'>ошибка загрузки</div>
+						<Button
+							variant='ghost'
+							size='icon'
 							onClick={(e) => {
 								e.stopPropagation();
 								onRetry();
 							}}
-							sx={{ p: '2px', color: greyColor(40), '&:hover': { color: greyColor(60) } }}
+							className='h-auto w-auto rounded-full p-0.5 text-ws-5 hover:bg-ws-1/10 hover:text-ws-3 [&_svg]:size-auto'
 						>
 							<RotateCcw size={14} />
-						</IconButton>
-					</Box>
+						</Button>
+					</div>
 				) : (
 					plugins.map((plugin) => {
 						const isSelected = selectedPlugins.includes(plugin.id);
 						const bgColor = colorTypes[plugin.colorType] || '#666666';
 						return (
-							<Chip
+							// Чип — кнопка с видом Badge: как MUI Chip, доступен с клавиатуры.
+							<button
+								type='button'
 								key={plugin.id}
-								label={plugin.id}
-								size='small'
 								onClick={() => onTogglePlugin(plugin.id)}
-								sx={{
-									cursor: 'pointer',
+								className={cn(
+									badgeVariants({ variant: 'outline' }),
+									CHIP_FOCUS,
+									'h-6 cursor-pointer border-none px-1.5 py-0 text-[0.6875rem] hover:opacity-90',
+									isSelected ? 'font-semibold' : 'font-normal',
+								)}
+								// Цвет чипа — цвет типа плагина из словаря.
+								style={{
 									backgroundColor: isSelected ? bgColor : withAlpha(bgColor, 0.25),
 									color: complimentColor(bgColor),
-									border: 'none',
-									'&:hover': { opacity: 0.9 },
-									fontSize: '11px',
-									height: '24px',
-									fontWeight: isSelected ? 600 : 400,
-									'& .MuiChip-label': { px: '6px' },
 								}}
-							/>
+							>
+								{plugin.id}
+							</button>
 						);
 					})
 				)}
-			</Box>
-		</ListItem>
+			</div>
+		</li>
 	);
 });

@@ -94,29 +94,14 @@ function PreviewApp() {
 	// Drag-зона по верху окна (32px) — за неё можно перетаскивать окно.
 	// Кнопка закрытия убрана: окно закрывается по Esc или нативной кнопкой OS.
 	const chrome = (
-		<div style={{
-			position: 'fixed', top: 0, left: 0, right: 0, height: 32,
-			WebkitAppRegion: 'drag',
-			zIndex: 1000,
-		} as any} />
+		<div className='fixed inset-x-0 top-0 z-[1000] h-[32px]' style={{ WebkitAppRegion: 'drag' } as any} />
 	);
 
 	if (!data) {
 		return (
 			<>
 				{chrome}
-				<div
-					style={{
-						color: '#555',
-						display: 'flex',
-						alignItems: 'center',
-						justifyContent: 'center',
-						height: '100vh',
-						background: '#111',
-						fontSize: 14,
-						fontFamily: 'system-ui, sans-serif',
-					}}
-				>
+				<div className='flex h-screen items-center justify-center bg-ws-well font-[system-ui,sans-serif] text-sm text-ws-5'>
 					Waiting for file...
 				</div>
 			</>
@@ -138,23 +123,9 @@ function PreviewApp() {
 				return <TextPreview key={filePath} filePath={filePath} />;
 			default:
 				return (
-					<div
-						style={{
-							color: '#666',
-							display: 'flex',
-							flexDirection: 'column',
-							alignItems: 'center',
-							justifyContent: 'center',
-							height: '100vh',
-							background: '#111',
-							gap: 10,
-							fontFamily: 'system-ui, sans-serif',
-						}}
-					>
-						<span style={{ fontSize: 15 }}>Cannot preview this file type</span>
-						<span style={{ fontSize: 12, color: '#444', maxWidth: 400, textAlign: 'center', wordBreak: 'break-all' }}>
-							{filePath}
-						</span>
+					<div className='flex h-screen flex-col items-center justify-center gap-2.5 bg-ws-well font-[system-ui,sans-serif] text-ws-5'>
+						<span className='text-[0.9375rem]'>Cannot preview this file type</span>
+						<span className='max-w-[400px] break-all text-center text-xs text-ws-5/70'>{filePath}</span>
 					</div>
 				);
 		}

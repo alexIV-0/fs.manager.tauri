@@ -4,27 +4,19 @@
 // адрес сайта и machine token. Всё остальное — политика кэша — имеет разумные
 // значения по умолчанию, и большинству их трогать не надо.
 
-import {
-	Alert,
-	Box,
-	Button,
-	Chip,
-	CircularProgress,
-	Divider,
-	FormControl,
-	IconButton,
-	InputLabel,
-	MenuItem,
-	Select,
-	Stack,
-	TextField,
-	Tooltip,
-	Typography,
-} from '@mui/material';
-import { Check, CloudOff, FlaskConical, FolderOpen, Plus, Trash2, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { Check, CircleAlert, CloudOff, FlaskConical, FolderOpen, Loader2, Plus, Trash2, TriangleAlert, X } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import type { ConnectionConfig } from '@/bindings';
+import { Badge } from '@kit/ui/badge';
+import { Button } from '@kit/ui/button';
+import { cn } from '@kit/ui/cn';
+import { Input } from '@kit/ui/input';
+import { Label } from '@kit/ui/label';
+import { NumberInput } from '@kit/ui/number-input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@kit/ui/select';
+import { Separator } from '@kit/ui/separator';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
 import { storage_store } from '@/Store/MainWin/storage_store';
 import { commands, unwrap } from '@/Utils/specta';
 
@@ -69,6 +61,55 @@ function withDefaults(data: ConnectionConfig): ConnectionConfig {
 		hotPatterns: data.hotPatterns ?? EMPTY.hotPatterns,
 	};
 }
+
+/** Подпись над полем и пояснение под ним — вместо меток и подсказок MUI-поля. */
+function Field({
+	id,
+	label,
+	helper,
+	className,
+	children,
+}: {
+	id?: string;
+	label?: string;
+	helper?: string;
+	className?: string;
+	children: ReactNode;
+}) {
+	return (
+		<div className={cn('flex flex-col gap-1', className)}>
+			{label && (
+				<Label htmlFor={id} className='text-xs font-normal text-muted-foreground'>
+					{label}
+				</Label>
+			)}
+			{children}
+			{helper && <p className='text-xs text-ws-4'>{helper}</p>}
+		</div>
+	);
+}
+
+/** Плашка-сообщение вместо `Alert`: ошибка, предупреждение или справка (без значка). */
+function Notice({ tone, children }: { tone: 'error' | 'warning' | 'info'; children: ReactNode }) {
+	const Icon = tone === 'error' ? CircleAlert : tone === 'warning' ? TriangleAlert : null;
+	return (
+		<div
+			role='alert'
+			className={cn(
+				'flex items-start gap-3 rounded-md px-4 py-1.5 text-sm',
+				tone === 'error' && 'bg-destructive/10 text-destructive',
+				tone === 'warning' && 'bg-warning/10 text-warning',
+				tone === 'info' && 'bg-info/10 text-info',
+			)}
+		>
+			{Icon && <Icon size={18} strokeWidth={1.5} className='mt-0.5 shrink-0' />}
+			<div className='min-w-0 flex-1'>{children}</div>
+		</div>
+	);
+}
+
+/** Кнопка-значок: без заливки, подсветка при наведении. */
+const ICON_BUTTON = 'h-8 w-8 shrink-0 rounded-full hover:bg-ws-hover hover:text-foreground [&_svg]:size-auto';
 
 export default function TabStorage() {
 	const { status, busy, error, connect, connectMock, disconnect, refreshStatus } = storage_store();
@@ -154,41 +195,35 @@ export default function TabStorage() {
 	const gb = mirrorBytes === null ? null : (mirrorBytes / 1024 ** 3).toFixed(2);
 
 	return (
-		<Box sx={{ p: 2, maxWidth: 720, display: 'flex', flexDirection: 'column', gap: 2 }}>
+		<div className='flex max-w-[720px] flex-col gap-4 p-4'>
 			{/* ── Состояние ─────────────────────────────────────────────────── */}
-			<Stack direction='row' spacing={1} alignItems='center'>
+			<div className='flex items-center gap-2'>
 				{status.connected ? (
-					<Chip
-						size='small'
-						icon={status.mock ? <FlaskConical size={13} /> : <Check size={13} />}
-						color={status.mock ? 'warning' : 'success'}
-						variant='outlined'
-						label={status.mock ? 'демо-данные' : 'подключено'}
-					/>
+					<Badge
+						variant='outline'
+						className={cn(
+							'gap-1 font-normal',
+							status.mock ? 'border-warning/60 text-warning' : 'border-success/60 text-success',
+						)}
+					>
+						{status.mock ? <FlaskConical size={13} /> : <Check size={13} />}
+						{status.mock ? 'демо-данные' : 'подключено'}
+					</Badge>
 				) : (
-					<Chip size='small' icon={<CloudOff size={13} />} variant='outlined' label='не подключено' />
+					<Badge variant='outline' className='gap-1 font-normal'>
+						<CloudOff size={13} />
+						не подключено
+					</Badge>
 				)}
-				{status.connected && !status.mock && (
-					<Typography variant='caption' sx={{ color: 'text.disabled' }}>
-						{status.baseUrl}
-					</Typography>
-				)}
-			</Stack>
+				{status.connected && !status.mock && <span className='text-xs text-ws-4'>{status.baseUrl}</span>}
+			</div>
 
 			{/* Две разные беды. `lastError` — «подключились, но бэкенд ответил плохо»
 			    (клиент поднят, работаем по индексу). `error` — сама команда упала, то
 			    есть подключения не случилось совсем. Второе не показывалось нигде, и
 			    нажатие на «Демо» выглядело как полное бездействие. */}
-			{error && (
-				<Alert severity='error' sx={{ py: 0 }}>
-					{error}
-				</Alert>
-			)}
-			{status.lastError && (
-				<Alert severity='warning' sx={{ py: 0 }}>
-					{status.lastError}
-				</Alert>
-			)}
+			{error && <Notice tone='error'>{error}</Notice>}
+			{status.lastError && <Notice tone='warning'>{status.lastError}</Notice>}
 
 			{/* Слежка за зеркалом — то, из чего заливка узнаёт о файлах, положенных
 			    руками. Если она не поднялась, программа продолжает работать, но такие
@@ -197,21 +232,19 @@ export default function TabStorage() {
 			    неотлаживаемо. Результаты пайплайна от слежки не зависят — про них
 			    раннер сообщает явно. */}
 			{status.connected && !status.watching && (
-				<Alert severity='warning' sx={{ py: 0 }}>
+				<Notice tone='warning'>
 					Слежка за папкой зеркала не поднялась. Файлы, положенные вручную, будут находиться полным
 					обходом раз в 10 минут. Результаты обработки заливаются как обычно.
-				</Alert>
+				</Notice>
 			)}
 			{status.connected && status.pendingUploads > 0 && (
-				<Typography variant='caption' sx={{ color: 'text.disabled' }}>
-					В очереди на заливку: {status.pendingUploads}
-				</Typography>
+				<span className='text-xs text-ws-4'>В очереди на заливку: {status.pendingUploads}</span>
 			)}
 
 			{/* Что умеет бэкенд. Показываем честно: недоступные операции гасятся в
 			    интерфейсе по этим же флагам, и человек должен понимать почему. */}
 			{status.connected && (
-				<Stack direction='row' spacing={0.5} flexWrap='wrap' useFlexGap>
+				<div className='flex flex-wrap gap-1'>
 					{(
 						[
 							['переименование', status.caps.rename],
@@ -221,88 +254,99 @@ export default function TabStorage() {
 							['расшаривание', status.caps.sharing],
 						] as const
 					).map(([label, on]) => (
-						<Chip
+						<Badge
 							key={label}
-							size='small'
-							variant='outlined'
-							label={label}
-							icon={on ? <Check size={11} /> : <X size={11} />}
-							sx={{ opacity: on ? 0.9 : 0.4, height: 20, fontSize: 10 }}
-						/>
+							variant='outline'
+							className={cn('h-5 gap-1 px-2 py-0 text-[0.625rem] font-normal', on ? 'opacity-90' : 'opacity-40')}
+						>
+							{on ? <Check size={11} /> : <X size={11} />}
+							{label}
+						</Badge>
 					))}
-				</Stack>
+				</div>
 			)}
 
-			<Divider />
+			<Separator />
 
 			{/* ── Подключение ───────────────────────────────────────────────── */}
-			<Typography variant='subtitle2'>Подключение</Typography>
+			<p className='text-sm font-medium'>Подключение</p>
 
-			<TextField
-				size='small'
-				label='Адрес сайта'
-				placeholder='https://hub.example.com'
-				value={cfg.baseUrl}
-				onChange={(e) => patch({ baseUrl: e.target.value })}
-				helperText='Путь /api/storage/v1 добавляется автоматически'
-			/>
-
-			<TextField
-				size='small'
-				label='Токен команды или админский'
-				type='password'
-				value={cfg.token}
-				onChange={(e) => patch({ token: e.target.value })}
-				helperText='Токен команды — в консоли команды (Машины), админский — в админке сайта (Удалённый доступ)'
-			/>
-
-			<Stack direction='row' spacing={1}>
-				<TextField
-					size='small'
-					label='Папка зеркала'
-					value={cfg.mirrorRoot}
-					onChange={(e) => patch({ mirrorRoot: e.target.value })}
-					fullWidth
-					helperText='Единственная папка, за которой следит клиент. Рабочая папка обработки настраивается отдельно и сюда не относится'
+			<Field id='storage-base-url' label='Адрес сайта' helper='Путь /api/storage/v1 добавляется автоматически'>
+				<Input
+					id='storage-base-url'
+					className='h-9'
+					placeholder='https://hub.example.com'
+					value={cfg.baseUrl}
+					onChange={(e) => patch({ baseUrl: e.target.value })}
 				/>
-				<Button onClick={() => void pickMirror()} sx={{ minWidth: 40, height: 40 }}>
-					<FolderOpen size={16} strokeWidth={1} />
-				</Button>
-			</Stack>
+			</Field>
 
-			<Stack direction='row' spacing={1} alignItems='center'>
-				<Button variant='outlined' size='small' onClick={() => void save()}>
+			<Field
+				id='storage-token'
+				label='Токен команды или админский'
+				helper='Токен команды — в консоли команды (Машины), админский — в админке сайта (Удалённый доступ)'
+			>
+				<Input
+					id='storage-token'
+					className='h-9'
+					type='password'
+					value={cfg.token}
+					onChange={(e) => patch({ token: e.target.value })}
+				/>
+			</Field>
+
+			<Field
+				id='storage-mirror-root'
+				label='Папка зеркала'
+				helper='Единственная папка, за которой следит клиент. Рабочая папка обработки настраивается отдельно и сюда не относится'
+			>
+				<div className='flex items-center gap-2'>
+					<Input
+						id='storage-mirror-root'
+						className='h-9 flex-1'
+						value={cfg.mirrorRoot}
+						onChange={(e) => patch({ mirrorRoot: e.target.value })}
+					/>
+					<Button variant='ghost' size='icon' className={cn(ICON_BUTTON, 'h-10 w-10 rounded-md text-primary')} onClick={() => void pickMirror()}>
+						<FolderOpen size={16} strokeWidth={1} />
+					</Button>
+				</div>
+			</Field>
+
+			<div className='flex items-center gap-2'>
+				<Button variant='outline' size='sm' onClick={() => void save()}>
 					Сохранить
 				</Button>
-				<Button
-					variant='contained'
-					size='small'
-					onClick={() => void connect()}
-					disabled={busy || !cfg.baseUrl}
-					startIcon={busy ? <CircularProgress size={12} /> : undefined}
-				>
+				<Button size='sm' className='[&_svg]:size-3' onClick={() => void connect()} disabled={busy || !cfg.baseUrl}>
+					{busy && <Loader2 className='animate-spin' />}
 					Подключить
 				</Button>
-				<Tooltip title='Локальные демо-данные без бэкенда: дерево, скачивание, заливка' arrow>
-					<Button size='small' onClick={() => void connectMock()} disabled={busy}>
-						Демо
-					</Button>
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<Button variant='ghost' size='sm' className='text-primary' onClick={() => void connectMock()} disabled={busy}>
+							Демо
+						</Button>
+					</TooltipTrigger>
+					<TooltipContent side='bottom' className='text-xs'>
+						Локальные демо-данные без бэкенда: дерево, скачивание, заливка
+					</TooltipContent>
 				</Tooltip>
 				{/* Выйти из демо иначе было нельзя: режим запоминается и поднимается при
 				    запуске, а живого бэкенда может ещё не быть. */}
 				{status.connected && (
-					<Tooltip title='Отключить хранилище. Скачанные файлы останутся на диске' arrow>
-						<Button size='small' color='inherit' onClick={() => void disconnect()} disabled={busy}>
-							Отключить
-						</Button>
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Button variant='ghost' size='sm' onClick={() => void disconnect()} disabled={busy}>
+								Отключить
+							</Button>
+						</TooltipTrigger>
+						<TooltipContent side='bottom' className='text-xs'>
+							Отключить хранилище. Скачанные файлы останутся на диске
+						</TooltipContent>
 					</Tooltip>
 				)}
-				{saved && (
-					<Typography variant='caption' sx={{ color: 'success.main' }}>
-						сохранено
-					</Typography>
-				)}
-			</Stack>
+				{saved && <span className='text-xs text-success'>сохранено</span>}
+			</div>
 
 			{/* Всё, что ниже, — политика уже подключённого хранилища. Пока подключения
 			    нет, эти настройки не на что применить, а вот с толку сбивают: человек
@@ -310,78 +354,86 @@ export default function TabStorage() {
 			    Поэтому нижняя половина вкладки существует только при подключении. */}
 			{status.connected && (
 				<>
-					<Divider />
+					<Separator />
 
 					{/* ── Кэш ───────────────────────────────────────────────── */}
-					<Typography variant='subtitle2'>Локальные копии</Typography>
+					<p className='text-sm font-medium'>Локальные копии</p>
 
-					<Stack direction='row' spacing={1}>
-						<FormControl size='small' sx={{ minWidth: 200 }}>
-							<InputLabel>Хранить копию</InputLabel>
+					<div className='flex items-start gap-2'>
+						<Field id='storage-keep-hours' label='Хранить копию' className='min-w-[12.5rem]'>
 							<Select
-								label='Хранить копию'
-								value={cfg.keepHours ?? 4}
-								onChange={(e) => patch({ keepHours: Number(e.target.value) })}
+								value={String(cfg.keepHours ?? 4)}
+								onValueChange={(v) => patch({ keepHours: Number(v) })}
 							>
-								{KEEP_OPTIONS.map((o) => (
-									<MenuItem key={o.v} value={o.v}>
-										{o.label}
-									</MenuItem>
-								))}
+								<SelectTrigger id='storage-keep-hours' className='h-9'>
+									<SelectValue />
+								</SelectTrigger>
+								<SelectContent>
+									{KEEP_OPTIONS.map((o) => (
+										<SelectItem key={o.v} value={String(o.v)}>
+											{o.label}
+										</SelectItem>
+									))}
+								</SelectContent>
 							</Select>
-						</FormControl>
+						</Field>
 
-						<TextField
-							size='small'
-							type='number'
+						<Field
+							id='storage-max-mirror'
 							label='Предел зеркала, ГБ'
-							value={cfg.maxMirrorGb ?? 100}
-							onChange={(e) => patch({ maxMirrorGb: Number(e.target.value) })}
-							sx={{ width: 180 }}
-							helperText='Аварийный клапан поверх времени'
-						/>
-					</Stack>
+							helper='Аварийный клапан поверх времени'
+							className='w-[11.25rem]'
+						>
+							<NumberInput
+								id='storage-max-mirror'
+								className='h-9'
+								allowEmpty={false}
+								value={cfg.maxMirrorGb ?? 100}
+								onChange={(v) => patch({ maxMirrorGb: v ?? 0 })}
+							/>
+						</Field>
+					</div>
 
-					<Alert severity='info' icon={false} sx={{ py: 0.5 }}>
-						<Typography variant='caption'>
+					<Notice tone='info'>
+						<span className='text-xs'>
 							Два правила не отключаются настройками: <b>незалитое</b> и <b>запиненное</b> не удаляются никогда.
 							Файл, которого ещё нет в облаке, — единственная копия.
-						</Typography>
-					</Alert>
+						</span>
+					</Notice>
 
-					<Stack direction='row' spacing={1} alignItems='center'>
-						<Typography variant='caption' sx={{ color: 'text.secondary' }}>
-							Занято локально: {gb === null ? '—' : `${gb} ГБ`}
-						</Typography>
+					<div className='flex items-center gap-2'>
+						<span className='text-xs text-muted-foreground'>Занято локально: {gb === null ? '—' : `${gb} ГБ`}</span>
 						<Button
-							size='small'
+							variant='ghost'
+							size='sm'
+							className='text-primary [&_svg]:size-3'
 							onClick={() => void runEviction()}
 							disabled={evicting}
-							startIcon={evicting ? <CircularProgress size={11} /> : undefined}
 						>
+							{evicting && <Loader2 className='animate-spin' />}
 							Освободить сейчас
 						</Button>
-					</Stack>
+					</div>
 
-					<Divider />
+					<Separator />
 
 					{/* ── Всегда горячие ────────────────────────────────────────────── */}
-					<Typography variant='subtitle2'>Всегда горячие файлы</Typography>
-					<Alert severity='info' icon={false} sx={{ py: 0.5 }}>
-						<Typography variant='caption' component='div'>
+					<p className='text-sm font-medium'>Всегда горячие файлы</p>
+					<Notice tone='info'>
+						<div className='text-xs'>
 							Эти файлы не удаляются по таймеру и всегда доступны мгновенно. Указывай{' '}
 							<b>мелкие файлы, которые читаются часто</b> — настройки и сайдкары. Видео сюда добавлять не нужно:
 							они займут диск и не дадут его освободить.
 							<br />
 							Маски пишутся от корня проекта: <code>options/*.json</code>, <code>IN/*.txt</code>. Маска без
 							слэша (<code>*.aep</code>) ловит файл на любой глубине.
-						</Typography>
-					</Alert>
-					<Stack spacing={0.5}>
+						</div>
+					</Notice>
+					<div className='flex flex-col gap-1'>
 						{(cfg.hotPatterns ?? []).map((p, i) => (
-							<Stack key={i} direction='row' spacing={0.5} alignItems='center'>
-								<TextField
-									size='small'
+							<div key={i} className='flex items-center gap-1'>
+								<Input
+									className='h-8 flex-1 font-mono text-xs md:text-xs'
 									value={p}
 									placeholder='options/*.json'
 									onChange={(e) => {
@@ -389,32 +441,33 @@ export default function TabStorage() {
 										next[i] = e.target.value;
 										patch({ hotPatterns: next });
 									}}
-									sx={{ flex: 1 }}
-									slotProps={{ input: { sx: { fontFamily: 'monospace', fontSize: 12 } } }}
 								/>
-								<IconButton
-									size='small'
+								<Button
+									variant='ghost'
+									size='icon'
+									className={ICON_BUTTON}
 									onClick={() => patch({ hotPatterns: (cfg.hotPatterns ?? []).filter((_, j) => j !== i) })}
 								>
 									<Trash2 size={13} strokeWidth={1} />
-								</IconButton>
-							</Stack>
+								</Button>
+							</div>
 						))}
 						<Button
-							size='small'
-							startIcon={<Plus size={13} strokeWidth={1} />}
+							variant='ghost'
+							size='sm'
+							className='self-start text-primary [&_svg]:size-auto'
 							onClick={() => patch({ hotPatterns: [...(cfg.hotPatterns ?? []), ''] })}
-							sx={{ alignSelf: 'flex-start' }}
 						>
+							<Plus size={13} strokeWidth={1} />
 							маска
 						</Button>
-						<Typography variant='caption' sx={{ color: 'text.disabled', fontSize: 10 }}>
+						<p className='text-[0.625rem] text-ws-4'>
 							Пустой список означает значение по умолчанию — <code>options/*.json</code>. Сайдкары
 							должны оставаться горячими: их читает поиск по всем проектам.
-						</Typography>
-					</Stack>
+						</p>
+					</div>
 				</>
 			)}
-		</Box>
+		</div>
 	);
 }

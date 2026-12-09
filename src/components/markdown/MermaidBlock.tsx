@@ -1,5 +1,7 @@
 /**
- * Блок-схема из фенса ```mermaid — локальный превью.
+ * Блок-схема из фенса ```mermaid — локальный превью. Tailwind-версия
+ * src/components/markdown/MermaidBlock.tsx (openspec/changes/move-node-win-to-tailwind,
+ * задача 6.1): логика та же, меняется только обёртка.
  *
  * В файл описания мы пишем только текст диаграммы (контракт §5: «рисует
  * просмотрщик, не мы»), и до этого компонента схема в программе показывалась
@@ -17,7 +19,6 @@
  */
 
 import { useEffect, useId, useRef, useState } from 'react';
-import { Box } from '@mui/material';
 import { greyColor } from '@/Store/Color/grayColor';
 
 export function MermaidBlock({ chart }: { chart: string }) {
@@ -35,6 +36,8 @@ export function MermaidBlock({ chart }: { chart: string }) {
 				const mermaid = (await import('mermaid')).default;
 				if (!alive) return;
 
+				// Цвета схемы mermaid принимает только значениями, не классами, — поэтому серые
+				// ступени из словаря программы, как и в версии главного окна.
 				mermaid.initialize({
 					startOnLoad: false,
 					securityLevel: 'strict',
@@ -74,7 +77,7 @@ export function MermaidBlock({ chart }: { chart: string }) {
 	}
 
 	// Схема шире колонки прокручивается внутри себя, как таблица.
-	return <Box ref={host} className='md-mermaid' sx={{ overflowX: 'auto', maxWidth: '100%', margin: '12px 0' }} />;
+	return <div ref={host} className='md-mermaid my-3 max-w-full overflow-x-auto' />;
 }
 
 export default MermaidBlock;

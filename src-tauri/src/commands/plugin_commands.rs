@@ -13,19 +13,66 @@ fn default_cost_unit() -> String {
     "run".to_string()
 }
 
+/// Версии формата плагина, которые понимает программа. 1 — старый (`main` + `ui.json`),
+/// 2 — переносимый (`run.js` + `node.json`, общий с сайтом: `kit/plugin/contract.ts`,
+/// openspec/changes/add-portable-plugins). До 0.4 версия сверялась на равенство с 1.
+pub const SUPPORTED_API_VERSIONS: &[i32] = &[1, 2];
+
+/// Файлы сборки v2 (`PLUGIN_FILES` договора).
+pub const V2_RUN_FILE: &str = "run.js";
+pub const V2_NODE_FILE: &str = "node.json";
+
+/// Необязательные файлы сборки v2 (`files` в plugin.json).
+#[derive(Debug, Serialize, Deserialize, Clone, Default, specta::Type)]
+pub struct PluginFilesV2 {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upgrade: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graph: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<bool>,
+    #[serde(rename = "windowCss", default, skip_serializing_if = "Option::is_none")]
+    pub window_css: Option<bool>,
+}
+
+/// Манифест плагина. Один тип на оба формата: у v2 (`PluginManifestV2` договора) нет
+/// `main`, `ui`, `type`, `external` — их подставляет `normalize_manifest` при загрузке,
+/// чтобы остальной код менеджера и фронта не различал форматы.
 #[derive(Debug, Serialize, Deserialize, Clone, specta::Type)]
 pub struct PluginManifest {
     pub id: String,
     pub name: String,
+    #[serde(default)]
     pub description: String,
     pub version: String,
     #[serde(rename = "apiVersion")]
     pub api_version: i32,
-    #[serde(rename = "type")]
+    #[serde(rename = "type", default)]
     pub plugin_type: Vec<String>,
+    #[serde(default)]
     pub main: String,
+    #[serde(default)]
     pub ui: Option<serde_json::Value>,
+    #[serde(default)]
     pub external: Vec<String>,
+    // ── Формат v2 ───────────────────────────────────────────────────────────
+    /// Где сборка может выполняться: `machine`, `site`. Машина грузит только с `machine`.
+    #[serde(default)]
+    pub hosts: Vec<String>,
+    /// На каких системах: `mac`, `win`, `linux`. Нет — на любых.
+    #[serde(default)]
+    pub platforms: Option<Vec<String>>,
+    #[serde(default)]
+    pub files: Option<PluginFilesV2>,
+    #[serde(rename = "colorType", default)]
+    pub color_type: Option<String>,
+    #[serde(rename = "minApp", default)]
+    pub min_app: Option<String>,
+    /// Номер сборки и хеш содержимого — ставят сборщик и каталог (add-plugin-catalog).
+    #[serde(default)]
+    pub build: Option<u32>,
+    #[serde(default)]
+    pub hash: Option<String>,
     // Централизованная цена ноды. Хранится в plugin.json, редактируется в Settings → Plugins,
     // подтягивается во все флоу через syncCostsFromManifest. Старые plugin.json без этих полей
     // получают дефолты (serde(default)).
@@ -96,7 +143,8 @@ pub struct PluginManagerState {
     pub plugins: HashMap<String, LoadedPlugin>,
     pub plugins_path: PathBuf,
     pub is_dev: bool,
-    pub api_version: i32,
+    /// Допустимые `apiVersion` плагинов (`SUPPORTED_API_VERSIONS`).
+    pub api_versions: &'static [i32],
 }
 
 impl PluginManagerState {
@@ -118,7 +166,7 @@ impl PluginManagerState {
             plugins: HashMap::new(),
             plugins_path,
             is_dev,
-            api_version: 1,
+            api_versions: SUPPORTED_API_VERSIONS,
         }
     }
 }
@@ -130,6 +178,7 @@ impl PluginManagerState {
 #[allow(unused_variables)]
 pub fn plugin_manager_init(
     state: tauri::State<'_, std::sync::Mutex<PluginManagerState>>,
+    catalog: tauri::State<'_, std::sync::Mutex<super::plugin_catalog::PluginCatalogState>>,
     app: tauri::AppHandle,
 ) -> Result<bool, String> {
     // Загружаем все плагины
@@ -144,14 +193,16 @@ pub fn plugin_manager_init(
         }
 
         let plugins_path = state_guard.plugins_path.clone();
-        let api_version = state_guard.api_version;
         let is_dev = state_guard.is_dev;
 
         println!("[PluginManager] ========== INIT ==========");
         println!("[PluginManager] is_dev: {}", is_dev);
         println!("[PluginManager] plugins_path: {}", plugins_path.display());
-        println!("[PluginManager] plugins_path exists: {}", plugins_path.exists());
-        
+        println!(
+            "[PluginManager] plugins_path exists: {}",
+            plugins_path.exists()
+        );
+
         drop(state_guard);
 
         // Создаём директорию плагинов (зависит от режима)
@@ -159,7 +210,10 @@ pub fn plugin_manager_init(
             // В dev режиме - distr-plugins в корне проекта
             if !plugins_path.exists() {
                 fs::create_dir_all(&plugins_path).map_err(|e| e.to_string())?;
-                println!("[PluginManager] Created dev plugins dir: {}", plugins_path.display());
+                println!(
+                    "[PluginManager] Created dev plugins dir: {}",
+                    plugins_path.display()
+                );
             }
             // Листинг директории
             if let Ok(entries) = fs::read_dir(&plugins_path) {
@@ -174,17 +228,60 @@ pub fn plugin_manager_init(
             fs::create_dir_all(&plugins_path).map_err(|e| e.to_string())?;
         }
 
+        // Замки: каталог, затем менеджер — тот же порядок, что у витка каталога.
+        let mut catalog_guard = catalog.lock().map_err(|e| e.to_string())?;
         let mut state_guard = state.lock().map_err(|e| e.to_string())?;
-        println!("[PluginManager] Calling load_all_plugins...");
-        load_all_plugins(&mut state_guard, &plugins_path, api_version)?;
-        println!("[PluginManager] Total loaded plugins: {}", state_guard.plugins.len());
+        println!("[PluginManager] Calling reload_plugins...");
+        reload_plugins(&mut state_guard, &mut catalog_guard)?;
+        println!(
+            "[PluginManager] Total loaded plugins: {}",
+            state_guard.plugins.len()
+        );
         println!("[PluginManager] ========== END INIT ==========");
     }
 
     Ok(true)
 }
 
-pub(crate) fn load_all_plugins(state: &mut PluginManagerState, plugins_path: &PathBuf, api_version: i32) -> Result<(), String> {
+/// Список плагинов заново: сначала то, что выбирает resolver каталога для каждой
+/// известной линии (ручная → dev → системная → current → starter → прошлый набор → 0.3), затем
+/// остальные папки установки как раньше. Так окна видят ровно ту сборку, на которой
+/// нода выполнится, а системные и стартовые плагины из ресурсов бандла — в общем
+/// списке рядом с установленными. Порядок замков у вызывающих: каталог, затем менеджер.
+pub(crate) fn reload_plugins(
+    state: &mut PluginManagerState,
+    catalog: &mut super::plugin_catalog::PluginCatalogState,
+) -> Result<(), String> {
+    let plugins_path = state.plugins_path.clone();
+    if !plugins_path.exists() {
+        fs::create_dir_all(&plugins_path).map_err(|e| e.to_string())?;
+    }
+    state.plugins.clear();
+    let api_versions = state.api_versions;
+    for resolution in catalog.effective_plugins(state.is_dev, &plugins_path) {
+        let path = PathBuf::from(&resolution.path);
+        let folder = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        if let Err(e) = load_plugin_internal(state, &path, &folder, api_versions) {
+            eprintln!(
+                "[PluginManager] {} ({}): {}",
+                resolution.key, resolution.source, e
+            );
+        }
+    }
+    load_all_plugins(state, &plugins_path, api_versions)
+}
+
+/// Остальные папки установки по старому правилу (ключ `id@version` из plugin.json,
+/// первый выигрывает). Каталожные сборки `<id>@<линия>.<сборка>` сюда не попадают:
+/// их выбирает только resolver — по подписи, хешу и текущему набору.
+pub(crate) fn load_all_plugins(
+    state: &mut PluginManagerState,
+    plugins_path: &PathBuf,
+    api_versions: &[i32],
+) -> Result<(), String> {
     if !plugins_path.exists() {
         fs::create_dir_all(plugins_path).map_err(|e| e.to_string())?;
         return Ok(());
@@ -200,7 +297,8 @@ pub(crate) fn load_all_plugins(state: &mut PluginManagerState, plugins_path: &Pa
             continue;
         }
 
-        let folder_name = path.file_name()
+        let folder_name = path
+            .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_default();
 
@@ -208,8 +306,11 @@ pub(crate) fn load_all_plugins(state: &mut PluginManagerState, plugins_path: &Pa
         if folder_name.starts_with('.') || !folder_name.contains('@') {
             continue;
         }
+        if super::plugin_catalog::is_catalog_build_dir(&path, &folder_name) {
+            continue;
+        }
 
-        match load_plugin_internal(state, &path, &folder_name, api_version) {
+        match load_plugin_internal(state, &path, &folder_name, api_versions) {
             Ok(_) => println!("[PluginManager] Loaded {}", folder_name),
             Err(e) => eprintln!("[PluginManager] Failed to load {}: {}", folder_name, e),
         }
@@ -218,35 +319,116 @@ pub(crate) fn load_all_plugins(state: &mut PluginManagerState, plugins_path: &Pa
     Ok(())
 }
 
+/// Система, на которой работает программа, в словаре `platforms` договора.
+pub(crate) fn current_platform() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "mac"
+    } else if cfg!(target_os = "windows") {
+        "win"
+    } else {
+        "linux"
+    }
+}
+
+/// Разбор plugin.json любого формата: проверка версии, хозяев и системы, подстановка
+/// полей v2. Общий для загрузки с диска и установки из архива — правила одни.
+pub(crate) fn parse_manifest(
+    manifest_str: &str,
+    api_versions: &[i32],
+) -> Result<PluginManifest, String> {
+    let mut manifest: PluginManifest =
+        serde_json::from_str(manifest_str).map_err(|e| e.to_string())?;
+    check_manifest(&manifest, api_versions, current_platform())?;
+    normalize_manifest(&mut manifest);
+    Ok(manifest)
+}
+
+/// Можно ли грузить сборку на этой машине. `platform` — параметром, ради тестов.
+fn check_manifest(
+    manifest: &PluginManifest,
+    api_versions: &[i32],
+    platform: &str,
+) -> Result<(), String> {
+    if !api_versions.contains(&manifest.api_version) {
+        return Err(format!(
+            "API version mismatch: plugin={}, app поддерживает {:?}",
+            manifest.api_version, api_versions
+        ));
+    }
+    if let Some(min_app) = manifest.min_app.as_deref() {
+        let required = semver::Version::parse(min_app)
+            .map_err(|e| format!("некорректный minApp {:?}: {}", min_app, e))?;
+        let current = semver::Version::parse(env!("CARGO_PKG_VERSION"))
+            .map_err(|e| format!("некорректная версия программы: {}", e))?;
+        if current < required {
+            return Err(format!(
+                "сборка {}@{} требует программу minApp={}, установлена {} — обновите программу",
+                manifest.id,
+                manifest.version,
+                min_app,
+                env!("CARGO_PKG_VERSION")
+            ));
+        }
+    }
+    if manifest.api_version >= 2 && !manifest.hosts.iter().any(|h| h == "machine") {
+        return Err(format!(
+            "сборка {}@{} выполняется только на {:?} — не на машине",
+            manifest.id, manifest.version, manifest.hosts
+        ));
+    }
+    if let Some(platforms) = &manifest.platforms {
+        if !platforms.is_empty() && !platforms.iter().any(|p| p == platform) {
+            return Err(format!(
+                "сборка {}@{} для систем {:?}, а программа работает на «{}»",
+                manifest.id, manifest.version, platforms, platform
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// У сборки v2 нет `main`, `ui`, `type` в старом виде: точка входа — `run.js`, описание
+/// ноды — `node.json`, плагин — нода обработки. Подставляем, чтобы проверки «есть ли
+/// точка входа» и «есть ли UI» и фронтовые фильтры по `type` работали без развилок.
+fn normalize_manifest(manifest: &mut PluginManifest) {
+    if manifest.api_version < 2 {
+        return;
+    }
+    if manifest.main.is_empty() {
+        manifest.main = V2_RUN_FILE.to_string();
+    }
+    if manifest.ui.is_none() {
+        manifest.ui = Some(serde_json::Value::String(V2_NODE_FILE.to_string()));
+    }
+    if manifest.plugin_type.is_empty() {
+        manifest.plugin_type = vec!["nodeui".to_string(), "processing".to_string()];
+    }
+}
+
 fn load_plugin_internal(
     state: &mut PluginManagerState,
     plugin_path: &PathBuf,
     folder_name: &str,
-    api_version: i32,
+    api_versions: &[i32],
 ) -> Result<(), String> {
     let manifest_path = plugin_path.join("plugin.json");
-    
+
     if !manifest_path.exists() {
         return Err(format!("plugin.json not found in {}", folder_name));
     }
 
     let manifest_str = fs::read_to_string(&manifest_path).map_err(|e| e.to_string())?;
-    let manifest: PluginManifest = serde_json::from_str(&manifest_str).map_err(|e| e.to_string())?;
+    let manifest = parse_manifest(&manifest_str, api_versions)?;
 
-    // API version check
-    if manifest.api_version != api_version {
+    if manifest.main.is_empty() {
         return Err(format!(
-            "API version mismatch: plugin={}, app={}",
-            manifest.api_version, api_version
+            "Plugin {}@{} has no \"main\" entry",
+            manifest.id, manifest.version
         ));
     }
 
-    if manifest.main.is_empty() {
-        return Err(format!("Plugin {}@{} has no \"main\" entry", manifest.id, manifest.version));
-    }
-
     let key = format!("{}@{}", manifest.id, manifest.version);
-    
+
     if state.plugins.contains_key(&key) {
         return Ok(()); // Уже загружен
     }
@@ -269,7 +451,6 @@ fn load_plugin_internal(
     Ok(())
 }
 
-
 /// Проверяет, что строка — ОДИН компонент пути, годный как имя папки плагина.
 ///
 /// Имя папки плагина всегда имеет вид `<id>@<version>`, то есть ровно один компонент.
@@ -282,12 +463,15 @@ fn load_plugin_internal(
 /// существующая папка с `@` в имени. То есть подтверждённой уязвимости здесь нет.
 /// Но непроверенная склейка пути, ведущая в рекурсивное удаление, — плохая ставка:
 /// инвариант очевиден, а проверка стоит пять строк.
-fn validate_path_component(value: &str, what: &str) -> Result<(), String> {
+pub(crate) fn validate_path_component(value: &str, what: &str) -> Result<(), String> {
     if value.is_empty() {
         return Err(format!("{} пустой", what));
     }
     if value.contains('/') || value.contains('\\') {
-        return Err(format!("{} не может содержать разделители пути: {:?}", what, value));
+        return Err(format!(
+            "{} не может содержать разделители пути: {:?}",
+            what, value
+        ));
     }
     if value == ".." || value == "." {
         return Err(format!("{} недопустим: {:?}", what, value));
@@ -308,14 +492,14 @@ pub fn plugin_manager_load_plugin(
     let mut state = state.lock().map_err(|e| e.to_string())?;
 
     let plugin_path = state.plugins_path.join(&folder_name);
-    
+
     if !plugin_path.exists() {
         return Err(format!("Plugin folder not found: {}", folder_name));
     }
 
-    let api_version = state.api_version;
-    load_plugin_internal(&mut state, &plugin_path, &folder_name, api_version)?;
-    
+    let api_versions = state.api_versions;
+    load_plugin_internal(&mut state, &plugin_path, &folder_name, api_versions)?;
+
     Ok(true)
 }
 
@@ -330,7 +514,7 @@ pub fn plugin_manager_unload_plugin(
 ) -> Result<bool, String> {
     let mut state = state.lock().map_err(|e| e.to_string())?;
     let key = format!("{}@{}", plugin_id, version);
-    
+
     if state.plugins.remove(&key).is_some() {
         println!("[PluginManager] Unloaded {}", key);
         Ok(true)
@@ -347,23 +531,30 @@ pub fn plugin_manager_get_all_plugins(
     state: tauri::State<'_, std::sync::Mutex<PluginManagerState>>,
 ) -> Result<Vec<PluginInfo>, String> {
     let state = state.lock().map_err(|e| e.to_string())?;
-    
-    let info: Vec<PluginInfo> = state.plugins.values().map(|plugin| PluginInfo {
-        id: plugin.id.clone(),
-        version: plugin.version.clone(),
-        name: plugin.manifest.name.clone(),
-        description: plugin.manifest.description.clone(),
-        plugin_type: plugin.manifest.plugin_type.clone(),
-        has_ui: plugin.manifest.ui.as_ref()
-            .and_then(|v| v.as_str())
-            .map(|s| !s.trim().is_empty())
-            .unwrap_or(false),
-        path: plugin.path.clone(),
-        manifest: plugin.manifest.clone(),
-        ui_type: None,
-        cost: plugin.manifest.cost.clone(),
-        cost_unit: plugin.manifest.cost_unit.clone(),
-    }).collect();
+
+    let info: Vec<PluginInfo> = state
+        .plugins
+        .values()
+        .map(|plugin| PluginInfo {
+            id: plugin.id.clone(),
+            version: plugin.version.clone(),
+            name: plugin.manifest.name.clone(),
+            description: plugin.manifest.description.clone(),
+            plugin_type: plugin.manifest.plugin_type.clone(),
+            has_ui: plugin
+                .manifest
+                .ui
+                .as_ref()
+                .and_then(|v| v.as_str())
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false),
+            path: plugin.path.clone(),
+            manifest: plugin.manifest.clone(),
+            ui_type: None,
+            cost: plugin.manifest.cost.clone(),
+            cost_unit: plugin.manifest.cost_unit.clone(),
+        })
+        .collect();
 
     Ok(info)
 }
@@ -377,8 +568,9 @@ pub fn plugin_manager_get_plugins_by_type(
     state: tauri::State<'_, std::sync::Mutex<PluginManagerState>>,
 ) -> Result<Vec<PluginInfo>, String> {
     let all = plugin_manager_get_all_plugins(state)?;
-    
-    Ok(all.into_iter()
+
+    Ok(all
+        .into_iter()
         .filter(|p| p.plugin_type.contains(&plugin_type))
         .collect())
 }
@@ -393,16 +585,18 @@ pub fn plugin_manager_get_plugin(
     state: tauri::State<'_, std::sync::Mutex<PluginManagerState>>,
 ) -> Result<Option<PluginInfo>, String> {
     let state = state.lock().map_err(|e| e.to_string())?;
-    
+
     let plugin = if let Some(ver) = version {
         let key = format!("{}@{}", plugin_id, ver);
         state.plugins.get(&key)
     } else {
         // Возвращаем последнюю версию
-        let matches: Vec<&LoadedPlugin> = state.plugins.values()
+        let matches: Vec<&LoadedPlugin> = state
+            .plugins
+            .values()
             .filter(|p| p.id == plugin_id)
             .collect();
-        
+
         if matches.is_empty() {
             None
         } else {
@@ -418,7 +612,10 @@ pub fn plugin_manager_get_plugin(
         name: p.manifest.name.clone(),
         description: p.manifest.description.clone(),
         plugin_type: p.manifest.plugin_type.clone(),
-        has_ui: p.manifest.ui.as_ref()
+        has_ui: p
+            .manifest
+            .ui
+            .as_ref()
             .and_then(|v| v.as_str())
             .map(|s| !s.trim().is_empty())
             .unwrap_or(false),
@@ -447,7 +644,9 @@ pub fn plugin_manager_set_cost(
 ) -> Result<bool, String> {
     let mut state = state.lock().map_err(|e| e.to_string())?;
     let key = format!("{}@{}", plugin_id, version);
-    let plugin = state.plugins.get_mut(&key)
+    let plugin = state
+        .plugins
+        .get_mut(&key)
         .ok_or_else(|| format!("Plugin not found: {}", key))?;
 
     let manifest_path = Path::new(&plugin.path).join("plugin.json");
@@ -456,7 +655,10 @@ pub fn plugin_manager_set_cost(
 
     if let Some(obj) = json.as_object_mut() {
         obj.insert("cost".to_string(), serde_json::Value::String(cost.clone()));
-        obj.insert("costUnit".to_string(), serde_json::Value::String(cost_unit.clone()));
+        obj.insert(
+            "costUnit".to_string(),
+            serde_json::Value::String(cost_unit.clone()),
+        );
     } else {
         return Err(format!("plugin.json is not an object: {:?}", manifest_path));
     }
@@ -472,6 +674,40 @@ pub fn plugin_manager_set_cost(
     Ok(true)
 }
 
+// ==================== UI-НОДА СБОРКИ V2 ====================
+
+/// UI-нода сборки v2: `node.json` как есть в `data.node` с пометкой `data.apiVersion: 2`.
+/// В свойства NODE_WIN его переводит TS (`src/Utils/pluginNodeV2.ts`) — разбор описания
+/// в одном месте, общем с проверкой формата (`npm run plugins:check`). Цена и группа
+/// кладутся рядом, как у v1 (`syncCostsFromManifest`, раскладка по группам).
+fn v2_ui_node(plugin: &LoadedPlugin, node: serde_json::Value) -> PluginUINode {
+    let color_type = node
+        .get("colorType")
+        .and_then(|c| c.as_str())
+        .map(|s| s.to_string())
+        .or_else(|| plugin.manifest.color_type.clone());
+    let data = serde_json::json!({
+        "apiVersion": plugin.manifest.api_version,
+        "node": node,
+        "colorType": color_type,
+        "cost": plugin.manifest.cost,
+        "costUnit": plugin.manifest.cost_unit,
+    });
+    PluginUINode {
+        id: String::new(),
+        node_type: plugin.manifest.id.clone(),
+        position: serde_json::json!({"x": 0, "y": 0}),
+        width: 320.0,
+        height: 200.0,
+        plugin_id: Some(plugin.id.clone()),
+        plugin_version: Some(plugin.version.clone()),
+        plugin_path: Some(plugin.path.clone()),
+        plugin_name: Some(plugin.manifest.name.clone()),
+        ui_type: color_type,
+        data,
+    }
+}
+
 // ==================== GET PLUGIN UI DATA ====================
 
 #[tauri::command]
@@ -483,14 +719,19 @@ pub fn plugin_manager_get_plugin_ui(
 ) -> Result<Option<PluginUINode>, String> {
     let state = state.lock().map_err(|e| e.to_string())?;
     let key = format!("{}@{}", plugin_id, version);
-    
-    let plugin = state.plugins.get(&key)
+
+    let plugin = state
+        .plugins
+        .get(&key)
         .ok_or_else(|| format!("Plugin not found: {}", key))?;
 
-    let ui_file = plugin.manifest.ui.as_ref()
+    let ui_file = plugin
+        .manifest
+        .ui
+        .as_ref()
         .and_then(|v| v.as_str())
         .filter(|s| !s.trim().is_empty());
-    
+
     if ui_file.is_none() {
         return Ok(None);
     }
@@ -505,24 +746,49 @@ pub fn plugin_manager_get_plugin_ui(
     let raw = fs::read_to_string(&ui_path).map_err(|e| e.to_string())?;
     let ui_data: serde_json::Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
 
+    if plugin.manifest.api_version >= 2 {
+        return Ok(Some(v2_ui_node(plugin, ui_data)));
+    }
+
     // Извлекаем uiType из data.colorType
-    let ui_type = ui_data.get("data")
+    let ui_type = ui_data
+        .get("data")
         .and_then(|d| d.get("colorType"))
         .and_then(|c| c.as_str())
         .map(|s| s.to_string());
 
     Ok(Some(PluginUINode {
-        id: ui_data.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-        node_type: ui_data.get("type").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-        position: ui_data.get("position").cloned().unwrap_or(serde_json::json!({"x": 0, "y": 0})),
-        width: ui_data.get("width").and_then(|v| v.as_f64()).unwrap_or(300.0),
-        height: ui_data.get("height").and_then(|v| v.as_f64()).unwrap_or(200.0),
+        id: ui_data
+            .get("id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        node_type: ui_data
+            .get("type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        position: ui_data
+            .get("position")
+            .cloned()
+            .unwrap_or(serde_json::json!({"x": 0, "y": 0})),
+        width: ui_data
+            .get("width")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(300.0),
+        height: ui_data
+            .get("height")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(200.0),
         plugin_id: Some(plugin.id.clone()),
         plugin_version: Some(plugin.version.clone()),
         plugin_path: Some(plugin.path.clone()),
         plugin_name: Some(plugin.manifest.name.clone()),
         ui_type,
-        data: ui_data.get("data").cloned().unwrap_or(serde_json::json!({})),
+        data: ui_data
+            .get("data")
+            .cloned()
+            .unwrap_or(serde_json::json!({})),
     }))
 }
 
@@ -534,14 +800,24 @@ pub fn plugin_manager_get_all_ui_nodes(
     state: tauri::State<'_, std::sync::Mutex<PluginManagerState>>,
 ) -> Result<Vec<PluginUINode>, String> {
     let state = state.lock().map_err(|e| e.to_string())?;
-    
+    Ok(collect_ui_nodes(&state))
+}
+
+/// UI-ноды всех загруженных плагинов: v1 — `ui.json` как есть (тип ноды — его `type`,
+/// у части старых линий он не равен id: `copyFile` 0.1 → `copyItem`), v2 — `node.json`
+/// в `data.node`. Источник сборки (набор, starter, ручная, 0.3) на вид ноды не влияет:
+/// v1-сборка из каталога даёт ту же ноду, что папка, оставшаяся от 0.3.
+pub(crate) fn collect_ui_nodes(state: &PluginManagerState) -> Vec<PluginUINode> {
     let mut ui_nodes = Vec::new();
 
     for plugin in state.plugins.values() {
-        let ui_file = plugin.manifest.ui.as_ref()
+        let ui_file = plugin
+            .manifest
+            .ui
+            .as_ref()
             .and_then(|v| v.as_str())
             .filter(|s| !s.trim().is_empty());
-        
+
         if ui_file.is_none() {
             continue;
         }
@@ -550,15 +826,22 @@ pub fn plugin_manager_get_all_ui_nodes(
         let ui_path = Path::new(&plugin.path).join(ui_file);
 
         if !ui_path.exists() {
-            eprintln!("[PluginManager] UI file not found for {}: {:?}", plugin.key, ui_path);
+            eprintln!(
+                "[PluginManager] UI file not found for {}: {:?}",
+                plugin.key, ui_path
+            );
             continue;
         }
 
         match fs::read_to_string(&ui_path) {
             Ok(raw) => {
                 match serde_json::from_str::<serde_json::Value>(&raw) {
+                    Ok(ui_data) if plugin.manifest.api_version >= 2 => {
+                        ui_nodes.push(v2_ui_node(plugin, ui_data));
+                    }
                     Ok(ui_data) => {
-                        let ui_type = ui_data.get("data")
+                        let ui_type = ui_data
+                            .get("data")
                             .and_then(|d| d.get("colorType"))
                             .and_then(|c| c.as_str())
                             .map(|s| s.to_string());
@@ -566,18 +849,41 @@ pub fn plugin_manager_get_all_ui_nodes(
                         // Цена живёт в plugin.json, а не в ui.json. Прокидываем её в data,
                         // чтобы node-definitions несли cost/costUnit и syncCostsFromManifest
                         // мог перезаписать значения в нодах флоу актуальной ценой.
-                        let mut node_data = ui_data.get("data").cloned().unwrap_or(serde_json::json!({}));
+                        let mut node_data = ui_data
+                            .get("data")
+                            .cloned()
+                            .unwrap_or(serde_json::json!({}));
                         if let Some(obj) = node_data.as_object_mut() {
                             obj.insert("cost".to_string(), serde_json::json!(plugin.manifest.cost));
-                            obj.insert("costUnit".to_string(), serde_json::json!(plugin.manifest.cost_unit));
+                            obj.insert(
+                                "costUnit".to_string(),
+                                serde_json::json!(plugin.manifest.cost_unit),
+                            );
                         }
 
                         ui_nodes.push(PluginUINode {
-                            id: ui_data.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                            node_type: ui_data.get("type").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                            position: ui_data.get("position").cloned().unwrap_or(serde_json::json!({"x": 0, "y": 0})),
-                            width: ui_data.get("width").and_then(|v| v.as_f64()).unwrap_or(300.0),
-                            height: ui_data.get("height").and_then(|v| v.as_f64()).unwrap_or(200.0),
+                            id: ui_data
+                                .get("id")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            node_type: ui_data
+                                .get("type")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            position: ui_data
+                                .get("position")
+                                .cloned()
+                                .unwrap_or(serde_json::json!({"x": 0, "y": 0})),
+                            width: ui_data
+                                .get("width")
+                                .and_then(|v| v.as_f64())
+                                .unwrap_or(300.0),
+                            height: ui_data
+                                .get("height")
+                                .and_then(|v| v.as_f64())
+                                .unwrap_or(200.0),
                             plugin_id: Some(plugin.id.clone()),
                             plugin_version: Some(plugin.version.clone()),
                             plugin_path: Some(plugin.path.clone()),
@@ -586,14 +892,20 @@ pub fn plugin_manager_get_all_ui_nodes(
                             data: node_data,
                         });
                     }
-                    Err(e) => eprintln!("[PluginManager] Failed to parse UI data for {}: {}", plugin.key, e),
+                    Err(e) => eprintln!(
+                        "[PluginManager] Failed to parse UI data for {}: {}",
+                        plugin.key, e
+                    ),
                 }
             }
-            Err(e) => eprintln!("[PluginManager] Failed to read UI file for {}: {}", plugin.key, e),
+            Err(e) => eprintln!(
+                "[PluginManager] Failed to read UI file for {}: {}",
+                plugin.key, e
+            ),
         }
     }
 
-    Ok(ui_nodes)
+    ui_nodes
 }
 
 // ==================== GET UI NODES (deprecated) ====================
@@ -615,16 +927,20 @@ pub fn plugin_manager_list(
     state: tauri::State<'_, std::sync::Mutex<PluginManagerState>>,
 ) -> Result<Vec<serde_json::Value>, String> {
     let state = state.lock().map_err(|e| e.to_string())?;
-    
-    let list: Vec<serde_json::Value> = state.plugins.values().map(|p| {
-        serde_json::json!({
-            "id": p.id,
-            "version": p.version,
-            "name": p.manifest.name,
-            "description": p.manifest.description,
-            "type": p.manifest.plugin_type,
+
+    let list: Vec<serde_json::Value> = state
+        .plugins
+        .values()
+        .map(|p| {
+            serde_json::json!({
+                "id": p.id,
+                "version": p.version,
+                "name": p.manifest.name,
+                "description": p.manifest.description,
+                "type": p.manifest.plugin_type,
+            })
         })
-    }).collect();
+        .collect();
 
     Ok(list)
 }
@@ -637,13 +953,19 @@ pub fn plugin_manager_get_state(
     state: tauri::State<'_, std::sync::Mutex<PluginManagerState>>,
 ) -> Result<serde_json::Value, String> {
     let state = state.lock().map_err(|e| e.to_string())?;
-    
+
     let plugins_count = state.plugins.len();
-    let ui_count = state.plugins.values()
-        .filter(|p| p.manifest.ui.as_ref()
-            .and_then(|v| v.as_str())
-            .map(|s| !s.trim().is_empty())
-            .unwrap_or(false))
+    let ui_count = state
+        .plugins
+        .values()
+        .filter(|p| {
+            p.manifest
+                .ui
+                .as_ref()
+                .and_then(|v| v.as_str())
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false)
+        })
         .count();
 
     Ok(serde_json::json!({
@@ -667,15 +989,17 @@ pub fn plugin_manager_call(
     state: tauri::State<'_, std::sync::Mutex<PluginManagerState>>,
 ) -> Result<serde_json::Value, String> {
     let key = format!("{}@{}", plugin_id, version);
-    
+
     let state = state.lock().map_err(|e| e.to_string())?;
-    let plugin = state.plugins.get(&key)
+    let plugin = state
+        .plugins
+        .get(&key)
         .ok_or_else(|| format!("Plugin not loaded: {}", key))?;
 
     // В Tauri мы не можем напрямую вызывать JS функции плагинов
     // Возвращаем информацию о том, что метод нужно вызвать через JS
     // Это будет обработано на стороне фронтенда
-    
+
     eprintln!(
         "[PluginManager] Call method '{}' on {} - plugin processing requires JS runtime",
         method, key
@@ -698,6 +1022,8 @@ pub fn plugin_manager_call(
 pub fn plugin_manager_install(
     file_path: String,
     state: tauri::State<'_, std::sync::Mutex<PluginManagerState>>,
+    catalog: tauri::State<'_, std::sync::Mutex<super::plugin_catalog::PluginCatalogState>>,
+    app: tauri::AppHandle,
 ) -> Result<PluginInfo, String> {
     println!("[PluginManager] Installing plugin from: {}", file_path);
 
@@ -706,83 +1032,62 @@ pub fn plugin_manager_install(
         return Err(format!("Plugin file not found: {}", file_path));
     }
 
-    // Распаковываем zip
     let zip_data = fs::read(path).map_err(|e| e.to_string())?;
-    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip_data))
-        .map_err(|e| e.to_string())?;
 
-    // Ищем plugin.json
-    let mut manifest_name = None;
-    for i in 0..archive.len() {
-        let file = archive.by_index(i).map_err(|e| e.to_string())?;
-        if file.name().ends_with("plugin.json") {
-            manifest_name = Some(file.name().to_string());
-            break;
-        }
-    }
-
-    let manifest_name = manifest_name
-        .ok_or_else(|| "Invalid plugin file: plugin.json not found".to_string())?;
-
-    // Читаем манифест
-    let manifest_str = {
-        let mut manifest_file = archive.by_name(&manifest_name).map_err(|e| e.to_string())?;
-        let mut s = String::new();
-        std::io::Read::read_to_string(&mut manifest_file, &mut s).map_err(|e| e.to_string())?;
-        s
-    };
-    
-    let manifest: PluginManifest = serde_json::from_str(&manifest_str).map_err(|e| e.to_string())?;
-
-    // API version check
+    // Версия формата, хозяева и система — те же правила, что при загрузке с диска.
     let state_ref = state.lock().map_err(|e| e.to_string())?;
-    let api_version = state_ref.api_version;
+    let api_versions = state_ref.api_versions;
+    let plugins_path = state_ref.plugins_path.clone();
     drop(state_ref);
 
-    if manifest.api_version != api_version {
-        return Err(format!(
-            "API version mismatch: plugin={}, app={}",
-            manifest.api_version, api_version
-        ));
-    }
-
-    let folder_name = format!("{}@{}", manifest.id, manifest.version);
-    
-    let state_ref = state.lock().map_err(|e| e.to_string())?;
-    let dest_path = state_ref.plugins_path.join(&folder_name);
-    drop(state_ref);
-
-    // Если уже установлен - удаляем старую версию
-    if dest_path.exists() {
-        fs::remove_dir_all(&dest_path).map_err(|e| e.to_string())?;
-    }
-
-    fs::create_dir_all(&dest_path).map_err(|e| e.to_string())?;
-
-    // Определяем префикс (корневая папка в архиве)
-    let prefix = manifest_name.replace("plugin.json", "");
-
-    // Распаковка вынесена отдельной функцией ровно ради строки ниже: любой отказ
-    // внутри (traversal, бомба, ошибка записи) обязан убрать НЕДОраспакованную
-    // папку. Иначе прерванная установка оставляет полуплагин, который менеджер
-    // при следующем запуске увидит как установленный.
-    if let Err(e) = extract_plugin_archive(&mut archive, &dest_path, &prefix, &ArchiveLimits::DEFAULT) {
-        let _ = fs::remove_dir_all(&dest_path);
-        return Err(e);
-    }
+    // Ручная установка — отдельный override `<id>@<линия>.dev` с пометкой «вручную»
+    // (use-plugin-catalog, задача 5.4): перекрывает сборку набора той же линии до
+    // явного снятия и не удаляется автоуборкой. Внутри — та же атомарная распаковка,
+    // что у каталожной установки (задача 2.4): прерванная установка не оставляет
+    // полусобранной папки.
+    let (manifest, dest_path) =
+        super::plugin_catalog::install_manual_archive(&zip_data, &plugins_path, api_versions)?;
+    let folder_name = dest_path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string();
 
     println!("[PluginManager] Extracted to: {:?}", dest_path);
 
-    // Загружаем плагин
-    let mut state_ref = state.lock().map_err(|e| e.to_string())?;
-    load_plugin_internal(&mut state_ref, &dest_path, &folder_name, api_version)?;
-    drop(state_ref);
+    // Список заново: ручная сборка перекрывает линию (resolver ставит её первой),
+    // поэтому запись `id@линия` теперь указывает на папку `.dev`. Раньше здесь
+    // грузилась одна папка по правилу «первый выигрывает»: при уже загруженной
+    // сборке набора той же линии ручная в список не попадала, а поиск по ключу
+    // `.dev` возвращал «PluginInfo not found» при успешной установке.
+    {
+        let mut catalog_guard = catalog.lock().map_err(|e| e.to_string())?;
+        let mut state_ref = state.lock().map_err(|e| e.to_string())?;
+        reload_plugins(&mut state_ref, &mut catalog_guard)?;
+    }
 
-    // Возвращаем инфо
+    // Ключ в карте плагинов — `id@линия` (version в plugin.json — линия).
     let info = plugin_manager_get_plugin(manifest.id, Some(manifest.version), state.clone())?;
-    info.ok_or_else(|| format!("PluginInfo not found after install: {}", folder_name))
+    let info =
+        info.ok_or_else(|| format!("PluginInfo not found after install: {}", folder_name))?;
+    if Path::new(&info.path) != dest_path.as_path() {
+        return Err(format!(
+            "ручная сборка {} установлена, но линию выбирает {}",
+            folder_name, info.path
+        ));
+    }
+    // Успешная ручная установка — сигнал всем окнам обновить списки без
+    // перезапуска (use-plugin-catalog, спека plugin-install). Частичных ручных
+    // установок не бывает: ошибка выше прерывает функцию до эмита.
+    {
+        use tauri::Emitter;
+        let _ = app.emit(
+            "plugins-changed",
+            serde_json::json!({ "source": "manual", "id": info.id, "version": info.version }),
+        );
+    }
+    Ok(info)
 }
-
 
 /// Потолки на распаковку архива плагина.
 ///
@@ -808,7 +1113,7 @@ impl ArchiveLimits {
 
 /// Распаковывает архив плагина в `dest_path`, проверяя каждое имя и держа потолок
 /// на объём. Вызывающий обязан снести `dest_path` при ошибке.
-fn extract_plugin_archive(
+pub(crate) fn extract_plugin_archive(
     archive: &mut zip::ZipArchive<std::io::Cursor<Vec<u8>>>,
     dest_path: &Path,
     prefix: &str,
@@ -902,7 +1207,6 @@ fn extract_plugin_archive(
         fs::write(&out_path, contents).map_err(|e| e.to_string())?;
     }
 
-
     Ok(())
 }
 
@@ -914,27 +1218,55 @@ pub fn plugin_manager_delete(
     plugin_id: String,
     version: String,
     state: tauri::State<'_, std::sync::Mutex<PluginManagerState>>,
+    catalog: tauri::State<'_, std::sync::Mutex<super::plugin_catalog::PluginCatalogState>>,
+    app: tauri::AppHandle,
 ) -> Result<(), String> {
     // Проверяем ДО склейки: дальше по коду стоит fs::remove_dir_all.
     validate_path_component(&plugin_id, "plugin_id")?;
     validate_path_component(&version, "version")?;
 
+    // Папка — `<id>@<version>` в папке установки: ручная `0.2.dev`, папка 0.3
+    // `0.2`. Сборки набора `<линия>.<сборка>` удаляет только уборка каталога: их
+    // держат current и задачи, ручное удаление сломало бы набор. Ресурсы бандла
+    // (starter, системные) этим путём недостижимы — они не в папке установки.
     let key = format!("{}@{}", plugin_id, version);
-
-    // Выгружаем если загружен
-    let mut state_ref = state.lock().map_err(|e| e.to_string())?;
-    state_ref.plugins.remove(&key);
-    
-    // Удаляем папку с диска
-    let folder_name = &key;
-    let plugin_path = state_ref.plugins_path.join(folder_name);
-    drop(state_ref);
+    let plugin_path = state
+        .lock()
+        .map_err(|e| e.to_string())?
+        .plugins_path
+        .join(&key);
+    if super::plugin_catalog::is_catalog_build_dir(&plugin_path, &key) {
+        return Err(format!(
+            "{} — сборка набора каталога, её убирает каталог; снять можно ручную сборку (.dev)",
+            key
+        ));
+    }
 
     if plugin_path.exists() {
         fs::remove_dir_all(&plugin_path).map_err(|e| e.to_string())?;
-        println!("[PluginManager] Deleted plugin from disk: {:?}", plugin_path);
+        println!(
+            "[PluginManager] Deleted plugin from disk: {:?}",
+            plugin_path
+        );
     }
 
+    // Список заново: снятая ручная сборка уступает линию набору / starter / 0.3.
+    {
+        let mut catalog_guard = catalog.lock().map_err(|e| e.to_string())?;
+        let mut state_ref = state.lock().map_err(|e| e.to_string())?;
+        reload_plugins(&mut state_ref, &mut catalog_guard)?;
+    }
+
+    // Снятие ручной сборки (override) — то же событие, что установка и смена
+    // набора: окна обновляют списки и выбранные builds без перезапуска
+    // (use-plugin-catalog, спека plugin-install).
+    {
+        use tauri::Emitter;
+        let _ = app.emit(
+            "plugins-changed",
+            serde_json::json!({ "source": "removed", "id": plugin_id, "version": version }),
+        );
+    }
     Ok(())
 }
 
@@ -974,18 +1306,8 @@ pub struct PluginBuildResult {
 #[tauri::command]
 #[specta::specta]
 pub fn plugin_build(plugin_id: String) -> Result<PluginBuildResult, String> {
-    // id уходит в shell-строку — пускаем только безопасные символы.
-    if plugin_id.is_empty()
-        || !plugin_id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
-    {
-        return Err(format!("Invalid plugin id: {:?}", plugin_id));
-    }
-
-    // В dev current_dir() = src-tauri/, корень репо — на уровень выше.
-    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    let repo_root = cwd.parent().map(|p| p.to_path_buf()).unwrap_or(cwd.clone());
+    check_dev_plugin_id(&plugin_id)?;
+    let repo_root = dev_repo_root()?;
     let build_script = repo_root
         .join("plugins-dev")
         .join("_packScripts")
@@ -998,60 +1320,152 @@ pub fn plugin_build(plugin_id: String) -> Result<PluginBuildResult, String> {
         ));
     }
 
-    let output = run_plugin_build(&repo_root, &build_script, &plugin_id)?;
+    let output = run_node_script(&repo_root, &build_script, &[&plugin_id], None)?;
+    Ok(script_result(output, "build-plugin.js"))
+}
 
-    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+/// id плагина уходит в shell-строку — пускаем только безопасные символы.
+fn check_dev_plugin_id(plugin_id: &str) -> Result<(), String> {
+    if plugin_id.is_empty()
+        || !plugin_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
+    {
+        return Err(format!("Invalid plugin id: {:?}", plugin_id));
+    }
+    Ok(())
+}
+
+/// Корень репозитория в dev: current_dir() = src-tauri/, корень — на уровень выше.
+fn dev_repo_root() -> Result<PathBuf, String> {
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    Ok(cwd.parent().map(|p| p.to_path_buf()).unwrap_or(cwd))
+}
+
+/// Вывод node-скрипта → результат команды; ненулевой код — `error` с подсказкой.
+fn script_result(output: std::process::Output, script: &str) -> PluginBuildResult {
     let success = output.status.success();
-
-    Ok(PluginBuildResult {
+    PluginBuildResult {
         success,
-        stdout,
-        stderr,
+        stdout: String::from_utf8_lossy(&output.stdout).to_string(),
+        stderr: String::from_utf8_lossy(&output.stderr).to_string(),
         error: if success {
             None
         } else {
             Some(format!(
-                "build-plugin.js завершился с кодом {:?}. Проверь, что установлен node (см. stderr).",
+                "{} завершился с кодом {:?}. Проверь, что установлен node (см. stderr).",
+                script,
                 output.status.code()
             ))
         },
-    })
+    }
+}
+
+/// Действия `node-source.mjs` — точечная правка `node.ts` из конструктора плагинов v2
+/// (openspec/changes/add-v2-plugin-builder).
+const NODE_SOURCE_ACTIONS: [&str; 3] = ["read", "write", "create"];
+
+fn check_node_source_request(plugin_id: &str, action: &str) -> Result<(), String> {
+    check_dev_plugin_id(plugin_id)?;
+    if !NODE_SOURCE_ACTIONS.contains(&action) {
+        return Err(format!("Unknown node-source action: {:?}", action));
+    }
+    Ok(())
+}
+
+/// Описание ноды плагина v2 для конструктора: `read` — описание и закрытые пути, `write` —
+/// точечная правка `node.ts`, `create` — новый плагин из заготовки. Ответ скрипта — JSON
+/// в `stdout`; `payload` уходит ему в stdin. Только dev, как `plugin_build`.
+#[tauri::command]
+#[specta::specta]
+pub fn plugin_node_source(
+    plugin_id: String,
+    action: String,
+    payload: Option<String>,
+) -> Result<PluginBuildResult, String> {
+    check_node_source_request(&plugin_id, &action)?;
+    let repo_root = dev_repo_root()?;
+    let script = repo_root
+        .join("plugins-dev")
+        .join("_packScripts")
+        .join("node-source.mjs");
+    if !script.exists() {
+        return Err(format!(
+            "Script not found: {} — конструктор плагинов v2 доступен только в dev-окружении с исходниками репозитория.",
+            script.display()
+        ));
+    }
+    let output = run_node_script(
+        &repo_root,
+        &script,
+        &[&action, &plugin_id],
+        payload.as_deref(),
+    )?;
+    Ok(script_result(output, "node-source.mjs"))
+}
+
+/// Запуск с вводом: `stdin` — текст или пусто (как у `Command::output`).
+fn spawn_with_stdin(
+    mut command: std::process::Command,
+    stdin: Option<&str>,
+) -> std::io::Result<std::process::Output> {
+    use std::io::Write;
+    use std::process::Stdio;
+    command
+        .stdin(if stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn()?;
+    if let (Some(text), Some(mut pipe)) = (stdin, child.stdin.take()) {
+        pipe.write_all(text.as_bytes())?;
+        // pipe закрывается здесь — скрипт видит конец ввода.
+    }
+    child.wait_with_output()
 }
 
 #[cfg(not(target_os = "windows"))]
-fn run_plugin_build(
+fn run_node_script(
     repo_root: &Path,
-    build_script: &Path,
-    plugin_id: &str,
+    script: &Path,
+    args: &[&str],
+    stdin: Option<&str>,
 ) -> Result<std::process::Output, String> {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
-    // cd в корень репо (build-plugin.js читает process.cwd()) + node <script> <id>.
-    let cmd = format!(
-        "cd {} && node {} {}",
+    // cd в корень репо (скрипты читают process.cwd()) + node <script> <args>.
+    let mut cmd = format!(
+        "cd {} && node {}",
         sh_single_quote(&repo_root.to_string_lossy()),
-        sh_single_quote(&build_script.to_string_lossy()),
-        sh_single_quote(plugin_id),
+        sh_single_quote(&script.to_string_lossy()),
     );
-    std::process::Command::new(&shell)
-        .arg("-lc")
-        .arg(&cmd)
-        .output()
+    for arg in args {
+        cmd.push(' ');
+        cmd.push_str(&sh_single_quote(arg));
+    }
+    let mut command = std::process::Command::new(&shell);
+    command.arg("-lc").arg(&cmd);
+    spawn_with_stdin(command, stdin)
         .map_err(|e| format!("Не удалось запустить shell '{}': {}", shell, e))
 }
 
 #[cfg(target_os = "windows")]
-fn run_plugin_build(
+fn run_node_script(
     repo_root: &Path,
-    build_script: &Path,
-    plugin_id: &str,
+    script: &Path,
+    args: &[&str],
+    stdin: Option<&str>,
 ) -> Result<std::process::Output, String> {
-    std::process::Command::new("node")
-        .current_dir(repo_root)
-        .arg(build_script)
-        .arg(plugin_id)
-        .output()
-        .map_err(|e| format!("Не удалось запустить node: {}. Убедись, что node в PATH.", e))
+    let mut command = std::process::Command::new("node");
+    command.current_dir(repo_root).arg(script).args(args);
+    spawn_with_stdin(command, stdin).map_err(|e| {
+        format!(
+            "Не удалось запустить node: {}. Убедись, что node в PATH.",
+            e
+        )
+    })
 }
 
 /// Экранирование строки для помещения в одиночные кавычки POSIX-shell.
@@ -1061,13 +1475,71 @@ fn sh_single_quote(s: &str) -> String {
 }
 
 #[cfg(test)]
+mod node_source_tests {
+    use super::check_node_source_request;
+
+    #[test]
+    fn известные_действия_и_безопасный_id_проходят() {
+        for action in ["read", "write", "create"] {
+            assert!(
+                check_node_source_request("cutSegment", action).is_ok(),
+                "{action}"
+            );
+        }
+    }
+
+    /// Живой вызов настоящего скрипта (нужны node и исходники): `read`, затем `write` того же
+    /// описания через stdin — файл не меняется. `cargo test --lib -- --ignored живой_node_source`.
+    #[test]
+    #[ignore]
+    fn живой_node_source_read_и_write_без_правок() {
+        let read =
+            super::plugin_node_source("cutSegment".into(), "read".into(), None).expect("read");
+        assert!(read.success, "{}", read.stderr);
+        let answer: serde_json::Value =
+            serde_json::from_str(read.stdout.trim().lines().last().unwrap()).unwrap();
+        assert_eq!(answer["ok"], true, "{}", read.stdout);
+        let payload = serde_json::json!({ "node": answer["node"] }).to_string();
+        let write = super::plugin_node_source("cutSegment".into(), "write".into(), Some(payload))
+            .expect("write");
+        assert!(write.success, "{}", write.stderr);
+        assert!(
+            write.stdout.contains("\"changed\":false"),
+            "{}",
+            write.stdout
+        );
+    }
+
+    #[test]
+    fn чужое_действие_и_опасный_id_отвергаются() {
+        assert!(check_node_source_request("cutSegment", "rm").is_err());
+        assert!(check_node_source_request("cutSegment", "").is_err());
+        for bad in ["", "a b", "a;b", "$(x)", "a'b", "../x"] {
+            assert!(
+                check_node_source_request(bad, "read").is_err(),
+                "должно отвергаться: {bad:?}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
 mod path_component_tests {
     use super::validate_path_component;
 
     #[test]
     fn нормальные_имена_папок_проходят() {
-        for ok in ["copyFile@0.1", "autoPostVK@0.1", "updater@1.0.0", "a", "x-y_z@1.2.3"] {
-            assert!(validate_path_component(ok, "id").is_ok(), "должно проходить: {ok}");
+        for ok in [
+            "copyFile@0.1",
+            "autoPostVK@0.1",
+            "updater@1.0.0",
+            "a",
+            "x-y_z@1.2.3",
+        ] {
+            assert!(
+                validate_path_component(ok, "id").is_ok(),
+                "должно проходить: {ok}"
+            );
         }
     }
 
@@ -1075,15 +1547,30 @@ mod path_component_tests {
     /// `fs::remove_dir_all`. Проверки не было вообще.
     #[test]
     fn разделители_и_traversal_не_проходят() {
-        for bad in ["..", ".", "", "../x", "a/b", "a\\b", "../../Documents", "/etc"] {
-            assert!(validate_path_component(bad, "id").is_err(), "должно отвергаться: {bad:?}");
+        for bad in [
+            "..",
+            ".",
+            "",
+            "../x",
+            "a/b",
+            "a\\b",
+            "../../Documents",
+            "/etc",
+        ] {
+            assert!(
+                validate_path_component(bad, "id").is_err(),
+                "должно отвергаться: {bad:?}"
+            );
         }
     }
 
     #[test]
     fn текст_ошибки_называет_поле() {
         let e = validate_path_component("../x", "plugin_id").unwrap_err();
-        assert!(e.contains("plugin_id"), "в ошибке должно быть имя поля: {e}");
+        assert!(
+            e.contains("plugin_id"),
+            "в ошибке должно быть имя поля: {e}"
+        );
     }
 }
 
@@ -1099,7 +1586,8 @@ mod archive_tests {
         {
             let mut w = zip::ZipWriter::new(&mut buf);
             for (name, data) in entries {
-                w.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+                w.start_file(*name, zip::write::SimpleFileOptions::default())
+                    .unwrap();
                 w.write_all(data).unwrap();
             }
             w.finish().unwrap();
@@ -1140,8 +1628,14 @@ mod archive_tests {
         ]);
         let err = extract_plugin_archive(&mut a, &dir, "", &ArchiveLimits::DEFAULT).unwrap_err();
 
-        assert!(err.contains("небезопасное"), "ошибка должна называть причину: {err}");
-        assert!(!наружу.exists(), "файл записан ЗА пределы папки плагина: {наружу:?}");
+        assert!(
+            err.contains("небезопасное"),
+            "ошибка должна называть причину: {err}"
+        );
+        assert!(
+            !наружу.exists(),
+            "файл записан ЗА пределы папки плагина: {наружу:?}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1149,10 +1643,16 @@ mod archive_tests {
     fn слишком_много_записей_отвергается() {
         let dir = песочница("entries");
         let mut a = архив(&[("a", b"1"), ("b", b"2"), ("c", b"3")]);
-        let limits = ArchiveLimits { entries: 2, unpacked_total: 1024 };
+        let limits = ArchiveLimits {
+            entries: 2,
+            unpacked_total: 1024,
+        };
 
         let err = extract_plugin_archive(&mut a, &dir, "", &limits).unwrap_err();
-        assert!(err.contains("записей"), "ошибка должна называть записи: {err}");
+        assert!(
+            err.contains("записей"),
+            "ошибка должна называть записи: {err}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1162,7 +1662,10 @@ mod archive_tests {
     fn превышение_суммарного_размера_отвергается() {
         let dir = песочница("bomb");
         let mut a = архив(&[("zeros.bin", &[0u8; 4096])]);
-        let limits = ArchiveLimits { entries: 10, unpacked_total: 64 };
+        let limits = ArchiveLimits {
+            entries: 10,
+            unpacked_total: 64,
+        };
 
         let err = extract_plugin_archive(&mut a, &dir, "", &limits).unwrap_err();
         assert!(err.contains("64"), "ошибка должна называть предел: {err}");
@@ -1174,12 +1677,93 @@ mod archive_tests {
     fn сумма_по_записям_копится() {
         let dir = песочница("sum");
         let mut a = архив(&[("a", &[1u8; 40]), ("b", &[2u8; 40])]);
-        let limits = ArchiveLimits { entries: 10, unpacked_total: 64 };
+        let limits = ArchiveLimits {
+            entries: 10,
+            unpacked_total: 64,
+        };
 
         let err = extract_plugin_archive(&mut a, &dir, "", &limits).unwrap_err();
         assert!(err.contains("суммарный"), "должен упасть на сумме: {err}");
         // первая запись успела лечь — потому вызывающий и сносит папку целиком
         assert!(Path::new(&dir.join("a")).is_file());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod manifest_tests {
+    use super::{check_manifest, normalize_manifest, PluginManifest, SUPPORTED_API_VERSIONS};
+
+    fn разобрать(json: &str) -> PluginManifest {
+        serde_json::from_str(json).expect("plugin.json разбирается")
+    }
+
+    const V1: &str = r#"{
+        "id": "copyFile", "name": "Copy", "description": "", "version": "0.1", "apiVersion": 1,
+        "type": ["nodeui", "processing"], "main": "copyFile.js", "ui": "ui.json", "external": []
+    }"#;
+
+    /// plugin.json сборки v2 — как его пишет сборщик (PluginManifestV2 договора).
+    const V2: &str = r#"{
+        "id": "fileInfo", "name": "File Info", "version": "0.2", "apiVersion": 2,
+        "hosts": ["machine", "site"], "colorType": "helpers", "files": { "upgrade": true }
+    }"#;
+
+    #[test]
+    fn v1_разбирается_как_раньше() {
+        let mut m = разобрать(V1);
+        assert!(check_manifest(&m, SUPPORTED_API_VERSIONS, "mac").is_ok());
+        normalize_manifest(&mut m);
+        assert_eq!(m.main, "copyFile.js");
+        assert_eq!(m.ui.as_ref().and_then(|v| v.as_str()), Some("ui.json"));
+        assert!(m.hosts.is_empty());
+    }
+
+    #[test]
+    fn v2_без_main_и_ui_получает_run_и_node() {
+        let mut m = разобрать(V2);
+        assert!(check_manifest(&m, SUPPORTED_API_VERSIONS, "mac").is_ok());
+        normalize_manifest(&mut m);
+        assert_eq!(m.main, "run.js");
+        assert_eq!(m.ui.as_ref().and_then(|v| v.as_str()), Some("node.json"));
+        assert_eq!(m.plugin_type, vec!["nodeui", "processing"]);
+        assert_eq!(m.description, "");
+        assert_eq!(m.files.as_ref().and_then(|f| f.upgrade), Some(true));
+        assert_eq!(m.color_type.as_deref(), Some("helpers"));
+    }
+
+    #[test]
+    fn незнакомая_версия_формата_отвергается() {
+        let m = разобрать(&V2.replace("\"apiVersion\": 2", "\"apiVersion\": 3"));
+        let e = check_manifest(&m, SUPPORTED_API_VERSIONS, "mac").unwrap_err();
+        assert!(e.contains("API version"), "{e}");
+    }
+
+    #[test]
+    fn сборка_только_для_сайта_на_машине_не_грузится() {
+        let m = разобрать(&V2.replace(r#"["machine", "site"]"#, r#"["site"]"#));
+        let e = check_manifest(&m, SUPPORTED_API_VERSIONS, "mac").unwrap_err();
+        assert!(e.contains("не на машине"), "{e}");
+    }
+
+    #[test]
+    fn более_новая_min_app_отклоняется() {
+        let m =
+            разобрать(&V2.replace(r#""colorType""#, r#""minApp": "99.0.0", "colorType""#));
+        let e = check_manifest(&m, SUPPORTED_API_VERSIONS, "mac").unwrap_err();
+        assert!(e.contains("minApp=99.0.0"), "{e}");
+        assert!(e.contains("обновите программу"), "{e}");
+    }
+
+    #[test]
+    fn чужая_система_не_грузится() {
+        let m = разобрать(&V2.replace(
+            r#""colorType""#,
+            r#""platforms": ["mac", "win"], "colorType""#,
+        ));
+        assert!(check_manifest(&m, SUPPORTED_API_VERSIONS, "mac").is_ok());
+        assert!(check_manifest(&m, SUPPORTED_API_VERSIONS, "win").is_ok());
+        let e = check_manifest(&m, SUPPORTED_API_VERSIONS, "linux").unwrap_err();
+        assert!(e.contains("linux"), "{e}");
     }
 }

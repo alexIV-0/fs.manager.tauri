@@ -1,10 +1,15 @@
 // src/NODE_WIN/components/Sidebar/Sidebar.tsx
-import { Box, Stack, ToggleButton, ToggleButtonGroup, Tooltip } from '@mui/material';
 import { memo } from 'react';
+import { ToggleGroup, ToggleGroupItem } from '@kit/ui/toggle-group';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
+import { cn } from '@kit/ui/cn';
 
 import SidebarAccordion from './SidebarAccordion';
 import { useSidebar, PEEK_WIDTH } from '../hooks/useSidebar';
-import { greyColor } from '@/Store/Color/grayColor';
+
+/** Кнопка режима: сегмент общей рамки (как ToggleButtonGroup), выбранная — подсвечена. */
+const MODE_ITEM =
+	'h-6 min-w-0 rounded-none border-l border-border px-3 text-[0.6875rem] font-medium text-ws-3 first:border-l-0 hover:bg-ws-1/10 hover:text-ws-2 data-[state=on]:bg-ws-1/15 data-[state=on]:text-ws-1';
 
 function Sidebar() {
 	const { mode, setMode, width, isVisible, onResizeStart, onPeekEnter, onPeekLeave, onPeekClick, sidebarRef } = useSidebar();
@@ -12,107 +17,79 @@ function Sidebar() {
 	return (
 		<>
 			{/* Полоска — всегда видна, НЕ внутри сайдбара */}
-			<Box
+			<div
 				onMouseEnter={onPeekEnter}
 				onMouseLeave={onPeekLeave}
 				onClick={onPeekClick}
-				sx={{
-					position: 'fixed',
-					right: 0,
-					top: 30,
-					bottom: 0,
-					width: `${PEEK_WIDTH}px`,
-					zIndex: 1201, // выше сайдбара!
-					cursor: mode === 'off' ? 'pointer' : mode === 'auto' ? 'e-resize' : 'default',
-					display: isVisible && mode !== 'off' ? 'none' : 'flex', // прячем когда сайдбар открыт (кроме off)
-					alignItems: 'center',
-					justifyContent: 'center',
-					'&::after': {
-						content: '""',
-						display: 'block',
-						width: '3px',
-						height: '40px',
-						borderRadius: '2px',
-						backgroundColor: '#ffffff20',
-						transition: 'background-color 0.2s',
-					},
-					'&:hover::after': {
-						backgroundColor: '#ffffff50',
-					},
-				}}
+				className={cn(
+					// z выше сайдбара, ниже верхней панели и окон kit/ui (z-50)
+					'fixed bottom-0 right-0 top-[30px] z-[31] items-center justify-center',
+					"after:block after:h-10 after:w-[3px] after:rounded-[2px] after:bg-ws-1/[0.13] after:transition-colors after:content-[''] hover:after:bg-ws-1/30",
+					mode === 'off' ? 'cursor-pointer' : mode === 'auto' ? 'cursor-e-resize' : 'cursor-default',
+					isVisible && mode !== 'off' ? 'hidden' : 'flex', // прячем когда сайдбар открыт (кроме off)
+				)}
+				style={{ width: `${PEEK_WIDTH}px` }}
 			/>
 
-			{/* Сам сайдбар */}
-			<Box
+			{/* Сам сайдбар; top — под TopPanel */}
+			<div
 				ref={sidebarRef}
 				onMouseEnter={onPeekEnter}
 				onMouseLeave={onPeekLeave}
-				sx={{
-					position: 'fixed',
-					right: 0,
-					top: 30, // под TopPanel
-					bottom: 0,
+				className='fixed bottom-0 right-0 top-[30px] z-30 flex select-none flex-col border-l border-border bg-ws-panel transition-transform [transition-duration:250ms] [transition-timing-function:ease]'
+				style={{
 					width: `${width}px`,
-					zIndex: 1200,
-					backgroundColor: greyColor(15),
-					borderLeft: '1px solid #ffffff15',
-					display: 'flex',
-					flexDirection: 'column',
 					transform: isVisible ? 'translateX(0)' : `translateX(${width - PEEK_WIDTH}px)`,
-					transition: 'transform 0.25s ease',
-					userSelect: 'none',
 				}}
 			>
 				{/* Ручка для resize — левый край */}
-				<Box
+				<div
 					onMouseDown={onResizeStart}
-					sx={{
-						position: 'absolute',
-						left: 0,
-						top: 0,
-						bottom: 0,
-						width: '5px',
-						cursor: 'ew-resize',
-						zIndex: 10,
-						'&:hover': { backgroundColor: '#ffffff15' },
-						transition: 'background-color 0.2s',
-					}}
+					className='absolute bottom-0 left-0 top-0 z-10 w-[5px] cursor-ew-resize transition-colors hover:bg-ws-1/[0.08]'
 				/>
 
 				{/* Контент */}
-				<Box sx={{ flex: 1, overflow: 'hidden', pt: 0.5 }}>
+				<div className='flex-1 overflow-hidden pt-1'>
 					<SidebarAccordion />
-				</Box>
+				</div>
 
 				{/* Кнопки режима внизу */}
-				<Stack alignItems='center' py={1} sx={{ borderTop: '1px solid #ffffff10' }}>
-					<ToggleButtonGroup
+				<div className='flex flex-col items-center border-t border-border py-2'>
+					<ToggleGroup
+						type='single'
 						value={mode}
-						exclusive
-						onChange={(_, val) => {
-							if (val) setMode(val);
+						onValueChange={(val) => {
+							if (val) setMode(val as typeof mode);
 						}}
-						size='small'
-						sx={{ height: 24 }}
+						className='gap-0 overflow-hidden rounded-md border border-border'
 					>
-						<Tooltip title='Always visible'>
-							<ToggleButton value='on' sx={{ px: 1.5, fontSize: 11 }}>
-								ON
-							</ToggleButton>
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<ToggleGroupItem value='on' className={MODE_ITEM}>
+									ON
+								</ToggleGroupItem>
+							</TooltipTrigger>
+							<TooltipContent className='text-xs'>Always visible</TooltipContent>
 						</Tooltip>
-						<Tooltip title='Hidden, click strip to toggle'>
-							<ToggleButton value='off' sx={{ px: 1.5, fontSize: 11 }}>
-								OFF
-							</ToggleButton>
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<ToggleGroupItem value='off' className={MODE_ITEM}>
+									OFF
+								</ToggleGroupItem>
+							</TooltipTrigger>
+							<TooltipContent className='text-xs'>Hidden, click strip to toggle</TooltipContent>
 						</Tooltip>
-						<Tooltip title='Show on hover'>
-							<ToggleButton value='auto' sx={{ px: 1.5, fontSize: 11 }}>
-								AUTO
-							</ToggleButton>
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<ToggleGroupItem value='auto' className={MODE_ITEM}>
+									AUTO
+								</ToggleGroupItem>
+							</TooltipTrigger>
+							<TooltipContent className='text-xs'>Show on hover</TooltipContent>
 						</Tooltip>
-					</ToggleButtonGroup>
-				</Stack>
-			</Box>
+					</ToggleGroup>
+				</div>
+			</div>
 		</>
 	);
 }

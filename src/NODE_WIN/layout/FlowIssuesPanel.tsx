@@ -17,16 +17,13 @@
 import { memo, useEffect, useMemo, useState } from 'react';
 import { Panel, useEdges, useNodes, useReactFlow } from '@xyflow/react';
 import { ChevronDown, ChevronUp, CircleAlert, TriangleAlert } from 'lucide-react';
-import { greyColor } from '@/Store/Color/grayColor';
+import { cn } from '@kit/ui/cn';
 import { usePathStore } from '@/Store/Node/usePathStore';
-import { validateFlow, type FlowIssue } from '../utils/flowValidation';
+import { refreshFlowLineResolutions, validateFlow, type FlowIssue } from '../utils/flowValidation';
 import { checkPathRefs, collectPathRefs, pathRefsSignature } from '../utils/flowPathCheck';
 import { checkServices, collectServiceRefs, serviceRefsSignature } from '../utils/flowServiceCheck';
 import { checkDirConflict } from '../utils/flowDirConflictCheck';
 import { tauriAPI } from '@/Utils/tauri-api';
-
-const ERROR_COLOR = '#f26b6b';
-const WARNING_COLOR = '#f0b44c';
 
 function FlowIssuesPanel() {
 	const nodes = useNodes();
@@ -36,8 +33,20 @@ function FlowIssuesPanel() {
 	const [collapsed, setCollapsed] = useState(false);
 
 	useEffect(() => {
-		const t = setTimeout(() => setIssues(validateFlow(nodes as any, edges)), 300);
-		return () => clearTimeout(t);
+		// Резолв линий — асинхронный (IPC `plugin_resolve`): сначала быстрая синхронная
+		// проверка, затем, когда resolver ответил, пересчёт с причинами («обновите
+		// программу», «линия отсутствует»). Отмена — чтобы не гонять хвост очереди.
+		let cancelled = false;
+		const t = setTimeout(() => {
+			setIssues(validateFlow(nodes as any, edges));
+			refreshFlowLineResolutions(nodes as any).then(() => {
+				if (!cancelled) setIssues(validateFlow(nodes as any, edges));
+			});
+		}, 300);
+		return () => {
+			cancelled = true;
+			clearTimeout(t);
+		};
 	}, [nodes, edges]);
 
 	const projectPath = usePathStore((s) => s.path);
@@ -106,69 +115,42 @@ function FlowIssuesPanel() {
 	};
 
 	return (
-		<Panel position='top-right' className='nodrag nowheel' style={{ margin: 12 }}>
+		<Panel position='top-right' className='nodrag nowheel !m-3'>
 			<div
-				style={{
-					width: collapsed ? 'auto' : 360,
-					maxHeight: '60vh',
-					display: 'flex',
-					flexDirection: 'column',
-					background: greyColor(12),
-					border: `1px solid ${errors.length ? ERROR_COLOR : WARNING_COLOR}`,
-					borderRadius: 8,
-					color: greyColor(85),
-					fontSize: 12.5,
-					overflow: 'hidden',
-				}}
+				className={cn(
+					'flex max-h-[60vh] flex-col overflow-hidden rounded-sm border bg-ws-well text-[0.7812rem] text-ws-2',
+					errors.length ? 'border-destructive' : 'border-warning',
+				)}
+				style={{ width: collapsed ? 'auto' : 360 }}
 			>
 				<button
 					onClick={() => setCollapsed((c) => !c)}
 					title={collapsed ? 'Показать проблемы флоу' : 'Свернуть'}
-					style={{
-						display: 'flex',
-						alignItems: 'center',
-						gap: 10,
-						padding: '6px 10px',
-						background: 'none',
-						border: 'none',
-						color: 'inherit',
-						cursor: 'pointer',
-						font: 'inherit',
-					}}
+					className='flex cursor-pointer items-center gap-2.5 border-none bg-transparent px-2.5 py-1.5 text-inherit [font:inherit]'
 				>
 					{errors.length > 0 && (
-						<span style={{ display: 'flex', alignItems: 'center', gap: 4, color: ERROR_COLOR }}>
+						<span className='flex items-center gap-1 text-destructive'>
 							<CircleAlert size={14} /> {errors.length}
 						</span>
 					)}
 					{warnings.length > 0 && (
-						<span style={{ display: 'flex', alignItems: 'center', gap: 4, color: WARNING_COLOR }}>
+						<span className='flex items-center gap-1 text-warning'>
 							<TriangleAlert size={14} /> {warnings.length}
 						</span>
 					)}
-					{!collapsed && <span style={{ marginLeft: 4 }}>Проблемы флоу</span>}
-					<span style={{ marginLeft: 'auto', display: 'flex' }}>
-						{collapsed ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
-					</span>
+					{!collapsed && <span className='ml-1'>Проблемы флоу</span>}
+					<span className='ml-auto flex'>{collapsed ? <ChevronDown size={14} /> : <ChevronUp size={14} />}</span>
 				</button>
 
 				{!collapsed && (
-					<div style={{ overflowY: 'auto', borderTop: `1px solid ${greyColor(22)}` }}>
+					<div className='overflow-y-auto border-t border-border'>
 						{[...errors, ...warnings].map((issue) => (
 							<div
 								key={issue.key}
 								onClick={() => focus(issue.nodeId)}
-								style={{
-									display: 'flex',
-									gap: 8,
-									padding: '6px 10px',
-									lineHeight: 1.45,
-									cursor: issue.nodeId ? 'pointer' : 'default',
-								}}
-								onMouseEnter={(e) => (e.currentTarget.style.background = greyColor(17))}
-								onMouseLeave={(e) => (e.currentTarget.style.background = 'none')}
+								className={cn('flex gap-2 px-2.5 py-1.5 leading-[1.45] hover:bg-ws-hover', issue.nodeId ? 'cursor-pointer' : 'cursor-default')}
 							>
-								<span style={{ flexShrink: 0, paddingTop: 2, color: issue.level === 'error' ? ERROR_COLOR : WARNING_COLOR }}>
+								<span className={cn('shrink-0 pt-0.5', issue.level === 'error' ? 'text-destructive' : 'text-warning')}>
 									{issue.level === 'error' ? <CircleAlert size={13} /> : <TriangleAlert size={13} />}
 								</span>
 								<span>{issue.message}</span>

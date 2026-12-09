@@ -24,6 +24,10 @@
 
 import { commands, unwrap } from '@/Utils/specta';
 import { serviceSlugFromOptions } from '@/Utils/vendorServices';
+import { serviceSlugOf } from '@kit/plugin/contract';
+import { loadNodeDescriptionAt, resolvePluginBuild } from '@/PluginAPI/loader';
+import { selectedVaultTeam } from '@/Utils/vaultTeam';
+import type { PlaygroundTaskPayload } from '../remoteWorker/playgroundTask';
 
 export interface RequiredAccount {
 	slug: string;
@@ -113,6 +117,17 @@ export async function collectRequiredAccountsFromPayload(payload: any): Promise<
 	const vendorFieldsByPlugin = new Map<string, Array<{ propId: string; slug: string }>>();
 	for (const node of nodes) {
 		const key = `${node?.plugin_id}@${node?.plugin_version}`;
+		if (node?.data?.apiVersion === 2 && node.data.node) {
+			// v2: Rust отдаёт сырой node.json в data.node; свойства NODE_WIN строятся позже.
+			for (const field of node.data.node.fields ?? []) {
+				const slug = serviceSlugOf(field?.optionsFrom);
+				if (!slug || !field?.id) continue;
+				const list = vendorFieldsByPlugin.get(key) ?? [];
+				list.push({ propId: field.id, slug });
+				vendorFieldsByPlugin.set(key, list);
+			}
+			continue;
+		}
 		const props: any[] = node?.data?.properties ?? [];
 		for (const p of props) {
 			const slug = serviceSlugFromOptions(p?.controlProps?.options);
@@ -139,6 +154,22 @@ export async function collectRequiredAccountsFromPayload(payload: any): Promise<
 	return out;
 }
 
+/** Учётки шагов «Плейграунда» — из node.json сборок именно набора задачи. */
+export async function collectRequiredAccountsFromPlaygroundPayload(payload: PlaygroundTaskPayload, setNumber: number | null): Promise<RequiredAccount[]> {
+	const out: RequiredAccount[] = [];
+	for (const step of payload.steps) {
+		const resolution = await resolvePluginBuild(step.plugin, step.line, setNumber);
+		const description = await loadNodeDescriptionAt(resolution.protocolPath);
+		for (const field of description.fields) {
+			const slug = serviceSlugOf(field.optionsFrom);
+			if (!slug) continue;
+			const value = step.params[field.id];
+			out.push({ slug, label: typeof value === 'string' ? value.trim() : '', node: step.nodeId });
+		}
+	}
+	return out;
+}
+
 /**
  * Тело проверки — общее для локального гейта и задачи воркера.
  *
@@ -152,17 +183,19 @@ export async function checkRequiredAccounts(required: RequiredAccount[], taskId:
 
 	const now = Date.now();
 	const all = [...new Set(required.map((r) => r.slug))];
-	// Окно кэша — только для запросов без задачи: у задачи свой владелец, и ключи,
-	// полученные минуту назад под чужую задачу (или вовсе без неё), не про неё.
-	const slugs = taskId ? all : all.filter((s) => now - (lastSync.get(s) ?? 0) > SYNC_WINDOW_MS);
+	const teamId = taskId ? null : selectedVaultTeam();
+	// Окно кэша — только для запросов без задачи; ключ включает выбранную команду,
+	// иначе смена команды на минуту оставляла бы прежние ключи.
+	const cacheKey = (slug: string) => `${slug}:${teamId ?? ''}`;
+	const slugs = taskId ? all : all.filter((s) => now - (lastSync.get(cacheKey(s)) ?? 0) > SYNC_WINDOW_MS);
 
 	if (slugs.length > 0) {
 		try {
 			// Метку в запросе не называем: сайт присылает ВСЕ доступные машине учётки
 			// сервиса, а какую взять — решает поле проекта. Без этого не собрать флоу:
 			// прогнать локально тестовым ключом и отправить в работу основным.
-			unwrap(await commands.vaultSyncFromSite(slugs, taskId));
-			if (!taskId) for (const s of slugs) lastSync.set(s, now);
+			unwrap(await commands.vaultSyncFromSite(slugs, taskId, teamId));
+			if (!taskId) for (const s of slugs) lastSync.set(cacheKey(s), now);
 		} catch (e) {
 			// Сайт не обязателен: локальные учётки работают и без него. У задачи 404 —
 			// задача вне рамки токена или аренда уже не у этой машины.
@@ -174,14 +207,20 @@ export async function checkRequiredAccounts(required: RequiredAccount[], taskId:
 	// строго: отсутствие флага — это «не протухла», а не «неизвестно».
 	let have: Array<{ slug: string; label: string; expired?: boolean; loaded?: boolean }> = [];
 	try {
-		have = unwrap(await commands.vaultList(null));
+		have = unwrap(await commands.vaultList(null, taskId));
 	} catch (e) {
 		// Сейф не прочитался — считаем, что учёток нет. Промолчать нельзя: иначе проект
 		// стартанёт и упадёт на первом же вызове вендора.
 		console.error('[vendorAccountsGate] сейф не прочитался:', e);
 	}
 
-	const index = new Map(have.map((a) => [`${a.slug}/${a.label}`, a]));
+	const index = new Map<string, (typeof have)[number]>();
+	for (const account of have) {
+		const key = `${account.slug}/${account.label}`;
+		const old = index.get(key);
+		const current = (account as { taskId?: string | null }).taskId;
+		if (!old || (taskId && current === taskId) || (old.loaded === false && account.loaded !== false)) index.set(key, account);
+	}
 	// Сколько учёток у сервиса — считаем сами: сайт больше не отвечает `ambiguous`,
 	// он присылает весь список и оставляет выбор ноде. Нам так даже удобнее — правило
 	// работает и на локальных учётках, про которые сайт ничего не знает.

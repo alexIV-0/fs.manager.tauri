@@ -3,7 +3,7 @@
 // Left panel: keyed-frame preview with the unified render-bar workflow.
 // - Live client-side approximation on a <canvas> (keyingPreviewCanvas.ts) = the 🟡 tier:
 //   instant feedback while you tune sliders (no ffmpeg).
-// - Accurate ffmpeg frame rendered in the background per timeline cell (usePreviewCache) =
+// - Accurate ffmpeg frame rendered in the background per timeline cell (host.usePreview) =
 //   the 🟢 tier: on pause it swaps in over the canvas → what you see == the export.
 // - PreviewStateDot (corner) shows the fidelity of the frame on screen.
 // - PreviewTimeline (render-bar) shows which cells are cached and scrubs.
@@ -11,7 +11,6 @@
 // - Eyedropper: click frame → pick color. Zoom: wheel, Pan: middle drag, Dbl-click: fit.
 
 import { useRef, useState, useEffect, useCallback, useMemo } from 'react';
-import { toFileUrl } from '@/Utils/mediaUtils';
 import type { PreviewRenderSpec } from '@/bindings';
 import { KeyingSettings, buildKeyingFilterString } from './types';
 import { renderKeyingPreview } from './keyingPreviewCanvas';
@@ -19,7 +18,7 @@ import { checkerboardStyle } from '@/Utils/CheckerboardBg';
 import PreviewToolbar, { type PreviewToolbarHandle } from '../PreviewToolbar';
 import PreviewTimeline, { type PreviewTimelineHandle } from '../PreviewTimeline';
 import PreviewStateDot from '../PreviewStateDot';
-import { usePreviewCache } from '../usePreviewCache';
+import { useWindowHost } from '../host';
 import { PreviewState } from '../previewState';
 import { useViewportTransform } from '@/NODE_WIN/hooks/useViewportTransform';
 
@@ -46,6 +45,7 @@ export default function KeyingPreview({
 	onTimecodeChange,
 	onPixelHover,
 }: KeyingPreviewProps) {
+	const host = useWindowHost();
 	const containerRef   = useRef<HTMLDivElement>(null);
 	const previewAreaRef = useRef<HTMLDivElement>(null);
 	const videoRef       = useRef<HTMLVideoElement>(null);
@@ -67,7 +67,7 @@ export default function KeyingPreview({
 	// ── Auto-fit guard: only fit to view on first load per file ──────────
 	const hasAutoFitRef  = useRef(false);
 
-	const fileUrl = filePath ? toFileUrl(filePath) : '';
+	const fileUrl = filePath ? host.files.url(filePath) : '';
 
 	// Определяем тип файла по расширению
 	const IMAGE_EXTS = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'tiff', 'tif', 'tga']);
@@ -112,7 +112,7 @@ export default function KeyingPreview({
 		[filePath, hasEffect, filterGraph],
 	);
 
-	const { cellStates, frameUrl, frameState, requestFrame } = usePreviewCache({
+	const { cellStates, frameUrl, frameState, requestFrame } = host.usePreview({
 		duration,
 		cellCount,
 		buildSpec,
@@ -393,19 +393,11 @@ export default function KeyingPreview({
 	// ── Render ────────────────────────────────────────────────────────────────
 
 	return (
-		<div
-			ref={containerRef}
-			style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', background: '#111111' }}
-		>
+		<div ref={containerRef} className='flex h-full w-full flex-col bg-ws-well'>
 			{/* Preview area with zoom/pan */}
 			<div
 				ref={previewAreaRef}
-				style={{
-					flex: 1,
-					position: 'relative',
-					overflow: 'hidden',
-					cursor: eyedropperActive ? 'crosshair' : 'default',
-				}}
+				className={eyedropperActive ? 'relative flex-1 cursor-crosshair overflow-hidden' : 'relative flex-1 cursor-default overflow-hidden'}
 				onClick={handlePreviewClick}
 				onDoubleClick={handleDoubleClick}
 				onMouseMove={handlePreviewMouseMove}
@@ -413,24 +405,26 @@ export default function KeyingPreview({
 			>
 				{/* Frame background — checkerboard + border */}
 				{fileUrl && hasKnownSize && (
-					<div style={{
-						position: 'absolute',
-						left: transform.offsetX,
-						top: transform.offsetY,
-						width: displayW * transform.scale,
-						height: displayH * transform.scale,
-						...checkerboardStyle,
-						border: '1px solid rgba(255,255,255,0.12)',
-						boxSizing: 'border-box',
-					}} />
+					<div
+						className='absolute box-border border border-foreground/[0.12]'
+						style={{
+							left: transform.offsetX,
+							top: transform.offsetY,
+							width: displayW * transform.scale,
+							height: displayH * transform.scale,
+							...checkerboardStyle,
+						}}
+					/>
 				)}
 
 				{/* Static image — always mounted (display source / canvas source) */}
+				{/* max-w-none: сброс стилей Tailwind (preflight) ставит img/video max-width:100% — кадр, растянутый зумом шире области, сжимался бы. */}
 				{fileUrl && isImage && (
 					<img
 						ref={imgRef}
 						crossOrigin='anonymous'
 						src={fileUrl}
+						className='max-w-none'
 						onLoad={(e) => {
 							const img = e.currentTarget;
 							const size = { w: img.naturalWidth, h: img.naturalHeight };
@@ -455,6 +449,7 @@ export default function KeyingPreview({
 						ref={videoRef}
 						crossOrigin='anonymous'
 						src={fileUrl}
+						className='max-w-none'
 						loop
 						muted
 						playsInline
@@ -480,6 +475,7 @@ export default function KeyingPreview({
 				{showGreen && frameUrl && (
 					<img
 						src={frameUrl}
+						className='max-w-none'
 						style={{ ...mediaStyle, pointerEvents: 'none' }}
 						alt='Accurate preview'
 					/>
@@ -489,26 +485,13 @@ export default function KeyingPreview({
 				{fileUrl && hasKnownSize && <PreviewStateDot state={dotState} showLabel />}
 
 				{!fileUrl && (
-					<div style={{
-						position: 'absolute',
-						inset: 0,
-						display: 'flex',
-						alignItems: 'center',
-						justifyContent: 'center',
-						color: 'rgba(255,255,255,0.2)',
-						fontSize: 13,
-						pointerEvents: 'none',
-					}}>
+					<div className='pointer-events-none absolute inset-0 flex items-center justify-center text-[0.8125rem] text-foreground/20'>
 						Select file to preview
 					</div>
 				)}
 
 				{/* Zoom indicator */}
-				<div style={{
-					position: 'absolute', bottom: 4, right: 8,
-					color: '#444', fontSize: 10, fontFamily: 'monospace',
-					pointerEvents: 'none',
-				}}>
+				<div className='pointer-events-none absolute bottom-1 right-2 font-mono text-[0.625rem] text-ws-5'>
 					{Math.round(transform.scale * 100)}%
 				</div>
 			</div>

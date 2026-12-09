@@ -1,8 +1,7 @@
 import { filePathNamePattern } from '@/NODE_WIN/utils/searchTypes';
 import { pathPattern_store, programPathPattern_store, folderPath_store } from '@/Store/MainWin/pathPattern_store';
 import { commands, unwrap } from '@/Utils/specta';
-import { cyanColor, greyColor } from '@/Store/Color/grayColor';
-import { Box, Button } from '@mui/material';
+import { Button } from '@kit/ui/button';
 import { FolderOpen } from 'lucide-react';
 import { CustomUserSettings } from '../CustomUserSettings';
 import { LocalOnlyNote, SettingsSyncRow } from '../SettingsSyncRow';
@@ -59,17 +58,17 @@ export default function TabPaths() {
 			<LocalOnlyNote why='шрифты ставятся на каждой машине своей папкой' />
 			<FontsSection />
 			<TgServerSection />
-			<Box sx={{ px: 1, pt: 1, pb: 2 }}>
+			<div className='px-2 pb-4 pt-2'>
 				<Button
-					variant='outlined'
-					size='small'
+					variant='outline'
+					size='sm'
 					onClick={handleOpenSettingsFolder}
-					startIcon={<FolderOpen size={16} />}
-					sx={{ textTransform: 'none', borderColor: cyanColor(60), color: greyColor(90) }}
+					className='h-8 gap-2 border-primary/70 px-3 text-[0.8125rem] text-ws-1'
 				>
+					<FolderOpen size={16} />
 					Открыть папку с настройками
 				</Button>
-			</Box>
+			</div>
 		</>
 	);
 }

@@ -6,6 +6,7 @@ import { getPropertyValueAndType } from '../utils/getPropertyData';
 import { isValueValid } from '../utils/validation';
 import { isEdgeActive } from '../utils/edgeActive';
 import { typeOfFile_store } from '@/Store/MainWin/pathPattern_store';
+import { windowOutputExtension } from '../utils/windowOutputExtension';
 
 // Тип "сноска" в каскаде — несёт всё что downstream-нода должна знать про upstream,
 // без чтения через reactFlow.getNode (которое может вернуть stale state внутри
@@ -448,6 +449,17 @@ export const useCascadeValidation = () => {
 								}
 							}
 						} catch { /* ignore */ }
+					}
+				}
+
+				// Окно v2 хранит outputExtension в объекте: поддерживаем и пользовательские типы проекта.
+				if (outputProperty.outputType === 'typeByExtension' && outputProperty.controlType === 'pluginWindow') {
+					const ext = windowOutputExtension(outputProperty.controlProps?.value);
+					if (ext) {
+						const fileType = typeOfFile_store.getState().patternStore.find(
+							(type) => type.path && Array.isArray(type.path) && type.path.includes(ext.toLowerCase()),
+						);
+						if (fileType) outputType = fileType.name;
 					}
 				}
 

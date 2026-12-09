@@ -6,7 +6,6 @@
 /// 2. Создаёт временный JSX, подставляет inObj и добавляет обвязку для записи результата в JSON.
 /// 3. Запускает AE с этим скриптом.
 /// 4. Ждёт появления result-файла (polling) и возвращает его содержимое.
-
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -56,7 +55,10 @@ pub struct RunScriptInAEArgs {
 #[specta::specta]
 pub async fn run_script_in_ae(
     args: RunScriptInAEArgs,
-    processing_state: tauri::State<'_, std::sync::Mutex<super::processing_commands::ProcessingState>>,
+    processing_state: tauri::State<
+        '_,
+        std::sync::Mutex<super::processing_commands::ProcessingState>,
+    >,
 ) -> Result<AEResult, String> {
     // Флаг СВОЕЙ полосы. Раньше ожидание AE не смотрело прерывание вообще: жёсткий
     // стоп не выходил из polling-цикла, и пайплайн продолжал ждать result-файл до
@@ -64,7 +66,9 @@ pub async fn run_script_in_ae(
     let abort_flag = processing_state
         .lock()
         .map_err(|e| format!("ProcessingState lock poisoned: {}", e))?
-        .lane_flag(&super::processing_commands::lane_name(args.run_lane.clone()));
+        .lane_flag(&super::processing_commands::lane_name(
+            args.run_lane.clone(),
+        ));
 
     // Sync-команды Tauri выполняются на главном потоке и блокируют WebView event-loop.
     // Ожидание результата AE — это polling-цикл со sleep (до timeout, т.е. часы),
@@ -97,19 +101,21 @@ fn run_script_in_ae_blocking(
         fs::read_to_string(&args.script_path).map_err(|e| format!("Cannot read script: {}", e))?;
 
     // Строим модифицированный JSX
-    let script_content = build_script(
-        &original_script,
-        &args.in_obj,
-        &lock_path,
-        &result_path,
-    );
+    let script_content = build_script(&original_script, &args.in_obj, &lock_path, &result_path);
 
     fs::write(&temp_script_path, &script_content)
         .map_err(|e| format!("Cannot write temp script: {}", e))?;
-    println!("[aeProcess] временный скрипт сохранён: {}", temp_script_path.display());
+    println!(
+        "[aeProcess] временный скрипт сохранён: {}",
+        temp_script_path.display()
+    );
 
     // Запускаем AE
-    println!("[aeProcess] запуск AE: {} (скрипт: {})", args.ae_path, temp_script_path.display());
+    println!(
+        "[aeProcess] запуск AE: {} (скрипт: {})",
+        args.ae_path,
+        temp_script_path.display()
+    );
     // _ae_child — handle к запущенному AE-процессу. На Windows мы ДЕРЖИМ его живым
     // на всё время поллинга (точно как mohoProject держит Child Moho через
     // exec_command). После выхода из функции handle дропается, но сам процесс AE
@@ -120,8 +126,18 @@ fn run_script_in_ae_blocking(
 
     // Ждём результата
     let timeout = Duration::from_secs(args.timeout_sec.unwrap_or(120));
-    println!("[aeProcess] ожидание результата (до {}s): {}", timeout.as_secs(), result_path.display());
-    let mut result = wait_for_result(&result_path, &lock_path, timeout, &abort_flag, &args.ae_path)?;
+    println!(
+        "[aeProcess] ожидание результата (до {}s): {}",
+        timeout.as_secs(),
+        result_path.display()
+    );
+    let mut result = wait_for_result(
+        &result_path,
+        &lock_path,
+        timeout,
+        &abort_flag,
+        &args.ae_path,
+    )?;
     // Возвращаем путь сохранённого скрипта в плагин (для лога в окне приложения)
     result.temp_script_path = Some(temp_script_path.to_string_lossy().replace('\\', "/"));
 
@@ -132,7 +148,10 @@ fn run_script_in_ae_blocking(
         let _ = fs::remove_file(&lock_path);
         println!("[aeProcess] временные файлы удалены (keep_temp_files=false)");
     } else {
-        println!("[aeProcess] временные файлы оставлены: {}", temp_script_path.display());
+        println!(
+            "[aeProcess] временные файлы оставлены: {}",
+            temp_script_path.display()
+        );
     }
 
     Ok(result)
@@ -156,11 +175,7 @@ fn build_script(
 ) -> String {
     // Заменяем `var inObj = {}` на реальный объект
     let in_obj_json = serde_json::to_string(in_obj).unwrap_or_else(|_| "{}".to_string());
-    let with_args = original.replacen(
-        "var inObj = {}",
-        &format!("var inObj = {}", in_obj_json),
-        1,
-    );
+    let with_args = original.replacen("var inObj = {}", &format!("var inObj = {}", in_obj_json), 1);
 
     // Путь к файлам — слэши для JSX (AE использует POSIX-стиль внутри скрипта)
     let lock_str = lock_path.to_string_lossy().replace('\\', "/");
@@ -405,7 +420,9 @@ fn quit_ae_macos(app_name: &str, bundle: &str) {
     };
 
     if refused {
-        eprintln!("[aeProcess] AE отказался закрываться (скорее всего висит модалка) — добиваю сразу");
+        eprintln!(
+            "[aeProcess] AE отказался закрываться (скорее всего висит модалка) — добиваю сразу"
+        );
         let _ = Command::new("pkill").args(["-9", "-f", bundle]).status();
         std::thread::sleep(AFTER_KILL_SETTLE);
         return;

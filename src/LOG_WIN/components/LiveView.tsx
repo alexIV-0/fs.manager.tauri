@@ -1,4 +1,4 @@
-import { Box, Typography } from '@mui/material';
+import { cn } from '@kit/ui/cn';
 import { Inbox, Loader, Zap } from 'lucide-react';
 import type { ProcessingItemGroup, SourceFilter } from '../types';
 import { MainFolderGroup } from './MainFolderGroup';
@@ -31,20 +31,10 @@ export function LiveView({
 }: LiveViewProps) {
 	if (items.length === 0) {
 		return (
-			<Box
-				sx={{
-					display: 'flex',
-					flexDirection: 'column',
-					alignItems: 'center',
-					justifyContent: 'center',
-					height: '100%',
-					gap: 1,
-					color: 'text.disabled',
-				}}
-			>
-				<Zap size={36} style={{ opacity: 0.2 }} />
-				<Typography variant='body2'>Запустите обработку — логи появятся здесь</Typography>
-			</Box>
+			<div className='flex h-full flex-col items-center justify-center gap-2 text-ws-4'>
+				<Zap size={36} className='opacity-20' />
+				<span className='text-sm'>Запустите обработку — логи появятся здесь</span>
+			</div>
 		);
 	}
 
@@ -63,24 +53,24 @@ export function LiveView({
 		));
 
 	return (
-		<Box sx={{ p: 1 }}>
+		<div className='p-2'>
 			<SectionHeader
-				icon={<Loader size={13} style={{ color: '#58a6ff', animation: activeItems.length > 0 ? 'spin 1s linear infinite' : undefined }} />}
+				icon={<Loader size={13} className={cn('text-info', activeItems.length > 0 && 'animate-spin')} />}
 				title='В обработке'
 				count={activeItems.length}
 			/>
 			{activeItems.length === 0 ? (
 				<EmptyState text='Нет активных задач' />
 			) : (
-				<Box sx={{ mt: 0.5, mb: 1 }}>{renderHierarchy(activeHierarchy)}</Box>
+				<div className='mb-2 mt-1'>{renderHierarchy(activeHierarchy)}</div>
 			)}
 
-			<SectionHeader icon={<Inbox size={13} style={{ color: '#8b949e' }} />} title='Завершено (сессия)' count={sessionDoneItems.length} />
+			<SectionHeader icon={<Inbox size={13} className='text-ws-3' />} title='Завершено (сессия)' count={sessionDoneItems.length} />
 			{sessionDoneItems.length === 0 ? (
 				<EmptyState text='Завершённые задачи появятся здесь, полная история — во вкладке «Архив»' />
 			) : (
-				<Box sx={{ mt: 0.5 }}>{renderHierarchy(sessionDoneHierarchy)}</Box>
+				<div className='mt-1'>{renderHierarchy(sessionDoneHierarchy)}</div>
 			)}
-		</Box>
+		</div>
 	);
 }

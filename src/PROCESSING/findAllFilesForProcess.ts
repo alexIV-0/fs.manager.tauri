@@ -28,7 +28,7 @@ import { clearTgRoutes, addTgRouteFromProject } from './tgCollect';
 import { useProcessingStats_store } from '@/Store/Processing/useProcessingStats_store';
 import { getAppSettings } from '@/Store/Settings/appSettings_client';
 import { commands } from '@/Utils/specta';
-import { makeRunStampInfo } from '@/Utils/timeStamp';
+import { makeRunStampInfo } from '@kit/utils/timeStamp';
 
 /** Прерывание — это команда человека, а не сбой: его пропускаем наверх нетронутым. */
 function isAbort(e: any): boolean {

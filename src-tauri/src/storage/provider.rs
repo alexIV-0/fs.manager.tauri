@@ -104,6 +104,12 @@ impl Provider {
         dispatch!(self, queue_ping(machine))
     }
 
+    // ─── Пресеты библиотеки (add-preset-library) ─────────────────────────────
+
+    pub async fn presets(&self, op: &PresetsOp) -> StorageResult<PresetHttp> {
+        dispatch!(self, presets(op))
+    }
+
     // ─── Сейф вендорских ключей ──────────────────────────────────────────────
 
     pub async fn vault_keys(
@@ -111,16 +117,19 @@ impl Provider {
         services: &[String],
         known: &std::collections::BTreeMap<String, VendorKnownKey>,
         task_id: Option<&str>,
+        team_id: Option<&str>,
     ) -> StorageResult<VendorKeysResponse> {
-        dispatch!(self, vault_keys(services, known, task_id))
+        dispatch!(self, vault_keys(services, known, task_id, team_id))
     }
 
     pub async fn vault_usage(
         &self,
-        task_id: &str,
+        task_id: Option<&str>,
+        run_id: Option<&str>,
         entries: &[VendorUsageEntry],
+        jobs: &[VendorUsageJob],
     ) -> StorageResult<VendorUsageResult> {
-        dispatch!(self, vault_usage(task_id, entries))
+        dispatch!(self, vault_usage(task_id, run_id, entries, jobs))
     }
 
     pub async fn queue_claim(&self, machine: &MachineRef<'_>) -> StorageResult<Option<QueueTask>> {
@@ -135,7 +144,10 @@ impl Provider {
         status: QueueStepStatus,
         message: Option<&str>,
     ) -> StorageResult<()> {
-        dispatch!(self, queue_progress(machine, task_id, step_id, status, message))
+        dispatch!(
+            self,
+            queue_progress(machine, task_id, step_id, status, message)
+        )
     }
 
     pub async fn queue_done(
@@ -146,7 +158,10 @@ impl Provider {
         out_files_by_node: Option<Vec<super::types::OutFileByNode>>,
         total_cost: f64,
     ) -> StorageResult<()> {
-        dispatch!(self, queue_done(machine, task_id, out_files, out_files_by_node, total_cost))
+        dispatch!(
+            self,
+            queue_done(machine, task_id, out_files, out_files_by_node, total_cost)
+        )
     }
 
     pub async fn queue_failed(
@@ -158,16 +173,40 @@ impl Provider {
         dispatch!(self, queue_failed(machine, task_id, error))
     }
 
-    pub async fn queue_release(&self, machine: &MachineRef<'_>, task_id: &str) -> StorageResult<()> {
+    pub async fn queue_release(
+        &self,
+        machine: &MachineRef<'_>,
+        task_id: &str,
+    ) -> StorageResult<()> {
         dispatch!(self, queue_release(machine, task_id))
     }
 
-    pub async fn tree(&self, project_id: &str, prefix: Option<&str>) -> StorageResult<TreeResponse> {
+    pub async fn tree(
+        &self,
+        project_id: &str,
+        prefix: Option<&str>,
+    ) -> StorageResult<TreeResponse> {
         dispatch!(self, tree(project_id, prefix))
     }
 
-    pub async fn delta(&self, project_id: &str, since: i64) -> StorageResult<DeltaResponse> {
-        dispatch!(self, delta(project_id, since))
+    pub async fn delta(
+        &self,
+        project_id: &str,
+        since: i64,
+        machine: Option<&super::client::DeltaMachineParams>,
+    ) -> StorageResult<DeltaResponse> {
+        dispatch!(self, delta(project_id, since, machine))
+    }
+
+    /// Набор плагинов машины (use-plugin-catalog). У мока — фикстура из состояния.
+    /// `plugin_set` — текущий набор машины (не стартовый), сайт его записывает.
+    pub async fn plugins_set(
+        &self,
+        app_version: &str,
+        api_versions: &[i32],
+        plugin_set: Option<u64>,
+    ) -> StorageResult<crate::commands::plugin_catalog::PluginSet> {
+        dispatch!(self, plugins_set(app_version, api_versions, plugin_set))
     }
 
     pub async fn presign_get(
@@ -216,7 +255,14 @@ impl Provider {
     ) -> StorageResult<PresignResponse> {
         dispatch!(
             self,
-            presign_put(project_id, folder_path, file_name, content_type, ttl_sec, s3_key)
+            presign_put(
+                project_id,
+                folder_path,
+                file_name,
+                content_type,
+                ttl_sec,
+                s3_key
+            )
         )
     }
 

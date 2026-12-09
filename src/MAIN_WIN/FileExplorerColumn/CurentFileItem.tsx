@@ -1,7 +1,7 @@
-import { greyColor } from '@/Store/Color/grayColor';
 import { typeOfFile_store } from '@/Store/MainWin/pathPattern_store';
 import { clipboardFs_store } from '@/Store/MainWin/clipboardFs_store';
-import { Box, ListItem, ListItemButton, ListItemText, TextField } from '@mui/material';
+import { Input } from '@kit/ui/input';
+import { cn } from '@kit/ui/cn';
 import { File, FileAudio, FileBadge2, FileImage, FileKey2, FileSpreadsheet, FileText, FileType2, FileVideo, FolderOpenDot } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { FileFolderContextMenu } from './ContextMenu/FileFolderContextMenu';
@@ -184,8 +184,7 @@ export function CurrentFileItem({
 
 	return (
 		<>
-			<ListItem
-				disablePadding
+			<li
 				ref={listItemRef}
 				data-item-path={path}
 				onContextMenu={(e) => {
@@ -195,21 +194,17 @@ export function CurrentFileItem({
 					// снимется сам `onSelect`). Клик внутри выделения его не ломает.
 					handleContextMenu(e, t.length > 1 ? undefined : onSelect);
 				}}
-				sx={{
-					height: 34,
-					backgroundColor: isMultiSelected
-						? '#007bff33'
-						: isSelected
-							? isActiveSelection
-								? '#007bff4c'
-								: 'rgba(255,255,255,0.08)'
-							: 'transparent',
-					outline: isMultiSelected ? '1px solid #007bff66' : 'none',
-					'&:hover': { backgroundColor: isMultiSelected ? '#007bff44' : '#ffffff0b' },
-					transition: 'background-color 0.1s ease',
-				}}
+				className={cn(
+					'relative flex h-[34px] w-full items-center transition-colors duration-100',
+					// Наведение заменяет подсветку выбора бледной — как было в MUI-версии.
+					isMultiSelected
+						? 'bg-primary/20 outline outline-1 outline-primary/40 hover:bg-primary/25'
+						: cn(isSelected ? (isActiveSelection ? 'bg-primary/30' : 'bg-ws-1/[0.08]') : 'bg-transparent', 'hover:bg-ws-1/[0.04]'),
+				)}
 			>
-				<ListItemButton
+				<div
+					role='button'
+					tabIndex={0}
 					onClick={(e) => {
 						if (e.shiftKey) {
 							e.preventDefault();
@@ -222,58 +217,37 @@ export function CurrentFileItem({
 						}
 					}}
 					onDoubleClick={() => openFile(path)}
-					dense
-					disableRipple
-					sx={{
-						gap: 1,
-						py: 0.3,
-						minHeight: 32,
-						'&:hover .file-icon': { color: '#007bff' },
-					}}
+					className='flex min-h-8 min-w-0 flex-1 items-center gap-2 px-4 py-0.5 outline-none hover:bg-ws-1/[0.08] focus-visible:bg-ws-1/[0.12]'
 				>
 					{getIconByType()}
 
 					{isEditing ? (
-						<TextField
+						<Input
 							{...inputProps}
 							onKeyDown={(e) => {
 								inputProps.onKeyDown(e);
 								e.stopPropagation();
 							}}
-							variant='standard'
-							size='small'
 							onFocus={(e) => e.target.select()}
-							sx={{
-								flex: 1,
-								'& .MuiInputBase-input': { py: 0.2 },
-							}}
+							className='h-7 min-w-0 flex-1 px-1 py-0 text-base md:text-base'
 						/>
 					) : (
-						<ListItemText
-							primary={name}
-							slots={{ primary: 'span' }}
-							sx={{
-								m: 0,
-								whiteSpace: 'nowrap',
-								overflow: 'hidden',
-								textOverflow: 'ellipsis',
-								fontWeight: isSelected ? 600 : 400,
-								fontSize: '1.2rem',
-								color: greyColor(80),
-								opacity: isCut ? 0.4 : 1,
-								cursor: 'pointer',
-								transition: 'color 0.2s ease, opacity 0.2s ease',
-								'&:hover': { color: '#ffffff' },
-							}}
-						/>
+						<span
+							className={cn(
+								'min-w-0 flex-auto cursor-pointer truncate text-[1.2rem] text-ws-2 transition-[color,opacity] duration-200 hover:text-ws-1',
+								isSelected ? 'font-semibold' : 'font-normal',
+								isCut ? 'opacity-40' : 'opacity-100',
+							)}
+						>
+							{name}
+						</span>
 					)}
 
 					{/* Значок состояния — то, чем облачный файл отличается от обычного:
 					    видно, лежит он только в облаке или уже синхронизирован.
-					    `ml: auto` прижимает значок вправо: у ListItemText здесь нет flex,
-					    и без этого он липнет к имени. */}
+					    `ml-auto` прижимает значок вправо, чтобы он не лип к имени. */}
 					{storage?.state && (
-						<Box sx={{ ml: 'auto', pl: 1, display: 'flex', alignItems: 'center', flexShrink: 0 }}>
+						<div className='ml-auto flex shrink-0 items-center pl-2'>
 							{/* Любое расхождение требует ВЫБОРА, а не повтора, — поэтому выбор
 							    стоит прямо в строке, рядом со значком, а не спрятан в
 							    контекстном меню: иначе строка остаётся уведомлением без выхода. */}
@@ -286,10 +260,10 @@ export function CurrentFileItem({
 								onAction={badgeAction?.run}
 								actionHint={badgeAction?.hint}
 							/>
-						</Box>
+						</div>
 					)}
-				</ListItemButton>
-			</ListItem>
+				</div>
+			</li>
 
 			<FileFolderContextMenu
 				open={isMenuOpen}

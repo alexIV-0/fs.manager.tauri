@@ -113,6 +113,9 @@ pub fn start(app: tauri::AppHandle) {
     // Байты — отдельной задачей: пульс обязан продолжать биться, пока они едут.
     start_uploads(app.clone());
     start_downloads(app.clone());
+    // Каталог плагинов — тоже своей задачей: ревизия из `/delta`, независимая
+    // проверка набора после подключения и по таймеру, докачка архивов.
+    crate::commands::plugin_catalog_sync::start(app.clone());
 
     tauri::async_runtime::spawn(async move {
         let mut tick: u32 = 0;
@@ -152,6 +155,10 @@ pub fn start(app: tauri::AppHandle) {
                 }
             }
 
+            // Каталога плагинов здесь НЕТ: ревизия по-прежнему приезжает попутно с
+            // дельтами (`delta_round`), но виток живёт в своей задаче
+            // (`plugin_catalog_sync::start`) — загрузка архивов не держит пульс.
+
             // «Я на связи» — независимо от режима воркера. Иначе сайт слышит машину
             // только когда та спрашивает задачу, и состояние «программа запущена,
             // воркер выключен» неотличимо от «машину выключили».
@@ -168,12 +175,15 @@ pub fn start(app: tauri::AppHandle) {
                     // Помечаем несвежими — и ближайший запрос перед следующей
                     // задачей пойдёт за ключами заново, не полагаясь на `known`.
                     Ok(revision) => {
-                        let changed = matches!(known_vault_revision, Some(prev) if prev != revision);
+                        let changed =
+                            matches!(known_vault_revision, Some(prev) if prev != revision);
                         known_vault_revision = Some(revision);
                         if changed {
                             match crate::commands::vault_commands::mark_site_stale(&app) {
                                 Ok(n) if n > 0 => {
-                                    println!("[storage] ревизия сейфа {revision}: помечено копий {n}")
+                                    println!(
+                                        "[storage] ревизия сейфа {revision}: помечено копий {n}"
+                                    )
                                 }
                                 Ok(_) => {}
                                 Err(e) => eprintln!("[storage] пометка копий сейфа: {e}"),
@@ -181,6 +191,13 @@ pub fn start(app: tauri::AppHandle) {
                         }
                     }
                     Err(e) => eprintln!("[storage] ping очереди: {e}"),
+                }
+                // Недошедшие работы плагинов повторяем тем же отчётом: сайт дедуплицирует
+                // по taskId/runId и номеру работы, а файл секретов не содержит.
+                if let Err(e) =
+                    crate::commands::vault_commands::flush_pending_usage(&app, &svc).await
+                {
+                    eprintln!("[storage] повтор отчёта о работах сервисов: {e}");
                 }
             }
 
@@ -387,7 +404,12 @@ async fn detect_round(svc: &StorageService) -> Result<(), String> {
     if changed == 0 {
         return Ok(());
     }
-    let paths = svc.local_modified_paths().await?;
+    // Копии из папок, которых в программе больше нет, не заливаем: охват — только
+    // то, что добавлено «+ из облака» (`StorageService::scope`).
+    let paths = svc.retain_in_scope(svc.local_modified_paths().await?);
+    if paths.is_empty() {
+        return Ok(());
+    }
     let n = svc.mark_dirty(&paths, true);
     if n > 0 {
         println!("[storage] локально изменено файлов: {n} — поставлены на заливку");

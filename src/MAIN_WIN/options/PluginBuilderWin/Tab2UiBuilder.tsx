@@ -1,13 +1,16 @@
-// Tab2 — UI Builder with real ReactFlow mini-flow
-// Uses actual NodeShell, NodeHeader, GenericProperty, Comment, NodeResize, OutputHandle
-// Same structure as GenericNode but with DnD property reordering + sidebar + right panel
+// Вкладка полей (ui.json): мини-полотно React Flow с одной нодой, собранной из настоящих частей
+// ноды NODE_WIN (NodeShell, NodeHeader, GenericProperty, Comment, OutputHandle, NodeResize) — как
+// GenericNode, но свойства можно перетаскивать, выбирать и удалять. Слева — типы контролов,
+// справа — настройки выбранного свойства или ноды и её JSON.
+//
+// Нода собрана ровно как GenericNode на холсте (включая NodeResize followSkin: высота — по
+// содержимому, тянется только ширина), поэтому в превью она выглядит так же, как на полотне.
 
 import { useState, useCallback, useRef, useEffect, memo, createContext, useContext } from 'react';
-import { Box, IconButton, Typography } from '@mui/material';
-import { greyColor } from '@/Store/Color/grayColor';
+import { cn } from '@kit/ui/cn';
 import type { UiJsonData, UiPropertyData } from './types';
 import { makeDefaultProperty, validateUiJson } from './types';
-import { SidebarComponentList } from './components/SidebarComponentList';
+import { SidebarComponentList } from './SidebarComponentList';
 import { PropertySettingsPanel } from './PropertySettingsPanel';
 import { NodeSettingsPanel } from './NodeSettingsPanel';
 import { ComponentJsonEditor } from './ComponentJsonEditor';
@@ -29,9 +32,6 @@ import { NodeContextProvider } from '@/NODE_WIN/hooks/useNodeContext';
 import { Comment, GenericProperty, NodeHeader, NodeResize, NodeShell, OutputHandle } from '@/NODE_WIN/nodes/components';
 import type { Property } from '@/NODE_WIN/definitions/types';
 import { GripVertical, Trash2, AlertCircle, CheckCircle2 } from 'lucide-react';
-import '@xyflow/react/dist/style.css';
-import '@/NODE_WIN/nodes/index.css';
-import '@/NODE_WIN/index.css';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Constants
@@ -70,6 +70,7 @@ function BuilderPropertyWrapper({ property }: { property: Property }) {
 	const { selectedPropId, setSelectedPropId, setPanelMode, deleteProperty } = useBuilderContext();
 	const isSelected = selectedPropId === property.id;
 
+	// Сдвиг при перетаскивании считает dnd-kit — в style.
 	const style: React.CSSProperties = {
 		transform: CSS.Transform.toString(transform),
 		transition,
@@ -87,67 +88,41 @@ function BuilderPropertyWrapper({ property }: { property: Property }) {
 	);
 
 	return (
-		<Box
+		<div
 			ref={setNodeRef}
 			style={style}
 			data-prop-id={property.id}
 			onClick={handleClick}
-			className='nodrag'
-			sx={{
-				position: 'relative',
-				cursor: 'pointer',
-				bgcolor: isSelected ? 'rgba(144,202,249,0.08)' : 'transparent',
-				borderLeft: '3px solid',
-				borderLeftColor: isSelected ? 'primary.main' : 'transparent',
-				'&:hover': { bgcolor: isSelected ? 'rgba(144,202,249,0.1)' : 'rgba(255,255,255,0.025)' },
-				transition: 'background-color 0.15s',
-			}}
+			className={cn(
+				'nodrag relative cursor-pointer border-l-[3px]',
+				isSelected ? 'border-l-primary bg-primary/10 hover:bg-primary/15' : 'border-l-transparent hover:bg-white/[0.025]',
+			)}
 		>
-			{/* Drag handle (left edge) */}
-			<Box
+			{/* Ручка перетаскивания (левый край): видна при наведении на ноду */}
+			<div
 				{...attributes}
 				{...listeners}
-				sx={{
-					position: 'absolute',
-					left: 0,
-					top: '50%',
-					transform: 'translateY(-50%)',
-					cursor: 'grab',
-					opacity: 0,
-					zIndex: 2,
-					p: 0.25,
-					'&:hover': { opacity: 0.7 },
-					'.react-flow__node:hover &': { opacity: 0.35 },
-				}}
+				className='absolute left-0 top-1/2 z-[2] -translate-y-1/2 cursor-grab p-0.5 opacity-0 hover:!opacity-70 [.react-flow__node:hover_&]:opacity-35'
 			>
 				<GripVertical size={20} />
-			</Box>
+			</div>
 
-			{/* Delete button (right edge) */}
-			<IconButton
-				size='small'
+			{/* Удалить свойство (правый край) */}
+			<button
+				type='button'
 				onClick={(e) => {
 					e.stopPropagation();
 					deleteProperty(property.id);
 				}}
-				sx={{
-					position: 'absolute',
-					right: 2,
-					top: 2,
-					p: 0.15,
-					opacity: 0,
-					zIndex: 2,
-					'&:hover': { opacity: 0.8, color: 'error.main' },
-					'.react-flow__node:hover &': { opacity: 0.2 },
-					transition: 'opacity 0.15s',
-				}}
+				className='absolute right-0.5 top-0.5 z-[2] rounded p-0.5 opacity-0 hover:!opacity-80 hover:text-destructive [.react-flow__node:hover_&]:opacity-20'
+				aria-label='Удалить свойство'
 			>
 				<Trash2 size={16} />
-			</IconButton>
+			</button>
 
-			{/* The REAL GenericProperty component */}
+			{/* Настоящий GenericProperty */}
 			<GenericProperty property={property} />
-		</Box>
+		</div>
 	);
 }
 
@@ -165,27 +140,14 @@ function BuilderGenericNodeInner(props: NodeProps) {
 				<NodeHeader />
 
 				<SortableContext items={properties.map((p) => p.id)} strategy={verticalListSortingStrategy}>
-					<Box
-						ref={setDropRef}
-						sx={{
-							minHeight: 40,
-							outline: isOver ? '2px dashed' : 'none',
-							outlineColor: 'primary.main',
-							outlineOffset: -2,
-							transition: 'outline 0.15s',
-						}}
-					>
+					<div ref={setDropRef} className={cn('min-h-10', isOver && 'outline-dashed outline-2 outline-primary [outline-offset:-2px]')}>
 						{properties.map((p) => (
 							<BuilderPropertyWrapper key={p.id} property={p} />
 						))}
 						{properties.length === 0 && (
-							<Box sx={{ p: 3, textAlign: 'center', opacity: 0.3 }}>
-								<Typography variant='caption' sx={{ fontSize: 11 }}>
-									Перетащите компонент из панели слева
-								</Typography>
-							</Box>
+							<div className='p-6 text-center text-[0.6875rem] text-ws-4'>Перетащите компонент из панели слева</div>
 						)}
-					</Box>
+					</div>
 				</SortableContext>
 
 				<Comment />
@@ -194,7 +156,7 @@ function BuilderGenericNodeInner(props: NodeProps) {
 					<OutputHandle />
 				</div>
 
-				<NodeResize />
+				<NodeResize followSkin />
 			</NodeShell>
 		</NodeContextProvider>
 	);
@@ -264,10 +226,6 @@ function Tab2Inner({ initialUiJson, onDragEndRef, onSyncRef, rightPanelWidth, on
 	const [selectedPropId, setSelectedPropId] = useState<string | null>(null);
 	const [panelMode, setPanelMode] = useState<'types' | 'prop' | 'node'>('types');
 	const uiJsonRef = useRef(initialUiJson);
-
-	const gray15 = greyColor(15);
-	const gray17 = greyColor(17);
-	const gray40 = greyColor(40);
 
 	// ── Resizable JSON editor pane (bottom of right panel) ──
 	const [jsonHeight, setJsonHeight] = useState(300);
@@ -455,10 +413,10 @@ function Tab2Inner({ initialUiJson, onDragEndRef, onSyncRef, rightPanelWidth, on
 
 	return (
 		<BuilderContext.Provider value={{ selectedPropId, setSelectedPropId, setPanelMode, deleteProperty, onChange }}>
-			<Box sx={{ display: 'flex', height: '100%', overflow: 'hidden', flex: 1, minWidth: 0 }}>
-				{/* ── Center: ReactFlow canvas ── */}
-				<Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0 }}>
-					<Box sx={{ flex: 1, position: 'relative' }}>
+			<div className='flex h-full min-w-0 flex-1 overflow-hidden'>
+				{/* ── Центр: полотно ── */}
+				<div className='flex min-w-0 flex-1 flex-col overflow-hidden'>
+					<div className='relative flex-1'>
 						<ReactFlow
 							nodes={nodes}
 							edges={[]}
@@ -473,69 +431,42 @@ function Tab2Inner({ initialUiJson, onDragEndRef, onSyncRef, rightPanelWidth, on
 							preventScrolling={false}
 							proOptions={{ hideAttribution: true }}
 							defaultViewport={{ x: 20, y: 20, zoom: 1 }}
-							style={{ background: gray17 }}
+							style={{ background: 'hsl(var(--ws-well))' }}
 							// Do NOT set elementsSelectable={false} — it adds pointer-events:none to nodes
 						/>
-					</Box>
+					</div>
 
-					{/* Validation bar */}
-					<Box
-						sx={{
-							px: 1.5,
-							py: 0.5,
-							flexShrink: 0,
-							borderTop: `1px solid ${gray40}`,
-							display: 'flex',
-							alignItems: 'center',
-							gap: 0.75,
-							bgcolor: gray15,
-						}}
-					>
+					{/* Строка проверки */}
+					<div className='flex shrink-0 items-center gap-1.5 border-t border-border bg-ws-panel px-3 py-1'>
 						{isValid ? (
 							<>
-								<CheckCircle2 size={13} color='#81c784' />
-								<Typography variant='caption' sx={{ color: '#81c784', fontSize: 10.5 }}>
-									Нода валидна
-								</Typography>
+								<CheckCircle2 className='h-3.5 w-3.5 text-success' />
+								<span className='text-[0.6562rem] text-success'>Нода валидна</span>
 							</>
 						) : (
 							<>
-								<AlertCircle size={13} color='#ef5350' />
-								<Typography variant='caption' sx={{ color: '#ef5350', fontSize: 10.5 }}>
-									{validationErrors.join(' · ')}
-								</Typography>
+								<AlertCircle className='h-3.5 w-3.5 text-destructive' />
+								<span className='text-[0.6562rem] text-destructive'>{validationErrors.join(' · ')}</span>
 							</>
 						)}
-						<Typography variant='caption' sx={{ ml: 'auto', opacity: 0.4, fontSize: 10, fontFamily: 'monospace' }}>
+						<span className='ml-auto font-mono text-[0.625rem] text-ws-4'>
 							type: {currentUiJson.type} · {currentUiJson.width}×{currentUiJson.height}
-						</Typography>
-					</Box>
-				</Box>
+						</span>
+					</div>
+				</div>
 
-				{/* ── Right: Settings panel ── */}
-				<Box
-					sx={{
-						width: rightPanelWidth,
-						flexShrink: 0,
-						bgcolor: gray15,
-						borderLeft: `1px solid ${gray40}`,
-						display: 'flex',
-						flexDirection: 'column',
-						overflow: 'hidden',
-					}}
-				>
+				{/* ── Справа: настройки ── */}
+				<div className='flex shrink-0 flex-col overflow-hidden border-l border-border bg-ws-panel' style={{ width: rightPanelWidth }}>
 					{panelMode === 'types' || (panelMode === 'prop' && !selectedProp) ? (
-						<Box sx={{ p: 3, textAlign: 'center', opacity: 0.4 }}>
-							<Typography variant='caption' sx={{ fontSize: 11 }}>
-								Кликни на ноду для настроек
-								<br />
-								или на свойство для редактирования
-							</Typography>
-						</Box>
+						<div className='p-6 text-center text-[0.6875rem] text-ws-4'>
+							Кликни на ноду для настроек
+							<br />
+							или на свойство для редактирования
+						</div>
 					) : (
 						<>
-							{/* Top: structured field editor */}
-							<Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+							{/* Верх: поля */}
+							<div className='flex min-h-0 flex-1 flex-col'>
 								{panelMode === 'prop' && selectedProp ? (
 									<PropertySettingsPanel
 										property={selectedProp}
@@ -550,33 +481,23 @@ function Tab2Inner({ initialUiJson, onDragEndRef, onSyncRef, rightPanelWidth, on
 								) : (
 									<NodeSettingsPanel uiJson={currentUiJson} onChange={updateUiJson} onClose={() => setPanelMode('types')} />
 								)}
-							</Box>
+							</div>
 
-							{/* Horizontal splitter */}
-							<Box
-								onMouseDown={onJsonResizeStart}
-								sx={{
-									height: 5,
-									flexShrink: 0,
-									cursor: 'ns-resize',
-									bgcolor: gray40,
-									'&:hover': { bgcolor: 'primary.main' },
-									transition: 'background-color 0.2s',
-								}}
-							/>
+							{/* Разделитель по высоте */}
+							<div onMouseDown={onJsonResizeStart} className='h-[5px] shrink-0 cursor-ns-resize bg-border transition-colors hover:bg-primary' />
 
-							{/* Bottom: raw JSON editor of the selected target */}
-							<Box sx={{ height: jsonHeight, flexShrink: 0, minHeight: 0 }}>
+							{/* Низ: JSON выбранного */}
+							<div className='min-h-0 shrink-0' style={{ height: jsonHeight }}>
 								{panelMode === 'node' ? (
 									<ComponentJsonEditor editorKey='node' value={currentUiJson} onValidChange={updateUiJson} />
 								) : (
 									<ComponentJsonEditor editorKey={`prop:${selectedProp!.id}`} value={selectedProp} onValidChange={updateProperty} />
 								)}
-							</Box>
+							</div>
 						</>
 					)}
-				</Box>
-			</Box>
+				</div>
+			</div>
 		</BuilderContext.Provider>
 	);
 }
@@ -592,8 +513,6 @@ interface Tab2Props {
 
 export function Tab2UiBuilder({ uiJson, onChange }: Tab2Props) {
 	const [activeDragId, setActiveDragId] = useState<string | null>(null);
-	const gray15 = greyColor(15);
-	const gray40 = greyColor(40);
 
 	// Refs that bridge DndContext ↔ ReactFlowProvider
 	const onDragEndRef = useRef<((e: DragEndEvent) => void) | null>(null);
@@ -647,23 +566,13 @@ export function Tab2UiBuilder({ uiJson, onChange }: Tab2Props) {
 
 	return (
 		<DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
-			<Box sx={{ display: 'flex', height: '100%', overflow: 'hidden', position: 'relative' }}>
-				{/* ── Left: Sidebar with draggable components ── */}
-				<Box
-					sx={{
-						width: 200,
-						flexShrink: 0,
-						bgcolor: gray15,
-						borderRight: `1px solid ${gray40}`,
-						display: 'flex',
-						flexDirection: 'column',
-						overflow: 'hidden',
-					}}
-				>
+			<div className='relative flex h-full overflow-hidden'>
+				{/* ── Слева: типы контролов ── */}
+				<div className='flex w-[200px] shrink-0 flex-col overflow-hidden border-r border-border bg-ws-panel'>
 					<SidebarComponentList />
-				</Box>
+				</div>
 
-				{/* ── Center + Right: inside ReactFlowProvider ── */}
+				{/* ── Центр + справа: внутри ReactFlowProvider ── */}
 				<ReactFlowProvider>
 					<Tab2Inner
 						initialUiJson={uiJson}
@@ -674,40 +583,20 @@ export function Tab2UiBuilder({ uiJson, onChange }: Tab2Props) {
 					/>
 				</ReactFlowProvider>
 
-				{/* ── Right panel resize handle (overlaid) ── */}
-				<Box
+				{/* ── Ручка ширины правой панели (поверх) ── */}
+				<div
 					onMouseDown={onResizeStart}
-					sx={{
-						position: 'absolute',
-						right: rightPanelWidth - 3,
-						top: 0,
-						bottom: 0,
-						width: 6,
-						cursor: 'ew-resize',
-						zIndex: 10,
-						'&:hover': { bgcolor: 'rgba(255,255,255,0.06)' },
-						transition: 'background-color 0.2s',
-					}}
+					className='absolute bottom-0 top-0 z-10 w-1.5 cursor-ew-resize transition-colors hover:bg-white/5'
+					style={{ right: rightPanelWidth - 3 }}
 				/>
-			</Box>
+			</div>
 
 			{/* DragOverlay */}
 			<DragOverlay>
 				{activeDragId?.startsWith('template-') && (
-					<Box
-						sx={{
-							px: 1.5,
-							py: 0.6,
-							bgcolor: greyColor(25),
-							border: '1px solid #90caf955',
-							borderRadius: 1,
-							fontSize: 12,
-							color: '#90caf9',
-							fontWeight: 500,
-						}}
-					>
+					<div className='rounded border border-primary/30 bg-ws-raised px-3 py-1 text-xs font-medium text-primary'>
 						+ {activeDragId.replace('template-', '')}
-					</Box>
+					</div>
 				)}
 			</DragOverlay>
 		</DndContext>

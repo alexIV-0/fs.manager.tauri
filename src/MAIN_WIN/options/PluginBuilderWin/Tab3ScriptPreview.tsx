@@ -1,6 +1,7 @@
-import { useEffect, useRef, useCallback } from 'react';
-import { Box, Chip, Stack, Typography } from '@mui/material';
-import { greyColor } from '@/Store/Color/grayColor';
+// Вкладка «код» — исходник плагина (TypeScript) в Monaco. Нет файла — заготовка generateScriptTemplate.
+import { useCallback, useEffect, useRef } from 'react';
+import { Badge } from '@kit/ui/badge';
+import { cn } from '@kit/ui/cn';
 import type { PluginJsonData } from './types';
 import { generateScriptTemplate } from './types';
 
@@ -10,10 +11,9 @@ interface Tab3Props {
 	onScriptChange?: (v: string) => void;
 }
 
-export function Tab3ScriptPreview({ pluginJson, scriptContent, onScriptChange }: Tab3Props) {
-	const gray40 = greyColor(40);
-	const gray60 = greyColor(60);
+const badgeClass = 'px-2 py-0 text-[0.625rem] font-normal';
 
+export function Tab3ScriptPreview({ pluginJson, scriptContent, onScriptChange }: Tab3Props) {
 	const editorRef = useRef<HTMLDivElement>(null);
 	const monacoRef = useRef<any>(null);
 	const editorInst = useRef<any>(null);
@@ -89,26 +89,28 @@ export function Tab3ScriptPreview({ pluginJson, scriptContent, onScriptChange }:
 	}, [scriptContent, funcName]);
 
 	return (
-		<Box sx={{ height: '100%', display: 'flex', flexDirection: 'column', boxSizing: 'border-box' }}>
-			{/* Header bar */}
-			<Stack direction='row' alignItems='center' gap={1} sx={{ px: 2, py: 0.75, borderBottom: `1px solid ${gray40}`, flexShrink: 0 }}>
-				<Typography variant='caption' sx={{ color: gray60 }}>
-					Файл: <strong>{scriptName}</strong>
-				</Typography>
+		<div className='flex h-full flex-col'>
+			{/* Шапка */}
+			<div className='flex shrink-0 items-center gap-2 border-b border-border px-4 py-1.5'>
+				<span className='text-xs text-ws-3'>
+					Файл: <strong className='text-ws-2'>{scriptName}</strong>
+				</span>
 				{!scriptContent ? (
-					<Chip label='будет создан при первом сохранении' size='small' variant='outlined' sx={{ fontSize: 10 }} />
+					<Badge variant='outline' className={cn(badgeClass, 'border-border text-ws-3')}>
+						будет создан при первом сохранении
+					</Badge>
 				) : (
-					<Chip label='существующий файл' size='small' color='success' variant='outlined' sx={{ fontSize: 10 }} />
+					<Badge variant='outline' className={cn(badgeClass, 'border-success/60 text-success')}>
+						существующий файл
+					</Badge>
 				)}
-				<Chip
-					label='TypeScript'
-					size='small'
-					sx={{ fontSize: 10, ml: 'auto', bgcolor: '#007acc22', color: '#4fc3f7', border: '1px solid #007acc44' }}
-				/>
-			</Stack>
+				<Badge variant='outline' className={cn(badgeClass, 'ml-auto border-info/40 bg-info/10 text-info')}>
+					TypeScript
+				</Badge>
+			</div>
 
-			{/* Monaco editor */}
-			<Box ref={editorRef} sx={{ flex: 1, minHeight: 0 }} />
-		</Box>
+			{/* Monaco */}
+			<div ref={editorRef} className='min-h-0 flex-1' />
+		</div>
 	);
 }

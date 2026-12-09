@@ -1,10 +1,13 @@
-import { Box, InputBase, List, ListItemButton, Typography } from '@mui/material';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { getMultiVersionPlugins, getNodeDefinitions } from '../definitions';
+import { findAddableDefinition, getAddableNodeDefinitions, getMultiVersionPlugins } from '../definitions';
 import { CustomNodeData } from '../definitions/types';
 import { useNodeQuickAdd_store } from '@/Store/Node/useNodeQuickAdd_store';
 import { colorTypes_store } from '@/Store/Color/colorTypes_store';
-import { greyColor } from '@/Store/Color/grayColor';
+import { Input } from '@kit/ui/input';
+import { Popover, PopoverAnchor, PopoverContent } from '@kit/ui/popover';
+import { cn } from '@kit/ui/cn';
+import { usePluginBuilds_store } from '@/Store/Node/usePluginBuilds_store';
+import { buildTitle } from '@/Utils/pluginBuildText';
 
 interface QuickAddModalProps {
 	open: boolean;
@@ -22,6 +25,9 @@ type NodeOption = {
 	colorType: string;
 	/** Не null, только когда у плагина загружено несколько версий (как в шапке ноды и в сайдбаре). */
 	version: string | null;
+	/** Плагин и линия — по ним ищется действующая сборка (номер, «вручную»). */
+	pluginId?: string;
+	line?: string;
 };
 
 function matchesQuery(label: string, terms: string[]): boolean {
@@ -52,12 +58,17 @@ function QuickAddModal({ open, position, onClose, onAddNode }: QuickAddModalProp
 	const lastUsed = useNodeQuickAdd_store((s) => s.lastUsed);
 	const usageCount = useNodeQuickAdd_store((s) => s.usageCount);
 	const colorTypes = colorTypes_store((s) => s.colorTypes);
+	// Действующие сборки линий (use-plugin-catalog, 5.6): номер — в подсказке, ручная — меткой.
+	const activeBuilds = usePluginBuilds_store((s) => s.active);
+	const currentSet = usePluginBuilds_store((s) => s.currentSet);
+	const starterSet = usePluginBuilds_store((s) => s.starterSet);
 
 	// eslint-disable-next-line react-hooks/exhaustive-deps
 	const allNodes = useMemo<NodeOption[]>(
 		() => {
 			const multi = getMultiVersionPlugins();
-			return getNodeDefinitions()
+			// Только последняя линия каждого плагина (add-plugin-catalog, решение 3а).
+			return getAddableNodeDefinitions()
 				.filter((n) => n.deletable !== false)
 				.map((n) => {
 					const pluginId = (n as any).pluginId as string | undefined;
@@ -68,6 +79,8 @@ function QuickAddModal({ open, position, onClose, onAddNode }: QuickAddModalProp
 						label: (n.data as CustomNodeData).label,
 						colorType: (n.data as CustomNodeData).colorType,
 						version: pluginId && pluginVersion && multi.has(pluginId) ? pluginVersion : null,
+						pluginId,
+						line: pluginVersion,
 					};
 				});
 		},
@@ -78,18 +91,30 @@ function QuickAddModal({ open, position, onClose, onAddNode }: QuickAddModalProp
 
 	const displayedItems = useMemo<NodeOption[]>(() => {
 		if (!query.trim()) {
+			// Недавние хранят тип. Тип старой линии плагина ведёт на его последнюю линию;
+			// если ею уже пользовались, второй строкой она не появляется.
+			const seen = new Set<string>();
 			return [...lastUsed]
 				.sort((a, b) => (usageCount[b.type] ?? 0) - (usageCount[a.type] ?? 0))
-				.map(
-					(entry) =>
+				.map((entry) => {
+					const def = findAddableDefinition(entry.type);
+					const defId = def ? (((def as any).id as string | undefined) ?? (def.type as string)) : undefined;
+					return (
+						allNodes.find((n) => n.id === defId) ??
 						allNodes.find((n) => n.type === entry.type) ?? {
 							id: entry.type,
 							type: entry.type,
 							label: entry.label,
 							colorType: 'default',
 							version: null,
-						},
-				);
+						}
+					);
+				})
+				.filter((item) => {
+					if (seen.has(item.id)) return false;
+					seen.add(item.id);
+					return true;
+				});
 		}
 
 		const terms = query.split(/\s+/).filter(Boolean);
@@ -144,111 +169,114 @@ function QuickAddModal({ open, position, onClose, onAddNode }: QuickAddModalProp
 		[displayedItems, selectedIndex, onAddNode, onClose],
 	);
 
+	// Точка, где открыли окно: к ней привязано всплывающее окно kit/ui (левый верхний угол — в точке).
+	const anchorRef = useMemo(
+		() => ({ current: { getBoundingClientRect: () => DOMRect.fromRect({ x: position.x, y: position.y, width: 0, height: 0 }) } }),
+		[position.x, position.y],
+	);
+
 	if (!open) return null;
 
 	return (
-		<>
-			{/* backdrop */}
-			<Box onClick={onClose} sx={{ position: 'fixed', inset: 0, zIndex: 9998 }} />
-
-			{/* modal */}
-			<Box
-				sx={{
-					position: 'fixed',
-					left: position.x,
-					top: position.y,
-					width: 280,
-					zIndex: 9999,
-					backgroundColor: greyColor(18),
-					border: '1px solid #ffffff18',
-					borderRadius: '8px',
-					boxShadow: '0 8px 32px rgba(0,0,0,0.6)',
-					overflow: 'hidden',
-				}}
+		// modal: щелчок мимо окна только закрывает его и не доходит до холста — как прежняя
+		// прозрачная подложка. Слой — общий для kit/ui (z-50), без своих z-index.
+		<Popover
+			open
+			modal
+			onOpenChange={(next) => {
+				if (!next) onClose();
+			}}
+		>
+			<PopoverAnchor virtualRef={anchorRef} />
+			<PopoverContent
+				side='bottom'
+				align='start'
+				sideOffset={0}
+				avoidCollisions={false}
+				// Фокус в поле ставит эффект выше (requestAnimationFrame), как и раньше.
+				onOpenAutoFocus={(e) => e.preventDefault()}
+				className='w-[280px] overflow-hidden rounded-sm border-border bg-popover p-0 shadow-ws-menu'
 			>
-				<Box sx={{ px: 1.5, py: 0.75, borderBottom: '1px solid #ffffff12' }}>
-					<InputBase
-						inputRef={inputRef}
-						fullWidth
+				<div className='border-b border-border px-3 py-1.5'>
+					<Input
+						ref={inputRef}
+						variant='box'
 						value={query}
 						onChange={(e) => setQuery(e.target.value)}
 						onKeyDown={handleKeyDown}
 						placeholder='Add node...'
-						sx={{
-							fontSize: 13,
-							color: 'white',
-							'& input::placeholder': { color: '#ffffff44', fontSize: 12 },
-						}}
+						className='h-auto rounded-none border-0 bg-transparent p-0 text-[0.8125rem] text-ws-1 placeholder:text-xs placeholder:text-ws-4 focus-visible:ring-0 focus-visible:ring-offset-0 md:text-[0.8125rem]'
 					/>
-				</Box>
+				</div>
 
 				{displayedItems.length > 0 && (
-					<List ref={listRef} dense disablePadding sx={{ maxHeight: 200, overflowY: 'auto' }}>
+					<ul ref={listRef} role='listbox' className='max-h-[200px] overflow-y-auto'>
 						{displayedItems.map((item, i) => {
 							const color = (colorTypes[item.colorType] as string) ?? (colorTypes.default as string);
 							const isSelected = i === selectedIndex;
+							const build = item.pluginId && item.line ? activeBuilds.get(`${item.pluginId}@${item.line}`) : undefined;
 							return (
-								<ListItemButton
+								<li
 									key={item.id}
-									selected={isSelected}
+									role='option'
+									aria-selected={isSelected}
+									title={build ? buildTitle(build, { currentSet, starterSet }) : undefined}
 									onMouseDown={(e) => {
 										e.preventDefault();
 										onAddNode(item.id);
 									}}
 									onMouseEnter={() => setSelectedIndex(i)}
-									sx={{
-										py: 0.4,
-										px: 1.5,
-										gap: 1,
-										justifyContent: 'space-between',
-										borderLeft: `3px solid ${isSelected ? color : 'transparent'}`,
-										'&.Mui-selected': { backgroundColor: color + '20' },
-										'&.Mui-selected:hover': { backgroundColor: color + '30' },
-									}}
+									// Цвет группы — из словаря: полоска слева и подсветка выбранной строки.
+									className='flex cursor-pointer select-none items-center justify-between gap-2 px-3 py-[3px] [background-color:var(--qa-bg)] hover:[background-color:var(--qa-hover)]'
+									style={
+										{
+											borderLeft: `3px solid ${isSelected ? color : 'transparent'}`,
+											'--qa-bg': isSelected ? color + '20' : 'transparent',
+											'--qa-hover': isSelected ? color + '30' : 'hsl(var(--ws-text-1) / 0.08)',
+										} as React.CSSProperties
+									}
 								>
-									<Typography
-										sx={{
-											fontSize: 12,
-											color: isSelected ? color : '#ffffffbb',
-											fontWeight: isSelected ? 600 : 400,
-										}}
-									>
+									<span className={cn('text-xs', isSelected ? 'font-semibold' : 'font-normal text-ws-2')} style={isSelected ? { color } : undefined}>
 										{item.label}
-									</Typography>
+									</span>
+									{/* Ручная сборка перекрывает каталог для своей линии — видно и здесь. */}
+									{build?.source === 'manual' && (
+										<span
+											className={cn('ml-auto select-none text-[0.625rem] font-semibold', !isSelected && 'text-warning')}
+											style={isSelected ? { color } : undefined}
+										>
+											вручную
+										</span>
+									)}
 									{/* Версия — только когда версий несколько: иначе в списке две
 									    неразличимые строки, и выбрать нужную нельзя. */}
 									{item.version && (
-										<Typography
-											sx={{
-												fontSize: 11,
-												fontFamily: 'monospace',
-												color: isSelected ? color : '#ffffffbb',
-												opacity: 0.5,
-												userSelect: 'none',
-											}}
+										<span
+											className={cn('select-none font-mono text-[0.6875rem] opacity-50', !isSelected && 'text-ws-2')}
+											style={isSelected ? { color } : undefined}
 										>
 											{item.version}
-										</Typography>
+										</span>
 									)}
-								</ListItemButton>
+								</li>
 							);
 						})}
-					</List>
+					</ul>
 				)}
 
 				{query.trim() && displayedItems.length === 0 && (
-					<Box sx={{ px: 1.5, py: 0.75 }}>
-						<Typography sx={{ fontSize: 11, color: '#ffffff44' }}>No matching nodes</Typography>
-					</Box>
+					<div className='px-3 py-1.5'>
+						<p className='text-[0.6875rem] text-ws-4'>No matching nodes</p>
+					</div>
 				)}
 
 				{!query.trim() && displayedItems.length === 0 && (
-					<Box sx={{ px: 1.5, py: 0.75 }}>
-						<Typography sx={{ fontSize: 11, color: '#ffffff44' }}>Start typing to search nodes</Typography>
-					</Box>
+					<div className='px-3 py-1.5'>
+						<p className='text-[0.6875rem] text-ws-4'>Start typing to search nodes</p>
+					</div>
 				)}
-			</Box>
-		</>
+			</PopoverContent>
+		</Popover>
 	);
 }
 

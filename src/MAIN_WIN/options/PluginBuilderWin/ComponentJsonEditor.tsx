@@ -11,9 +11,7 @@
 // NODE_WIN/nodes/properties/TextEditProperty.tsx.
 
 import { useEffect, useRef, useState } from 'react';
-import { Box, Typography } from '@mui/material';
 import { AlertCircle } from 'lucide-react';
-import { greyColor } from '@/Store/Color/grayColor';
 import { registerMonacoClipboard } from '@/Utils/monacoClipboard';
 
 interface ComponentJsonEditorProps {
@@ -53,9 +51,6 @@ export function ComponentJsonEditor({ editorKey, value, onValidChange }: Compone
 	const onChangeRef = useRef(onValidChange);
 	const [ready, setReady] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-
-	const gray12 = greyColor(12);
-	const gray40 = greyColor(40);
 
 	useEffect(() => {
 		onChangeRef.current = onValidChange;
@@ -153,34 +148,19 @@ export function ComponentJsonEditor({ editorKey, value, onValidChange }: Compone
 	}, [value, ready]);
 
 	return (
-		<Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', bgcolor: gray12, minHeight: 0 }}>
-			{/* Header */}
-			<Box
-				sx={{
-					px: 1.5,
-					py: 0.5,
-					flexShrink: 0,
-					borderTop: `1px solid ${gray40}`,
-					borderBottom: `1px solid ${gray40}`,
-					display: 'flex',
-					alignItems: 'center',
-					gap: 0.75,
-				}}
-			>
-				<Box component='span' sx={{ color: '#89b4fa', fontFamily: 'monospace', fontSize: 11 }}>
-					json
-				</Box>
+		<div className='flex h-full min-h-0 flex-col bg-ws-well'>
+			{/* Шапка */}
+			<div className='flex shrink-0 items-center gap-1.5 border-y border-border px-3 py-1'>
+				<span className='font-mono text-[0.6875rem] text-info'>json</span>
 				{error && (
 					<>
-						<AlertCircle size={12} color='#ef5350' style={{ marginLeft: 'auto' }} />
-						<Typography variant='caption' sx={{ color: '#ef5350', fontSize: 10, fontFamily: 'monospace', maxWidth: '70%' }} noWrap>
-							{error}
-						</Typography>
+						<AlertCircle className='ml-auto h-3 w-3 shrink-0 text-destructive' />
+						<span className='max-w-[70%] truncate font-mono text-[0.625rem] text-destructive'>{error}</span>
 					</>
 				)}
-			</Box>
-			{/* Editor */}
-			<Box ref={containerRef} sx={{ flex: 1, minHeight: 0 }} />
-		</Box>
+			</div>
+			{/* Редактор */}
+			<div ref={containerRef} className='min-h-0 flex-1' />
+		</div>
 	);
 }

@@ -8,20 +8,19 @@
 
 import { useRef, useState, useEffect, useCallback, useMemo } from 'react';
 import { useWavesurfer } from '@wavesurfer/react';
-import { toFileUrl } from '@/Utils/mediaUtils';
-import { commands, unwrap } from '@/Utils/specta';
+import { unwrap } from '@/Utils/specta';
 import type { PreviewRenderSpec } from '@/bindings';
 import { ConvertSettings, FALLBACK_IMAGE_FORMATS, buildPreviewFilterString, buildAudioFilterString } from './types';
 import { renderConvertPreview } from './convertPreviewCanvas';
 import { checkerboardStyle } from '@/Utils/CheckerboardBg';
-import { typeOfFile_store } from '@/Store/MainWin/pathPattern_store';
 import ConvertHandleOverlay from './ConvertHandleOverlay';
 import PreviewToolbar, { type PreviewToolbarHandle } from '../PreviewToolbar';
 import PreviewTimeline, { type PreviewTimelineHandle } from '../PreviewTimeline';
 import PreviewStateDot from '../PreviewStateDot';
-import { usePreviewCache } from '../usePreviewCache';
+import { useWindowHost } from '../host';
 import { PreviewState } from '../previewState';
 import { useViewportTransform } from '@/NODE_WIN/hooks/useViewportTransform';
+import { cn } from '@kit/ui/cn';
 
 const CONTROLS_H = 84;
 
@@ -37,6 +36,7 @@ interface ConvertPreviewProps {
 }
 
 export default function ConvertPreview({ filePath, settings, onTimecodeChange, onSettingsChange, onOrigSizeDetected }: ConvertPreviewProps) {
+	const host = useWindowHost();
 	const containerRef    = useRef<HTMLDivElement>(null);
 	const previewAreaRef  = useRef<HTMLDivElement>(null);
 	const videoRef        = useRef<HTMLVideoElement>(null);
@@ -81,7 +81,7 @@ export default function ConvertPreview({ filePath, settings, onTimecodeChange, o
 	const hasAutoFitRef = useRef(false);
 
 	// ── Store + derived outputMode ─────────────────────────────────────────
-	const fileTypes    = typeOfFile_store((s) => s.patternStore);
+	const fileTypes    = host.useFileTypes();
 
 	// Computed at render time so both the overlay and the canvas renderer can use it
 	const imageExts  = fileTypes.find((e) => e.id === 'image')?.path ?? FALLBACK_IMAGE_FORMATS;
@@ -94,7 +94,7 @@ export default function ConvertPreview({ filePath, settings, onTimecodeChange, o
 	const outputModeRef = useRef(outputMode);
 	outputModeRef.current = outputMode;
 
-	const fileUrl = filePath ? toFileUrl(filePath) : '';
+	const fileUrl = filePath ? host.files.url(filePath) : '';
 
 	const IMAGE_EXTS = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'tiff', 'tif', 'tga', 'dpx']);
 	const fileExt    = filePath.split('.').pop()?.toLowerCase() ?? '';
@@ -133,7 +133,7 @@ export default function ConvertPreview({ filePath, settings, onTimecodeChange, o
 		[filePath, hasEffect, filterGraph],
 	);
 
-	const { cellStates, frameUrl, frameState, requestFrame } = usePreviewCache({
+	const { cellStates, frameUrl, frameState, requestFrame } = host.usePreview({
 		duration,
 		cellCount,
 		buildSpec,
@@ -147,7 +147,7 @@ export default function ConvertPreview({ filePath, settings, onTimecodeChange, o
 			filePath ? { inputs: [{ path: filePath, seek: time }], filterGraph: '', complex: false, outLabel: null, time, maxDim: null, namespace: 'convert-orig' } : null,
 		[filePath],
 	);
-	const origPreview = usePreviewCache({ duration, cellCount, buildSpec: buildOrigSpec, graphKey: `${filePath}|orig` });
+	const origPreview = host.usePreview({ duration, cellCount, buildSpec: buildOrigSpec, graphKey: `${filePath}|orig` });
 
 	// Reset sizes and auto-fit guard on file change
 	useEffect(() => {
@@ -370,13 +370,12 @@ export default function ConvertPreview({ filePath, settings, onTimecodeChange, o
 		const a = audioRef.current;
 		if (!r || !a || !filePath) return;
 		const filter = m === 'processed' ? buildAudioFilterString(settingsRef.current.audio) : '';
-		commands
-			.previewRenderAudio({ path: filePath, start: r.start, duration: Math.max(0.05, r.end - r.start), filter })
+		host.preview.renderAudio({ path: filePath, start: r.start, duration: Math.max(0.05, r.end - r.start), filter })
 			.then((res) => {
 				const out = unwrap(res);
 				if (!audioRef.current) return;
 				setAudioErr(null);
-				audioRef.current.src = toFileUrl(out.path);
+				audioRef.current.src = host.files.url(out.path);
 				audioRef.current.loop = true;
 				audioRef.current.currentTime = 0;
 				audioRef.current.play().catch(() => {});
@@ -478,31 +477,21 @@ export default function ConvertPreview({ filePath, settings, onTimecodeChange, o
 	// ── Render ─────────────────────────────────────────────────────────────
 
 	return (
-		<div
-			ref={containerRef}
-			style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', background: '#111111' }}
-		>
+		<div ref={containerRef} className='flex h-full w-full flex-col bg-ws-well'>
 			{/* Preview area */}
-			<div
-				ref={previewAreaRef}
-				style={{
-					flex: 1, position: 'relative', overflow: 'hidden', cursor: 'default',
-					background: '#111111',
-				}}
-				onDoubleClick={fitToView}
-			>
+			<div ref={previewAreaRef} className='relative flex-1 cursor-default overflow-hidden bg-ws-well' onDoubleClick={fitToView}>
 				{/* Frame background — checkerboard + border */}
 				{fileUrl && (origW > 0 || convertedSize) && (
-					<div style={{
-						position: 'absolute',
-						left: transform.offsetX,
-						top: transform.offsetY,
-						width: displayW * transform.scale,
-						height: displayH * transform.scale,
-						...checkerboardStyle,
-						border: '1px solid rgba(255,255,255,0.12)',
-						boxSizing: 'border-box',
-					}} />
+					<div
+						className='absolute box-border border border-foreground/[0.12]'
+						style={{
+							left: transform.offsetX,
+							top: transform.offsetY,
+							width: displayW * transform.scale,
+							height: displayH * transform.scale,
+							...checkerboardStyle,
+						}}
+					/>
 				)}
 
 				{/* Interactive scale / crop / position handles */}
@@ -602,22 +591,28 @@ export default function ConvertPreview({ filePath, settings, onTimecodeChange, o
 				{/* Compare wipe: polosa + side labels */}
 				{isCompare && fileUrl && (
 					<>
-						<div style={{ position: 'absolute', left: transform.offsetX + 4, top: transform.offsetY + 4, zIndex: 3, padding: '1px 4px', fontSize: 9, borderRadius: 3, background: 'rgba(0,0,0,0.6)', color: '#8ec8f0', pointerEvents: 'none' }}>Original</div>
-						<div style={{ position: 'absolute', left: transform.offsetX + displayW * transform.scale - 46, top: transform.offsetY + 4, zIndex: 3, padding: '1px 4px', fontSize: 9, borderRadius: 3, background: 'rgba(0,0,0,0.6)', color: '#a6e3a1', pointerEvents: 'none' }}>Result</div>
+						<div
+							className='pointer-events-none absolute z-[3] rounded-3 bg-surface-overlay/60 px-1 py-px text-[0.5625rem] text-primary'
+							style={{ left: transform.offsetX + 4, top: transform.offsetY + 4 }}
+						>
+							Original
+						</div>
+						<div
+							className='pointer-events-none absolute z-[3] rounded-3 bg-surface-overlay/60 px-1 py-px text-[0.5625rem] text-success'
+							style={{ left: transform.offsetX + displayW * transform.scale - 46, top: transform.offsetY + 4 }}
+						>
+							Result
+						</div>
 						<div
 							onMouseDown={onWipeDown}
+							className='absolute z-[3] w-0.5 cursor-ew-resize bg-primary'
 							style={{
-								position: 'absolute',
 								left: transform.offsetX + displayW * transform.scale * (wipeX / 100) - 1,
 								top: transform.offsetY,
-								width: 2,
 								height: displayH * transform.scale,
-								background: '#8ec8f0',
-								cursor: 'ew-resize',
-								zIndex: 3,
 							}}
 						>
-							<div style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%,-50%)', width: 16, height: 16, borderRadius: '50%', background: '#8ec8f0', border: '2px solid #0a0a0a' }} />
+							<div className='absolute left-1/2 top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-ws-well bg-primary' />
 						</div>
 					</>
 				)}
@@ -626,45 +621,33 @@ export default function ConvertPreview({ filePath, settings, onTimecodeChange, o
 				{outputMode === 'audio' && filePath && <ConvertAudioWave filePath={filePath} />}
 
 				{/* Скрытый плеер отрендеренного аудио-региона (превью аудио-фильтров) */}
-				<audio ref={audioRef} style={{ display: 'none' }} />
+				<audio ref={audioRef} className='hidden' />
 
 				{/* Fidelity indicator */}
 				{fileUrl && (origW > 0 || convertedSize) && <PreviewStateDot state={dotState} showLabel />}
 
 				{!isImage && fileUrl && playbackError && (
-					<div style={{
-						position: 'absolute', inset: 0, zIndex: 2,
-						display: 'flex', alignItems: 'center', justifyContent: 'center',
-						color: 'rgba(255,180,120,0.85)', fontSize: 12, pointerEvents: 'none',
-						textAlign: 'center', padding: 16,
-					}}>
+					<div className='pointer-events-none absolute inset-0 z-[2] flex items-center justify-center p-4 text-center text-xs text-warning/85'>
 						Preview playback not supported for this codec.<br/>
 						Adjust settings to render a frame.
 					</div>
 				)}
 
 				{!fileUrl && (
-					<div style={{
-						position: 'absolute', inset: 0, zIndex: 2,
-						display: 'flex', alignItems: 'center', justifyContent: 'center',
-						color: 'rgba(255,255,255,0.3)', fontSize: 13, pointerEvents: 'none',
-					}}>
+					<div className='pointer-events-none absolute inset-0 z-[2] flex items-center justify-center text-[0.8125rem] text-foreground/30'>
 						Select file to preview
 					</div>
 				)}
 
 				{/* Ошибка аудио-превью (напр. фильтра нет в сборке ffmpeg) */}
 				{audioErr && (
-					<div style={{ position: 'absolute', bottom: 8, left: '50%', transform: 'translateX(-50%)', zIndex: 7, background: 'rgba(120,20,20,0.92)', color: '#ffe', fontSize: 11, padding: '4px 10px', borderRadius: 4, maxWidth: '90%', textAlign: 'center', pointerEvents: 'none' }}>
+					<div className='pointer-events-none absolute bottom-2 left-1/2 z-[7] max-w-[90%] -translate-x-1/2 rounded bg-destructive/90 px-2.5 py-1 text-center text-[0.6875rem] text-destructive-foreground'>
 						Аудио-превью не отрисовалось: {audioErr}
 					</div>
 				)}
 
 				{/* Zoom indicator */}
-				<div style={{
-					position: 'absolute', bottom: 4, right: 8, zIndex: 3,
-					color: 'rgba(255,255,255,0.35)', fontSize: 10, fontFamily: 'monospace', pointerEvents: 'none',
-				}}>
+				<div className='pointer-events-none absolute bottom-1 right-2 z-[3] font-mono text-[0.625rem] text-foreground/35'>
 					{Math.round(transform.scale * 100)}%
 				</div>
 			</div>
@@ -686,27 +669,23 @@ export default function ConvertPreview({ filePath, settings, onTimecodeChange, o
 						cellCount={cellCount}
 						cellStates={cellStates}
 						onSeek={seekTo}
-						audioUrl={filePath ? toFileUrl(filePath) : undefined}
+						audioUrl={filePath ? host.files.url(filePath) : undefined}
 						onRegion={handleRegion}
 						audioMode={audioMode}
 						onPlayMode={handlePlayMode}
 					/>
 				) : undefined}
 				bottomSlot={
-					<div style={{ display: 'flex', gap: 4 }}>
+					<div className='flex gap-1'>
 						{(['converted', 'compare'] as const).map((m) => (
 							<button
 								key={m}
+								type='button'
 								onClick={() => setMode(m)}
-								style={{
-									flex: 1, padding: '3px 8px', fontSize: 10,
-									fontWeight: mode === m ? 600 : 400,
-									cursor: 'pointer', borderRadius: 3,
-									border: `1px solid ${mode === m ? '#5a9fd4' : '#333'}`,
-									background: mode === m ? '#1e3a5f' : '#1a1a1a',
-									color: mode === m ? '#8ec8f0' : '#666',
-									outline: 'none',
-								}}
+								className={cn(
+									'flex-1 cursor-pointer rounded-3 border px-2 py-[3px] text-[0.625rem] outline-none',
+									mode === m ? 'border-primary bg-primary/20 font-semibold text-primary' : 'border-border bg-ws-control font-normal text-ws-5',
+								)}
 								title={m === 'compare' ? 'Сравнение оригинал/результат — тащи полосу' : 'Результат — точный кадр на паузе'}
 							>
 								{m === 'compare' ? 'Compare' : 'Result'}
@@ -723,9 +702,11 @@ export default function ConvertPreview({ filePath, settings, onTimecodeChange, o
 // (как PREVIEW_WIN/AudioPreview). Клик/драг по волне = seek.
 function ConvertAudioWave({ filePath }: { filePath: string }) {
 	const containerRef = useRef<HTMLDivElement>(null);
+	const host = useWindowHost();
+	// Цвета волны — данные для canvas wavesurfer: CSS-переменные темы он не понимает, поэтому строками.
 	const { wavesurfer, isPlaying } = useWavesurfer({
 		container: containerRef,
-		url: toFileUrl(filePath),
+		url: host.files.url(filePath),
 		height: 150,
 		waveColor: '#3a4a52',
 		progressColor: '#4fc3f7',
@@ -738,16 +719,17 @@ function ConvertAudioWave({ filePath }: { filePath: string }) {
 		normalize: true,
 	});
 	return (
-		<div style={{ position: 'absolute', inset: 0, zIndex: 6, background: '#0d0d0d', display: 'flex', flexDirection: 'column', justifyContent: 'center', padding: '0 24px' }}>
-			<div ref={containerRef} style={{ width: '100%', cursor: 'pointer' }} />
-			<div style={{ marginTop: 14, display: 'flex', alignItems: 'center', gap: 10 }}>
+		<div className='absolute inset-0 z-[6] flex flex-col justify-center bg-ws-well px-6'>
+			<div ref={containerRef} className='w-full cursor-pointer' />
+			<div className='mt-3.5 flex items-center gap-2.5'>
 				<button
+					type='button'
 					onClick={() => wavesurfer?.playPause()}
-					style={{ width: 34, height: 34, borderRadius: '50%', border: '1px solid #3a3a3a', background: '#252525', color: '#ddd', cursor: 'pointer', outline: 'none' }}
+					className='h-[34px] w-[34px] cursor-pointer rounded-full border border-border bg-ws-raised text-ws-1 outline-none'
 				>
 					{isPlaying ? '⏸' : '▶'}
 				</button>
-				<span style={{ color: '#777', fontSize: 11, fontFamily: 'monospace' }}>Audio output — waveform (no video preview)</span>
+				<span className='font-mono text-[0.6875rem] text-ws-4'>Audio output — waveform (no video preview)</span>
 			</div>
 		</div>
 	);

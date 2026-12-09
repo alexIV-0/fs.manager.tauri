@@ -156,7 +156,8 @@ impl MirrorDirs {
 
         // Имя папки владельца: **email**, иначе полное имя, иначе готовое
         // `displayName`. Выбор внутри `RemoteUser::label`, здесь только применение.
-        let name_of: HashMap<&str, &str> = users.iter().map(|u| (u.id.as_str(), u.label())).collect();
+        let name_of: HashMap<&str, &str> =
+            users.iter().map(|u| (u.id.as_str(), u.label())).collect();
 
         // Папки владельцев. Совпадения имён разводим тем же способом, что и проекты.
         let mut taken_clients: HashSet<String> = HashSet::new();
@@ -238,10 +239,8 @@ impl MirrorDirs {
             let slot = taken_projects.entry(client_dir.clone()).or_default();
             let project_dir = unique(base, &p.id, slot);
 
-            me.by_dirs.insert(
-                (lower(&client_dir), lower(&project_dir)),
-                p.id.clone(),
-            );
+            me.by_dirs
+                .insert((lower(&client_dir), lower(&project_dir)), p.id.clone());
             me.by_id.insert(p.id.clone(), (client_dir, project_dir));
         }
 
@@ -409,7 +408,10 @@ mod tests {
     fn проекты_без_клиента_достижимы() {
         let m = MirrorDirs::build(
             &[],
-            &[project("p1", "Captions", None), project("p2", "instagram", None)],
+            &[
+                project("p1", "Captions", None),
+                project("p2", "instagram", None),
+            ],
         );
 
         // Папка верхнего уровня есть, и она одна на всех сирот.
@@ -434,8 +436,14 @@ mod tests {
     /// командой, а не обрывком id. Без совпадения командный остаётся как был.
     #[test]
     fn совпадение_почты_разводится_командой() {
-        let team = RemoteUser { company_title: Some("ffWorks".into()), ..user("a-team", "me@x.ru") };
-        let other_team = RemoteUser { company_title: Some("SW".into()), ..user("b-team", "solo@x.ru") };
+        let team = RemoteUser {
+            company_title: Some("ffWorks".into()),
+            ..user("a-team", "me@x.ru")
+        };
+        let other_team = RemoteUser {
+            company_title: Some("SW".into()),
+            ..user("b-team", "solo@x.ru")
+        };
         let m = MirrorDirs::build(
             &[team, user("z-personal", "me@x.ru"), other_team],
             &[
@@ -495,11 +503,18 @@ mod tests {
     fn владелец_без_имени_подписан_коротким_идентификатором() {
         let m = MirrorDirs::build(
             &[],
-            &[project("p1", "Captions", Some("093025a9-c65f-4a95-a175-8e308d1c2df1"))],
+            &[project(
+                "p1",
+                "Captions",
+                Some("093025a9-c65f-4a95-a175-8e308d1c2df1"),
+            )],
         );
         assert_eq!(m.clients().len(), 1);
         assert_eq!(m.clients()[0].dir, "Пользователь 093025a9");
-        assert_eq!(m.project_of("Пользователь 093025a9", "Captions"), Some("p1"));
+        assert_eq!(
+            m.project_of("Пользователь 093025a9", "Captions"),
+            Some("p1")
+        );
         assert!(m.client_by_dir(NO_CLIENT_DIR).is_none(), "сирот тут нет");
     }
 
@@ -508,8 +523,15 @@ mod tests {
     #[test]
     fn имя_владельца_с_бэкенда_перебивает_идентификатор() {
         let m = MirrorDirs::build(
-            &[user("093025a9-c65f-4a95-a175-8e308d1c2df1", "anya@studio.example")],
-            &[project("p1", "Captions", Some("093025a9-c65f-4a95-a175-8e308d1c2df1"))],
+            &[user(
+                "093025a9-c65f-4a95-a175-8e308d1c2df1",
+                "anya@studio.example",
+            )],
+            &[project(
+                "p1",
+                "Captions",
+                Some("093025a9-c65f-4a95-a175-8e308d1c2df1"),
+            )],
         );
         assert_eq!(m.clients()[0].dir, "anya@studio.example");
     }
@@ -531,7 +553,10 @@ mod tests {
         };
         assert_eq!(full.label(), "ivan@example.com");
 
-        let no_email = RemoteUser { email: String::new(), ..full.clone() };
+        let no_email = RemoteUser {
+            email: String::new(),
+            ..full.clone()
+        };
         assert_eq!(no_email.label(), "Иван Иванов");
 
         let only_display = RemoteUser {
@@ -549,7 +574,11 @@ mod tests {
             company_title: None,
             team_title: None,
         };
-        assert_eq!(nothing.label(), "", "пусто — подписывать нечем, папка возьмёт id");
+        assert_eq!(
+            nothing.label(),
+            "",
+            "пусто — подписывать нечем, папка возьмёт id"
+        );
     }
 
     /// Разбор ключа: владелец берётся между `projects` и `projectId`, а префикс
@@ -631,7 +660,10 @@ mod tests {
         let mut b = project("p2", "test", Some("team"));
         b.mirror_name = Some("test (smirnov)".into());
         let m = MirrorDirs::build(&[user("team", "SpotWare")], &[a, b]);
-        assert_eq!(m.dirs_of("p1").unwrap(), &("SpotWare".to_string(), "test (ivanov)".to_string()));
+        assert_eq!(
+            m.dirs_of("p1").unwrap(),
+            &("SpotWare".to_string(), "test (ivanov)".to_string())
+        );
         assert_eq!(m.dirs_of("p2").unwrap().1, "test (smirnov)");
         assert_eq!(m.project_of("SpotWare", "test (smirnov)"), Some("p2"));
     }
@@ -662,7 +694,11 @@ mod tests {
         b.creator_tag = Some("smirnov".into());
         let m = MirrorDirs::build(&[user("team", "SpotWare")], &[a, b]);
         assert_eq!(m.dirs_of("p1").unwrap().1, "test");
-        assert_eq!(m.dirs_of("p2").unwrap().1, "test (p2)", "одно имя — один каталог, конфликт разводится сам");
+        assert_eq!(
+            m.dirs_of("p2").unwrap().1,
+            "test (p2)",
+            "одно имя — один каталог, конфликт разводится сам"
+        );
     }
 
     /// Скобки, не совпавшие с меткой ЭТОГО проекта, — часть имени. И без метки
@@ -677,7 +713,11 @@ mod tests {
         b.mirror_name = Some("test (ivanov)".into());
         let m = MirrorDirs::build(&[user("u1", "Клиент")], &[a, b]);
         assert_eq!(m.dirs_of("p1").unwrap().1, "Отчёт (финал)");
-        assert_eq!(m.dirs_of("p2").unwrap().1, "test (ivanov)", "метки нет — имя не трогаем");
+        assert_eq!(
+            m.dirs_of("p2").unwrap().1,
+            "test (ivanov)",
+            "метки нет — имя не трогаем"
+        );
     }
 
     /// Сайт ошибся и прислал два одинаковых `mirrorName` — каталоги всё равно не
@@ -698,18 +738,28 @@ mod tests {
     fn новый_проект_не_забирает_занятый_каталог() {
         let old = project("p5", "Ролики", Some("u1"));
         let users = [user("u1", "Клиент")];
-        let held: HashMap<String, (String, String)> =
-            [("p5".to_string(), ("Клиент".to_string(), "Ролики".to_string()))].into();
+        let held: HashMap<String, (String, String)> = [(
+            "p5".to_string(),
+            ("Клиент".to_string(), "Ролики".to_string()),
+        )]
+        .into();
         let newer = project("p1", "Ролики", Some("u1"));
         let m = MirrorDirs::build_with_held(&users, &[old, newer], &held);
-        assert_eq!(m.dirs_of("p5").unwrap().1, "Ролики", "занявший каталог его сохраняет");
+        assert_eq!(
+            m.dirs_of("p5").unwrap().1,
+            "Ролики",
+            "занявший каталог его сохраняет"
+        );
         assert_eq!(m.dirs_of("p1").unwrap().1, "Ролики (p1)");
     }
 
     /// Без `mirrorName` и без сохранённых каталогов — всё как раньше.
     #[test]
     fn без_mirror_name_поведение_прежнее() {
-        let projects = [project("p2", "Ролики", Some("u1")), project("p1", "Ролики", Some("u1"))];
+        let projects = [
+            project("p2", "Ролики", Some("u1")),
+            project("p1", "Ролики", Some("u1")),
+        ];
         let m = MirrorDirs::build(&[user("u1", "Клиент")], &projects);
         assert_eq!(m.dirs_of("p1").unwrap().1, "Ролики");
         assert_eq!(m.dirs_of("p2").unwrap().1, "Ролики (p2)");
@@ -741,7 +791,10 @@ mod tests {
         let m = MirrorDirs::build(&[], &[project("p1abcdef", "   ", None)]);
         let dir = &m.dirs_of("p1abcdef").unwrap().1;
         assert!(!dir.trim().is_empty());
-        assert!(dir.contains("p1abcd"), "ожидали кусок id в имени, получили {dir}");
+        assert!(
+            dir.contains("p1abcd"),
+            "ожидали кусок id в имени, получили {dir}"
+        );
     }
 
     #[test]

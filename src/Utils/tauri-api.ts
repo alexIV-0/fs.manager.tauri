@@ -122,6 +122,9 @@ const argMappers: Record<string, (...args: any[]) => any> = {
 	http_fetch: (args: any) => ({ args }),
 	http_upload: (args: any) => ({ args }),
 	http_download: (args: any) => ({ args }),
+	// fn vault_service_request(req: VaultServiceRequest): плагин передаёт поля запроса,
+	// а Tauri ждёт их внутри именованного параметра req.
+	vault_service_request: (args: any) => ({ req: args }),
 	// fn exec_command(args: ExecCommandArgs) — тоже единственный параметр `args`.
 	exec_command: (args: any) => ({ args }),
 };

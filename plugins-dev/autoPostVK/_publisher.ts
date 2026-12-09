@@ -3,8 +3,8 @@
 //   Clips/Both:   shortVideo.create(file_size) → upload(field "file") → ждать → edit → publish
 // Все HTTP — через http.* (Rust/reqwest, без CORS).
 
-import path from 'path';
-import type { PluginContext } from '../../src/PluginAPI/host';
+import type { MachineContext } from '../../kit/plugin/define';
+import { baseName } from '../../kit/utils/fileName';
 
 // Сервисы приходят параметром из ctx точки входа через границу модуля —
 // у файла не остаётся собственного состояния, плагин кэшируется.
@@ -36,7 +36,7 @@ export class VkApiError extends Error {
 }
 
 /** Вызов VK API (POST form-urlencoded). Бросает VkApiError при error в ответе. */
-async function vkApi(method: string, params: Record<string, any>, http: PluginContext['http'], version = V): Promise<any> {
+async function vkApi(method: string, params: Record<string, any>, http: MachineContext['machine']['http'], version = V): Promise<any> {
 	const all: Record<string, any> = { v: version, ...params };
 	const body = Object.entries(all)
 		.filter(([, v]) => v !== undefined && v !== null && v !== '')
@@ -66,7 +66,7 @@ export async function publishVideo(
 	token: string,
 	file: string,
 	opts: { name: string; description: string; groupId?: number; onLog?: (msg: string) => void },
-	http: PluginContext['http'],
+	http: MachineContext['machine']['http'],
 ): Promise<PublishResult> {
 	const log = opts.onLog ?? (() => {});
 
@@ -83,9 +83,9 @@ export async function publishVideo(
 	const videoId = Number(save.video_id);
 	log(`шаг 1/3 ✓ owner_id=${ownerId}, video_id=${videoId}`);
 
-	log(`шаг 2/3 upload video_file (${path.basename(file)})…`);
+	log(`шаг 2/3 upload video_file (${baseName(file)})…`);
 	const up = await http.upload(save.upload_url, {
-		files: [{ field: 'video_file', path: file, filename: path.basename(file), mime: 'video/mp4' }],
+		files: [{ field: 'video_file', path: file, filename: baseName(file), mime: 'video/mp4' }],
 	});
 	if (!up.ok) throw new Error(`upload video_file: HTTP ${up.status}`);
 	log(`шаг 2/3 ✓ файл залит (HTTP ${up.status})`);
@@ -131,7 +131,7 @@ export async function publishClip(
 		waitSec?: number;
 		onStatus?: (text: string) => void;
 	},
-	http: PluginContext['http'],
+	http: MachineContext['machine']['http'],
 ): Promise<PublishResult> {
 	const createParams: Record<string, any> = { access_token: token, file_size: opts.fileSize };
 	if (opts.groupId) createParams.group_id = opts.groupId;
@@ -141,7 +141,7 @@ export async function publishClip(
 	const videoId = Number(create.video_id);
 
 	const up = await http.upload(create.upload_url, {
-		files: [{ field: 'file', path: file, filename: path.basename(file), mime: 'video/mp4' }],
+		files: [{ field: 'file', path: file, filename: baseName(file), mime: 'video/mp4' }],
 	});
 	if (!up.ok) throw new Error(`upload clip file: HTTP ${up.status}`);
 

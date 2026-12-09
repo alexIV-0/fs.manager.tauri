@@ -48,6 +48,8 @@
 | логи | `src/mainLogWindow.tsx` | `src/LOG_WIN/` | 14 файлов / ~1 600 строк |
 | превью | `src/mainPreview.tsx` | `src/PREVIEW_WIN/` | 5 файлов / ~800 строк |
 
+**Интерфейс программы** (с 2026-12, `openspec/changes/move-program-ui-to-tailwind`). Все окна — Tailwind и `kit/ui` (копии элементов сайта `innovation-hub/components/ui`), одна тема `src/ui-theme.css` с именами переменных сайта. MUI и emotion в программе нет — сторожит `npm run ui:check`. Общие компоненты (редакторы Markdown и текста, описание проекта, выбор цвета, ввод чисел) — `src/components/`. Вид настраивается ползунками в «Настройки → Main → Вид»: размер шрифта (`font-size` у `<html>`), скругления (`--radius-scale`), отступы (`--space`) — `src/Utils/uiScale.ts`, хранятся в `localStorage['ui-scale']`, все окна меняются сразу через событие `storage`. Размеры текста в коде — в `rem` (шкала Tailwind или `text-[…rem]`), иначе ползунок шрифта их не меняет.
+
 ## 1. Главное окно ✅
 
 **Границы.** Три колонки файлового менеджера, настройки всей программы, поиск по проектам, конструктор плагинов, UI хранилища. Не исполняет обработку — только запускает её.
@@ -56,10 +58,10 @@
 - `MainFolderColumn/` — колонка главных папок (корни, которые добавил пользователь)
 - `ProjectFolderColumn/` — колонка проектов внутри главной папки + `ProjectStatsModal`
 - `FileExplorerColumn/` — колонка файлов, контекстное меню, drag-n-drop, локальная и облачная версии верхней панели (`TopPanelLocal` / `TopPanelGD`)
-- `options/` — все настройки: `tabs/` (Main, Nodes, Paths, Types, Storage, панель загрузки зависимостей), `PluginBuilderWin/`, `plugin/`
+- `options/` — все настройки: `tabs/` (Main, Nodes, Paths, Types, Storage, панель загрузки зависимостей), `plugin/`. Билдер плагинов — `PluginBuilderWin/`, открывается модалкой из верхней панели в dev-режиме
 - `Storage/` — значки, статус синхронизации, панель передач, диалог добавления облачной папки
 - `ProjectSearch/` — модальное окно поиска по проектам с облаком плагинов
-- `Universal/` — обёртки над MUI, общие для окна
+- `Universal/` — немногие оставшиеся обёртки окна (`MyAutocomplete`, `MyTypography`, `MyStyledSearch`) на `kit/ui`
 - `hooks/` — контекстное меню, DnD, навигация по колонкам табом
 
 **Где план.** Отдельного нет; относящееся к настройкам папок — `ideasAndTest/+FOLDER_STATE_SSOT_PLAN.md`.
@@ -72,6 +74,8 @@
 
 **Где код.** `src/NODE_WIN/`: `nodes/` (109 файлов; `properties/` — 43 компонента контролов на верхнем уровне плюс шесть подкаталогов-редакторов `ConvertEdit`/`KeyingEdit`/`OverlayEdit`/`TextEdit`/`TitleEdit`/`VideoAdjustEdit`, всего 92 файла), `hooks/` (21), `utils/` (17), `layout/` (10), `definitions/`, `edges/`.
 
+**Интерфейс** (с 2026-12, `openspec/changes/move-node-win-to-tailwind`): Tailwind и `kit/ui`, как во всей программе (см. выше «Интерфейс программы»); своё у окна нод — правило против мерцания в `src/NODE_WIN/node-win.css`. Окна настроек (`*Edit`) берут программу только через `host` (`nodes/properties/host.tsx`) — задел под окна плагинов на сайте. Билдер плагинов находится не здесь, а в главном окне; его превью использует компоненты NODE_WIN.
+
 Ключевое устройство: React Flow 12 в **controlled-режиме**, единственная точка изменений — `onNodesChange`/`onEdgesChange` в `hooks/useFlowActions.tsx`. Ноды не пишутся как React-компоненты: `hooks/useFlowTypes.tsx` отдаёт `GenericNode` для всех типов, кроме `spy`, а состав ноды строится из `ui.json` плагина через `nodes/components/GenericProperty.tsx` (`switch (controlType)`).
 
 **Где план.** `ideasAndTest/PLUGIN_HOST_API_PLAN.md` (движок `controlType` = будущая точка расширения).
@@ -79,6 +83,12 @@
 **Связи.** Читает список нод из плагинов (Rust `plugin_manager_get_all_ui_nodes` → `src/Utils/loadAllUINodes.ts`). Сохраняет граф в `options.json` папки. Слушает broadcast `plugins-changed`.
 
 **Грабли.** Вынесены в `src/NODE_WIN/CLAUDE.md` — отложенный каскад, `useUpdateNodeInternals`, мерцание от `box-shadow`, рамка мультивыделения.
+
+**Пресеты** (`layout/PresetsModal.tsx`, с 2026-12 — `openspec/changes/add-preset-library`; договор с сайтом — `innovation-hub/openspec/changes/add-preset-library`). Три вкладки:
+- «На этом компьютере» — файлы графа окна нод в `<userData>/pressets` (как было); импорт принимает и файл сайта `yuver-preset`, экспорт — «Выгрузить для сайта».
+- «Библиотека» (`layout/presets/LibraryPresetsTab.tsx`) — пресеты библиотеки сайта, к которой подключён токен программы (команда или сайт): дерево папок, «Применить» (ноды проекта `mainSearch`/`description` остаются), «Добавить», «Черновиком», «Выгрузить». Запросы — Rust (`commands/preset_commands.rs`, `storage_presets_*` → `/api/storage/v1/presets/**`), токен в окно не попадает; ответы и отказы разбирает `src/Utils/presetApi.ts`.
+- «Черновики» (`layout/presets/DraftsTab.tsx`, `src/Utils/scenarioDrafts.ts`) — копии пресетов в `<userData>/scenario-drafts/<id>/` вне зеркала: Play и сохранение как у проекта, в облако не уходят; в заголовке окна — «Черновик: <имя>».
+«В библиотеку» (`layout/presets/LibrarySaveDialog.tsx`) — весь граф или выделенное новым пресетом (папка, «публичный») или новой версией пресета черновика. Формат библиотеки — граф «Плейграунда»; перевод туда и обратно — чистый `src/Utils/playgroundGraph.ts` (переносятся только ноды плагинов v2, значения полей — `fieldValuesOf` из `runPluginV2.ts`, остальное — отчётом до действия), файл — `src/Utils/presetFile.ts` (копия формата сайта, правится в обоих местах). Проверка круга — `scripts/plugin-cases/playground-graph.mjs` в `plugins:check`.
 
 Про отложенный каскад отдельно: после мутации графа каскад нельзя звать сразу — `getNode` ещё отдаёт прежнее состояние и откатывает только что выбранное значение. Раньше это лечили россыпью `setTimeout(…, 0)` по хукам, рёбрам и контролам (22 точки, каждая со своим объяснением или без него). С 2026-09-17 дверь одна — `src/NODE_WIN/utils/afterFlowCommit.ts`; причина написана там, а строка `B1` в `npm run audit:check` сторожит, чтобы отложенный каскад мимо неё не завёлся снова.
 
@@ -156,6 +166,8 @@ runProcessing
 
 Полоса — **имя**, а не случайный id: обработка исполняется в realm'е NODE_WIN, кнопка Stop есть и в MAIN_WIN, а окна — разные realm'ы без общего состояния. `ctx.exec`/`ctx.ffmpeg.exec`/`ctx.ae.runScript` привязываются к полосе в `processItem`; сам host остаётся без состояния, поэтому загрузчик по-прежнему кэширует модули плагинов. Пустая полоса = обработка (так зовут старые установленные бандлы). Play в окне нод в разделение полос не входит намеренно: это ручной запуск одной локальной папки в своём realm'е, его семафоры воркеру не видны и общими быть не должны.
 
+**Задачи «Плейграунда» у воркера** (с 2026-12-08, openspec/changes/add-playground-machine-steps). Очередь сайта отдаёт задачи двух видов: конвейер (нет `kind` в нагрузке — элемент `IN` → граф программы → `processItem`) и `kind: "playground"` — цепочка машинных нод сценария сайта: шаги плагинов v2 по порядку, без графа программы. Ветвление — в `remoteWorker/runTask.ts` (`taskKindOf`), ветка «Плейграунда» — `runPlaygroundTask.ts` (зеркало, пулы, ctx) поверх чистого `playgroundTask.ts` (разбор нагрузки, проверка набора, шаги, заливка; его гоняет `plugins:check`, случай `playground-task.mjs`). Общая обвязка обеих веток — `taskFrame.ts`: набор плагинов задачи (ensure + hold), путь в зеркале с повтором раскладки, продление аренды по шагу, ожидание заливки, логические пути. Шаг исполняет ядро `runPluginContract` (`runPluginV2.ts`) — тот же `run.js`, те же `inputs`/`params`, что на сервере сайта. Сборка — только из набора задачи (`pinned`/`current` с номером задачи), иначе задача сдаётся ошибкой «в наборе N нет …». Выход шага с `upload` кладётся в папку запуска проекта задачи (`ctx.output` → `MachineStep.outputDir`) и уезжает демоном; остальные — во временную папку задачи и не покидают машину. Поле учётки сервиса (`services:<слаг>`) на машинном шаге пока — ошибка до запуска.
+
 Что было до разделения (2026-08-11): процессный `pools.clear()` выбрасывал семафоры вместе с очередью ожидающих, и обработка вставала навсегда; единственный флаг прерывания означал, что стоп обработки убивает Moho и whisper-cli постинга, а постинг после остановленной обработки умирает сразу. Страж — `lane_tests` в `processing_commands.rs`.
 
 **Жёсткий стоп против мягкого.** Жёсткий (`abortNow()` + `abortProcessing(lane)`) прерывает на текущей ноде: она достраивает своё, дальше не запускается ничего, дочерние процессы убиваются. Мягкий (`isScanningProcess = false`) сигнал НЕ трогает — текущая задача доходит до конца со всеми плагинами, новые не берутся. В NODE_WIN стоп всегда жёсткий.
@@ -178,7 +190,7 @@ runProcessing
 
 Это не один пласт, а три; их путают чаще всего.
 
-**8а. Авторинг.** Как плагин написать. `plugins-dev/<id>/` = `plugin.json` (манифест) + `ui.json` (целиковое определение ноды) + код. 45 плагинов. Спека — `plugins-dev/_template/plugin.md` (236 строк) и `ui.md` (680 строк), UI-конструктор — `src/MAIN_WIN/options/PluginBuilderWin/`. Правила и мины — `plugins-dev/CLAUDE.md`, процедура — скилл `/new-plugin`.
+**8а. Авторинг.** Как плагин написать. **Новый — в формате v2** (один плагин для машины и сайта): `plugins-dev/<id>/` = `plugin.json` + `node.ts` (описание ноды → `node.json`) + `run.ts` (исполнение → `run.js`); договор — `kit/plugin/contract.ts` (копия у сайта), заготовка — `plugins-dev/_template/`, проверка — `npm run plugins:check` со случаем `scripts/plugin-cases/<id>.mjs`. Старый формат v1 — `plugin.json` (манифест) + `ui.json` (целиковое определение ноды) + код; им написано большинство из 45 плагинов, перевод — `openspec/changes/move-plugins-to-v2/`. Спека v1 — `plugins-dev/_template/plugin.md` и `ui.md`, UI-конструктор v1 — модалка «Билдер» главного окна (`src/MAIN_WIN/options/PluginBuilderWin/`). Правила и мины — `plugins-dev/CLAUDE.md`, процедура — скилл `/new-plugin`.
 
 **8б. Host-API — одна живая копия.** Обёртки над IPC (`fs`, `http`, `ffmpeg`, `exec`, `ae`, `paths`, `system`, `fonts`) живут в `src/PluginAPI/host.ts` и передаются плагину третьим аргументом (`ctx`) из `processItem`. Плагин их **не бандлит** — импортирует только тип `PluginContext`, который стирается при сборке. Багфикс в обёртке действует на все 45 плагинов сразу, без пересборки.
 
@@ -213,7 +225,9 @@ runProcessing
 | `bulk` | массовые операции по папке: очередь «скачать/отправить поддерево» |
 | `mock` / `mock_server` | локальная имитация бэкенда для разработки без сети |
 
-Команды — `commands/storage_commands.rs` (37 команд). UI — `src/MAIN_WIN/Storage/` + `TabStorage.tsx`. Шов для остального кода — `src/Utils/storageSeam.ts` (`ensureLocal`).
+Команды — `commands/storage_commands.rs` (69 команд). UI — `src/MAIN_WIN/Storage/` + `TabStorage.tsx`. Шов для остального кода — `src/Utils/storageSeam.ts` (`ensureLocal`).
+
+**Охват синхронизации** (с 2026-12-08) — только облачные папки первой колонки, добавленные «+ из облака» (или воркером). Главное окно присылает их список в Rust (`Storage/syncScope.ts` → `storage_set_scope`) при запуске и на каждое изменение; слежка, полный обход, «Не в облаке», сверка правок и перенос каталогов проектов смотрят только туда. Остальное содержимое зеркала программа не проверяет: его может делить другая программа на этой машине. Пустой список = не проверяем ничего. Явные команды заливки (раннер «файл готов», «залить сейчас», повтор передачи) охватом не ограничены.
 
 Действия человека над облачными файлами живут **не в компонентах**: пофайловые — `Storage/fileActions.ts`, по папке целиком — `Storage/bulkActions.ts`. Их зовут три точки входа (контекстное меню, клик по значку, стрелки в строке), и разведи их по компонентам — получишь три разных поведения у одного действия.
 
@@ -447,7 +461,7 @@ runProcessing
 5. **Обновление на `tauri-plugin-updater`** вместо `electron-updater`.
 6. **Мультиоконность родная для Tauri 2**, но API отличается от Electron — отсюда отдельные точки входа и раздельные realm'ы вместо общего процесса рендера.
 
-Что было выброшено при переезде: `electron`, `electron-store`, `electron-updater`, `electron-builder`, `vite-plugin-electron`, `chokidar`, `winston`. Что сохранилось: React 19, MUI v7, Zustand v5, `@xyflow/react`, `@dnd-kit/*`, monaco-editor. `adm-zip` остался, но только внутри плагинов и упаковочных скриптов, не в приложении.
+Что было выброшено при переезде: `electron`, `electron-store`, `electron-updater`, `electron-builder`, `vite-plugin-electron`, `chokidar`, `winston`. Что сохранилось: React 19, Zustand v5, (MUI v7 — до 2026-12, потом заменён Tailwind и `kit/ui`), `@xyflow/react`, `@dnd-kit/*`, monaco-editor. `adm-zip` остался, но только внутри плагинов и упаковочных скриптов, не в приложении.
 
 История переезда подробно велась в `ideasAndTest/+MIGRATION_NOTES.md`; файл удалён 2026-08-10 как устаревший — его статусы («не начато») и пути (`src-tauri/src/services/*`) противоречили реальности. Восстановить при нужде: `git log --diff-filter=D -- 'ideasAndTest/+MIGRATION_NOTES.md'`.
 

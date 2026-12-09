@@ -1,8 +1,12 @@
 import { AutocompletePropertyControlProps, CustomNodeData, Property, isPropertyTextEditable } from '@/NODE_WIN/definitions/types';
 import { commands, unwrap } from '@/Utils/specta';
-import { Box, Divider, IconButton, List, ListItem, ListItemButton, Paper, Popper, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import { cn } from '@kit/ui/cn';
+import { Input } from '@kit/ui/input';
+import { Popover, PopoverAnchor, PopoverContent } from '@kit/ui/popover';
+import { Separator } from '@kit/ui/separator';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@kit/ui/tooltip';
 import { X } from 'lucide-react';
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useResolveOptions } from '@/NODE_WIN/hooks/useResolveOptions';
 import { userInputHistory_store } from '@/Store/Node/userInputHistory_store';
 import { colorTypes_store } from '@/Store/Color/colorTypes_store';
@@ -13,8 +17,9 @@ import TooltipOrDelete from './TooltipOrDelete';
 import PropertyLabelEditor from './PropertyLabelEditor';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { useReactFlow } from '@xyflow/react';
-import { MaskHint, maskHintOf } from '@/Utils/masks';
-import { pathPattern_store } from '@/Store/MainWin/pathPattern_store';
+import { MaskHint, maskHintOf } from '@kit/utils/masks';
+import { pathPattern_store, typeOfFile_store } from '@/Store/MainWin/pathPattern_store';
+import { CHIP_DROPDOWN_CLASS, ChipOptionRow } from '@kit/ui/chip-field';
 
 const WORD_SPLIT_REGEX = /[\s\[\]\{\}\(\)"'`.,\-_/\\:;!?]+/;
 const EMPTY_ARRAY: string[] = [];
@@ -27,8 +32,13 @@ const isPathLike = (t: string) => /[\\/]/.test(t) || /^\s*\.\.?/.test(t);
 // чтобы реальные значения с одиночным «-» (имена/история) не принимались за разделитель.
 const isDivider = (opt: string): boolean => /^-{3,}/.test(opt.trim());
 
-/** Пояснение к пункту выпадашки: описание маски или путь пользовательского шаблона пути. */
-const optionHintOf = (opt: string): MaskHint | undefined => {
+/**
+ * Пояснение к пункту выпадашки: расширения типа файла (поле с `#typeOfFile`), описание маски
+ * или путь пользовательского шаблона пути.
+ */
+const optionHintOf = (opt: string, typeHints: ReadonlyMap<string, string> | null): MaskHint | undefined => {
+	const exts = typeHints?.get(opt);
+	if (exts) return { short: exts, full: exts };
 	const mask = maskHintOf(opt);
 	if (mask) return mask;
 	if (!opt.startsWith('$')) return undefined;
@@ -38,17 +48,6 @@ const optionHintOf = (opt: string): MaskHint | undefined => {
 	return { short: path, full: path };
 };
 
-/** Вид выпадашки: Popper уходит в портал вне холста, поэтому skinSite.css его не видит — стили здесь. */
-const SITE_PAPER_SX = {
-	mt: 0.5,
-	borderRadius: '12px',
-	border: '1px solid rgba(255,255,255,0.12)',
-	backgroundImage: 'none',
-	boxShadow: '0 12px 32px rgba(0,0,0,0.45)',
-	'& .MuiList-root': { py: 0.5 },
-	'& .MuiListItemButton-root': { mx: 0.5, borderRadius: '8px', py: 0.5, fontSize: 14 },
-	'& .opt-name': { fontWeight: 500 },
-} as const;
 const getDividerText = (opt: string): string =>
 	opt
 		.trim()
@@ -104,6 +103,17 @@ function ChipAutocompleteProperty(props: ChipAutocompletePropertyProps) {
 		return m ? m[1] : (props.property?.id ?? null);
 	})();
 
+	// Поле выбирает типы файлов (`#typeOfFile`) — справа у пункта его расширения, как на сайте.
+	const listsFileTypes = settings?.options?.includes('#typeOfFile') ?? false;
+	const fileTypeElements = typeOfFile_store((s) => s.patternStore);
+	const typeHints = useMemo(
+		() =>
+			listsFileTypes
+				? new Map(fileTypeElements.map((t) => [t.name, (Array.isArray(t.path) ? t.path : []).join(', ')] as const))
+				: null,
+		[listsFileTypes, fileTypeElements],
+	);
+
 	const { resolveOptions } = useResolveOptions(historyKey ?? undefined);
 	const addToHistory = userInputHistory_store((s) => s.addToHistory);
 	const removeFromHistory = userInputHistory_store((s) => s.removeFromHistory);
@@ -122,6 +132,12 @@ function ChipAutocompleteProperty(props: ChipAutocompletePropertyProps) {
 
 	const [chips, setChips] = useState<string[]>(Array.isArray(settings?.value) ? settings.value : []);
 	const [inputValue, setInputValue] = useState('');
+	/**
+	 * Куда встаёт поле ввода среди меток; `null` — в конец. Вставка в середину — как на сайте
+	 * (innovation-hub PathInput): между метками узкий промежуток, под мышью он раздвигается,
+	 * щелчок ставит туда поле, новая метка встаёт на это место.
+	 */
+	const [caret, setCaret] = useState<number | null>(null);
 	const [editingChipIndex, setEditingChipIndex] = useState<number | null>(null);
 	const [editingChipValue, setEditingChipValue] = useState('');
 
@@ -163,6 +179,16 @@ function ChipAutocompleteProperty(props: ChipAutocompletePropertyProps) {
 		console.error('ChipAutocompleteProperty: settings is undefined');
 		return null;
 	}
+
+	/** Позиция поля ввода среди меток (0…chips.length). */
+	const caretAt = () => (caret === null ? chips.length : Math.min(caret, chips.length));
+
+	/** Поставить поле ввода перед меткой `index` и отдать ему фокус. */
+	const placeCaret = (index: number) => {
+		setCaret(index >= chips.length ? null : index);
+		setEditingChipIndex(null);
+		requestAnimationFrame(() => inputRef.current?.focus());
+	};
 
 	// Синхронизируем ref с состоянием
 	const updateHighlightedIndex = (index: number) => {
@@ -219,9 +245,12 @@ function ChipAutocompleteProperty(props: ChipAutocompletePropertyProps) {
 	/** Добавление чипа */
 	const addChip = (value: string) => {
 		if (!value.trim()) return;
-		const next = settings.multiSelect ? [...chips, value] : [value];
+		const at = caretAt();
+		const next = settings.multiSelect ? [...chips.slice(0, at), value, ...chips.slice(at)] : [value];
 		setChips(next);
 		props.onChange(next);
+		// Курсор остаётся сразу за вставленной меткой; дошёл до конца — снова «в конец».
+		setCaret(caret === null || at + 1 >= next.length ? null : at + 1);
 		setInputValue('');
 		setShowDropdown(false);
 		setDropdownType(null);
@@ -366,6 +395,28 @@ function ChipAutocompleteProperty(props: ChipAutocompletePropertyProps) {
 			return;
 		}
 
+		// Пустое поле ввода: стрелки водят его между метками, Backspace снимает метку перед ним
+		// (как на сайте). Только для списка меток и только в поле ввода, не в правке метки.
+		if (settings.multiSelect && dropdownType !== 'chip' && !inputValue) {
+			const at = caretAt();
+			if (e.key === 'ArrowLeft' && at > 0) {
+				e.preventDefault();
+				setCaret(at - 1);
+				return;
+			}
+			if (e.key === 'ArrowRight' && caret !== null) {
+				e.preventDefault();
+				setCaret(at + 1 >= chips.length ? null : at + 1);
+				return;
+			}
+			if (e.key === 'Backspace' && at > 0) {
+				e.preventDefault();
+				handleRemoveChip(at - 1);
+				setCaret(caret === null || at - 1 >= chips.length - 1 ? null : at - 1);
+				return;
+			}
+		}
+
 		if (!showDropdown || !filteredOptions.length) return;
 
 		if (e.key === 'ArrowDown') {
@@ -422,6 +473,8 @@ function ChipAutocompleteProperty(props: ChipAutocompletePropertyProps) {
 		setShowDropdown(false);
 		setDropdownType(null);
 		setEditingChipIndex(null);
+		// Ушли из поля, ничего не набрав, — поле ввода возвращается в конец.
+		if (!inputValue) setCaret(null);
 	};
 
 	const handleRemoveChip = (index: number) => {
@@ -452,12 +505,16 @@ function ChipAutocompleteProperty(props: ChipAutocompletePropertyProps) {
 		}, 200);
 	};
 
-	// Создаем виртуальный элемент для Popper
+	// Создаем виртуальный элемент для Popover: по горизонтали — вся рамка поля,
+	// по вертикали — строка ввода (или правимая метка). Новый объект на каждый рендер —
+	// выпадашка пересчитывает место, когда метки переносятся на новую строку (как Popper MUI).
+	// contextElement — рамка: по ней Radix следит за прокруткой, размером и сдвигом поля.
 	const getAnchorEl = () => {
 		const targetRef = dropdownType === 'chip' ? editingChipRef : inputRef;
 		if (!boxRef.current || !targetRef.current) return null;
 
 		return {
+			contextElement: boxRef.current,
 			getBoundingClientRect: () => {
 				const boxRect = boxRef.current!.getBoundingClientRect();
 				const targetRect = targetRef.current!.getBoundingClientRect();
@@ -477,8 +534,8 @@ function ChipAutocompleteProperty(props: ChipAutocompletePropertyProps) {
 	};
 
 	return (
-		<Stack direction='column' gap={1} px='12px' color={colorTypes.default as string}>
-			<Stack direction='row' alignItems='center' gap={1}>
+		<div className='flex flex-col gap-2 px-3' style={{ color: colorTypes.default as string }}>
+			<div className='relative flex items-center gap-2'>
 				{props.property?.isInput && <InputHandle property={props.property} />}
 				<PropertyLabelEditor
 					label={props.property?.controlProps?.label ?? ''}
@@ -486,7 +543,7 @@ function ChipAutocompleteProperty(props: ChipAutocompletePropertyProps) {
 					onSave={handleSaveLabel}
 				/>
 				<TooltipOrDelete isDynamic={false} tooltip={props.property?.controlProps?.tooltip || ''} onDelete={() => {}} property={props.property} />
-			</Stack>
+			</div>
 
 			<ChipAutocompleteContainer
 				boxRef={boxRef}
@@ -503,132 +560,155 @@ function ChipAutocompleteProperty(props: ChipAutocompletePropertyProps) {
 					<ControlledChip key={`inherited-${i}`} label={c} disabled isEditing={false} />
 				))}
 
-				{chips.map((c, i) => (
-					<ControlledChip
-						key={`chip-${i}`}
-						label={c}
-						isEditing={editingChipIndex === i}
-						editingValue={editingChipValue}
-						chipRef={editingChipRef as any}
-						onDelete={() => handleRemoveChip(i)}
-						onDoubleClick={() => handleChipDoubleClick(i)}
-						onChange={handleEditingChipChange}
-						onKeyDown={handleKeyDown}
-						onBlur={handleChipBlur}
-					/>
-				))}
+				{(() => {
+					const at = caretAt();
+					const inMiddle = settings.multiSelect && at < chips.length;
+					const field = (
+						<Input
+							key='input'
+							ref={inputRef}
+							value={inputValue}
+							onChange={handleInputChange}
+							onKeyDown={handleKeyDown}
+							placeholder={chips.length === 0 ? 'Выберите...' : ''}
+							onFocus={handleInputFocus}
+							// В середине — по ширине набранного: метки справа не уезжают на новую строку.
+							style={inMiddle ? { width: `${Math.max(4, [...inputValue].length + 1)}ch` } : undefined}
+							className={cn(
+								'h-7 border-0 bg-transparent p-0 text-sm text-ws-1 placeholder:text-ws-5 md:text-sm',
+								inMiddle ? 'min-w-[1rem]' : 'w-auto min-w-[120px] flex-1',
+							)}
+						/>
+					);
+					// Промежуток перед меткой `index`: под мышью раздвигается (внутри — черта курсора),
+					// щелчок ставит сюда поле ввода. Анимации внутри нод выключены (мерцание полотна),
+					// поэтому раскрывается сразу.
+					const gap = (index: number) =>
+						settings.multiSelect ? (
+							<button
+								key={`gap-${index}`}
+								type='button'
+								tabIndex={-1}
+								aria-label='Вставить сюда'
+								title='Вставить сюда'
+								onMouseDown={(e) => e.preventDefault()}
+								onClick={(e) => {
+									e.stopPropagation();
+									placeCaret(index);
+								}}
+								className={cn(
+									'group/gap relative flex h-7 w-1 shrink-0 cursor-text items-center justify-center rounded-sm',
+									'hover:w-5 hover:bg-ws-1/[0.06]',
+									// Узкий промежуток трудно поймать мышью — ловим и по краям соседей.
+									"before:absolute before:inset-y-0 before:-inset-x-1 before:content-['']",
+								)}
+							>
+								<span className='h-3.5 w-px bg-ws-action opacity-0 group-hover/gap:opacity-100' />
+							</button>
+						) : null;
 
-				<TextField
-					inputRef={inputRef}
-					variant='standard'
-					value={inputValue}
-					onChange={handleInputChange}
-					onKeyDown={handleKeyDown}
-					placeholder='Выберите...'
-					onFocus={handleInputFocus}
-					slotProps={{ input: { disableUnderline: true, style: { padding: 0 } } }}
-				/>
+					const items: React.ReactNode[] = [];
+					chips.forEach((c, i) => {
+						if (i === at && inMiddle) items.push(field);
+						else items.push(gap(i));
+						items.push(
+							<ControlledChip
+								key={`chip-${i}`}
+								label={c}
+								isEditing={editingChipIndex === i}
+								editingValue={editingChipValue}
+								chipRef={editingChipRef as any}
+								onDelete={() => handleRemoveChip(i)}
+								onDoubleClick={() => handleChipDoubleClick(i)}
+								onChange={handleEditingChipChange}
+								onKeyDown={handleKeyDown}
+								onBlur={handleChipBlur}
+							/>,
+						);
+					});
+					if (!inMiddle) items.push(field);
+					return items;
+				})()}
 
-				<Popper
-					open={showDropdown && filteredOptions.length > 0}
-					anchorEl={getAnchorEl() as any}
-					placement='bottom-start'
-					style={{ zIndex: 1300 }}
-				>
-					<Paper
-						sx={{
-							width: boxRef.current?.getBoundingClientRect().width || 200,
-							maxHeight: 250,
-							overflowY: 'auto',
-							...SITE_PAPER_SX,
-						}}
+				{/* Закрытие по клику снаружи — в ChipAutocompleteContainer, Escape — в handleKeyDown,
+				    поэтому свои закрытия Radix здесь выключены. Фокус остаётся в поле ввода. */}
+				<Popover open={showDropdown && filteredOptions.length > 0}>
+					<PopoverAnchor virtualRef={{ current: getAnchorEl() as any }} />
+					<PopoverContent
+						side='bottom'
+						align='start'
+						sideOffset={4}
+						className={CHIP_DROPDOWN_CLASS}
+						onOpenAutoFocus={(e) => e.preventDefault()}
+						onCloseAutoFocus={(e) => e.preventDefault()}
+						onInteractOutside={(e) => e.preventDefault()}
+						onEscapeKeyDown={(e) => e.preventDefault()}
 					>
-						<List dense>
-							{filteredOptions.map((opt, i) =>
-								isDivider(opt) ? (
-									<ListItem key={`div-${i}`} sx={{ px: 1.5, py: 0.25, pointerEvents: 'none', userSelect: 'none' }}>
-										<Divider textAlign='center' sx={{ width: '100%', my: 0.25, borderColor: 'rgba(255,255,255,0.12)' }}>
-											{getDividerText(opt) && (
-												<Typography sx={{ fontSize: 10, color: 'rgba(255,255,255,0.35)', lineHeight: 1 }}>
-													{getDividerText(opt)}
-												</Typography>
-											)}
-										</Divider>
-									</ListItem>
-								) : (
-									// Полное пояснение — по задержке курсора над ВСЕЙ строкой; справа в строке — короткое.
-									<Tooltip
+						{/* Подсказки строк — с задержкой 600 мс и на каждую строку заново (как было в MUI). */}
+						<TooltipProvider delayDuration={600} skipDelayDuration={0}>
+							{filteredOptions.map((opt, i) => {
+								if (isDivider(opt)) {
+									const text = getDividerText(opt);
+									return (
+										<div key={`div-${i}`} className='pointer-events-none flex select-none items-center gap-2 px-3 py-1'>
+											<Separator className='w-auto flex-1' />
+											{text && <span className='text-[0.625rem] leading-none text-ws-4'>{text}</span>}
+											{text && <Separator className='w-auto flex-1' />}
+										</div>
+									);
+								}
+
+								const hint = optionHintOf(opt, typeHints);
+								const row = (
+									<ChipOptionRow
 										key={opt}
-										title={optionHintOf(opt)?.full ?? ''}
-										placement='right'
-										enterDelay={600}
-										enterNextDelay={600}
-										disableInteractive
-									>
-										<ListItem disablePadding>
-										<ListItemButton
-											ref={(el) => {
-												itemRefs.current[i] = el;
-											}}
-											selected={i === highlightedIndex}
-											onMouseDown={(e) => {
-												e.preventDefault();
-												handleSelectOption(opt, true);
-											}}
-											sx={{
-												pr: 0.5,
-												'& .history-delete': { opacity: 0, transition: 'opacity 0.15s' },
-												'&:hover .history-delete': { opacity: 1 },
-											}}
-										>
-											<Box className='opt-name' sx={{ flexShrink: 0, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-												{opt}
-											</Box>
-											<Box
-												sx={{
-													flex: 1,
-													minWidth: 0,
-													ml: 1.5,
-													textAlign: 'right',
-													fontSize: '0.85em',
-													color: 'text.disabled',
-													whiteSpace: 'nowrap',
-													overflow: 'hidden',
-													textOverflow: 'ellipsis',
+										rowRef={(el) => {
+											itemRefs.current[i] = el;
+										}}
+										label={opt}
+										hint={hint?.short}
+										highlighted={i === highlightedIndex}
+										onSelect={() => handleSelectOption(opt, true)}
+										trailing={deletableOptionsSet.has(opt) && (
+											<button
+												type='button'
+												tabIndex={-1}
+												aria-label='Удалить из истории'
+												className='ml-1 flex shrink-0 items-center justify-center rounded-sm p-0.5 text-ws-4 opacity-0 hover:text-ws-1 group-hover:opacity-100'
+												onMouseDown={(e) => {
+													e.preventDefault();
+													e.stopPropagation();
+													removeFromHistory(historyKey!, opt);
+													setFilteredOptions((prev) => prev.filter((o) => o !== opt));
+													setDeletableOptionsSet((prev) => {
+														const next = new Set(prev);
+														next.delete(opt);
+														return next;
+													});
 												}}
 											>
-												{optionHintOf(opt)?.short}
-											</Box>
-											{deletableOptionsSet.has(opt) && (
-												<IconButton
-													className='history-delete'
-													size='small'
-													onMouseDown={(e) => {
-														e.preventDefault();
-														e.stopPropagation();
-														removeFromHistory(historyKey!, opt);
-														setFilteredOptions((prev) => prev.filter((o) => o !== opt));
-														setDeletableOptionsSet((prev) => {
-															const next = new Set(prev);
-															next.delete(opt);
-															return next;
-														});
-													}}
-													sx={{ p: 0.25, ml: 0.5, flexShrink: 0 }}
-												>
-													<X size={12} />
-												</IconButton>
-											)}
-										</ListItemButton>
-										</ListItem>
+												<X size={12} />
+											</button>
+										)}
+									/>
+								);
+
+								// Полное пояснение — по задержке курсора над ВСЕЙ строкой; справа в строке — короткое.
+								if (!hint?.full) return row;
+								return (
+									<Tooltip key={opt} disableHoverableContent>
+										<TooltipTrigger asChild>{row}</TooltipTrigger>
+										<TooltipContent side='right' className='z-[1500] max-w-[300px] break-words text-xs'>
+											{hint.full}
+										</TooltipContent>
 									</Tooltip>
-								),
-							)}
-						</List>
-					</Paper>
-				</Popper>
+								);
+							})}
+						</TooltipProvider>
+					</PopoverContent>
+				</Popover>
 			</ChipAutocompleteContainer>
-		</Stack>
+		</div>
 	);
 }
 

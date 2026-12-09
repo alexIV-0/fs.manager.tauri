@@ -1,6 +1,6 @@
-import { TextField, Typography } from '@mui/material';
-import { colorTypes_store } from '@/Store/Color/colorTypes_store';
 import { useEditableField } from '@/hooks/useEditableField';
+import { cn } from '@kit/ui/cn';
+import { Input } from '@kit/ui/input';
 
 interface PropertyLabelEditorProps {
 	label: string;
@@ -15,43 +15,26 @@ interface PropertyLabelEditorProps {
 
 /**
  * Мини-компонент для отображения и редактирования label свойства.
- * Двойной клик → TextField. Enter/Blur → сохранение. Escape → отмена.
+ * Двойной клик → поле ввода. Enter/Blur → сохранение. Escape → отмена.
+ *
+ * Подпись — как на сайте: мелкие прописные, разреженные, приглушённые.
  */
 export default function PropertyLabelEditor({ label, canRename = false, onSave }: PropertyLabelEditorProps) {
-	const colorTypes = colorTypes_store((s) => s.colorTypes);
-	const defColor = colorTypes.default as string;
-
 	const { isEditing, startEditing, inputProps } = useEditableField({ initialValue: label, onSave });
 
 	if (isEditing) {
-		return (
-			<TextField
-				{...inputProps}
-				variant='standard'
-				size='small'
-				className='nodrag'
-				sx={{ fontSize: '14px', flex: 1 }}
-				slotProps={{ input: { style: { fontSize: '14px' } } }}
-			/>
-		);
+		return <Input {...inputProps} className='nodrag h-auto min-w-0 flex-1 px-0 py-0 text-sm md:text-sm' />;
 	}
 
 	return (
-		<Typography
-			variant='subtitle2'
-			className='nodrag node-prop-label'
-			fontWeight={400}
-			noWrap
-			color={defColor}
-			sx={{
-				cursor: canRename ? 'text' : 'default',
-				flex: 1,
-				borderBottom: canRename ? '1px dashed transparent' : 'none',
-				'&:hover': canRename ? { borderBottomColor: 'rgba(255,255,255,0.3)' } : {},
-			}}
+		<span
+			className={cn(
+				'nodrag min-w-0 flex-1 truncate text-[0.6875rem] font-semibold uppercase tracking-[0.09em] text-ws-3',
+				canRename ? 'cursor-text border-b border-dashed border-transparent hover:border-ws-3' : 'cursor-default',
+			)}
 			onDoubleClick={() => canRename && startEditing()}
 		>
 			{label}
-		</Typography>
+		</span>
 	);
 }

@@ -1,15 +1,31 @@
 import * as React from 'react';
-import { IconButton, Tooltip, ClickAwayListener, Box } from '@mui/material';
+import { Button } from '@kit/ui/button';
+import { Popover, PopoverAnchor, PopoverArrow, PopoverContent } from '@kit/ui/popover';
 
 import { CircleQuestionMark } from 'lucide-react';
-import type { BoxProps, TooltipProps } from '@mui/material';
-import { greyColor } from '@/Store/Color/grayColor';
 import MarkdownView from '@/components/markdown/MarkdownView';
 
-interface MyToolTipProps extends BoxProps {
-	placement?: TooltipProps['placement'];
+/** Положение подсказки — те же значения, что были у MUI `Tooltip` (`'right'`, `'top-start'`, …). */
+type TooltipPlacement =
+	| 'top'
+	| 'top-start'
+	| 'top-end'
+	| 'bottom'
+	| 'bottom-start'
+	| 'bottom-end'
+	| 'left'
+	| 'left-start'
+	| 'left-end'
+	| 'right'
+	| 'right-start'
+	| 'right-end';
+
+interface MyToolTipProps extends React.HTMLAttributes<HTMLDivElement> {
+	placement?: TooltipPlacement;
 	/** Markdown (новый формат) либо HTML — легаси из старого RichTextEditor. */
 	tooltip: string;
+	/** Отступ слева, как у MUI `Box` (`ml='auto'`; число — в шагах по 8px). */
+	ml?: number | string;
 }
 
 /** Строка похожа на HTML: подсказки, написанные старым RichTextEditor, приходят тегами. */
@@ -48,55 +64,53 @@ export function TooltipBody({ tooltip }: { tooltip: string }) {
 	);
 }
 
-export default function MyToolTip({ tooltip, placement = 'right', ...props }: MyToolTipProps) {
+/**
+ * Подсказка по клику на «?» (не по наведению). Закрывается кликом снаружи и Esc;
+ * повторный клик по «?» её не закрывает — как было с MUI `ClickAwayListener`.
+ */
+export default function MyToolTip({ tooltip, placement = 'right', ml, className, style, ...props }: MyToolTipProps) {
 	const [open, setOpen] = React.useState(false);
-	const gray70 = greyColor(70);
+	const anchorRef = React.useRef<HTMLButtonElement>(null);
 
 	const handleTooltipClose = () => setOpen(false);
 	const handleTooltipOpen = () => setOpen(true);
 
+	const [side, align = 'center'] = placement.split('-') as [
+		'top' | 'bottom' | 'left' | 'right',
+		('start' | 'end')?,
+	];
+	const marginLeft = typeof ml === 'number' ? ml * 8 : ml;
+
 	return (
-		<ClickAwayListener onClickAway={handleTooltipClose}>
-			<Box {...props}>
-				<Tooltip
-					title={
-						<div
-							style={{
-								padding: '8px 12px',
-								fontSize: 13,
-								lineHeight: 1.6,
-								whiteSpace: 'normal',
-								color: gray70,
-							}}
-						>
-							<TooltipBody tooltip={tooltip} />
-						</div>
-					}
-					placement={placement}
-					open={open}
-					onClose={handleTooltipClose}
-					disableHoverListener
-					disableTouchListener
-					arrow
-					slotProps={{
-						tooltip: {
-							sx: {
-								maxWidth: 600,
-								minWidth: 200,
-							},
-						},
-					}}
-				>
-					<IconButton
-						disableRipple
-						size='small'
+		<div {...props} className={className} style={marginLeft === undefined ? style : { marginLeft, ...style }}>
+			<Popover open={open} onOpenChange={(next) => !next && handleTooltipClose()}>
+				<PopoverAnchor asChild>
+					<Button
+						ref={anchorRef}
+						variant='ghost'
+						size='icon'
 						onClick={handleTooltipOpen}
-						sx={{ cursor: 'pointer', color: greyColor(50), '&:hover': { color: greyColor(70) } }}
+						// Без фона и масштаба на нажатие; фокус — обводкой (тени внутри ноды гасит node-win.css).
+						className='h-7 w-7 cursor-pointer p-0 text-ws-4 hover:bg-transparent hover:text-ws-3 active:scale-100 focus-visible:outline focus-visible:outline-1 focus-visible:outline-ring [&_svg]:size-auto'
 					>
 						<CircleQuestionMark size={18} strokeWidth={1} />
-					</IconButton>
-				</Tooltip>
-			</Box>
-		</ClickAwayListener>
+					</Button>
+				</PopoverAnchor>
+				<PopoverContent
+					side={side}
+					align={align}
+					className='w-auto min-w-[200px] max-w-[600px] whitespace-normal px-3 py-2 text-[0.8125rem] leading-[1.6] text-ws-3'
+					// Это подсказка, а не форма: фокус остаётся на «?», как у прежнего тултипа.
+					onOpenAutoFocus={(e) => e.preventDefault()}
+					// Клик по самому «?» — не «снаружи»: подсказка остаётся открытой.
+					onPointerDownOutside={(e) => {
+						if (anchorRef.current?.contains(e.target as Node)) e.preventDefault();
+					}}
+				>
+					<TooltipBody tooltip={tooltip} />
+					<PopoverArrow />
+				</PopoverContent>
+			</Popover>
+		</div>
 	);
 }

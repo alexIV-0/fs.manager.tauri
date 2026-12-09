@@ -39,7 +39,7 @@ import { commands, unwrap } from '@/Utils/specta';
 import { useWorker_store } from '@/Store/Processing/useWorker_store';
 import { localFolders_stor } from '@/Store/MainWin/localFolders_store';
 import { plugin_Store } from '@/Store/MainWin/plugin_store';
-import { loadPlugin } from '@/PluginAPI/loader';
+import { loadSystemPlugin } from '@/PluginAPI/loader';
 import { hostServices, invokeHost } from '@/PluginAPI/host';
 import { joinPath } from '@/Utils/joinPath';
 import { createRunPools, disposeRunPools } from '../ResourcePool';
@@ -123,7 +123,7 @@ async function makeQueue(): Promise<any> {
 	const installed = plugin_Store.getState().plugins.find((p) => p.id === WORKER_PLUGIN_ID && p.enabled && p.exists);
 	if (!installed) throw new Error(`плагин ${WORKER_PLUGIN_ID} не установлен`);
 
-	const mod = await loadPlugin(WORKER_PLUGIN_ID, installed.version);
+	const mod = await loadSystemPlugin(WORKER_PLUGIN_ID, installed.version);
 	const dataDir = unwrap(await commands.getUserDataPath());
 
 	// `invoke` — тот же шов, что у плагинов своей площадки: HTTP делает Rust, потому что
@@ -258,6 +258,12 @@ async function pollLoop(queue: any, signal: AbortSignal): Promise<void> {
 				await queue.done(task.taskId, outcome.outFiles, outcome.totalCost, outcome.outFilesByNode);
 				store().setStatus({ doneCount: store().status.doneCount + 1, lastError: null, lastAt: Math.floor(Date.now() / 1000) });
 				logWin('info', `[worker] задача ${task.taskId} готова: файлов ${outcome.outFiles.length}, цена ${outcome.totalCost}`);
+			} else if (outcome.status === 'released') {
+				// Возврат в очередь — не провал машины (use-plugin-catalog: закреплённый
+				// набор не обеспечился). Причина уходит в лог, задачу возьмёт другая
+				// машина или следующая попытка.
+				await queue.release(task.taskId).catch((re: any) => logWin('error', `[worker] и вернуть не удалось: ${re?.message ?? re}`));
+				logWin('warn', `[worker] задача ${task.taskId} возвращена в очередь: ${outcome.reason ?? ''}`);
 			} else {
 				await queue.failed(task.taskId, outcome.error ?? 'обработка не удалась');
 				store().setStatus({

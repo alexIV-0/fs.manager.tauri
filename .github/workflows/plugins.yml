@@ -1,0 +1,144 @@
+# Выпуск плагинов в каталог сайта (openspec/changes/add-plugin-catalog).
+#
+# Push в main с изменениями в plugins-dev/ или kit/:
+#   проверки → dry-run → публикация (только черновик набора; активирует админ на сайте).
+# PR: те же проверки и dry-run без секретов выпуска и без POST.
+#
+# Секреты репозитория (только для release-publish, PR их не получает):
+#   YUVER_PLUGIN_CATALOG_URL            базовый URL каталога (dev- или боевой)
+#   YUVER_PLUGIN_PUBLISH_TOKEN          токен публикации: GET publish/state + POST publish
+#   YUVER_PLUGIN_SIGNING_KEY            закрытый ключ ed25519 (PEM), отдельный от minisign
+#                                      обновлений программы
+#   YUVER_PLUGIN_SIGNING_KEY_PASSPHRASE необязательная фраза ключа
+# Переменная репозитория (необязательная):
+#   PLUGIN_RELEASE_IDS                список id через запятую; без неё — все v2-плагины
+#
+# Read-only токен стартового набора (release-set) — отдельный секрет релиза программы
+# (release.yml) и здесь не используется: публикация и чтение не делят один токен.
+#
+# plugins:check не входит в обязательные шаги: на чистой выгрузке нет старых сборок
+# distr-plugins прошлых линий, и пять случаев проверки падают на отсутствующих
+# эталонах (известное расхождение, ведётся в move-plugins-to-v2). Обязательный
+# набор проверок — договор specs/plugin-catalog-contract: типы, сканер ffmpeg,
+# сборка и подпись.
+
+name: Plugins
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'plugins-dev/**'
+      - 'kit/**'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'plugins-dev/**'
+      - 'kit/**'
+
+# Прогоны не параллелятся: каталог выдаёт номера по state, гонка номеров не нужна.
+concurrency:
+  group: plugins-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  typecheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - run: npm ci
+      - name: Типы приложения
+        run: npx tsc --noEmit
+      - name: Типы плагинов
+        run: npx tsc --noEmit -p plugins-dev/tsconfig.json
+
+  ffmpeg-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - run: npm ci
+      - name: Сканер ffmpeg
+        run: npm run ffmpeg:scan
+
+  release-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - run: npm ci
+      - name: Автотесты выпуска (хеш, подпись, архив, договор каталога)
+        run: npm run plug:release:test
+
+  # Dry-run без секретов: ephemeral-ключ и offline-state, POST невозможен конструктивно.
+  # Работает одинаково на PR (в том числе из fork) и на push.
+  release-check:
+    needs: [typecheck, ffmpeg-scan, release-tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - run: npm ci
+      - name: Dry-run выпуска без секретов
+        run: |
+          ids=""
+          if [ -n "${{ vars.PLUGIN_RELEASE_IDS }}" ]; then ids="--plugins ${{ vars.PLUGIN_RELEASE_IDS }}"; fi
+          node plugins-dev/_packScripts/release-plugins.mjs --dry-run --ephemeral-key --offline-state $ids
+
+  # Реальная публикация: только push в main, только после всех обязательных проверок.
+  # Сначала dry-run с каталогом (отчёт с настоящими номерами), затем POST.
+  # Сборки попадают в черновик набора; test/current назначает админ сайта вручную.
+  release-publish:
+    needs: [typecheck, ffmpeg-scan, release-tests, release-check]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - run: npm ci
+      - name: Dry-run с каталогом
+        run: |
+          ids=""
+          if [ -n "${{ vars.PLUGIN_RELEASE_IDS }}" ]; then ids="--plugins ${{ vars.PLUGIN_RELEASE_IDS }}"; fi
+          node plugins-dev/_packScripts/release-plugins.mjs --dry-run $ids
+        env:
+          YUVER_PLUGIN_CATALOG_URL: ${{ secrets.YUVER_PLUGIN_CATALOG_URL }}
+          YUVER_PLUGIN_PUBLISH_TOKEN: ${{ secrets.YUVER_PLUGIN_PUBLISH_TOKEN }}
+          YUVER_PLUGIN_SIGNING_KEY: ${{ secrets.YUVER_PLUGIN_SIGNING_KEY }}
+          YUVER_PLUGIN_SIGNING_KEY_PASSPHRASE: ${{ secrets.YUVER_PLUGIN_SIGNING_KEY_PASSPHRASE }}
+      - name: Публикация (черновик набора)
+        run: |
+          ids=""
+          if [ -n "${{ vars.PLUGIN_RELEASE_IDS }}" ]; then ids="--plugins ${{ vars.PLUGIN_RELEASE_IDS }}"; fi
+          node plugins-dev/_packScripts/release-plugins.mjs --publish $ids
+        env:
+          YUVER_PLUGIN_CATALOG_URL: ${{ secrets.YUVER_PLUGIN_CATALOG_URL }}
+          YUVER_PLUGIN_PUBLISH_TOKEN: ${{ secrets.YUVER_PLUGIN_PUBLISH_TOKEN }}
+          YUVER_PLUGIN_SIGNING_KEY: ${{ secrets.YUVER_PLUGIN_SIGNING_KEY }}
+          YUVER_PLUGIN_SIGNING_KEY_PASSPHRASE: ${{ secrets.YUVER_PLUGIN_SIGNING_KEY_PASSPHRASE }}

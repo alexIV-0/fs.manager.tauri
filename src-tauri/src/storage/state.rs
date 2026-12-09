@@ -177,15 +177,15 @@ impl Index {
                 params![file_id],
                 |r| {
                     Ok((
-                        r.get::<_, Option<String>>(0)?, // remote etag
-                        r.get::<_, Option<String>>(1)?, // remote content_hash
-                        r.get::<_, i64>(2)? != 0,       // deleted
-                        r.get::<_, Option<String>>(3)?, // stored state
-                        r.get::<_, Option<String>>(4)?, // synced_etag
+                        r.get::<_, Option<String>>(0)?,                // remote etag
+                        r.get::<_, Option<String>>(1)?,                // remote content_hash
+                        r.get::<_, i64>(2)? != 0,                      // deleted
+                        r.get::<_, Option<String>>(3)?,                // stored state
+                        r.get::<_, Option<String>>(4)?,                // synced_etag
                         r.get::<_, Option<i64>>(5)?.unwrap_or(0) != 0, // pinned
-                        r.get::<_, Option<String>>(6)?, // error
-                        r.get::<_, Option<String>>(7)?, // active transfer direction
-                        r.get::<_, Option<f64>>(8)?,    // progress
+                        r.get::<_, Option<String>>(6)?,                // error
+                        r.get::<_, Option<String>>(7)?,                // active transfer direction
+                        r.get::<_, Option<f64>>(8)?,                   // progress
                     ))
                 },
             )
@@ -236,11 +236,7 @@ impl Index {
     /// Агрегат по поддереву. Приоритет: **ошибка и «надо залить» перебивают всё**
     /// — папка, внутри которой всё синхронизировано кроме одного незалитого файла,
     /// обязана показывать предупреждение, а не галочку.
-    pub fn folder_badge(
-        &self,
-        project_id: &str,
-        folder_path: &str,
-    ) -> Result<FolderBadge, String> {
+    pub fn folder_badge(&self, project_id: &str, folder_path: &str) -> Result<FolderBadge, String> {
         let c = self.subtree_counts(project_id, folder_path)?;
 
         let aggregate = if c.errors > 0 {
@@ -274,16 +270,15 @@ impl Index {
     ///
     /// Поддерево — это `folder_path = X` плюс `folder_path LIKE 'X/%'`: логический
     /// путь, а не ключ. `s3_key` для этого не годится, он непрозрачный.
-    fn subtree_counts(
-        &self,
-        project_id: &str,
-        folder_path: &str,
-    ) -> Result<SubtreeCounts, String> {
+    fn subtree_counts(&self, project_id: &str, folder_path: &str) -> Result<SubtreeCounts, String> {
         // Для корня проекта (`""`) поддерево — вообще все записи, без LIKE.
         let (predicate, like) = if folder_path.is_empty() {
             ("1 = 1", String::new())
         } else {
-            ("(re.folder_path = ?2 OR re.folder_path LIKE ?3)", format!("{folder_path}/%"))
+            (
+                "(re.folder_path = ?2 OR re.folder_path LIKE ?3)",
+                format!("{folder_path}/%"),
+            )
         };
 
         let sql = format!(
@@ -438,7 +433,13 @@ pub(super) fn derive_state_pub(
     remote_hash: Option<&str>,
     remote_deleted: bool,
 ) -> FileState {
-    derive_state(stored, synced_etag, remote_etag, remote_hash, remote_deleted)
+    derive_state(
+        stored,
+        synced_etag,
+        remote_etag,
+        remote_hash,
+        remote_deleted,
+    )
 }
 
 fn derive_state(
@@ -524,7 +525,13 @@ mod tests {
         // Это спасает, когда бэкенд начнёт использовать multipart: там etag
         // перестаёт быть хэшем содержимого.
         assert_eq!(
-            derive_state(Some("Fresh"), Some("h1"), Some("etag-другой"), Some("h1"), false),
+            derive_state(
+                Some("Fresh"),
+                Some("h1"),
+                Some("etag-другой"),
+                Some("h1"),
+                false
+            ),
             FileState::Fresh
         );
     }
@@ -638,21 +645,31 @@ mod tests {
     #[test]
     fn скачанный_файл_свежий_а_после_смены_etag_устаревает() {
         let mut idx = seeded();
-        idx.mark_synced("f1", "Fresh", "/m/p1/IN/a.mov", 100, 1_700_000_000, Some("e1"))
-            .unwrap();
-        assert_eq!(idx.badge_state("f1").unwrap().unwrap().state, FileState::Fresh);
+        idx.mark_synced(
+            "f1",
+            "Fresh",
+            "/m/p1/IN/a.mov",
+            100,
+            1_700_000_000,
+            Some("e1"),
+        )
+        .unwrap();
+        assert_eq!(
+            idx.badge_state("f1").unwrap().unwrap().state,
+            FileState::Fresh
+        );
 
         // В облаке файл перезалили: etag стал другим.
         idx.apply_tree(
             "p1",
-            &[
-                dir("dIN", "", "IN"),
-                file("f1", "IN", "a.mov", 100, "e2"),
-            ],
+            &[dir("dIN", "", "IN"), file("f1", "IN", "a.mov", 100, "e2")],
             2,
         )
         .unwrap();
-        assert_eq!(idx.badge_state("f1").unwrap().unwrap().state, FileState::Stale);
+        assert_eq!(
+            idx.badge_state("f1").unwrap().unwrap().state,
+            FileState::Stale
+        );
     }
 
     #[test]
@@ -738,7 +755,8 @@ mod tests {
         let idx = seeded();
         // Всё скачано и совпадает…
         for id in ["f1", "f2", "f3"] {
-            idx.mark_synced(id, "Fresh", "/m/x", 100, 1, Some("e1")).unwrap();
+            idx.mark_synced(id, "Fresh", "/m/x", 100, 1, Some("e1"))
+                .unwrap();
         }
         assert_eq!(
             idx.folder_badge("p1", "IN").unwrap().aggregate,
@@ -846,7 +864,10 @@ mod tests {
         let by = |n: &str| st.children.iter().find(|c| c.name == n).cloned();
         // IN содержит a.mov, b.mov и вложенный sub/c.mov — три файла глубоко.
         let in_ = by("IN").unwrap();
-        assert_eq!(in_.files, 3, "вложенная папка должна попасть в итог родителя");
+        assert_eq!(
+            in_.files, 3,
+            "вложенная папка должна попасть в итог родителя"
+        );
         assert_eq!(in_.bytes, 300);
         assert!(in_.is_folder);
 
@@ -891,9 +912,16 @@ mod tests {
         // В группировке её нет — в ней нет файлов. Но человек, создавший папку,
         // должен её видеть, иначе она выглядит несуществующей.
         let mut idx = Index::open_in_memory().unwrap();
-        idx.apply_tree("p1", &[dir("d1", "", "IN"), dir("d2", "", "OUT"),
-                               file("f1", "IN", "a.mov", 10, "e")], 1)
-            .unwrap();
+        idx.apply_tree(
+            "p1",
+            &[
+                dir("d1", "", "IN"),
+                dir("d2", "", "OUT"),
+                file("f1", "IN", "a.mov", 10, "e"),
+            ],
+            1,
+        )
+        .unwrap();
         let st = idx.subtree_stats("p1", "").unwrap();
         let out = st.children.iter().find(|c| c.name == "OUT").unwrap();
         assert_eq!(out.files, 0);

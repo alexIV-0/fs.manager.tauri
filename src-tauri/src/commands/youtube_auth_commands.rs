@@ -86,7 +86,10 @@ mod tests {
     fn pkce_пара_нужного_вида_и_каждый_раз_новая() {
         let (v, c) = pkce_pair();
         assert_eq!(v.len(), 43, "verifier = base64url(32 байта) без набивки");
-        assert!(!v.contains('=') && !v.contains('+') && !v.contains('/'), "только url-safe алфавит");
+        assert!(
+            !v.contains('=') && !v.contains('+') && !v.contains('/'),
+            "только url-safe алфавит"
+        );
         assert!(!c.contains('=') && !c.contains('+') && !c.contains('/'));
         assert_ne!(v, c, "challenge — хэш, а не сам verifier");
 
@@ -99,7 +102,8 @@ mod tests {
     /// регулярно содержит `/`.
     #[test]
     fn код_и_state_достаются_из_строки_запроса() {
-        let line = "GET /?code=4%2F0AX4&state=st123&scope=https%3A%2F%2Fwww.googleapis.com HTTP/1.1";
+        let line =
+            "GET /?code=4%2F0AX4&state=st123&scope=https%3A%2F%2Fwww.googleapis.com HTTP/1.1";
         assert_eq!(query_param(line, "code").as_deref(), Some("4/0AX4"));
         assert_eq!(query_param(line, "state").as_deref(), Some("st123"));
         assert_eq!(query_param(line, "nope"), None);
@@ -122,10 +126,18 @@ mod tests {
             r#"{"error":"invalid_grant","error_description":"Token has been expired or revoked."}"#,
         )
         .unwrap_err();
-        assert!(e.contains("Token has been expired"), "описание важнее кода: {}", e);
+        assert!(
+            e.contains("Token has been expired"),
+            "описание важнее кода: {}",
+            e
+        );
 
         // описания нет — берём хотя бы сам код ошибки
-        let e2 = parse_token_body(reqwest::StatusCode::BAD_REQUEST, r#"{"error":"invalid_client"}"#).unwrap_err();
+        let e2 = parse_token_body(
+            reqwest::StatusCode::BAD_REQUEST,
+            r#"{"error":"invalid_client"}"#,
+        )
+        .unwrap_err();
         assert!(e2.contains("invalid_client"), "{}", e2);
     }
 
@@ -133,7 +145,11 @@ mod tests {
     /// а не паника на unwrap.
     #[test]
     fn успех_разбирается_а_мусор_даёт_ошибку() {
-        let v = parse_token_body(reqwest::StatusCode::OK, r#"{"access_token":"at","expires_in":3599}"#).unwrap();
+        let v = parse_token_body(
+            reqwest::StatusCode::OK,
+            r#"{"access_token":"at","expires_in":3599}"#,
+        )
+        .unwrap();
         assert_eq!(v["access_token"], "at");
 
         assert!(parse_token_body(reqwest::StatusCode::OK, "<html>502</html>").is_err());
@@ -208,16 +224,23 @@ pub async fn youtube_auth_start(
                 .to_string();
 
             if !first_line.contains("code=") && !first_line.contains("error=") {
-                let _ = stream.write_all(done_page("Ожидание входа…").as_bytes()).await;
+                let _ = stream
+                    .write_all(done_page("Ожидание входа…").as_bytes())
+                    .await;
                 let _ = stream.shutdown().await;
                 continue;
             }
 
-            let result: Result<String, String> = if let Some(e) = query_param(&first_line, "error") {
-                let _ = stream.write_all(done_page("Ошибка авторизации").as_bytes()).await;
+            let result: Result<String, String> = if let Some(e) = query_param(&first_line, "error")
+            {
+                let _ = stream
+                    .write_all(done_page("Ошибка авторизации").as_bytes())
+                    .await;
                 Err(format!("Google вернул error={}", e))
             } else if query_param(&first_line, "state").as_deref() != Some(state.as_str()) {
-                let _ = stream.write_all(done_page("Ошибка (state)").as_bytes()).await;
+                let _ = stream
+                    .write_all(done_page("Ошибка (state)").as_bytes())
+                    .await;
                 Err("state не совпал (возможно CSRF)".to_string())
             } else if let Some(c) = query_param(&first_line, "code") {
                 let _ = stream.write_all(done_page("Готово ✓").as_bytes()).await;
@@ -252,11 +275,20 @@ pub async fn youtube_auth_start(
         .await
         .map_err(|e| format!("token request: {}", e))?;
     let status = res.status();
-    let body = res.text().await.map_err(|e| format!("read token body: {}", e))?;
+    let body = res
+        .text()
+        .await
+        .map_err(|e| format!("read token body: {}", e))?;
     let tok = parse_token_body(status, &body)?;
 
-    let refresh_token = tok.get("refresh_token").and_then(|v| v.as_str()).unwrap_or("");
-    let access_token = tok.get("access_token").and_then(|v| v.as_str()).unwrap_or("");
+    let refresh_token = tok
+        .get("refresh_token")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let access_token = tok
+        .get("access_token")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
     let expires_in = tok.get("expires_in").and_then(|v| v.as_i64()).unwrap_or(0);
     if refresh_token.is_empty() {
         return Err("Google не вернул refresh_token (нужны access_type=offline + prompt=consent на первом входе)".into());
@@ -295,10 +327,16 @@ pub async fn youtube_refresh_token(
         .await
         .map_err(|e| format!("refresh request: {}", e))?;
     let status = res.status();
-    let body = res.text().await.map_err(|e| format!("read refresh body: {}", e))?;
+    let body = res
+        .text()
+        .await
+        .map_err(|e| format!("read refresh body: {}", e))?;
     let tok = parse_token_body(status, &body)?;
 
-    let access_token = tok.get("access_token").and_then(|v| v.as_str()).unwrap_or("");
+    let access_token = tok
+        .get("access_token")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
     let expires_in = tok.get("expires_in").and_then(|v| v.as_i64()).unwrap_or(0);
     if access_token.is_empty() {
         return Err("Google не вернул access_token при refresh (токен отозван/протух?)".into());
@@ -319,7 +357,8 @@ pub async fn youtube_get_access_token(
     main_folder_name: String,
     name: String,
 ) -> Result<String, String> {
-    let path = crate::commands::account_commands::platform_file(&app, &main_folder_name, "youtube")?;
+    let path =
+        crate::commands::account_commands::platform_file(&app, &main_folder_name, "youtube")?;
     let mut accounts = crate::commands::account_commands::read_accounts(&path);
     let idx = accounts
         .iter()
@@ -328,17 +367,38 @@ pub async fn youtube_get_access_token(
 
     let now = chrono::Utc::now().timestamp();
     let acc = &accounts[idx];
-    let access = acc.get("accessToken").and_then(|v| v.as_str()).unwrap_or("");
-    let expiry = acc.get("accessTokenExpiry").and_then(|v| v.as_i64()).unwrap_or(0);
+    let access = acc
+        .get("accessToken")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let expiry = acc
+        .get("accessTokenExpiry")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
     if !access.is_empty() && expiry > now + 60 {
         return Ok(access.to_string());
     }
 
-    let client_id = acc.get("clientId").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let client_secret = acc.get("clientSecret").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let refresh = acc.get("refreshToken").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let client_id = acc
+        .get("clientId")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let client_secret = acc
+        .get("clientSecret")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let refresh = acc
+        .get("refreshToken")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
     if client_id.is_empty() || client_secret.is_empty() || refresh.is_empty() {
-        return Err(format!("у аккаунта '{}' нет clientId/clientSecret/refreshToken", name));
+        return Err(format!(
+            "у аккаунта '{}' нет clientId/clientSecret/refreshToken",
+            name
+        ));
     }
 
     let params = [
@@ -354,9 +414,16 @@ pub async fn youtube_get_access_token(
         .await
         .map_err(|e| format!("refresh request: {}", e))?;
     let status = res.status();
-    let body = res.text().await.map_err(|e| format!("read refresh body: {}", e))?;
+    let body = res
+        .text()
+        .await
+        .map_err(|e| format!("read refresh body: {}", e))?;
     let tok = parse_token_body(status, &body)?;
-    let new_access = tok.get("access_token").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let new_access = tok
+        .get("access_token")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
     let expires_in = tok.get("expires_in").and_then(|v| v.as_i64()).unwrap_or(0);
     if new_access.is_empty() {
         return Err("Google не вернул access_token при refresh (токен отозван/протух?)".into());

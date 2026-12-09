@@ -11,23 +11,23 @@
 //
 // Кадры считает общий движок превью (`usePreviewCache` → Rust
 // `preview_render_frame`) — тот же, что у keying/convert/ffSwitch/overlay.
+// Окно берёт его через `host.usePreview` (nodes/properties/host.tsx).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Box, Tooltip, Typography } from '@mui/material';
 import { FolderOpen, X } from 'lucide-react';
-import { commands, unwrap } from '@/Utils/specta';
-import { toFileUrl } from '@/Utils/mediaUtils';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
+import { cn } from '@kit/ui/cn';
+import { unwrap } from '@/Utils/specta';
 import { loadFromLocalStorage, saveToLocalStorage } from '@/Utils/loadSaveToLS';
-import { greyColor } from '@/Store/Color/grayColor';
 import { checkerboardStyle } from '@/Utils/CheckerboardBg';
-import { MyPopoverColor } from '@/MAIN_WIN/Universal/MyPopoverColor';
+import { MyPopoverColor } from '@/components/MyPopoverColor';
 import type { PreviewRenderSpec } from '@/bindings';
 import { escapeFilterPath } from '@/Utils/titleAss';
 import { TitleFormatSettings, VideoFormat } from './types';
 import TitleCanvas from './TitleCanvas';
 import PreviewTimeline, { type PreviewTimelineHandle } from '../PreviewTimeline';
 import PreviewStateDot from '../PreviewStateDot';
-import { usePreviewCache } from '../usePreviewCache';
+import { useWindowHost } from '../host';
 import { useUpstreamFile } from '@/NODE_WIN/hooks/useUpstreamFile';
 import { useTitleAssPreview } from './useTitleAssPreview';
 
@@ -98,6 +98,7 @@ export default function TitlePreviewPane({
 	onVideoSizeChange,
 	canvasRef,
 }: TitlePreviewPaneProps) {
+	const host = useWindowHost();
 	const videoRef = useRef<HTMLVideoElement>(null);
 	const timelineRef = useRef<PreviewTimelineHandle>(null);
 
@@ -126,7 +127,7 @@ export default function TitlePreviewPane({
 	}, [format]);
 
 	const pickSource = useCallback(async () => {
-		const picked = unwrap(await commands.selectFiles({ multiSelect: false, filters: [VIDEO_FILTER] }));
+		const picked = unwrap(await host.files.pick({ multiSelect: false, filters: [VIDEO_FILTER] }));
 		if (!picked?.length) return;
 		setManualSource(true);
 		setSources((prev) => {
@@ -134,7 +135,7 @@ export default function TitlePreviewPane({
 			saveToLocalStorage(LS_KEY, next);
 			return next;
 		});
-	}, [format]);
+	}, [format, host]);
 
 	const clearSource = useCallback(() => {
 		setManualSource(true);
@@ -184,7 +185,7 @@ export default function TitlePreviewPane({
 		[source, assPath, fontsDir],
 	);
 
-	const { cellStates, frameUrl, frameState, requestFrame } = usePreviewCache({
+	const { cellStates, frameUrl, frameState, requestFrame } = host.usePreview({
 		duration: meta.duration,
 		cellCount,
 		buildSpec,
@@ -206,17 +207,14 @@ export default function TitlePreviewPane({
 		[meta.duration],
 	);
 
-	const labelColor = greyColor(55);
-	const defColor = greyColor(80);
-
 	const fileName = source ? source.split(/[\\/]/).pop() : '';
 	const aspectMismatch =
 		meta.width > 0 &&
 		Math.abs(meta.width / meta.height - settings.videoWidth / settings.videoHeight) > 0.02;
 
 	return (
-		<Box sx={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', position: 'relative' }}>
-			<Box sx={{ flex: 1, minHeight: 0, position: 'relative' }}>
+		<div className='relative flex h-full w-full flex-col'>
+			<div className='relative min-h-0 flex-1'>
 				<TitleCanvas
 					settings={settings}
 					frameUrl={source ? frameUrl : null}
@@ -228,117 +226,93 @@ export default function TitlePreviewPane({
 					canvasRef={canvasRef}
 				/>
 				{source && <PreviewStateDot state={frameState} />}
-			</Box>
+			</div>
 
-			{/* Подложка + таймлайн */}
-			<Box
-				sx={{
-					height: CONTROLS_H,
-					flexShrink: 0,
-					px: 1.5,
-					display: 'flex',
-					alignItems: 'center',
-					gap: 1.5,
-					borderTop: `1px solid ${greyColor(25)}`,
-				}}
-			>
-				<Tooltip title={source ? source : 'Показать титры на реальном кадре — как их отрисует ffmpeg'}>
-					<Box
-						component='button'
-						onClick={pickSource}
-						sx={{
-							display: 'inline-flex',
-							alignItems: 'center',
-							gap: '5px',
-							px: 1,
-							py: '4px',
-							maxWidth: 260,
-							borderRadius: '3px',
-							fontSize: 11,
-							cursor: 'pointer',
-							whiteSpace: 'nowrap',
-							overflow: 'hidden',
-							flexShrink: 0,
-							border: `1px solid ${greyColor(28)}`,
-							backgroundColor: 'transparent',
-							color: source ? defColor : labelColor,
-							'&:hover': { color: defColor, backgroundColor: greyColor(25) },
-						}}
-					>
-						<FolderOpen size={13} strokeWidth={1.5} />
-						<Box component='span' sx={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-							{fileName || 'Видео для превью…'}
-						</Box>
-					</Box>
+			{/* Подложка + таймлайн. Подсказки — сверху: полоса у нижнего края окна, а подсказка
+			    kit/ui не в портале — снизу её обрезало бы окно. */}
+			<div style={{ height: CONTROLS_H }} className='flex shrink-0 items-center gap-3 border-t border-border px-3'>
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<button
+							type='button'
+							onClick={pickSource}
+							className={cn(
+								'inline-flex max-w-[260px] shrink-0 cursor-pointer items-center gap-[5px] overflow-hidden whitespace-nowrap rounded-3 border border-border bg-transparent px-2 py-1 text-[0.6875rem] hover:bg-ws-raised hover:text-ws-2',
+								source ? 'text-ws-2' : 'text-ws-4',
+							)}
+						>
+							<FolderOpen size={13} strokeWidth={1.5} className='shrink-0' />
+							<span className='overflow-hidden text-ellipsis'>{fileName || 'Видео для превью…'}</span>
+						</button>
+					</TooltipTrigger>
+					<TooltipContent side='top' className='max-w-[480px] break-all text-[0.6875rem]'>
+						{source ? source : 'Показать титры на реальном кадре — как их отрисует ffmpeg'}
+					</TooltipContent>
 				</Tooltip>
 
 				{source && (
-					<Tooltip title='Убрать подложку'>
-						<Box
-							component='button'
-							onClick={clearSource}
-							sx={{
-								display: 'inline-flex',
-								p: '3px',
-								borderRadius: '3px',
-								cursor: 'pointer',
-								border: 'none',
-								backgroundColor: 'transparent',
-								color: labelColor,
-								flexShrink: 0,
-								'&:hover': { color: defColor },
-							}}
-						>
-							<X size={13} strokeWidth={1.5} />
-						</Box>
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<button
+								type='button'
+								onClick={clearSource}
+								className='inline-flex shrink-0 cursor-pointer rounded-3 border-none bg-transparent p-[3px] text-ws-4 hover:text-ws-2'
+							>
+								<X size={13} strokeWidth={1.5} />
+							</button>
+						</TooltipTrigger>
+						<TooltipContent side='top'>Убрать подложку</TooltipContent>
 					</Tooltip>
 				)}
 
 				{/* Подложка холста — только пока нет кадра: поверх кадра она не видна. */}
 				{!source && (
-					<Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexShrink: 0 }}>
+					<div className='flex shrink-0 items-center gap-1'>
 						{SWATCHES.map((sw) => (
-							<Tooltip key={sw.mode} title={sw.title}>
-								<Box
-									component='button'
-									onClick={() => applyBg({ ...bg, mode: sw.mode })}
-									sx={{
-										width: 20,
-										height: 20,
-										p: 0,
-										borderRadius: '3px',
-										cursor: 'pointer',
-										...(sw.mode === 'checker' ? checkerboardStyle : { backgroundColor: sw.color }),
-										backgroundSize: sw.mode === 'checker' ? '8px 8px' : undefined,
-										border: `1px solid ${bg.mode === sw.mode ? greyColor(75) : greyColor(30)}`,
-										outline: bg.mode === sw.mode ? `1px solid ${greyColor(75)}` : 'none',
-									}}
-								/>
+							<Tooltip key={sw.mode}>
+								<TooltipTrigger asChild>
+									<button
+										type='button'
+										onClick={() => applyBg({ ...bg, mode: sw.mode })}
+										className={cn(
+											'h-5 w-5 cursor-pointer rounded-3 border p-0',
+											bg.mode === sw.mode ? 'border-ws-3 outline outline-1 outline-ws-3' : 'border-border outline-none',
+										)}
+										// Шахматка и цвет образца — данные подложки, поэтому в `style`.
+										style={
+											sw.mode === 'checker'
+												? { ...checkerboardStyle, backgroundSize: '8px 8px' }
+												: { backgroundColor: sw.color }
+										}
+									/>
+								</TooltipTrigger>
+								<TooltipContent side='top'>{sw.title}</TooltipContent>
 							</Tooltip>
 						))}
 
 						{/* Свой цвет: клик и выбирает подложку, и открывает пикер. */}
-						<Tooltip title='Свой цвет подложки'>
-							<Box
-								onClick={() => applyBg({ ...bg, mode: 'custom' })}
-								sx={{
-									display: 'inline-flex',
-									borderRadius: '4px',
-									p: '1px',
-									border: `1px solid ${bg.mode === 'custom' ? greyColor(75) : 'transparent'}`,
-								}}
-							>
-								<MyPopoverColor
-									color={bg.custom}
-									size={20}
-									onChange={(color) => applyBg({ mode: 'custom', custom: color })}
-								/>
-							</Box>
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<div
+									onClick={() => applyBg({ ...bg, mode: 'custom' })}
+									className={cn(
+										'inline-flex rounded p-px border',
+										bg.mode === 'custom' ? 'border-ws-3' : 'border-transparent',
+									)}
+								>
+									<MyPopoverColor
+										color={bg.custom}
+										size={20}
+										onChange={(color) => applyBg({ mode: 'custom', custom: color })}
+									/>
+								</div>
+							</TooltipTrigger>
+							<TooltipContent side='top'>Свой цвет подложки</TooltipContent>
 						</Tooltip>
-					</Box>
+					</div>
 				)}
 
-				<Box sx={{ flex: 1, minWidth: 0 }}>
+				<div className='min-w-0 flex-1'>
 					{source && meta.duration > 0 && (
 						<PreviewTimeline
 							ref={timelineRef}
@@ -349,26 +323,26 @@ export default function TitlePreviewPane({
 							showHoverTime
 						/>
 					)}
-				</Box>
+				</div>
 
 				{error && (
-					<Typography fontSize={10} color='#e0a82e' sx={{ flexShrink: 0, maxWidth: 220 }} noWrap title={error}>
+					<span className='max-w-[220px] shrink-0 truncate text-[0.625rem] text-warning' title={error}>
 						{error}
-					</Typography>
+					</span>
 				)}
 
 				{aspectMismatch && !error && (
-					<Typography fontSize={10} color='#e0a82e' sx={{ flexShrink: 0 }} noWrap>
+					<span className='shrink-0 truncate text-[0.625rem] text-warning'>
 						подложка {meta.width}×{meta.height} — не пропорции формата
-					</Typography>
+					</span>
 				)}
-			</Box>
+			</div>
 
 			{/* Только источник метаданных: длительность и стороны КАДРА (с учётом поворота). */}
 			{source && (
 				<video
 					ref={videoRef}
-					src={toFileUrl(source)}
+					src={host.files.url(source)}
 					preload='metadata'
 					muted
 					// НЕ display:none: скрытому таким образом видео WebKit может не
@@ -381,6 +355,6 @@ export default function TitlePreviewPane({
 					}}
 				/>
 			)}
-		</Box>
+		</div>
 	);
 }

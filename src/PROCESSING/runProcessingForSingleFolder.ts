@@ -15,7 +15,7 @@ import { findFilesForSingleFolder } from './findFilesForSingleFolder';
 import { startProcessing } from './startProcessing';
 import { startProcessContext, getSignal } from './utils/processingAbort';
 import { clearTgRoutes, addTgRouteFromProject, runTgCollect } from './tgCollect';
-import { makeRunStampInfo } from '@/Utils/timeStamp';
+import { makeRunStampInfo } from '@kit/utils/timeStamp';
 import { dirname } from '@/Utils/path';
 
 export async function runProcessingForSingleFolder(folderPath: string) {

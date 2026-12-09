@@ -9,11 +9,10 @@
 // (`usePreviewCache` → Rust `preview_render_frame`), как у keying/convert.
 
 import { useEffect, useRef, useState } from 'react';
-import { commands, unwrap } from '@/Utils/specta';
-import { toFileUrl } from '@/Utils/mediaUtils';
+import { unwrap } from '@/Utils/specta';
 import { dirname } from '@/Utils/path';
-import { usePathStore } from '@/Store/Node/usePathStore';
-import { ensureProjectFont, normalizeFontName } from '@/Utils/projectFonts';
+import { normalizeFontName } from '@/Utils/projectFonts';
+import { useWindowHost, type WindowHost } from '../host';
 import {
 	TitleFormatSettings,
 	buildAssFile,
@@ -31,10 +30,9 @@ interface SystemFontLite {
 
 // Список шрифтов один на окно: он не меняется, а Rust обходит системные папки.
 let fontsPromise: Promise<SystemFontLite[]> | null = null;
-function systemFonts(): Promise<SystemFontLite[]> {
+function systemFonts(fonts: WindowHost['fonts']): Promise<SystemFontLite[]> {
 	if (!fontsPromise) {
-		fontsPromise = commands
-			.fontsGetList()
+		fontsPromise = fonts.systemList()
 			.then(unwrap)
 			.catch(() => [] as SystemFontLite[]);
 	}
@@ -81,7 +79,8 @@ export interface TitleAssPreview {
 const DEBOUNCE_MS = 180;
 
 export function useTitleAssPreview({ settings, text, frameWidth, frameHeight, paused }: Args): TitleAssPreview {
-	const projectPath = usePathStore((s) => s.path);
+	const host = useWindowHost();
+	const projectPath = host.useProjectPath();
 	const [state, setState] = useState<TitleAssPreview>({ assPath: null, fontsDir: null, graphKey: '', error: null });
 
 	// Сторож против гонки: пока строился один ASS, настройки могли уехать дальше.
@@ -107,11 +106,12 @@ export function useTitleAssPreview({ settings, text, frameWidth, frameHeight, pa
 				// папка проекта, потом машина. Иначе панель и результат разъезжаются
 				// ровно там, где мы этого и боимся, — на машине без системного шрифта.
 				const font =
-					(await ensureProjectFont(projectPath, scaled.text.font)) ?? findFont(await systemFonts(), scaled.text.font);
+					(await host.fonts.ensureInProject(projectPath, scaled.text.font)) ??
+					findFont(await systemFonts(host.fonts), scaled.text.font);
 
 				let fontName = scaled.text.font;
 				if (font) {
-					const { info } = await resolveAssFontName(font.path, font.name, toFileUrl);
+					const { info } = await resolveAssFontName(font.path, font.name, host.files.url);
 					if (info) fontName = info.name;
 				}
 				// libass ищет шрифт по имени своим провайдером и файла из проекта не
@@ -125,7 +125,7 @@ export function useTitleAssPreview({ settings, text, frameWidth, frameHeight, pa
 					scaled.text.size,
 					scaled.text.bold,
 					scaled.text.italic,
-					toFileUrl,
+					host.files.url,
 				);
 
 				const maxWidthPx = scaled.videoWidth * (scaled.text.wrapWidth / 100);
@@ -133,11 +133,11 @@ export function useTitleAssPreview({ settings, text, frameWidth, frameHeight, pa
 				const content = buildAssFile([buildPreviewPhrase(lines)], scaled, fontName, measurer);
 
 				const key = hash(content);
-				const dir = await commands.osTmpdir();
+				const dir = await host.files.tmpDir();
 				// Имя от содержимого: одинаковые настройки → тот же файл → попадание
 				// в дисковый кэш кадров вместо повторного прогона ffmpeg.
 				const assPath = `${dir}/fsm-title-preview-${key}.ass`;
-				unwrap(await commands.writeFile(assPath, content));
+				unwrap(await host.files.write(assPath, content));
 
 				if (gen !== genRef.current) return;
 				setState({ assPath, fontsDir, graphKey: key, error: null });
@@ -148,7 +148,7 @@ export function useTitleAssPreview({ settings, text, frameWidth, frameHeight, pa
 		}, DEBOUNCE_MS);
 
 		return () => window.clearTimeout(timer);
-	}, [settings, text, frameWidth, frameHeight, paused, projectPath]);
+	}, [settings, text, frameWidth, frameHeight, paused, projectPath, host]);
 
 	return state;
 }

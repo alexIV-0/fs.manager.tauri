@@ -3,7 +3,6 @@ import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { useUpdateFlow } from '@/NODE_WIN/hooks/useUpdateFlow';
 import { useCascadeValidation } from '@/NODE_WIN/hooks/useCascadeValidation';
 import { colorTypes_store } from '@/Store/Color/colorTypes_store';
-import { greyColor } from '@/Store/Color/grayColor';
 import { useEdges, useReactFlow, useUpdateNodeInternals } from '@xyflow/react';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -16,7 +15,7 @@ import { PRESETS, MIN_WIDTH, MIN_HEIGHT } from './TextEdit/constants';
 import { ResizeDirection } from './TextEdit/types';
 import InputHandle from '../components/InputHandle';
 import { registerMonacoClipboard } from '@/Utils/monacoClipboard';
-import { runUserCode } from '@/Utils/runUserCode';
+import { runUserCode } from '@kit/utils/runUserCode';
 import { afterFlowCommit } from '@/NODE_WIN/utils/afterFlowCommit';
 import { RunPanelState } from './TextEdit/types';
 
@@ -29,11 +28,12 @@ function TextEditPropertyComponent({ property }: { property: TextEditProperty })
 	const defColor = colorTypes.default as string;
 	const { handleEdgeRemoval, handleNodePropertyChange } = useCascadeValidation();
 
-	const borderColor = greyColor(25);
-	const bgModal = greyColor(12);
-	const bgHeader = greyColor(18);
-	const previewBg = greyColor(15);
-	const previewBgHover = greyColor(18);
+	// Цвета — токены темы (node-win.css); defColor — цвет типа из словаря.
+	const borderColor = 'hsl(var(--border))';
+	const bgModal = 'hsl(var(--ws-panel))';
+	const bgHeader = 'hsl(var(--ws-raised))';
+	const previewBg = 'hsl(var(--ws-control))';
+	const previewBgHover = 'hsl(var(--ws-hover))';
 
 	const theme = { bgModal, bgHeader, borderColor, defColor };
 
@@ -328,7 +328,7 @@ function TextEditPropertyComponent({ property }: { property: TextEditProperty })
 	return (
 		<>
 			<div ref={buttonRef} style={{ padding: '4px 12px' }} className='nodrag'>
-				<div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+				<div style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 4 }}>
 					{property.isInput && <InputHandle property={property} />}
 					<PropertyLabelEditor label={controlProps?.label ?? ''} canRename={canRename} onSave={handleSaveLabel} />
 					<TooltipOrDelete isDynamic={isDynamic} tooltip={tooltip} onDelete={handleDelete} property={property} />
@@ -364,7 +364,7 @@ function TextEditPropertyComponent({ property }: { property: TextEditProperty })
 					<span
 						style={{
 							fontSize: 11,
-							color: isConnected ? greyColor(50) : value ? greyColor(65) : greyColor(40),
+							color: isConnected ? 'hsl(var(--ws-text-4))' : value ? 'hsl(var(--ws-text-3))' : 'hsl(var(--ws-text-5))',
 							fontFamily: 'monospace',
 							whiteSpace: 'nowrap',
 							overflow: 'hidden',

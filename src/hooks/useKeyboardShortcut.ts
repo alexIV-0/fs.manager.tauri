@@ -65,9 +65,12 @@ export function useKeyboardShortcut({
 				if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 				// Пропускаем, если элемент contentEditable (RichTextEditor и т.п.)
 				if (active?.isContentEditable) return;
-				// Пропускаем, если фокус внутри модального окна (MUI Dialog/Modal)
-				if (active?.closest('[role="dialog"]') || active?.closest('.MuiDialog-root') || active?.closest('.MuiModal-root'))
-					return;
+				// Пропускаем, если фокус в окне, меню или списке (Radix: role dialog/menu/listbox).
+				if (active?.closest('[role="dialog"], [role="menu"], [role="listbox"]')) return;
+				// …и на флажке: флажок kit/ui — кнопка, и в Windows щелчок оставляет на нём фокус.
+				// Раньше это был <input> и попадал под проверку выше; без неё Enter на флажке
+				// в колонке проектов открывал бы переименование.
+				if (active?.getAttribute('role') === 'checkbox') return;
 			}
 
 			callbackRef.current(e);

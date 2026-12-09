@@ -1,4 +1,4 @@
-import { Box, TextField, Typography } from '@mui/material';
+import { Input } from '@kit/ui/input';
 
 /*
     кастомный textInput для чисел. в начале будет текст или крутилка, её можно отключить
@@ -15,23 +15,17 @@ function CustomTextField(props: CustomTextFieldInterface) {
 	const { defaultValue, inputRef, onChange, labelText } = props;
 
 	return (
-		<Box sx={{ display: 'flex' }}>
-			{labelText && <Typography sx={{ minWidth: '30px' }}>{labelText}</Typography>}
-			<TextField
+		<div className='flex'>
+			{labelText && <span className='min-w-[30px]'>{labelText}</span>}
+			<Input
 				disabled
 				defaultValue={defaultValue}
-				inputRef={inputRef}
+				ref={inputRef}
 				onChange={onChange}
-				size='small'
-				variant='standard'
-				sx={{ width: '50px', '& input': { textAlign: 'center' } }}
-				slotProps={{
-					input: {
-						disableUnderline: true, // Отключаем нижнюю черту
-					},
-				}}
+				// Без линии снизу (было disableUnderline у MUI).
+				className='h-auto w-[50px] border-0 p-0 text-center'
 			/>
-		</Box>
+		</div>
 	);
 }
 

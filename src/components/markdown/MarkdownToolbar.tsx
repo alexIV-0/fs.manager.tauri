@@ -1,5 +1,8 @@
 /**
  * Панель кнопок редактора описания — по образцу формы ответа на форуме.
+ * Tailwind-версия src/components/markdown/MarkdownToolbar.tsx
+ * (openspec/changes/move-node-win-to-tailwind, задача 6.1): набор и порядок кнопок те же,
+ * меню и палитры — всплывающие окна @kit/ui/popover (`AnchoredPopover`).
  *
  * Набор зафиксирован в `ideasAndTest/+PROJECT_DESCRIPTION_EDITOR_PLAN.md` §2.
  * Панель одна на два режима (WYSIWYG и правка текстом) и не знает, какой из них
@@ -19,7 +22,6 @@
  */
 
 import { useState } from 'react';
-import { Box, Divider, IconButton, Menu, MenuItem, Popover, Tooltip, Typography } from '@mui/material';
 import {
 	ALargeSmall,
 	AlignCenter,
@@ -57,10 +59,14 @@ import {
 	Undo2,
 	Workflow,
 } from 'lucide-react';
-import { greyColor } from '@/Store/Color/grayColor';
-import { colorForKey, MARKDOWN_GRAYS, MARKDOWN_HUES, MARKDOWN_TONES, type AlignKind } from './markdownFormat';
-import type { EditorApi } from './editorApi';
-import { FONT_SIZES } from './useDescriptionFontSize';
+import { Button } from '@kit/ui/button';
+import { Separator } from '@kit/ui/separator';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
+import { cn } from '@kit/ui/cn';
+import { colorForKey, MARKDOWN_GRAYS, MARKDOWN_HUES, MARKDOWN_TONES, type AlignKind } from '@/components/markdown/markdownFormat';
+import type { EditorApi } from '@/components/markdown/editorApi';
+import { FONT_SIZES } from '@/components/markdown/useDescriptionFontSize';
+import { AnchoredPopover } from '@/components/AnchoredPopover';
 
 /** `rich` — правка в отрисованном виде, `md` — текст с превью. */
 export type ViewMode = 'rich' | 'md';
@@ -75,28 +81,31 @@ interface ToolButtonProps {
 
 function ToolButton({ title, icon: Icon, onClick, disabled, active }: ToolButtonProps) {
 	return (
-		<Tooltip title={title} arrow disableInteractive>
-			<span>
-				<IconButton
-					size='small'
-					disabled={disabled}
-					// mousedown вместо click: click сначала уводит фокус из поля ввода,
-					// и выделение теряется до того, как команда его прочитает.
-					onMouseDown={(e) => {
-						e.preventDefault();
-						onClick(e);
-					}}
-					sx={{
-						p: '4px',
-						borderRadius: '4px',
-						color: active ? '#89b4fa' : greyColor(75),
-						backgroundColor: active ? greyColor(24) : 'transparent',
-						'&:hover': { backgroundColor: greyColor(25) },
-					}}
-				>
-					<Icon size={16} strokeWidth={1.8} />
-				</IconButton>
-			</span>
+		<Tooltip disableHoverableContent>
+			<TooltipTrigger asChild>
+				{/* span — чтобы подсказка работала и у выключенной кнопки */}
+				<span className='inline-flex'>
+					<Button
+						type='button'
+						variant='ghost'
+						size='icon'
+						disabled={disabled}
+						// mousedown вместо click: click сначала уводит фокус из поля ввода,
+						// и выделение теряется до того, как команда его прочитает.
+						onMouseDown={(e) => {
+							e.preventDefault();
+							onClick(e);
+						}}
+						className={cn(
+							'h-6 w-6 rounded p-1 text-ws-2 hover:bg-ws-hover hover:text-ws-1 active:scale-100',
+							active && 'bg-ws-raised text-primary hover:text-primary',
+						)}
+					>
+						<Icon size={16} strokeWidth={1.8} />
+					</Button>
+				</span>
+			</TooltipTrigger>
+			<TooltipContent className='z-[99999] text-xs'>{title}</TooltipContent>
 		</Tooltip>
 	);
 }
@@ -109,47 +118,44 @@ interface ColorPaletteProps {
 /** Сетка: строка на ступень насыщенности, отдельная строка — серая шкала. */
 export function ColorPalette({ kind, onPick }: ColorPaletteProps) {
 	const swatch = (key: string, label: string) => (
-		<Tooltip key={key} title={label} arrow disableInteractive>
-			<Box
-				onMouseDown={(e) => {
-					e.preventDefault();
-					onPick(key);
-				}}
-				sx={{
-					width: 22,
-					height: 22,
-					borderRadius: '4px',
-					cursor: 'pointer',
-					border: `1px solid ${greyColor(30)}`,
-					backgroundColor: colorForKey(key, kind),
-					'&:hover': { outline: `2px solid ${greyColor(60)}` },
-				}}
-			/>
+		<Tooltip key={key} disableHoverableContent>
+			<TooltipTrigger asChild>
+				<div
+					onMouseDown={(e) => {
+						e.preventDefault();
+						onPick(key);
+					}}
+					className='h-[22px] w-[22px] cursor-pointer rounded border border-border hover:outline hover:outline-2 hover:outline-ws-3'
+					// Цвет — из словаря палитры описания (markdownFormat), не токен темы.
+					style={{ backgroundColor: colorForKey(key, kind) }}
+				/>
+			</TooltipTrigger>
+			<TooltipContent className='z-[99999] text-xs'>{label}</TooltipContent>
 		</Tooltip>
 	);
 
 	return (
-		<Box sx={{ p: 1, display: 'flex', flexDirection: 'column', gap: '4px' }}>
+		<div className='flex flex-col gap-1 p-2'>
 			{MARKDOWN_TONES.map((tone) => (
-				<Box key={tone.suffix || 'base'} sx={{ display: 'flex', gap: '4px' }}>
+				<div key={tone.suffix || 'base'} className='flex gap-1'>
 					{MARKDOWN_HUES.map((hue) => swatch(`${hue.key}${tone.suffix}`, `${hue.label}, ${tone.label}`))}
-				</Box>
+				</div>
 			))}
 
-			<Divider sx={{ my: '2px' }} />
+			<Separator className='my-0.5' />
 
-			<Box sx={{ display: 'flex', gap: '4px' }}>{MARKDOWN_GRAYS.map((g) => swatch(g.key, g.label))}</Box>
+			<div className='flex gap-1'>{MARKDOWN_GRAYS.map((g) => swatch(g.key, g.label))}</div>
 
-			<Typography
+			<span
 				onMouseDown={(e) => {
 					e.preventDefault();
 					onPick(null);
 				}}
-				sx={{ mt: '2px', fontSize: 12, cursor: 'pointer', color: greyColor(70), '&:hover': { color: '#f38ba8' } }}
+				className='mt-0.5 cursor-pointer text-xs text-ws-3 hover:text-destructive'
 			>
 				Убрать {kind === 'fg' ? 'цвет' : 'заливку'}
-			</Typography>
-		</Box>
+			</span>
+		</div>
 	);
 }
 
@@ -197,6 +203,10 @@ const ALIGNS: Array<{ kind: AlignKind; label: string; icon: typeof Bold }> = [
 	{ kind: 'justify', label: 'По ширине', icon: AlignJustify },
 ];
 
+/** Строка меню (вместо MUI MenuItem): как пункт @kit/ui/dropdown-menu. */
+const MENU_ITEM =
+	'relative flex w-full cursor-default select-none items-center gap-2 rounded-sm px-2 py-1.5 text-left outline-none hover:bg-ws-select/35 hover:text-foreground';
+
 export function MarkdownToolbar(props: MarkdownToolbarProps) {
 	const { api, onLink, onImage, onTable, onCodeBlock, undo, redo, canUndo, canRedo } = props;
 	const { mode, setMode, narrow, setNarrow, fontSize, setFontSize, sizeText, sizeWarn } = props;
@@ -208,22 +218,10 @@ export function MarkdownToolbar(props: MarkdownToolbarProps) {
 	const [emojiAnchor, setEmojiAnchor] = useState<HTMLElement | null>(null);
 	const [fontAnchor, setFontAnchor] = useState<HTMLElement | null>(null);
 
-	const gray30 = greyColor(30);
-	const sep = <Divider orientation='vertical' flexItem sx={{ mx: 0.5, my: 0.5 }} />;
+	const sep = <Separator orientation='vertical' className='mx-1 my-1 h-auto self-stretch' />;
 
 	return (
-		<Box
-			sx={{
-				display: 'flex',
-				alignItems: 'center',
-				flexWrap: 'wrap',
-				gap: '2px',
-				px: 1,
-				py: 0.5,
-				borderBottom: `1px solid ${gray30}`,
-				backgroundColor: greyColor(16),
-			}}
-		>
+		<div className='flex flex-wrap items-center gap-0.5 border-b border-border bg-ws-panel px-2 py-1'>
 			{/* 1. История */}
 			<ToolButton title='Отменить (⌘/Ctrl+Z)' icon={Undo2} onClick={undo} disabled={!canUndo} />
 			<ToolButton title='Вернуть (⌘⇧Z / Ctrl+Y)' icon={Redo2} onClick={redo} disabled={!canRedo} />
@@ -266,8 +264,8 @@ export function MarkdownToolbar(props: MarkdownToolbarProps) {
 			<ToolButton title='Эмодзи' icon={Smile} onClick={(e) => setEmojiAnchor(e.currentTarget)} />
 
 			{/* 6. Вид */}
-			<Box sx={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '2px' }}>
-				<Typography sx={{ fontSize: 11, color: sizeWarn ? '#fab387' : greyColor(55), mr: 0.5 }}>{sizeText}</Typography>
+			<div className='ml-auto flex items-center gap-0.5'>
+				<span className={cn('mr-1 text-[0.6875rem]', sizeWarn ? 'text-warning' : 'text-ws-4')}>{sizeText}</span>
 				<ToolButton title={`Размер текста: ${fontSize} px`} icon={ALargeSmall} onClick={(e) => setFontAnchor(e.currentTarget)} />
 				<ToolButton title='Правка в обычном виде' icon={Eye} active={mode === 'rich'} onClick={() => setMode('rich')} />
 				<ToolButton title='Правка текстом (markdown) с превью' icon={Type} active={mode === 'md'} onClick={() => setMode('md')} />
@@ -277,67 +275,74 @@ export function MarkdownToolbar(props: MarkdownToolbarProps) {
 					icon={narrow ? Smartphone : Monitor}
 					onClick={() => setNarrow(!narrow)}
 				/>
-			</Box>
+			</div>
 
 			{/* Размер шрифта — настройка просмотра, в файл не попадает */}
-			<Menu anchorEl={fontAnchor} open={!!fontAnchor} onClose={() => setFontAnchor(null)}>
-				{FONT_SIZES.map((size) => (
-					<MenuItem
-						key={size}
-						selected={size === fontSize}
-						onMouseDown={(e) => {
-							e.preventDefault();
-							setFontSize(size);
-							setFontAnchor(null);
-						}}
-						sx={{ fontSize: size }}
-					>
-						{size} px
-					</MenuItem>
-				))}
-			</Menu>
+			<AnchoredPopover anchor={fontAnchor} onClose={() => setFontAnchor(null)} className='min-w-[8rem] p-1'>
+				<div role='menu'>
+					{FONT_SIZES.map((size) => (
+						<button
+							key={size}
+							type='button'
+							role='menuitem'
+							onMouseDown={(e) => {
+								e.preventDefault();
+								setFontSize(size);
+								setFontAnchor(null);
+							}}
+							className={cn(MENU_ITEM, size === fontSize && 'bg-ws-select/20')}
+							style={{ fontSize: size }}
+						>
+							{size} px
+						</button>
+					))}
+				</div>
+			</AnchoredPopover>
 
 			{/* Меню «стиль абзаца» */}
-			<Menu anchorEl={headingAnchor} open={!!headingAnchor} onClose={() => setHeadingAnchor(null)}>
-				{HEADINGS.map((h) => (
-					<MenuItem
-						key={h.level}
-						onMouseDown={(e) => {
-							e.preventDefault();
-							api.heading(h.level);
-							setHeadingAnchor(null);
-						}}
-						sx={{ fontSize: 13 }}
-					>
-						{h.label}
-					</MenuItem>
-				))}
-			</Menu>
+			<AnchoredPopover anchor={headingAnchor} onClose={() => setHeadingAnchor(null)} className='min-w-[8rem] p-1'>
+				<div role='menu'>
+					{HEADINGS.map((h) => (
+						<button
+							key={h.level}
+							type='button'
+							role='menuitem'
+							onMouseDown={(e) => {
+								e.preventDefault();
+								api.heading(h.level);
+								setHeadingAnchor(null);
+							}}
+							className={cn(MENU_ITEM, 'text-[0.8125rem]')}
+						>
+							{h.label}
+						</button>
+					))}
+				</div>
+			</AnchoredPopover>
 
 			{/* Меню выравнивания */}
-			<Menu anchorEl={alignAnchor} open={!!alignAnchor} onClose={() => setAlignAnchor(null)}>
-				{ALIGNS.map((a) => (
-					<MenuItem
-						key={a.kind}
-						onMouseDown={(e) => {
-							e.preventDefault();
-							api.align(a.kind);
-							setAlignAnchor(null);
-						}}
-						sx={{ fontSize: 13, gap: 1 }}
-					>
-						<a.icon size={15} /> {a.label}
-					</MenuItem>
-				))}
-			</Menu>
+			<AnchoredPopover anchor={alignAnchor} onClose={() => setAlignAnchor(null)} className='min-w-[8rem] p-1'>
+				<div role='menu'>
+					{ALIGNS.map((a) => (
+						<button
+							key={a.kind}
+							type='button'
+							role='menuitem'
+							onMouseDown={(e) => {
+								e.preventDefault();
+								api.align(a.kind);
+								setAlignAnchor(null);
+							}}
+							className={cn(MENU_ITEM, 'text-[0.8125rem]')}
+						>
+							<a.icon size={15} /> {a.label}
+						</button>
+					))}
+				</div>
+			</AnchoredPopover>
 
 			{/* Палитры */}
-			<Popover
-				anchorEl={fgAnchor}
-				open={!!fgAnchor}
-				onClose={() => setFgAnchor(null)}
-				anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
-			>
+			<AnchoredPopover anchor={fgAnchor} onClose={() => setFgAnchor(null)}>
 				<ColorPalette
 					kind='fg'
 					onPick={(key) => {
@@ -345,13 +350,8 @@ export function MarkdownToolbar(props: MarkdownToolbarProps) {
 						setFgAnchor(null);
 					}}
 				/>
-			</Popover>
-			<Popover
-				anchorEl={bgAnchor}
-				open={!!bgAnchor}
-				onClose={() => setBgAnchor(null)}
-				anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
-			>
+			</AnchoredPopover>
+			<AnchoredPopover anchor={bgAnchor} onClose={() => setBgAnchor(null)}>
 				<ColorPalette
 					kind='bg'
 					onPick={(key) => {
@@ -359,42 +359,27 @@ export function MarkdownToolbar(props: MarkdownToolbarProps) {
 						setBgAnchor(null);
 					}}
 				/>
-			</Popover>
+			</AnchoredPopover>
 
 			{/* Эмодзи */}
-			<Popover
-				anchorEl={emojiAnchor}
-				open={!!emojiAnchor}
-				onClose={() => setEmojiAnchor(null)}
-				anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
-			>
-				<Box sx={{ p: 1, width: 240, display: 'flex', flexWrap: 'wrap', gap: '2px' }}>
+			<AnchoredPopover anchor={emojiAnchor} onClose={() => setEmojiAnchor(null)}>
+				<div className='flex w-60 flex-wrap gap-0.5 p-2'>
 					{EMOJI.map((e) => (
-						<Box
+						<div
 							key={e}
 							onMouseDown={(ev) => {
 								ev.preventDefault();
 								api.insert(e);
 								setEmojiAnchor(null);
 							}}
-							sx={{
-								width: 26,
-								height: 26,
-								display: 'flex',
-								alignItems: 'center',
-								justifyContent: 'center',
-								borderRadius: '4px',
-								cursor: 'pointer',
-								fontSize: 16,
-								'&:hover': { backgroundColor: greyColor(25) },
-							}}
+							className='flex h-[26px] w-[26px] cursor-pointer items-center justify-center rounded text-base hover:bg-ws-hover'
 						>
 							{e}
-						</Box>
+						</div>
 					))}
-				</Box>
-			</Popover>
-		</Box>
+				</div>
+			</AnchoredPopover>
+		</div>
 	);
 }
 

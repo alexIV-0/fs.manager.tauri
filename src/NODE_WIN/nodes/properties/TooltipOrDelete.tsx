@@ -1,11 +1,10 @@
-import { IconButton, Stack } from '@mui/material';
+import { Button } from '@kit/ui/button';
 import { Trash2 } from 'lucide-react';
 import MyToolTip from './CustomTooltip';
 import EditableTooltip from './EditableTooltip';
 import ExposeToSiteToggle from './ExposeToSiteToggle';
 import DefaultSettingsGear from './DefaultSettingsGear';
 import { GEAR_CONTROL_TYPES, Property, isExposableControlType, isPropertyTextEditable } from '@/NODE_WIN/definitions/types';
-import { greyColor, redColor } from '@/Store/Color/grayColor';
 
 interface TooltipOrDeleteProps {
 	isDynamic: boolean;
@@ -44,27 +43,23 @@ export default function TooltipOrDelete({ isDynamic, tooltip = '', onDelete, pro
 	const editableTooltip = !!property && isPropertyTextEditable(property);
 
 	return (
-		<Stack direction='row' alignItems='center' sx={{ ml: 'auto' }} className='nodrag'>
+		<div className='nodrag ml-auto flex flex-row items-center'>
 			{showGear && <DefaultSettingsGear property={property!} />}
 			{showExpose && <ExposeToSiteToggle property={property!} />}
 
 			{editableTooltip && property ? <EditableTooltip property={property} /> : <MyToolTip tooltip={tooltip} />}
 
 			{isDynamic && (
-				<IconButton
-					disableRipple
+				<Button
+					variant='ghost'
+					size='icon'
 					onClick={onDelete}
-					className='nodrag'
-					sx={{
-						width: 30,
-						padding: 0,
-						color: greyColor(50),
-						'&:hover': { color: redColor(50, 70) },
-					}}
+					// Без фона и масштаба на нажатие; фокус — обводкой (тени внутри ноды гасит node-win.css).
+					className='nodrag h-[30px] w-[30px] p-0 text-ws-4 hover:bg-transparent hover:text-destructive active:scale-100 focus-visible:outline focus-visible:outline-1 focus-visible:outline-ring [&_svg]:size-auto'
 				>
 					<Trash2 size={22} strokeWidth={1} />
-				</IconButton>
+				</Button>
 			)}
-		</Stack>
+		</div>
 	);
 }

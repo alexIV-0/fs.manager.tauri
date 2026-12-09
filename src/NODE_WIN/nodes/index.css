@@ -15,7 +15,15 @@
 	font-size: 14px;
 }
 
-.react-flow__handle {
+/* Ручка стоит в строке поля рядом с подписью (20 px, position: relative), а не на краю ноды.
+   Класс удвоен ради специфичности 0,2,0: в рабочей сборке Vite кладёт этот файл в общий
+   CSS-кусок (его подключает и главное окно через DocModal), и тот стоит в nodeWin.html
+   РАНЬШЕ стилей React Flow. При равной специфичности побеждали их .react-flow__handle
+   (absolute, 6 px) и .react-flow__handle-left/right (top: 50%, translate) — ручки были
+   маленькими и уезжали на подпись; в dev порядок обратный, поэтому там всё было верно.
+   :hover и .valid в NODE_WIN/index.css — с тройным классом, чтобы transform: none
+   их не гасил. */
+.react-flow__handle.react-flow__handle {
 	width: 20px;
 	height: 20px;
 	transform: none;
@@ -39,11 +47,35 @@
 	box-shadow: none;
 }
 
-/* собственная подсветка выделенной ноды — мягкий зелёный */
+/* собственная подсветка выделенной ноды — мягкий зелёный; тонкая рамка с отступом
+   и скругление как у оболочки ноды (NodeShell, rounded-[14px]) — вид «как на сайте» */
 .react-flow__node.selected {
-	outline: 5px solid #18b835c8 !important;
-	outline-offset: 0px;
-	border-radius: 6px;
+	outline: 2px solid #18b835c8 !important;
+	outline-offset: 2px;
+	border-radius: 14px;
+}
+
+/* Высота обычной ноды — по содержимому: всё умещается, растягивается только ширина.
+   Сохранённая в графе высота игнорируется. Признак — ручка NodeResize в режиме «только
+   ширина» (класс node-autoheight): она бывает только на холсте (followSkin) и не у Loop-групп,
+   у тех высоту задают руками. Правило на обёртке React Flow, поэтому живёт здесь, а не классом. */
+.react-flow__node:has(> .node-shell .node-autoheight) {
+	height: auto !important;
+}
+
+/* Пульс «в процессе» — на самой оболочке ноды (NodeShell), а не на элементах внутри:
+   анимация внутри ноды перекрашивает слой канваса (src/NODE_WIN/CLAUDE.md). Цвета
+   задаёт NodeShell переменными --node-pulse-from / --node-pulse-to. */
+@keyframes nodePulse {
+	0% {
+		box-shadow: 0 0 12px 3px var(--node-pulse-from);
+	}
+	50% {
+		box-shadow: 0 0 24px 24px var(--node-pulse-to);
+	}
+	100% {
+		box-shadow: 0 0 12px 3px var(--node-pulse-from);
+	}
 }
 
 /* Preview — ширина ноды не меньше её содержимого (шапка, строка входа): иначе при

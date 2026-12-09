@@ -1,4 +1,9 @@
+// Числовое поле NODE_WIN на Tailwind (openspec/changes/move-node-win-to-tailwind, задача 6.1).
+// Логика — как у версии главного окна (src/components/NumInput.tsx): значение уходит наружу
+// только по выходу из поля и Enter, Escape возвращает прежнее. Вид по умолчанию — поле kit/ui;
+// всё, что передано в `style`, его перебивает (окна настроек задают свой компактный вид).
 import { useEffect, useState } from 'react';
+import { cn } from '@kit/ui/cn';
 
 interface NumInputProps {
 	value: number;
@@ -52,6 +57,10 @@ export function NumInput({ value, onChange, min, max, integer, style, disabled, 
 					onEscape?.();
 				}
 			}}
+			className={cn(
+				'w-full min-w-0 rounded-md border border-input bg-transparent px-2 py-1 text-sm tabular-nums text-foreground outline-none',
+				'placeholder:text-muted-foreground focus-visible:border-ring disabled:cursor-not-allowed disabled:opacity-50',
+			)}
 			style={style}
 			disabled={disabled}
 			autoFocus={autoFocus}

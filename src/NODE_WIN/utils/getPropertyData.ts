@@ -1,5 +1,6 @@
 import { Property } from '../definitions/types';
 import { resolveTypeByExtension } from './resolveTypeByExtension';
+import { windowOutputExtension } from './windowOutputExtension';
 
 export const getPropertyValueAndType = (property: Property, sourceValue?: any) => {
 	let value: string | string[] = '';
@@ -18,6 +19,13 @@ export const getPropertyValueAndType = (property: Property, sourceValue?: any) =
 		if (property.outputType === 'timecode') {
 			value = sourceValue || property.outputType;
 			type = 'timecode';
+		}
+		if (property.outputType === 'typeByExtension') {
+			const raw = Array.isArray(sourceValue) ? sourceValue[0] : sourceValue;
+			const own = Array.isArray(property.controlProps.value) ? property.controlProps.value[0] : property.controlProps.value;
+			value = raw || own || '';
+			const ext = (value as string).match(/\.([^./\\]+)$/)?.[1] ?? (value as string);
+			type = ext ? resolveTypeByExtension(ext).color : '';
 		}
 	}
 	if (property?.controlType === 'link') {
@@ -74,13 +82,24 @@ export const getPropertyValueAndType = (property: Property, sourceValue?: any) =
 		const inherited = property.controlProps?.inheritedValue;
 		const staticValue = property.controlProps?.value;
 		value = inherited || staticValue || '';
-		type = property.outputType;
+		if (property.outputType === 'typeByExtension') {
+			const ext = (value as string).match(/\.([^./\\]+)$/)?.[1] ?? (value as string);
+			type = ext ? resolveTypeByExtension(ext).color : '';
+		} else {
+			type = property.outputType;
+		}
 	}
 
 	if (property?.controlType === 'checkbox' && property.outputTypeMap) {
 		const boolVal = Boolean(property.controlProps.value);
 		type = property.outputTypeMap[String(boolVal)] ?? '';
 		value = type;
+	}
+
+	if (property?.controlType === 'pluginWindow' && property.outputType === 'typeByExtension') {
+		value = '';
+		const ext = windowOutputExtension(property.controlProps.value);
+		type = ext ? resolveTypeByExtension(ext).color : '';
 	}
 
 	if (property?.controlType === 'convertSettings') {

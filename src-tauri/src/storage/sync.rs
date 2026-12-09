@@ -59,6 +59,11 @@ pub struct Sync {
     /// ответа. Сравнивает и решает `StorageService` — он же владеет событиями в
     /// renderer, а этот слой про окна не знает.
     pub settings_revision: Option<i64>,
+    /// Ревизия набора плагинов этой машины (use-plugin-catalog) — тот же приём.
+    pub plugins_revision: Option<String>,
+    /// Номер установленного набора: сообщается в `/delta` параметром `pluginSet`,
+    /// чтобы сайт считал эффективный набор, зная, что уже стоит.
+    pub plugin_set: Option<u64>,
 }
 
 impl Sync {
@@ -70,6 +75,8 @@ impl Sync {
             index,
             caps: Capabilities::default(),
             settings_revision: None,
+            plugins_revision: None,
+            plugin_set: None,
         }
     }
 
@@ -135,10 +142,21 @@ impl Sync {
         let mut cursor = self.index.cursor(project_id).map_err(StorageError::Other)?;
 
         for _ in 0..MAX_DELTA_PAGES {
-            let page = self.provider.delta(project_id, cursor).await?;
+            let machine = super::client::DeltaMachineParams {
+                app_version: env!("CARGO_PKG_VERSION").to_string(),
+                api_versions: super::client::PLUGIN_API_VERSIONS.to_vec(),
+                plugin_set: self.plugin_set,
+            };
+            let page = self
+                .provider
+                .delta(project_id, cursor, Some(&machine))
+                .await?;
             report.pages += 1;
             if page.settings_revision.is_some() {
                 self.settings_revision = page.settings_revision;
+            }
+            if page.plugins_revision.is_some() {
+                self.plugins_revision = page.plugins_revision;
             }
 
             if page.truncated {
@@ -148,8 +166,10 @@ impl Sync {
                 // Как и в ветке `needs_resync` ниже: применённое до обрыва интерфейсу
                 // показать обязаны — полный обход о том, что изменилось, молчит.
                 boot.touched.extend(std::mem::take(&mut report.touched));
-                boot.folder_moves.extend(std::mem::take(&mut report.folder_moves));
-                boot.folder_deletes.extend(std::mem::take(&mut report.folder_deletes));
+                boot.folder_moves
+                    .extend(std::mem::take(&mut report.folder_moves));
+                boot.folder_deletes
+                    .extend(std::mem::take(&mut report.folder_deletes));
                 return Ok(boot);
             }
 
@@ -195,8 +215,10 @@ impl Sync {
                 boot.touched.extend(std::mem::take(&mut report.touched));
                 // Переносы папок тоже: полный обход выправит каталог, но папку на
                 // диске он не сдвинет.
-                boot.folder_moves.extend(std::mem::take(&mut report.folder_moves));
-                boot.folder_deletes.extend(std::mem::take(&mut report.folder_deletes));
+                boot.folder_moves
+                    .extend(std::mem::take(&mut report.folder_moves));
+                boot.folder_deletes
+                    .extend(std::mem::take(&mut report.folder_deletes));
                 // Сайдкары к дереву отношения не имеют, полный обход о них ничего не
                 // скажет — сигнал обязан выжить и после пересбора.
                 boot.sidecars_dirty |= report.sidecars_dirty;
@@ -272,7 +294,12 @@ mod tests {
         }
     }
 
-    fn settings_entry(name: &str, path: &[&str], color: Option<&str>, is_default: bool) -> SettingsEntry {
+    fn settings_entry(
+        name: &str,
+        path: &[&str],
+        color: Option<&str>,
+        is_default: bool,
+    ) -> SettingsEntry {
         SettingsEntry {
             name: name.into(),
             path: path.iter().map(|s| s.to_string()).collect(),
@@ -336,6 +363,50 @@ mod tests {
             .unwrap();
         assert_eq!(read.revision, 4);
         assert_eq!(read.domains["fileType"][0].name, "video");
+    }
+
+    #[tokio::test]
+    async fn дельта_приносит_ревизию_и_параметры_набора() {
+        let (s, mock) = sync_with(MockState {
+            plugins_revision: Some("rev-sha1-1".into()),
+            plugins_set: Some(crate::commands::plugin_catalog::PluginSet {
+                number: 12,
+                status: Some("current".into()),
+                revision: None,
+                builds: vec![],
+            }),
+            ..Default::default()
+        });
+        let machine = super::super::client::DeltaMachineParams {
+            app_version: "0.4.0".into(),
+            api_versions: vec![1, 2],
+            plugin_set: Some(11),
+        };
+        let page = s.provider.delta("p1", 0, Some(&machine)).await.unwrap();
+        assert_eq!(page.plugins_revision.as_deref(), Some("rev-sha1-1"));
+        // Сообщённый установленный набор сайт видит в каждом /delta.
+        assert_eq!(mock.with(|s| s.last_reported_plugin_set), Some(11));
+        // Набор машина берёт отдельным запросом, только когда ревизия сменилась.
+        let set = s
+            .provider
+            .plugins_set("0.4.0", &[1, 2], None)
+            .await
+            .unwrap();
+        assert_eq!(set.number, 12);
+        assert_eq!(mock.with(|s| s.plugins_set_calls), 1);
+    }
+
+    #[tokio::test]
+    async fn без_ревизии_набор_не_спрашивается() {
+        let (s, mock) = sync_with(MockState::default());
+        let page = s.provider.delta("p1", 0, None).await.unwrap();
+        assert!(page.plugins_revision.is_none(), "сайт без каталога молчит");
+        assert!(s
+            .provider
+            .plugins_set("0.4.0", &[1, 2], None)
+            .await
+            .is_err());
+        assert_eq!(mock.with(|s| s.plugins_set_calls), 1);
     }
 
     fn sync_with(state: MockState) -> (Sync, MockApi) {
@@ -468,7 +539,8 @@ mod tests {
         let r = s.catch_up("p1").await.unwrap();
 
         assert!(
-            r.touched.contains(&("Errors".to_string(), "b.mov".to_string())),
+            r.touched
+                .contains(&("Errors".to_string(), "b.mov".to_string())),
             "добавленный файл обязан попасть в список: {:?}",
             r.touched
         );

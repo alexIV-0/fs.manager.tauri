@@ -140,7 +140,9 @@ async fn read_head(sock: &mut TcpStream) -> std::io::Result<Option<Head>> {
     let mut content_length = None;
     let mut chunked = false;
     for l in lines {
-        let Some((k, v)) = l.split_once(':') else { continue };
+        let Some((k, v)) = l.split_once(':') else {
+            continue;
+        };
         let k = k.trim().to_ascii_lowercase();
         let v = v.trim();
         if k == "content-length" {

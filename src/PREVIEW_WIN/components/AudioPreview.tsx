@@ -28,6 +28,7 @@ export function AudioPreview({ filePath }: { filePath: string }) {
 		container: containerRef,
 		url: toFileUrl(filePath),
 		height: WAVE_H,
+		// Цвета волны — hex: WaveSurfer рисует на canvas, CSS-переменные темы он не понимает.
 		waveColor: '#3a4a52',
 		progressColor: '#4fc3f7',
 		cursorColor: '#fff',
@@ -98,57 +99,39 @@ export function AudioPreview({ filePath }: { filePath: string }) {
 		setVolume((v) => Math.max(0, Math.min(1, v - e.deltaY * 0.001)));
 	};
 
-	const btnStyle: React.CSSProperties = {
-		width: 32, height: 32, borderRadius: '50%',
-		border: '1px solid #3a3a3a', background: '#252525', color: '#ddd',
-		cursor: 'pointer', display: 'flex', alignItems: 'center',
-		justifyContent: 'center', fontSize: 13, flexShrink: 0, outline: 'none',
-	};
-
+	// Размеры волны и панели — в style: от них считается размер окна (previewResize).
 	return (
-		<div
-			style={{ height: '100vh', display: 'flex', flexDirection: 'column', background: '#0d0d0d', userSelect: 'none' }}
-			onWheel={handleWheel}
-		>
+		<div className='flex h-screen select-none flex-col bg-ws-well' onWheel={handleWheel}>
 			{/* Waveform (клик/драг = seek) */}
-			<div
-				ref={containerRef}
-				style={{ width: '100%', height: WAVE_H, flexShrink: 0, cursor: 'pointer' }}
-			/>
+			<div ref={containerRef} className='w-full shrink-0 cursor-pointer' style={{ height: WAVE_H }} />
 
 			{/* Панель управления */}
-			<div style={{
-				height: CONTROLS_H, background: '#181818',
-				display: 'flex', alignItems: 'center',
-				padding: '0 16px', gap: 12, flexShrink: 0, borderTop: '1px solid #1e1e1e',
-			}}>
-				<button onClick={togglePlay} style={btnStyle}>
+			<div className='flex shrink-0 items-center gap-3 border-t border-border/50 bg-background px-4' style={{ height: CONTROLS_H }}>
+				<button
+					onClick={togglePlay}
+					className='flex h-[32px] w-[32px] shrink-0 cursor-pointer items-center justify-center rounded-full border border-border bg-ws-control text-[0.8125rem] text-ws-2 outline-none'
+				>
 					{isPlaying ? '⏸' : '▶'}
 				</button>
-				<span style={{ color: '#777', fontSize: 12, fontFamily: 'monospace' }}>
+				<span className='font-mono text-xs text-ws-4'>
 					{formatTime(currentTime)} / {formatTime(duration)}
 				</span>
 
-				<div style={{ flex: 1 }} />
+				<div className='flex-1' />
 
 				{/* Громкость */}
-				<div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-					<span style={{ fontSize: 14, lineHeight: 1 }}>
+				<div className='flex items-center gap-1.5'>
+					<span className='text-sm leading-none'>
 						<VolumeIcon volume={volume} />
 					</span>
-					<div
-						ref={volumeRef}
-						onMouseDown={handleVolumeDown}
-						style={{ position: 'relative', width: 80, height: 20, display: 'flex', alignItems: 'center', cursor: 'pointer' }}
-					>
-						<div style={{ position: 'absolute', width: '100%', height: 3, background: '#2e2e2e', borderRadius: 2 }}>
-							<div style={{ width: `${volume * 100}%`, height: '100%', background: '#aaa', borderRadius: 2 }} />
+					<div ref={volumeRef} onMouseDown={handleVolumeDown} className='relative flex h-5 w-[80px] cursor-pointer items-center'>
+						<div className='absolute h-[3px] w-full rounded-2 bg-ws-raised'>
+							<div className='h-full rounded-2 bg-ws-3' style={{ width: `${volume * 100}%` }} />
 						</div>
-						<div style={{
-							position: 'absolute', left: `${volume * 100}%`, top: '50%',
-							transform: 'translate(-50%, -50%)', width: 10, height: 10,
-							borderRadius: '50%', background: '#ccc', pointerEvents: 'none',
-						}} />
+						<div
+							className='pointer-events-none absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-ws-2'
+							style={{ left: `${volume * 100}%` }}
+						/>
 					</div>
 				</div>
 			</div>

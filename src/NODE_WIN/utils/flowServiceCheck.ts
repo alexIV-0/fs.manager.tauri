@@ -110,7 +110,7 @@ async function accountIssues(accounts: ServiceRef[]): Promise<FlowIssue[]> {
 	// Живость — только у учёток, с которыми всё в порядке: иначе на одну ноду две строки.
 	let metas: Array<{ slug: string; label: string; baseUrl?: string }> = [];
 	try {
-		metas = unwrap(await commands.vaultList(null));
+		metas = unwrap(await commands.vaultList(null, null));
 	} catch {
 		return issues;
 	}

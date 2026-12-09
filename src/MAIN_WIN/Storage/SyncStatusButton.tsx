@@ -5,30 +5,45 @@
 // но не исчезает: пропадающий элемент в панели сбивает раскладку. Совсем её нет
 // только без подключённого хранилища — там управлять нечем.
 
-import {
-	Box,
-	Dialog,
-	DialogContent,
-	DialogTitle,
-	IconButton,
-	LinearProgress,
-	List,
-	ListItem,
-	Stack,
-	Tab,
-	Tabs,
-	Tooltip,
-	Typography,
-} from '@mui/material';
 import { ArrowDown, ArrowUp, CloudUpload, HardDriveDownload, OctagonPause, Pin, RotateCcw, Trash2, TriangleAlert, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { DownloadQueueStatus, LocalFileRow, NotUploadedRow, TransferRow, UploadQueueItem } from '@/bindings';
+import { Button } from '@kit/ui/button';
+import { cn } from '@kit/ui/cn';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@kit/ui/dialog';
+import { Tabs, TabsList, TabsTrigger } from '@kit/ui/tabs';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
 import { storage_store } from '@/Store/MainWin/storage_store';
 import { commands } from '@/Utils/specta';
 import { applyListView, ListControls, type SortKey } from './ListControls';
 import { humanSize } from '@/Utils/format';
 import { sinceText } from './syncText';
+
+/** Кнопка-значок в строках списков: маленькая, без заливки, подсветка при наведении. */
+const ICON_BUTTON =
+	'h-auto w-auto shrink-0 rounded-full p-0.5 hover:bg-ws-hover hover:text-foreground [&_svg]:size-auto';
+
+/** Подпись-заглушка списка: «пусто», «ошибка». */
+const EMPTY_NOTE = 'block p-4 text-xs text-ws-4';
+
+/** Строка списка с разделителем снизу. */
+const ROW = 'border-b border-border px-4';
+
+/** Полоса прогресса передачи; `value === null` — размер неизвестен, бежит отрезок. */
+function TransferProgress({ value }: { value: number | null }) {
+	return (
+		<div className='relative mt-0.5 h-0.5 w-full overflow-hidden bg-primary/25'>
+			{value === null ? (
+				<div className='absolute inset-0 duration-1000 ease-in-out animate-in slide-in-from-left-full repeat-infinite'>
+					<div className='ml-auto h-full w-1/3 bg-primary' />
+				</div>
+			) : (
+				<div className='h-full bg-primary transition-[width] duration-300' style={{ width: `${value}%` }} />
+			)}
+		</div>
+	);
+}
 
 /** Пока что-то едет — опрашиваем часто, в покое почти не трогаем. */
 const TICK_ACTIVE = 500;
@@ -125,49 +140,39 @@ export function SyncStatusButton() {
 
 	return (
 		<>
-			<Tooltip
-				title={
-					busy
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<div
+						onClick={() => setOpen(true)}
+						className={cn(
+							'mr-2.5 flex cursor-pointer select-none items-center gap-0.5 rounded-3 border-[0.5px] bg-ws-well/60 px-2 py-0.5 font-mono text-base',
+							s.failed > 0 ? 'border-destructive' : 'border-ws-4/50',
+							// В покое приглушаем, но не убираем: исчезающий элемент панели
+							// сдвигает соседей и его приходится искать заново.
+							busy || s.failed > 0 ? 'opacity-100' : 'opacity-[0.45]',
+							'hover:opacity-80',
+						)}
+					>
+						{/* Очередь папками — тоже скачивание, просто байты ещё не поехали:
+						    красить стрелку только по активной передаче значило бы показывать
+						    покой сразу после нажатия «скачать папку». */}
+						<ArrowDown size={15} strokeWidth={1.5} className={s.down + pending > 0 ? 'text-info' : undefined} />
+						<ArrowUp size={15} strokeWidth={1.5} className={s.up + waitingUp > 0 ? 'text-success' : undefined} />
+						{s.failed > 0 && <TriangleAlert size={15} strokeWidth={1.5} className='text-destructive' />}
+						<span className='min-w-[1.875rem] text-right tabular-nums'>
+							{pct !== null ? `${pct}%` : busy ? '…' : '—'}
+						</span>
+					</div>
+				</TooltipTrigger>
+				<TooltipContent side='bottom' className='text-xs'>
+					{busy
 						? `Скачивается: ${s.down}, заливается: ${s.up}` +
 							(pending > 0 ? `, в очереди папками: ${pending}` : '') +
 							(waitingUp > 0 ? `, ждут заливки: ${waitingUp}` : '')
 						: s.failed > 0
 							? `Ошибок передачи: ${s.failed}`
-							: 'Синхронизация: очередь пуста'
-				}
-			>
-				<Box
-					onClick={() => setOpen(true)}
-					sx={{
-						display: 'flex',
-						alignItems: 'center',
-						gap: '2px',
-						mr: '10px',
-						px: '8px',
-						py: '2px',
-						border: `0.5px solid ${s.failed > 0 ? '#f85149' : 'rgba(150,150,150,0.5)'}`,
-						borderRadius: '3px',
-						backgroundColor: 'rgba(0,0,0,0.35)',
-						cursor: 'pointer',
-						fontSize: '16px',
-						fontFamily: 'monospace',
-						userSelect: 'none',
-						// В покое приглушаем, но не убираем: исчезающий элемент панели
-						// сдвигает соседей и его приходится искать заново.
-						opacity: busy || s.failed > 0 ? 1 : 0.45,
-						'&:hover': { opacity: 0.8 },
-					}}
-				>
-					{/* Очередь папками — тоже скачивание, просто байты ещё не поехали:
-					    красить стрелку только по активной передаче значило бы показывать
-					    покой сразу после нажатия «скачать папку». */}
-					<ArrowDown size={15} strokeWidth={1.5} style={{ color: s.down + pending > 0 ? '#58a6ff' : undefined }} />
-					<ArrowUp size={15} strokeWidth={1.5} style={{ color: s.up + waitingUp > 0 ? '#3fb950' : undefined }} />
-					{s.failed > 0 && <TriangleAlert size={15} strokeWidth={1.5} style={{ color: '#f85149' }} />}
-					<Box component='span' sx={{ minWidth: 30, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
-						{pct !== null ? `${pct}%` : busy ? '…' : '—'}
-					</Box>
-				</Box>
+							: 'Синхронизация: очередь пуста'}
+				</TooltipContent>
 			</Tooltip>
 
 			<SyncModal open={open} onClose={() => setOpen(false)} rows={rows} queue={queue} uploads={uploads} />
@@ -198,30 +203,42 @@ function SyncModal({
 	const [notice, setNotice] = useState<string | null>(null);
 
 	return (
-		<Dialog open={open} onClose={onClose} maxWidth='md' fullWidth>
-			<DialogTitle component='div' sx={{ pb: 0 }}>
-				<Typography variant='subtitle2'>Синхронизация</Typography>
-			</DialogTitle>
+		<Dialog
+			open={open}
+			onOpenChange={(v) => {
+				if (!v) onClose();
+			}}
+		>
+			<DialogContent
+				aria-describedby={undefined}
+				showClose={false}
+				className='flex max-h-[calc(100%-4rem)] max-w-[900px] flex-col gap-0 bg-popover p-0'
+			>
+				<DialogHeader className='px-6 pt-4 text-left'>
+					<DialogTitle className='text-sm font-medium leading-normal'>Синхронизация</DialogTitle>
+				</DialogHeader>
 
-			<Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ px: 2, minHeight: 36 }}>
-				<Tab label='Передачи' sx={{ minHeight: 36, fontSize: 12 }} />
-				<Tab label='Локальные копии' sx={{ minHeight: 36, fontSize: 12 }} />
-				<Tab label='Не в облаке' sx={{ minHeight: 36, fontSize: 12 }} />
-			</Tabs>
+				<Tabs value={String(tab)} onValueChange={(v) => setTab(Number(v))} className='px-4'>
+					<TabsList className='h-9 justify-start gap-0 rounded-none bg-transparent p-0'>
+						{['Передачи', 'Локальные копии', 'Не в облаке'].map((label, i) => (
+							<TabsTrigger
+								key={label}
+								value={String(i)}
+								className='h-9 rounded-none border-b-2 border-transparent px-4 py-0 text-xs text-muted-foreground hover:text-foreground data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:text-primary data-[state=active]:shadow-none'
+							>
+								{label}
+							</TabsTrigger>
+						))}
+					</TabsList>
+				</Tabs>
 
-			{notice && (
-				<Typography
-					variant='caption'
-					sx={{ px: 2, py: '6px', fontSize: 11, color: 'info.main', bgcolor: 'action.hover' }}
-				>
-					{notice}
-				</Typography>
-			)}
+				{notice && <p className='bg-ws-hover px-4 py-1.5 text-[0.6875rem] text-info'>{notice}</p>}
 
-			<DialogContent dividers sx={{ p: 0, minHeight: 300, maxHeight: '80%' }}>
-				{tab === 0 && <TransfersTab rows={rows} queue={queue} uploads={uploads} onNotice={setNotice} />}
-				{tab === 1 && <LocalCopiesTab open={open} />}
-				{tab === 2 && <NotUploadedTab open={open} onNotice={setNotice} />}
+				<div className='min-h-[300px] flex-auto overflow-y-auto border-y border-border'>
+					{tab === 0 && <TransfersTab rows={rows} queue={queue} uploads={uploads} onNotice={setNotice} />}
+					{tab === 1 && <LocalCopiesTab open={open} />}
+					{tab === 2 && <NotUploadedTab open={open} onNotice={setNotice} />}
+				</div>
 			</DialogContent>
 		</Dialog>
 	);
@@ -243,30 +260,36 @@ function TransfersTab({
 	// Отменять по одной строке серию из сорока файлов невозможно физически.
 	const серия =
 		queue && queue.total > 0 && (queue.pending > 0 || queue.active > 0) ? (
-			<Stack direction='row' spacing={1} sx={{ px: 2, py: '6px', alignItems: 'center' }}>
-				<ArrowDown size={13} strokeWidth={1.5} opacity={0.7} />
-				<Typography variant='caption' sx={{ flex: 1, fontSize: 11 }}>
+			<div className='flex items-center gap-2 px-4 py-1.5'>
+				<ArrowDown size={13} strokeWidth={1.5} opacity={0.7} className='shrink-0' />
+				<span className='flex-1 text-[0.6875rem]'>
 					Скачивание папками: {queue.done} из {queue.total} ({humanSize(queue.bytes)})
 					{queue.failed > 0 && `, не удалось ${queue.failed}`}
-				</Typography>
-				<Tooltip title='Снять из очереди то, что ещё не началось' arrow>
-					<IconButton
-						size='small'
-						sx={{ p: '2px' }}
-						onClick={() => {
-							void commands.storageCancelDownloadQueue().then((r) => {
-								onNotice(
-									r.status === 'ok'
-										? `Из очереди снято файлов: ${r.data}. Идущие передачи можно оборвать по одной.`
-										: `Не удалось снять очередь: ${r.error}`,
-								);
-							});
-						}}
-					>
-						<OctagonPause size={13} strokeWidth={1.5} />
-					</IconButton>
+				</span>
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<Button
+							variant='ghost'
+							size='icon'
+							className={ICON_BUTTON}
+							onClick={() => {
+								void commands.storageCancelDownloadQueue().then((r) => {
+									onNotice(
+										r.status === 'ok'
+											? `Из очереди снято файлов: ${r.data}. Идущие передачи можно оборвать по одной.`
+											: `Не удалось снять очередь: ${r.error}`,
+									);
+								});
+							}}
+						>
+							<OctagonPause size={13} strokeWidth={1.5} />
+						</Button>
+					</TooltipTrigger>
+					<TooltipContent side='bottom' className='text-xs'>
+						Снять из очереди то, что ещё не началось
+					</TooltipContent>
 				</Tooltip>
-			</Stack>
+			</div>
 		) : null;
 
 	if (rows.length === 0) {
@@ -275,9 +298,9 @@ function TransfersTab({
 				{серия}
 				{очередь}
 				{uploads.length === 0 && (
-					<Typography variant='caption' sx={{ display: 'block', p: 2, color: 'text.disabled' }}>
+					<span className={EMPTY_NOTE}>
 						{серия ? 'Байты ещё не поехали — очередь только что поставлена' : 'Сейчас ничего не передаётся'}
-					</Typography>
+					</span>
 				)}
 			</>
 		);
@@ -286,33 +309,37 @@ function TransfersTab({
 	return (
 		<>
 			{серия}
-			<List disablePadding>
+			<div>
 				{rows.map((t) => {
 					const running = t.state === 'active' || t.state === 'queued';
 					const pct = t.bytesTotal && t.bytesTotal > 0 ? Math.min(100, Math.round((t.bytesDone / t.bytesTotal) * 100)) : null;
 
 					return (
-						<ListItem key={t.id} divider sx={{ display: 'block', py: '4px' }}>
-							<Stack direction='row' alignItems='center' spacing={1}>
+						<div key={t.id} className={cn(ROW, 'py-1')}>
+							<div className='flex items-center gap-2'>
 								{t.direction === 'up' ? (
-									<ArrowUp size={13} strokeWidth={1.5} opacity={0.7} />
+									<ArrowUp size={13} strokeWidth={1.5} opacity={0.7} className='shrink-0' />
 								) : (
-									<ArrowDown size={13} strokeWidth={1.5} opacity={0.7} />
+									<ArrowDown size={13} strokeWidth={1.5} opacity={0.7} className='shrink-0' />
 								)}
-								<Typography variant='body2' noWrap sx={{ flex: 1, minWidth: 0, fontSize: 16 }}>
-									{t.name}
-								</Typography>
-								<Typography variant='caption' sx={{ color: 'text.disabled', fontSize: 11 }}>
-									{humanSize(t.bytesTotal)}
-								</Typography>
-								<Typography variant='caption' sx={{ width: 44, textAlign: 'right', fontSize: 11, fontVariantNumeric: 'tabular-nums' }}>
-									{pct !== null ? `${pct}%` : t.state}
-								</Typography>
+								<span className='min-w-0 flex-1 truncate text-base'>{t.name}</span>
+								<span className='text-[0.6875rem] text-ws-4'>{humanSize(t.bytesTotal)}</span>
+								<span className='w-11 text-right text-[0.6875rem] tabular-nums'>{pct !== null ? `${pct}%` : t.state}</span>
 								{running && (
-									<Tooltip title='Отменить' arrow>
-										<IconButton size='small' sx={{ p: '2px' }} onClick={() => void commands.storageCancelTransfer(t.id)}>
-											<X size={12} strokeWidth={1.5} />
-										</IconButton>
+									<Tooltip>
+										<TooltipTrigger asChild>
+											<Button
+												variant='ghost'
+												size='icon'
+												className={ICON_BUTTON}
+												onClick={() => void commands.storageCancelTransfer(t.id)}
+											>
+												<X size={12} strokeWidth={1.5} />
+											</Button>
+										</TooltipTrigger>
+										<TooltipContent side='bottom' className='text-xs'>
+											Отменить
+										</TooltipContent>
 									</Tooltip>
 								)}
 
@@ -323,43 +350,53 @@ function TransfersTab({
 								    об этом текстом — молча удалять чужую задачу нельзя. */}
 								{t.state === 'error' && (
 									<>
-										<Tooltip title='Повторить' arrow>
-											<IconButton
-												size='small'
-												sx={{ p: '2px' }}
-												onClick={() => {
-													void commands.storageRetryTransfer(t.id).then((r) => {
-														onNotice(r.status === 'ok' ? r.data : `Не удалось повторить: ${r.error}`);
-													});
-												}}
-											>
-												<RotateCcw size={12} strokeWidth={1.5} />
-											</IconButton>
+										<Tooltip>
+											<TooltipTrigger asChild>
+												<Button
+													variant='ghost'
+													size='icon'
+													className={ICON_BUTTON}
+													onClick={() => {
+														void commands.storageRetryTransfer(t.id).then((r) => {
+															onNotice(r.status === 'ok' ? r.data : `Не удалось повторить: ${r.error}`);
+														});
+													}}
+												>
+													<RotateCcw size={12} strokeWidth={1.5} />
+												</Button>
+											</TooltipTrigger>
+											<TooltipContent side='bottom' className='text-xs'>
+												Повторить
+											</TooltipContent>
 										</Tooltip>
-										<Tooltip title='Убрать задачу' arrow>
-											<IconButton size='small' sx={{ p: '2px' }} onClick={() => void commands.storageDismissTransfer(t.id)}>
-												<Trash2 size={12} strokeWidth={1.5} />
-											</IconButton>
+										<Tooltip>
+											<TooltipTrigger asChild>
+												<Button
+													variant='ghost'
+													size='icon'
+													className={ICON_BUTTON}
+													onClick={() => void commands.storageDismissTransfer(t.id)}
+												>
+													<Trash2 size={12} strokeWidth={1.5} />
+												</Button>
+											</TooltipTrigger>
+											<TooltipContent side='bottom' className='text-xs'>
+												Убрать задачу
+											</TooltipContent>
 										</Tooltip>
 									</>
 								)}
-							</Stack>
+							</div>
 
-							{running && (
-								<LinearProgress variant={pct === null ? 'indeterminate' : 'determinate'} value={pct ?? 0} sx={{ height: 2, mt: '2px' }} />
-							)}
+							{running && <TransferProgress value={pct} />}
 
 							{/* Ошибку показываем целиком: «байты уехали, но подтверждение не
 							    прошло» — случай, требующий человека, и прятать его нельзя. */}
-							{t.error && (
-								<Typography variant='caption' sx={{ display: 'block', fontSize: 10, color: 'error.main' }}>
-									{t.error}
-								</Typography>
-							)}
-						</ListItem>
+							{t.error && <span className='block text-[0.625rem] text-destructive'>{t.error}</span>}
+						</div>
 					);
 				})}
-			</List>
+			</div>
 			{очередь}
 		</>
 	);
@@ -393,35 +430,39 @@ function UploadQueueList({ items }: { items: UploadQueueItem[] }) {
 	const bytes = items.reduce((sum, i) => sum + (i.size ?? 0), 0);
 	return (
 		<>
-			<Stack direction='row' spacing={1} sx={{ px: 2, py: '6px', alignItems: 'center', bgcolor: 'action.hover' }}>
-				<ArrowUp size={13} strokeWidth={1.5} opacity={0.7} />
-				<Typography variant='caption' sx={{ flex: 1, fontSize: 11 }}>
+			<div className='flex items-center gap-2 bg-ws-hover px-4 py-1.5'>
+				<ArrowUp size={13} strokeWidth={1.5} opacity={0.7} className='shrink-0' />
+				<span className='flex-1 text-[0.6875rem]'>
 					Ждут заливки: {items.length}
 					{bytes > 0 && ` (${humanSize(bytes)})`} — заливаются по одному, по порядку
-				</Typography>
-			</Stack>
-			<List disablePadding>
+				</span>
+			</div>
+			<div>
 				{items.slice(0, QUEUE_SHOWN).map((i) => (
-					<ListItem key={i.path} divider sx={{ py: '2px' }}>
-						<Tooltip title={i.path} arrow placement='top-start'>
-							<Typography variant='body2' noWrap sx={{ flex: 1, minWidth: 0, fontSize: 14, color: 'text.secondary' }}>
-								{i.name}
-							</Typography>
+					<div key={i.path} className={cn(ROW, 'flex items-center py-0.5')}>
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<span className='min-w-0 flex-1 truncate text-sm text-muted-foreground'>{i.name}</span>
+							</TooltipTrigger>
+							<TooltipContent side='top' align='start' className='text-xs'>
+								{i.path}
+							</TooltipContent>
 						</Tooltip>
-						<Typography variant='caption' sx={{ color: 'text.disabled', fontSize: 11, ml: 1 }}>
-							{humanSize(i.size)}
-						</Typography>
-						<Typography variant='caption' sx={{ width: 150, textAlign: 'right', fontSize: 11, color: i.state === 'settling' ? 'text.disabled' : 'info.main' }}>
+						<span className='ml-2 text-[0.6875rem] text-ws-4'>{humanSize(i.size)}</span>
+						<span
+							className={cn(
+								'w-[9.375rem] text-right text-[0.6875rem]',
+								i.state === 'settling' ? 'text-ws-4' : 'text-info',
+							)}
+						>
 							{СОСТОЯНИЕ_ОЧЕРЕДИ[i.state]}
-						</Typography>
-					</ListItem>
+						</span>
+					</div>
 				))}
 				{items.length > QUEUE_SHOWN && (
-					<Typography variant='caption' sx={{ display: 'block', px: 2, py: '4px', color: 'text.disabled' }}>
-						…и ещё {items.length - QUEUE_SHOWN}
-					</Typography>
+					<span className='block px-4 py-1 text-xs text-ws-4'>…и ещё {items.length - QUEUE_SHOWN}</span>
 				)}
-			</List>
+			</div>
 		</>
 	);
 }
@@ -471,18 +512,12 @@ function NotUploadedTab({ open, onNotice }: { open: boolean; onNotice: (text: st
 	};
 
 	if (error) {
-		return (
-			<Typography variant='caption' sx={{ display: 'block', p: 2, color: 'error.main' }}>
-				{error}
-			</Typography>
-		);
+		return <span className={cn(EMPTY_NOTE, 'text-destructive')}>{error}</span>;
 	}
 	if (rows === null) return null;
 	if (rows.length === 0) {
 		return (
-			<Typography variant='caption' sx={{ display: 'block', p: 2, color: 'text.disabled' }}>
-				Всё отправлено — здесь нет ничего, чего не было бы в облаке
-			</Typography>
+			<span className={EMPTY_NOTE}>Всё отправлено — здесь нет ничего, чего не было бы в облаке</span>
 		);
 	}
 
@@ -507,41 +542,45 @@ function NotUploadedTab({ open, onNotice }: { open: boolean; onNotice: (text: st
 				total={rows.length}
 			/>
 
-			<List disablePadding>
+			<div>
 				{view.map((f) => (
-					<ListItem key={f.path} divider sx={{ py: '3px', gap: 1 }}>
+					<div key={f.path} className={cn(ROW, 'flex items-center gap-2 py-[3px]')}>
 						{f.reason === 'stopped' ? (
-							<Tooltip title='Заливку остановили вручную — сама она не возобновится' arrow>
-								<OctagonPause size={13} strokeWidth={1.5} color='#e8a33d' />
+							<Tooltip>
+								<TooltipTrigger asChild>
+									<OctagonPause size={13} strokeWidth={1.5} className='shrink-0 text-warning' />
+								</TooltipTrigger>
+								<TooltipContent side='bottom' className='text-xs'>
+									Заливку остановили вручную — сама она не возобновится
+								</TooltipContent>
 							</Tooltip>
 						) : (
-							<ArrowUp size={13} strokeWidth={1.5} opacity={0.6} />
+							<ArrowUp size={13} strokeWidth={1.5} opacity={0.6} className='shrink-0' />
 						)}
 
-						<Box sx={{ flex: 1, minWidth: 0 }}>
-							<Typography variant='body2' noWrap sx={{ fontSize: 16 }}>
-								{f.name}
-							</Typography>
-							<Typography variant='caption' noWrap sx={{ display: 'block', fontSize: 10, color: 'text.disabled' }}>
+						<div className='min-w-0 flex-1'>
+							<p className='truncate text-base'>{f.name}</p>
+							<span className='block truncate text-[0.625rem] text-ws-4'>
 								{f.folder || f.path} · {ПРИЧИНА[f.reason] ?? f.reason}
-							</Typography>
-						</Box>
+							</span>
+						</div>
 
-						<Typography variant='caption' sx={{ fontSize: 11, color: 'text.disabled', width: 90, textAlign: 'right' }}>
-							{sinceText(f.mtime)}
-						</Typography>
-						<Typography variant='caption' sx={{ fontSize: 11, width: 70, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
-							{humanSize(f.sizeBytes)}
-						</Typography>
+						<span className='w-[5.625rem] text-right text-[0.6875rem] text-ws-4'>{sinceText(f.mtime)}</span>
+						<span className='w-[4.375rem] text-right text-[0.6875rem] tabular-nums'>{humanSize(f.sizeBytes)}</span>
 
-						<Tooltip title='Отправить в облако сейчас' arrow>
-							<IconButton size='small' sx={{ p: '2px' }} onClick={() => void send(f)}>
-								<CloudUpload size={13} strokeWidth={1.5} />
-							</IconButton>
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<Button variant='ghost' size='icon' className={ICON_BUTTON} onClick={() => void send(f)}>
+									<CloudUpload size={13} strokeWidth={1.5} />
+								</Button>
+							</TooltipTrigger>
+							<TooltipContent side='bottom' className='text-xs'>
+								Отправить в облако сейчас
+							</TooltipContent>
 						</Tooltip>
-					</ListItem>
+					</div>
 				))}
-			</List>
+			</div>
 		</>
 	);
 }
@@ -576,18 +615,12 @@ function LocalCopiesTab({ open }: { open: boolean }) {
 	};
 
 	if (error) {
-		return (
-			<Typography variant='caption' sx={{ display: 'block', p: 2, color: 'error.main' }}>
-				{error}
-			</Typography>
-		);
+		return <span className={cn(EMPTY_NOTE, 'text-destructive')}>{error}</span>;
 	}
 	if (files === null) return null;
 	if (files.length === 0) {
 		return (
-			<Typography variant='caption' sx={{ display: 'block', p: 2, color: 'text.disabled' }}>
-				Локальных копий нет — всё только в облаке
-			</Typography>
+			<span className={EMPTY_NOTE}>Локальных копий нет — всё только в облаке</span>
 		);
 	}
 
@@ -615,47 +648,55 @@ function LocalCopiesTab({ open }: { open: boolean }) {
 				total={files.length}
 			/>
 
-			<Stack direction='row' spacing={1} sx={{ px: 2, py: '4px', alignItems: 'center' }}>
-				<HardDriveDownload size={13} strokeWidth={1} opacity={0.6} />
-				<Typography variant='caption' sx={{ color: 'text.disabled', fontSize: 11 }}>
+			<div className='flex items-center gap-2 px-4 py-1'>
+				<HardDriveDownload size={13} strokeWidth={1} opacity={0.6} className='shrink-0' />
+				<span className='text-[0.6875rem] text-ws-4'>
 					{files.length} файлов занимают {humanSize(total)}. Здесь только синхронизированные копии — удалить их безопасно, файл останется в
 					облаке.
-				</Typography>
-			</Stack>
+				</span>
+			</div>
 
-			<List disablePadding>
+			<div>
 				{view.map((f) => (
-					<ListItem key={f.fileId} divider sx={{ py: '3px', gap: 1 }}>
-						<Box sx={{ flex: 1, minWidth: 0 }}>
-							<Typography variant='body2' noWrap sx={{ fontSize: 16 }}>
-								{f.name}
-							</Typography>
-							<Typography variant='caption' noWrap sx={{ display: 'block', fontSize: 10, color: 'text.disabled' }}>
-								{f.project || f.path}
-							</Typography>
-						</Box>
+					<div key={f.fileId} className={cn(ROW, 'flex items-center gap-2 py-[3px]')}>
+						<div className='min-w-0 flex-1'>
+							<p className='truncate text-base'>{f.name}</p>
+							<span className='block truncate text-[0.625rem] text-ws-4'>{f.project || f.path}</span>
+						</div>
 
 						{f.pinned && (
-							<Tooltip title='Оставлен оффлайн — вытеснение его не тронет' arrow>
-								<Pin size={12} strokeWidth={1.5} opacity={0.6} />
+							<Tooltip>
+								<TooltipTrigger asChild>
+									<Pin size={12} strokeWidth={1.5} opacity={0.6} className='shrink-0' />
+								</TooltipTrigger>
+								<TooltipContent side='bottom' className='text-xs'>
+									Оставлен оффлайн — вытеснение его не тронет
+								</TooltipContent>
 							</Tooltip>
 						)}
 
-						<Typography variant='caption' sx={{ fontSize: 11, color: 'text.disabled', width: 90, textAlign: 'right' }}>
-							{sinceText(f.lastAccess)}
-						</Typography>
-						<Typography variant='caption' sx={{ fontSize: 11, width: 70, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
-							{humanSize(f.sizeBytes)}
-						</Typography>
+						<span className='w-[5.625rem] text-right text-[0.6875rem] text-ws-4'>{sinceText(f.lastAccess)}</span>
+						<span className='w-[4.375rem] text-right text-[0.6875rem] tabular-nums'>{humanSize(f.sizeBytes)}</span>
 
-						<Tooltip title='Удалить локальную копию (файл останется в облаке)' arrow>
-							<IconButton size='small' sx={{ p: '2px' }} disabled={busyId === f.fileId} onClick={() => void drop(f.fileId)}>
-								<Trash2 size={13} strokeWidth={1.5} />
-							</IconButton>
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<Button
+									variant='ghost'
+									size='icon'
+									className={ICON_BUTTON}
+									disabled={busyId === f.fileId}
+									onClick={() => void drop(f.fileId)}
+								>
+									<Trash2 size={13} strokeWidth={1.5} />
+								</Button>
+							</TooltipTrigger>
+							<TooltipContent side='bottom' className='text-xs'>
+								Удалить локальную копию (файл останется в облаке)
+							</TooltipContent>
 						</Tooltip>
-					</ListItem>
+					</div>
 				))}
-			</List>
+			</div>
 		</>
 	);
 }

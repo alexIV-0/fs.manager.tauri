@@ -1,10 +1,13 @@
 import { useMemo, useState } from 'react';
-import { Box, Button, IconButton, Popover, Stack, Tooltip, Typography } from '@mui/material';
+import { Button } from '@kit/ui/button';
+import { cn } from '@kit/ui/cn';
+import { Popover, PopoverAnchor, PopoverContent } from '@kit/ui/popover';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
+import { TooltipPortal } from '@radix-ui/react-tooltip';
 import { CircleQuestionMark, Pencil } from 'lucide-react';
 import { useReactFlow } from '@xyflow/react';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { CustomNodeData, Property, isDynamicProperty } from '@/NODE_WIN/definitions/types';
-import { greyColor } from '@/Store/Color/grayColor';
 import { MarkdownMiniEditor } from '@/components/markdown/MarkdownMiniEditor';
 import { TooltipBody } from './CustomTooltip';
 import { getAuthoredPropertyText } from '@/NODE_WIN/utils/authoredPropertyText';
@@ -76,38 +79,42 @@ export default function EditableTooltip({ property }: EditableTooltipProps) {
 	};
 
 	return (
-		<>
-			<Tooltip title={tooltip ? 'Подсказка' : 'Добавить подсказку'} placement='top' arrow>
-				<IconButton
-					disableRipple
-					size='small'
-					className='nodrag'
-					onClick={open}
-					sx={{
-						width: 28,
-						padding: 0,
-						// Пустая подсказка — притушенная иконка: видно, что её можно завести.
-						color: tooltip ? greyColor(50) : greyColor(28),
-						'&:hover': { color: greyColor(70) },
-					}}
-				>
-					<CircleQuestionMark size={18} strokeWidth={1} />
-				</IconButton>
+		<Popover
+			// Модальный, как MUI Popover: клик снаружи только закрывает окно и не доходит до холста.
+			modal
+			open={Boolean(anchorEl)}
+			onOpenChange={(next) => !next && close()}
+		>
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<PopoverAnchor asChild>
+						<Button
+							variant='ghost'
+							size='icon'
+							onClick={open}
+							className={cn(
+								// Без фона и масштаба на нажатие; фокус — обводкой (тени внутри ноды гасит node-win.css).
+								'nodrag h-7 w-7 p-0 hover:bg-transparent hover:text-ws-3 active:scale-100 focus-visible:outline focus-visible:outline-1 focus-visible:outline-ring [&_svg]:size-auto',
+								// Пустая подсказка — притушенная иконка: видно, что её можно завести.
+								tooltip ? 'text-ws-4' : 'text-ws-5',
+							)}
+						>
+							<CircleQuestionMark size={18} strokeWidth={1} />
+						</Button>
+					</PopoverAnchor>
+				</TooltipTrigger>
+				{/* Портал — подсказка не должна масштабироваться с холстом и прятаться под соседней нодой. */}
+				<TooltipPortal>
+					<TooltipContent side='top' className='text-xs'>
+						{tooltip ? 'Подсказка' : 'Добавить подсказку'}
+					</TooltipContent>
+				</TooltipPortal>
 			</Tooltip>
 
-			<Popover
-				open={Boolean(anchorEl)}
-				anchorEl={anchorEl}
-				onClose={close}
-				anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
-				transformOrigin={{ vertical: 'top', horizontal: 'right' }}
-				slotProps={{ paper: { className: 'nodrag', sx: { p: 1.5, width: 420, bgcolor: greyColor(12) } } }}
-			>
+			<PopoverContent side='bottom' align='end' className='nodrag w-[420px] p-3'>
 				{editing ? (
-					<Stack gap={1}>
-						<Typography variant='caption' sx={{ color: greyColor(60), fontFamily: 'monospace' }}>
-							// своя подсказка (Markdown)
-						</Typography>
+					<div className='flex flex-col gap-2'>
+						<span className='font-mono text-xs text-ws-4'>// своя подсказка (Markdown)</span>
 						<MarkdownMiniEditor
 							autoFocus
 							value={draft}
@@ -117,45 +124,35 @@ export default function EditableTooltip({ property }: EditableTooltipProps) {
 							onSubmit={save}
 							onCancel={close}
 						/>
-						<Stack direction='row' alignItems='center' gap={1}>
-							<Button size='small' variant='contained' onClick={save} sx={{ textTransform: 'none' }}>
+						<div className='flex flex-row items-center gap-2'>
+							<Button size='sm' className='h-8' onClick={save}>
 								Сохранить
 							</Button>
-							<Button size='small' onClick={close} sx={{ textTransform: 'none', color: greyColor(60) }}>
+							<Button size='sm' variant='ghost' className='h-8 text-ws-4' onClick={close}>
 								Отмена
 							</Button>
 							{authoredTooltip && authoredTooltip !== draft && (
-								<Button
-									size='small'
-									onClick={() => setDraft(authoredTooltip)}
-									sx={{ textTransform: 'none', color: greyColor(50) }}
-								>
+								<Button size='sm' variant='ghost' className='h-8 text-ws-4' onClick={() => setDraft(authoredTooltip)}>
 									вернуть авторскую
 								</Button>
 							)}
-							<Box component='span' sx={{ ml: 'auto', color: greyColor(40), fontFamily: 'monospace', fontSize: 10 }}>
-								⌘/Ctrl+Enter
-							</Box>
-						</Stack>
-					</Stack>
+							<span className='ml-auto font-mono text-[0.625rem] text-ws-5'>⌘/Ctrl+Enter</span>
+						</div>
+					</div>
 				) : (
-					<Stack gap={1}>
-						<Box sx={{ color: greyColor(70), fontSize: 13, lineHeight: 1.6, maxHeight: 320, overflowY: 'auto' }}>
+					<div className='flex flex-col gap-2'>
+						<div className='max-h-[320px] overflow-y-auto text-[0.8125rem] leading-[1.6] text-ws-3'>
 							<TooltipBody tooltip={tooltip} />
-						</Box>
-						<Stack direction='row' alignItems='center' gap={0.5}>
-							<Button
-								size='small'
-								startIcon={<Pencil size={14} strokeWidth={1.5} />}
-								onClick={() => setEditing(true)}
-								sx={{ textTransform: 'none', color: greyColor(60) }}
-							>
+						</div>
+						<div className='flex flex-row items-center gap-1'>
+							<Button size='sm' variant='ghost' className='h-8 gap-1.5 px-2 text-ws-4' onClick={() => setEditing(true)}>
+								<Pencil size={14} strokeWidth={1.5} />
 								править
 							</Button>
-						</Stack>
-					</Stack>
+						</div>
+					</div>
 				)}
-			</Popover>
-		</>
+			</PopoverContent>
+		</Popover>
 	);
 }

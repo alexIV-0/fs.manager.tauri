@@ -1,13 +1,13 @@
 // src/NODE_WIN/nodes/properties/ConvertEdit/ConvertModal.tsx
 
 import { useState, useCallback, useEffect } from 'react';
-import { commands, unwrap } from '@/Utils/specta';
+import { unwrap } from '@/Utils/specta';
 import { ConvertSettings, defaultConvertSettings } from './types';
 import ModalShell from '../ModalShell';
 import ConvertPanel from './ConvertPanel';
 import ConvertPreview from './ConvertPreview';
 import { getConvertTheme } from './convertThemes';
-import { usePathStore } from '@/Store/Node/usePathStore';
+import { useWindowHost } from '../host';
 import { useUpstreamPreview } from '@/NODE_WIN/hooks/useUpstreamFile';
 import { toAbsolutePath, toStoredPath } from '@/Utils/projectPath';
 
@@ -41,6 +41,7 @@ interface ConvertModalProps {
 }
 
 export default function ConvertModal({ value, onSave, onClose, theme }: ConvertModalProps) {
+	const host = useWindowHost();
 	const activeTheme = getConvertTheme(theme);
 	const [settings, setSettings] = useState<ConvertSettings>(() => {
 		if (value) {
@@ -55,7 +56,7 @@ export default function ConvertModal({ value, onSave, onClose, theme }: ConvertM
 
 	// settings.filePath хранится в stored-форме (relative к проекту если внутри, иначе absolute).
 	// UI работает с absolute, и только если файл реально существует.
-	const projectPath = usePathStore((s) => s.path);
+	const projectPath = host.useProjectPath();
 	const [effectiveFilePath, setEffectiveFilePath] = useState('');
 
 	// Результат ноды на входе — в превью, пока файл не выбран руками (в настройки не пишем).
@@ -66,7 +67,7 @@ export default function ConvertModal({ value, onSave, onClose, theme }: ConvertM
 		if (!saved) return;
 		const abs = toAbsolutePath(saved, projectPath);
 		(async () => {
-			const exists = await commands.checkFilePath(abs, null).then(unwrap).catch(() => false);
+			const exists = await host.files.check(abs, null).then(unwrap).catch(() => false);
 			if (exists && !up.upstreamWins()) setEffectiveFilePath(abs);
 		})();
 		// eslint-disable-next-line react-hooks/exhaustive-deps

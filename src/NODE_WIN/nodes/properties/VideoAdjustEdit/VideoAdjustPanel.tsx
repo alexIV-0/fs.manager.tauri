@@ -10,14 +10,14 @@
 // в тот же JSON (ключ `encode`).
 
 import { memo } from 'react';
-import { commands, unwrap } from '@/Utils/specta';
-import { Box, Divider, Typography } from '@mui/material';
-import { greyColor } from '@/Store/Color/grayColor';
+import { unwrap } from '@/Utils/specta';
+import { Separator } from '@kit/ui/separator';
 import PanelSlider from '../PanelSlider';
-import { MyPopoverColor } from '@/MAIN_WIN/Universal/MyPopoverColor';
+import { MyPopoverColor } from '@/components/MyPopoverColor';
 import { SectionLabel, CheckboxRow, FilePickerButton } from '../PanelUI';
 import { VideoAdjustSettings, defaultFgShadow } from './types';
 import { NumInput } from '@/components/NumInput';
+import { useWindowHost } from '../host';
 
 function fileBasename(p: string): string {
 	return p.split(/[/\\]/).pop() ?? p;
@@ -34,15 +34,11 @@ interface VideoAdjustPanelProps {
 }
 
 function VideoAdjustPanel({ settings, onChange, width, fgFilePath, bgFilePath, onFgFile, onBgFile }: VideoAdjustPanelProps) {
-	const border = greyColor(25);
-	const labelColor = greyColor(50);
-	const defColor = greyColor(80);
-	const numBg = greyColor(20);
-	const numBorder = greyColor(30);
+	const host = useWindowHost();
 
 	const selectFile = (cb: (path: string) => void) => {
-		commands
-			.selectFiles({
+		host.files
+			.pick({
 				multiSelect: false,
 				filters: [{ name: 'Media', extensions: ['mp4', 'mov', 'avi', 'mkv', 'webm', 'mts', 'png', 'jpg', 'jpeg', 'gif', 'webp'] }],
 			})
@@ -59,9 +55,10 @@ function VideoAdjustPanel({ settings, onChange, width, fgFilePath, bgFilePath, o
 		fontSize: 11,
 		fontFamily: 'monospace',
 		textAlign: 'center',
-		backgroundColor: numBg,
-		color: defColor,
-		border: `1px solid ${numBorder}`,
+		// NumInput принимает только style — цвета через переменные темы (node-win.css).
+		backgroundColor: 'hsl(var(--ws-control))',
+		color: 'hsl(var(--ws-text-2))',
+		border: '1px solid hsl(var(--border))',
 		borderRadius: 3,
 		padding: '3px 6px',
 		outline: 'none',
@@ -69,31 +66,20 @@ function VideoAdjustPanel({ settings, onChange, width, fgFilePath, bgFilePath, o
 	};
 
 	return (
-		<Box
-			className='nodrag'
-			sx={{
-				width,
-				minWidth: width,
-				maxWidth: width,
-				backgroundColor: greyColor(15),
-				borderLeft: `1px solid ${border}`,
-				display: 'flex',
-				flexDirection: 'column',
-				overflowY: 'auto',
-				overflowX: 'hidden',
-				flexShrink: 0,
-			}}
+		<div
+			className='nodrag flex shrink-0 flex-col overflow-y-auto overflow-x-hidden border-l border-border bg-ws-panel'
+			style={{ width, minWidth: width, maxWidth: width }}
 		>
 			{/* ══ File & Format ═════════════════════════════════════════════════ */}
-			<Box sx={{ p: 1.5, pb: 1 }}>
+			<div className='p-3 pb-2'>
 				<SectionLabel>File &amp; Format</SectionLabel>
 
 				{/* FG file */}
-				<Box sx={{ mb: 0.5 }}>
+				<div className='mb-1'>
 					<FilePickerButton filePath={fgFilePath} onClick={() => selectFile(onFgFile)} tooltipTitle='Выбрать FG видео для превью'>
 						FG: {fgFilePath ? fileBasename(fgFilePath) : 'Select FG file…'}
 					</FilePickerButton>
-				</Box>
+				</div>
 
 				{/* Use FG as BG */}
 				<CheckboxRow
@@ -114,25 +100,25 @@ function VideoAdjustPanel({ settings, onChange, width, fgFilePath, bgFilePath, o
 
 				{/* BG color fill — when no file and not useFgAsBg */}
 				{!useFgAsBg && !bgFilePath && (
-					<Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 0.5 }}>
-						<Typography sx={{ fontSize: 11, color: labelColor, flexShrink: 0 }}>BG Color</Typography>
+					<div className='mt-1 flex items-center gap-2'>
+						<span className='shrink-0 text-[0.6875rem] text-ws-4'>BG Color</span>
 						<MyPopoverColor color={settings.bgColor || '#000000'} onChange={(c) => onChange({ ...settings, bgColor: c })} size={22} />
-						<Typography sx={{ fontSize: 10, color: labelColor, fontFamily: 'monospace' }}>{settings.bgColor || '#000000'}</Typography>
-					</Box>
+						<span className='font-mono text-[0.625rem] text-ws-4'>{settings.bgColor || '#000000'}</span>
+					</div>
 				)}
 
 				{/* Final format */}
-				<Box sx={{ mt: 1 }}>
+				<div className='mt-2'>
 					<CheckboxRow
 						label='Auto (opposite format)'
 						checked={autoFormat ?? true}
 						onChange={() => onChange({ ...settings, autoFormat: !autoFormat })}
 					/>
 
-					<Typography sx={{ fontSize: 10, color: labelColor, mb: 0.5 }}>
+					<p className='mb-1 text-[0.625rem] text-ws-4'>
 						Final Format (px){(autoFormat ?? true) ? ' — auto' : ''}
-					</Typography>
-					<Box sx={{ display: 'flex', gap: 0.5, alignItems: 'center' }}>
+					</p>
+					<div className='flex items-center gap-1'>
 						<NumInput
 							value={fw}
 							min={1}
@@ -141,7 +127,7 @@ function VideoAdjustPanel({ settings, onChange, width, fgFilePath, bgFilePath, o
 							style={{ ...numInputStyle, opacity: (autoFormat ?? true) ? 0.4 : 1 }}
 							onChange={(v) => onChange({ ...settings, finalFormat: [v, fh] })}
 						/>
-						<Typography sx={{ fontSize: 11, color: labelColor, flexShrink: 0 }}>×</Typography>
+						<span className='shrink-0 text-[0.6875rem] text-ws-4'>×</span>
 						<NumInput
 							value={fh}
 							min={1}
@@ -150,14 +136,14 @@ function VideoAdjustPanel({ settings, onChange, width, fgFilePath, bgFilePath, o
 							style={{ ...numInputStyle, opacity: (autoFormat ?? true) ? 0.4 : 1 }}
 							onChange={(v) => onChange({ ...settings, finalFormat: [fw, v] })}
 						/>
-					</Box>
-				</Box>
-			</Box>
+					</div>
+				</div>
+			</div>
 
-			<Divider sx={{ borderColor: border }} />
+			<Separator />
 
 			{/* ══ FG Layer ══════════════════════════════════════════════════════ */}
-			<Box sx={{ p: 1.5, pb: 1 }}>
+			<div className='p-3 pb-2'>
 				<SectionLabel>FG Layer</SectionLabel>
 
 				<PanelSlider
@@ -176,11 +162,11 @@ function VideoAdjustPanel({ settings, onChange, width, fgFilePath, bgFilePath, o
 					step={1}
 					onChange={(v) => onChange({ ...settings, fg: { ...fg, fitPercent: Math.round(v) } })}
 				/>
-				<Typography sx={{ fontSize: 10, color: labelColor, mt: -0.5, mb: 0.5 }}>0 = fit (bars visible) · 100 = fill (crop)</Typography>
+				<p className='-mt-1 mb-1 text-[0.625rem] text-ws-4'>0 = fit (bars visible) · 100 = fill (crop)</p>
 
-				<Divider sx={{ borderColor: border, my: 1 }} />
+				<Separator className='my-2' />
 
-				<Typography sx={{ fontSize: 10, color: labelColor, mb: 0.8 }}>Drop Shadow</Typography>
+				<p className='mb-1.5 text-[0.625rem] text-ws-4'>Drop Shadow</p>
 
 				<CheckboxRow
 					label='Enable Shadow'
@@ -208,9 +194,9 @@ function VideoAdjustPanel({ settings, onChange, width, fgFilePath, bgFilePath, o
 							noClamp
 							onChange={(v) => onChange({ ...settings, fg: { ...fg, shadow: { ...shadow, spread: Math.max(0, Math.round(v)) } } })}
 						/>
-						<Typography sx={{ fontSize: 10, color: labelColor, mt: -0.5, mb: 0.5 }}>
+						<p className='-mt-1 mb-1 text-[0.625rem] text-ws-4'>
 							раздувает тень во все стороны · с Blur 0 и нулевым смещением = цветная рамка
-						</Typography>
+						</p>
 						<PanelSlider
 							label='Offset X'
 							value={shadow.offsetX}
@@ -237,23 +223,23 @@ function VideoAdjustPanel({ settings, onChange, width, fgFilePath, bgFilePath, o
 							step={0.01}
 							onChange={(v) => onChange({ ...settings, fg: { ...fg, shadow: { ...shadow, opacity: parseFloat(v.toFixed(2)) } } })}
 						/>
-						<Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 0.5 }}>
-							<Typography sx={{ fontSize: 11, color: labelColor, flexShrink: 0 }}>Color</Typography>
+						<div className='mt-1 flex items-center gap-2'>
+							<span className='shrink-0 text-[0.6875rem] text-ws-4'>Color</span>
 							<MyPopoverColor
 								color={shadow.color || '#000000'}
 								onChange={(c) => onChange({ ...settings, fg: { ...fg, shadow: { ...shadow, color: c } } })}
 								size={22}
 							/>
-							<Typography sx={{ fontSize: 10, color: labelColor, fontFamily: 'monospace' }}>{shadow.color || '#000000'}</Typography>
-						</Box>
+							<span className='font-mono text-[0.625rem] text-ws-4'>{shadow.color || '#000000'}</span>
+						</div>
 					</>
 				)}
-			</Box>
+			</div>
 
-			<Divider sx={{ borderColor: border }} />
+			<Separator />
 
 			{/* ══ BG Layer ══════════════════════════════════════════════════════ */}
-			<Box sx={{ p: 1.5 }}>
+			<div className='p-3'>
 				<SectionLabel>BG Layer</SectionLabel>
 
 				<PanelSlider
@@ -265,9 +251,9 @@ function VideoAdjustPanel({ settings, onChange, width, fgFilePath, bgFilePath, o
 					onChange={(v) => onChange({ ...settings, bg: { ...bgS, copies: Math.round(v) } })}
 				/>
 
-				<Divider sx={{ borderColor: border, my: 1 }} />
+				<Separator className='my-2' />
 
-				<Typography sx={{ fontSize: 10, color: labelColor, mb: 0.8 }}>Adjustments</Typography>
+				<p className='mb-1.5 text-[0.625rem] text-ws-4'>Adjustments</p>
 
 				<PanelSlider
 					label='Blur (px)'
@@ -308,9 +294,9 @@ function VideoAdjustPanel({ settings, onChange, width, fgFilePath, bgFilePath, o
 					onChange={() => onChange({ ...settings, bg: { ...bgS, adjust: { ...bgS.adjust, hFlip: !bgS.adjust.hFlip } } })}
 					mb={0}
 				/>
-			</Box>
+			</div>
 
-		</Box>
+		</div>
 	);
 }
 

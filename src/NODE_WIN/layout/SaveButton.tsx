@@ -1,8 +1,9 @@
 import { usePathStore } from '@/Store/Node/usePathStore';
 import { useSavedState } from '@/Store/Node/useSavedState';
-import { Button } from '@mui/material';
+import { Button } from '@kit/ui/button';
+import { cn } from '@kit/ui/cn';
 import { useEdges, useNodes, useReactFlow, type Edge, type Node } from '@xyflow/react';
-import { Save } from 'lucide-react';
+import { Loader2, Save } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useKeyboardShortcut } from '@/hooks/useKeyboardShortcut';
 import { saveFlow } from '@/NODE_WIN/utils/saveFlow';
@@ -127,35 +128,27 @@ function SaveButton() {
 		callback: () => buttonRef.current?.click(),
 	});
 
-	const dirtySx = useMemo(() => {
+	// Цвет кнопки по виду несохранённых правок: структура — зелёный, только раскладка — жёлтый.
+	const dirtyClass = useMemo(() => {
 		switch (dirty) {
 			case 'structural':
-				return {
-					backgroundColor: '#74dd78',
-					color: '#1b3a1b',
-					'&:hover': { backgroundColor: '#4cda4e' },
-				};
+				return 'bg-success text-background hover:bg-success/90';
 			case 'layout':
-				return {
-					backgroundColor: '#f5e09e',
-					color: '#3d2f00',
-					'&:hover': { backgroundColor: '#e8d178' },
-				};
+				return 'bg-warning text-background hover:bg-warning/90';
 			default:
-				return {};
+				return '';
 		}
 	}, [dirty]);
 
 	return (
 		<Button
 			ref={buttonRef}
-			variant='contained'
 			onClick={handleSaveFlow}
-			startIcon={<Save strokeWidth={2} />}
-			sx={{ position: 'absolute', bottom: '1rem', left: '1rem', borderRadius: 2, ...dirtySx }}
+			className={cn('absolute bottom-4 left-4 rounded-sm font-medium uppercase', dirtyClass)}
 			disabled={isSaving}
-			loading={isSaving}
 		>
+			{/* Пока сохраняется — крутилка вместо значка (как loading у прежней кнопки). */}
+			{isSaving ? <Loader2 className='animate-spin' /> : <Save strokeWidth={2} />}
 			Save
 		</Button>
 	);
