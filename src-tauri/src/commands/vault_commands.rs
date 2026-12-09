@@ -1035,6 +1035,17 @@ async fn perform_service_request(
         _ => return Err("services.request: неизвестный метод".into()),
     };
     if let (AuthScheme::Query(name), Some(secret)) = (&scheme, secret) {
+        // Плагин не может навязать своё значение параметра ключа: выкидываем его и из
+        // исходного URL, и из req.query, затем добавляем настоящий секрет ровно один раз.
+        let pairs: Vec<(String, String)> = url
+            .query_pairs()
+            .into_owned()
+            .filter(|(key, _)| key != name)
+            .collect();
+        url.set_query(None);
+        for (key, value) in pairs {
+            url.query_pairs_mut().append_pair(&key, &value);
+        }
         url.query_pairs_mut().append_pair(name, secret);
     }
     let mut call = service_http_client()?

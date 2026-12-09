@@ -178,10 +178,17 @@ export default async function heygenCase(t) {
 	{
 		const gate = await t.loadTs('src/PROCESSING/utils/vendorAccountsGate.ts', 'heygen-gate');
 		const oldWindow = globalThis.window;
-		globalThis.window = { tauriAPI: { invoke: async () => [{ plugin_id: ID, plugin_version: manifest.version, data: { apiVersion: 2, node: v2.node } }] } };
+		globalThis.window = {
+				tauriAPI: { invoke: async () => [{ plugin_id: ID, plugin_version: manifest.version, data: { apiVersion: 2, node: v2.node } }] },
+				__TAURI_INTERNALS__: { invoke: async (command) => command === 'vault_list' ? [] : { issued: [], fresh: [], unavailable: [], revoked: [], services: [] } },
+			};
 		try {
 			const required = await gate.collectRequiredAccountsFromPayload({ processingQueue: ['main', 'n1'], n1: { pluginId: ID, pluginVersion: manifest.version, account: '  main  ', nodeLabel: 'Липсинк' } });
 			expectEqual(`${ID}: гейт v2`, required, [{ slug: 'heygen', label: 'main', node: 'Липсинк' }]);
+			const empty = await gate.collectRequiredAccountsFromPayload({ processingQueue: ['main', 'n1'], n1: { pluginId: ID, pluginVersion: manifest.version, account: '', nodeLabel: 'Липсинк' } });
+			const problems = await gate.checkRequiredAccounts(empty, 'task-gate');
+			assert.equal(problems[0]?.reason, 'not-selected');
+			assert.match(gate.describeProblem(problems[0]), /Липсинк.*heygen/);
 		} finally {
 			if (oldWindow === undefined) delete globalThis.window; else globalThis.window = oldWindow;
 		}

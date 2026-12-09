@@ -183,17 +183,19 @@ export async function checkRequiredAccounts(required: RequiredAccount[], taskId:
 
 	const now = Date.now();
 	const all = [...new Set(required.map((r) => r.slug))];
-	// Окно кэша — только для запросов без задачи: у задачи свой владелец, и ключи,
-	// полученные минуту назад под чужую задачу (или вовсе без неё), не про неё.
-	const slugs = taskId ? all : all.filter((s) => now - (lastSync.get(s) ?? 0) > SYNC_WINDOW_MS);
+	const teamId = taskId ? null : selectedVaultTeam();
+	// Окно кэша — только для запросов без задачи; ключ включает выбранную команду,
+	// иначе смена команды на минуту оставляла бы прежние ключи.
+	const cacheKey = (slug: string) => `${slug}:${teamId ?? ''}`;
+	const slugs = taskId ? all : all.filter((s) => now - (lastSync.get(cacheKey(s)) ?? 0) > SYNC_WINDOW_MS);
 
 	if (slugs.length > 0) {
 		try {
 			// Метку в запросе не называем: сайт присылает ВСЕ доступные машине учётки
 			// сервиса, а какую взять — решает поле проекта. Без этого не собрать флоу:
 			// прогнать локально тестовым ключом и отправить в работу основным.
-			unwrap(await commands.vaultSyncFromSite(slugs, taskId, taskId ? null : selectedVaultTeam()));
-			if (!taskId) for (const s of slugs) lastSync.set(s, now);
+			unwrap(await commands.vaultSyncFromSite(slugs, taskId, teamId));
+			if (!taskId) for (const s of slugs) lastSync.set(cacheKey(s), now);
 		} catch (e) {
 			// Сайт не обязателен: локальные учётки работают и без него. У задачи 404 —
 			// задача вне рамки токена или аренда уже не у этой машины.

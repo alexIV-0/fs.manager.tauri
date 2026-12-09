@@ -13,7 +13,7 @@ import { ensureLocalStrict } from '@/Utils/storageSeam';
 import { getHwCaps } from '@/Utils/hwaccel';
 import { execOnLane, ffmpegOnLane, hostServices, invokeHost, pluginMasks, vaultOnTask, type PluginContext } from '@/PluginAPI/host';
 import { loadNodeDescriptionAt, loadPluginBuild, loadPluginManifestAt } from '@/PluginAPI/loader';
-import { runPluginContract } from '../runPluginV2';
+import { runPluginContractOutputs } from '../runPluginV2';
 import { acquirePool, releasePool, resolvePool } from '../ResourcePool';
 import { RUN_WORKER } from '../runLanes';
 import { showTaskInColumns } from './showTaskInColumns';
@@ -145,7 +145,7 @@ export async function runPlaygroundTask(
 				invoke: (command, args) => invokeHost(command, args),
 			};
 			try {
-				return await runPluginContract({ node: loaded.node, run: loaded.run, poll: loaded.poll, pluginCtx, runId: RUN_WORKER, inputs, params: step.params, description, outputDir });
+				return await runPluginContractOutputs({ node: loaded.node, run: loaded.run, poll: loaded.poll, pluginCtx, runId: RUN_WORKER, inputs, params: step.params, description, outputDir });
 			} finally {
 				releasePool(RUN_WORKER, pool);
 				current = null;

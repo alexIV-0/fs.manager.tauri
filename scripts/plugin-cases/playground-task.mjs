@@ -63,12 +63,12 @@ export default async function playgroundTaskCase(t) {
 			resolve: async (plugin, line, set) => opts.resolve?.(plugin, line, set) ?? { key: `${plugin}@${line}.3`, source: 'current', setNumber: set },
 			load: async (_res, step) => {
 				const b = builds[step.plugin];
-				return { node: opts.node?.(step) ?? b.node, run: opts.run?.(step) ?? b.run };
+				return { node: opts.node?.(step) ?? b.node, run: opts.run?.(step) ?? b.run, poll: b.poll };
 			},
 			fileLocal: async (ref) => `/mirror/p/${ref.folderPath}/${ref.name}`,
 			runStep: async ({ step, loaded, inputs, outputDir }) => {
 				ran.push(step.nodeId);
-				return core.runPluginContract({ node: loaded.node, run: loaded.run, pluginCtx: { ...host.pluginCtx, stepId: step.nodeId }, runId: 'worker', inputs, params: step.params, description: { typeOfFile: harness.TYPE_OF_FILE }, outputDir });
+				return core.runPluginContractOutputs({ node: loaded.node, run: loaded.run, poll: loaded.poll, pluginCtx: { ...host.pluginCtx, stepId: step.nodeId }, runId: 'worker', inputs, params: step.params, description: { typeOfFile: harness.TYPE_OF_FILE }, outputDir });
 			},
 			isFile: (p) => host.pluginCtx.fs.existsFile(p),
 			copyFile: (from, to) => host.pluginCtx.fs.copy(from, to),
@@ -141,6 +141,20 @@ export default async function playgroundTaskCase(t) {
 		const outcome = await pg.executePlaygroundTask(pg.parsePlaygroundPayload(PAYLOAD()).payload, 7, deps);
 		expectEqual('playground: файл ctx.output — в папке запуска, без копии', outcome.byNode, [{ nodeId: 'n2', path: '/mirror/p/Сценарий/run/n2_a.mp4' }]);
 		expectEqual('playground: файл выхода записан', host.files.get('/mirror/p/Сценарий/run/n2_a.mp4'), 'видео из horizontal');
+	}
+
+	// Нода сервиса может отдать больше одного выхода: на заливку идут оба, связь читает первый.
+	{
+		const multi = depsOf({
+			node: (step) => step.nodeId === 'n2' ? { ...txt2string.node, outputs: [...txt2string.node.outputs, { id: 'subtitles', type: 'file', label: 'SRT' }] } : undefined,
+			run: (step) => step.nodeId === 'n2' ? async () => ({ text: ['horizontal'], subtitles: ['1\n00:00:00,000 --> 00:00:01,000\nТест'] }) : undefined,
+		});
+		const outcome = await pg.executePlaygroundTask(pg.parsePlaygroundPayload(PAYLOAD()).payload, 7, multi.deps);
+		expectEqual('playground: все выходы ноды залиты', outcome.byNode, [
+			{ nodeId: 'n2', path: '/mirror/p/Сценарий/run/n2.txt' },
+			{ nodeId: 'n2', path: '/mirror/p/Сценарий/run/n2_2.txt' },
+		]);
+		expectEqual('playground: содержимое второго выхода не потеряно', multi.host.files.get('/mirror/p/Сценарий/run/n2_2.txt'), '1\n00:00:00,000 --> 00:00:01,000\nТест');
 	}
 
 	notes.push('playground-task: вид задачи, нагрузка, набор (pinned/current задачи), fileInfo → txt2string, заливка по upload, отчёты, ошибка шага, services');

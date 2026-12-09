@@ -1044,7 +1044,9 @@ export const vault = {
 	 * выбрана учётка, которой на этой машине не существует».
 	 */
 	async account(slug: string, label: string, taskId: string | null = null): Promise<VaultAccountMeta> {
-		const found = (await vault.list(slug, taskId)).find((a) => a.label === label);
+		const list = (await vault.list(slug, taskId)).filter((a) => a.label === label);
+		// Под задачей сначала её копия: беззадачная с той же меткой может иметь другой baseUrl.
+		const found = (taskId ? list.find((a) => a.taskId === taskId) : undefined) ?? list[0];
 		if (!found) throw new Error(`Учётки «${label}» для сервиса «${slug}» нет на этой машине`);
 		return found;
 	},

@@ -407,7 +407,13 @@ export interface ContractRunArgs {
  * (`runPluginV2` — входы и параметры из `execObj`), и шаг задачи «Плейграунда»
  * (runPlaygroundTask.ts — входы и параметры из нагрузки сайта как есть).
  */
-export async function runPluginContract({ node, run, poll, pluginCtx, runId, inputs, params, description = {}, saveToLinks = {}, isTerminal = false, outputDir }: ContractRunArgs): Promise<unknown[]> {
+/** Старый вход графа программы: наружу по-прежнему идёт только первый выход ноды. */
+export async function runPluginContract(args: ContractRunArgs): Promise<unknown[]> {
+	return outputOfV2(await runPluginContractOutputs(args), args.node);
+}
+
+/** Все выходы для машинной задачи «Плейграунда» (например, HeyGen: видео + SRT). */
+export async function runPluginContractOutputs({ node, run, poll, pluginCtx, runId, inputs, params, description = {}, saveToLinks = {}, isTerminal = false, outputDir }: ContractRunArgs): Promise<RunOutputs> {
 	// Своя временная папка шага: сюда плагин кладёт выходные файлы (на сайте — то же).
 	const { fs, paths } = pluginCtx;
 	const safeStep = String(pluginCtx.stepId ?? 'step').replace(/[^A-Za-z0-9_.-]/g, '_');
@@ -432,11 +438,14 @@ export async function runPluginContract({ node, run, poll, pluginCtx, runId, inp
 			await sleepServicePoll(delay, pluginCtx.signal);
 			result = await poll({ job: result.pending.job, inputs, params }, ctx);
 		}
-		const output = outputOfV2(result, node);
-		// Выходные файлы во временной папке нужны следующим нодам — тогда папку не трогаем.
-		// Пустую или ненужную (результаты легли по путям `ctx.output`) убираем сразу.
-		keepTmp = output.some((v) => typeof v === 'string' && (v === tmpDir || v.startsWith(`${tmpDir}/`) || v.startsWith(`${tmpDir}\\`)));
-		return output;
+		// Сохраняем прежнюю проверку формы первого выхода, остальные приводим к спискам.
+		outputOfV2(result, node);
+		const outputs: RunOutputs = {};
+		for (const [port, value] of Object.entries(result)) if (value !== undefined) outputs[port] = Array.isArray(value) ? value : [value];
+		const output = Object.values(outputs).flat();
+		// Файл любого выхода в tmp — причина сохранить папку до следующего шага/заливки.
+		keepTmp = output.some((v) => typeof v === 'string' && (v === tmpDir || v.startsWith(tmpDir + '/') || v.startsWith(tmpDir + String.fromCharCode(92))));
+		return outputs;
 	} finally {
 		if (billingJobs.length > 0) {
 			const taskId = typeof description.dbItemId === 'string' && description.dbItemId ? description.dbItemId : null;

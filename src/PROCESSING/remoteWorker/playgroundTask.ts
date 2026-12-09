@@ -8,7 +8,7 @@
 // design.md, Д2 (`lib/playground/machine-payload.ts` там). Шаги — плагины v2: `run.js` получает
 // ровно те `inputs`/`params`, что получил бы на сервере сайта.
 
-import type { NodeDescription, PollFn, RunFn, RunInputs, RunParams } from '@kit/plugin/contract';
+import type { NodeDescription, PollFn, RunFn, RunInputs, RunOutputs, RunParams } from '@kit/plugin/contract';
 import type { MachineContext } from '@kit/plugin/define';
 import { toLogicalPath } from './logicalPath';
 
@@ -127,7 +127,7 @@ export interface PlaygroundDeps {
 	/** Временная папка задачи — выходы шагов без заливки. */
 	tmpFolder: string;
 	/** Исполнить шаг: пул, ctx, `run` (`runPluginContract`). Выход — первый выход ноды. */
-	runStep(args: { step: PlaygroundTaskStep; loaded: LoadedStep; inputs: RunInputs; outputDir: { dir: string; prefix: string } }): Promise<unknown[]>;
+	runStep(args: { step: PlaygroundTaskStep; loaded: LoadedStep; inputs: RunInputs; outputDir: { dir: string; prefix: string } }): Promise<RunOutputs>;
 	isFile(path: string): Promise<boolean>;
 	copyFile(from: string, to: string): Promise<void>;
 	writeText(path: string, text: string): Promise<void>;
@@ -233,15 +233,18 @@ export async function executePlaygroundTask(payload: PlaygroundTaskPayload, setN
 				inputs[port] = values;
 			}
 			deps.report(step.nodeId, 'running');
-			const output = await deps.runStep({
+			const outputs = await deps.runStep({
 				step,
 				loaded: own,
 				inputs,
 				outputDir: { dir: step.upload ? deps.runFolder : deps.tmpFolder, prefix: safe(step.nodeId) },
 			});
-			results.set(step.nodeId, asValues(output));
+			// Связь step без порта — первый выход; на заливку идут все объявленные.
+			const firstPort = own.node.outputs[0]?.id;
+			results.set(step.nodeId, asValues(firstPort ? (outputs[firstPort] ?? []) : []));
 			if (step.upload) {
-				for (const path of await uploadFiles(step, output, deps)) {
+				const all = own.node.outputs.flatMap((port) => outputs[port.id] ?? []);
+				for (const path of await uploadFiles(step, all, deps)) {
 					files.push(path);
 					byNode.push({ nodeId: step.nodeId, path });
 				}

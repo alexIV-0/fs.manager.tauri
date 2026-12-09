@@ -485,7 +485,9 @@ fn human_bytes(b: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{read_capped_text, MAX_RESPONSE_BYTES};
+    use super::{
+        public_external_ip, read_capped_text, validate_external_download, MAX_RESPONSE_BYTES,
+    };
 
     /// Собирает `reqwest::Response` из готовых байт, без сети.
     fn ответ(bytes: Vec<u8>) -> reqwest::Response {
@@ -545,5 +547,29 @@ mod tests {
             .await
             .unwrap();
         assert!(body.contains('a'));
+    }
+
+    #[test]
+    fn внешняя_загрузка_не_пускает_частные_ip() {
+        assert!(!public_external_ip("127.0.0.1".parse().unwrap()));
+        assert!(!public_external_ip("10.2.3.4".parse().unwrap()));
+        assert!(!public_external_ip("100.100.0.1".parse().unwrap()));
+        assert!(!public_external_ip("::1".parse().unwrap()));
+        assert!(!public_external_ip("fd00::1".parse().unwrap()));
+        assert!(public_external_ip("93.184.216.34".parse().unwrap()));
+        assert!(public_external_ip("2606:4700::6810:84e5".parse().unwrap()));
+    }
+
+    #[tokio::test]
+    async fn внешняя_загрузка_только_https_и_без_локального_адреса() {
+        assert!(validate_external_download("http://93.184.216.34/x")
+            .await
+            .is_err());
+        assert!(validate_external_download("https://127.0.0.1/x")
+            .await
+            .is_err());
+        assert!(validate_external_download("https://localhost/x")
+            .await
+            .is_err());
     }
 }
