@@ -84,6 +84,12 @@
 
 **Грабли.** Вынесены в `src/NODE_WIN/CLAUDE.md` — отложенный каскад, `useUpdateNodeInternals`, мерцание от `box-shadow`, рамка мультивыделения.
 
+**Пресеты** (`layout/PresetsModal.tsx`, с 2026-12 — `openspec/changes/add-preset-library`; договор с сайтом — `innovation-hub/openspec/changes/add-preset-library`). Три вкладки:
+- «На этом компьютере» — файлы графа окна нод в `<userData>/pressets` (как было); импорт принимает и файл сайта `yuver-preset`, экспорт — «Выгрузить для сайта».
+- «Библиотека» (`layout/presets/LibraryPresetsTab.tsx`) — пресеты библиотеки сайта, к которой подключён токен программы (команда или сайт): дерево папок, «Применить» (ноды проекта `mainSearch`/`description` остаются), «Добавить», «Черновиком», «Выгрузить». Запросы — Rust (`commands/preset_commands.rs`, `storage_presets_*` → `/api/storage/v1/presets/**`), токен в окно не попадает; ответы и отказы разбирает `src/Utils/presetApi.ts`.
+- «Черновики» (`layout/presets/DraftsTab.tsx`, `src/Utils/scenarioDrafts.ts`) — копии пресетов в `<userData>/scenario-drafts/<id>/` вне зеркала: Play и сохранение как у проекта, в облако не уходят; в заголовке окна — «Черновик: <имя>».
+«В библиотеку» (`layout/presets/LibrarySaveDialog.tsx`) — весь граф или выделенное новым пресетом (папка, «публичный») или новой версией пресета черновика. Формат библиотеки — граф «Плейграунда»; перевод туда и обратно — чистый `src/Utils/playgroundGraph.ts` (переносятся только ноды плагинов v2, значения полей — `fieldValuesOf` из `runPluginV2.ts`, остальное — отчётом до действия), файл — `src/Utils/presetFile.ts` (копия формата сайта, правится в обоих местах). Проверка круга — `scripts/plugin-cases/playground-graph.mjs` в `plugins:check`.
+
 Про отложенный каскад отдельно: после мутации графа каскад нельзя звать сразу — `getNode` ещё отдаёт прежнее состояние и откатывает только что выбранное значение. Раньше это лечили россыпью `setTimeout(…, 0)` по хукам, рёбрам и контролам (22 точки, каждая со своим объяснением или без него). С 2026-09-17 дверь одна — `src/NODE_WIN/utils/afterFlowCommit.ts`; причина написана там, а строка `B1` в `npm run audit:check` сторожит, чтобы отложенный каскад мимо неё не завёлся снова.
 
 ## 3. Окно логов ✅

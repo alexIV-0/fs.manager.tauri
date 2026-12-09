@@ -110,7 +110,7 @@ export default async function playgroundTaskCase(t) {
 		expectEqual('playground: задача без набора — ошибка', noSet.status, 'error');
 	}
 
-	// ── 2.4 Ошибка шага останавливает цепочку; поле учётки сервиса — отказ до запуска ──
+	// ── 2.4 Ошибка шага останавливает цепочку; services исполняются после гейта runTask ──
 	{
 		const { deps, reports, ran } = depsOf({
 			run: (step) => (step.nodeId === 'n1' ? async () => { throw new Error('ffmpeg exited with code 1'); } : undefined),
@@ -123,7 +123,7 @@ export default async function playgroundTaskCase(t) {
 			node: (step) => (step.nodeId === 'n2' ? { ...txt2string.node, fields: [...txt2string.node.fields, { id: 'account', kind: 'select', optionsFrom: 'services:heygen', label: 'A' }] } : undefined),
 		});
 		const out2 = await pg.executePlaygroundTask(pg.parsePlaygroundPayload(PAYLOAD()).payload, 7, withService.deps);
-		expectEqual('playground: поле services:<слаг> — ошибка до запуска', [out2.status, /services:heygen/.test(out2.error ?? ''), withService.ran], ['error', true, []]);
+		expectEqual('playground: поле services:<слаг> больше не запрещено ядром', [out2.status, withService.ran], ['done', ['n1', 'n2']]);
 	}
 
 	// ── Шаг с upload и файловым выходом: ctx.output кладёт файл прямо в папку запуска ──

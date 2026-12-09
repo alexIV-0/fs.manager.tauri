@@ -95,7 +95,7 @@ export function useResolveOptions(propertyId?: string) {
 						const slug = servicesMatch[1].trim();
 						if (!slug) return [];
 						try {
-							const list = unwrap(await commands.vaultList(slug));
+							const list = unwrap(await commands.vaultList(slug, null));
 							return list.map((a) => a.label);
 						} catch (e) {
 							console.warn(`[#services:${slug}] не удалось получить список учёток:`, e);

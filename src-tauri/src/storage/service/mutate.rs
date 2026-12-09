@@ -43,7 +43,10 @@ impl StorageService {
         if let Some(e) = self
             .with_sync({
                 let loc = loc.clone();
-                move |s| s.index.entry_by_path(&loc.project_id, &loc.folder_path, &loc.name)
+                move |s| {
+                    s.index
+                        .entry_by_path(&loc.project_id, &loc.folder_path, &loc.name)
+                }
             })
             .await?
         {
@@ -60,7 +63,8 @@ impl StorageService {
             .map_err(|e| e.to_string())?;
 
         let id = file.id.clone();
-        self.with_sync(move |s| s.index.upsert_from_file(&file)).await?;
+        self.with_sync(move |s| s.index.upsert_from_file(&file))
+            .await?;
         std::fs::create_dir_all(path)
             .map_err(|e| format!("create_dir_all {}: {e}", path.display()))?;
         self.emit_changed(&[path.to_string_lossy().to_string()]);
@@ -175,7 +179,10 @@ impl StorageService {
         let entry = self
             .with_sync({
                 let loc = loc.clone();
-                move |s| s.index.entry_by_path(&loc.project_id, &loc.folder_path, &loc.name)
+                move |s| {
+                    s.index
+                        .entry_by_path(&loc.project_id, &loc.folder_path, &loc.name)
+                }
             })
             .await?
             .ok_or_else(|| format!("Записи нет в каталоге: {}", path.display()))?;
@@ -248,7 +255,9 @@ impl StorageService {
         }
 
         match paths::classify(&root, &self.dirs(), path) {
-            Some(crate::storage::MirrorNode::Folder { folder_path, .. }) if folder_path.is_empty() => {
+            Some(crate::storage::MirrorNode::Folder { folder_path, .. })
+                if folder_path.is_empty() =>
+            {
                 return Err("Проект удаляется отдельной командой, а не как папка".into())
             }
             Some(crate::storage::MirrorNode::Folder { .. }) => {}
@@ -269,7 +278,10 @@ impl StorageService {
         let entry = self
             .with_sync({
                 let loc = loc.clone();
-                move |s| s.index.entry_by_path(&loc.project_id, &loc.folder_path, &loc.name)
+                move |s| {
+                    s.index
+                        .entry_by_path(&loc.project_id, &loc.folder_path, &loc.name)
+                }
             })
             .await?;
 
@@ -580,14 +592,18 @@ impl StorageService {
                     name: entry.name.clone(),
                 };
                 // Путь на диске нужен `delete_online`: он уносит и локальную копию.
-                let local = paths::mirror_path(&root, &dirs, &project_id, &entry.folder_path, &entry.name)
-                    .unwrap_or_else(|| path.join(&entry.name));
+                let local =
+                    paths::mirror_path(&root, &dirs, &project_id, &entry.folder_path, &entry.name)
+                        .unwrap_or_else(|| path.join(&entry.name));
 
                 if let Err(e) = self.delete_online(&loc, &entry, &local).await {
                     // Записываем всё, включая папку `options`: «что именно осталось» —
                     // это ответ на вопрос «почему проект ещё виден на сайте».
                     refused.insert(logical.clone());
-                    skipped.push(PurgeSkipped { path: logical, error: e });
+                    skipped.push(PurgeSkipped {
+                        path: logical,
+                        error: e,
+                    });
                 }
             }
         }
@@ -611,7 +627,8 @@ impl StorageService {
         let mut local_kept: Option<String> = None;
         let blocked = skipped.iter().any(|s| !s.error.starts_with("forbidden"));
         if blocked {
-            local_kept = Some("в облаке удалилось не всё — папку оставили, попробуйте ещё раз".into());
+            local_kept =
+                Some("в облаке удалилось не всё — папку оставили, попробуйте ещё раз".into());
         } else if path.exists() {
             match remove_path(path) {
                 Ok(_) => local_removed = true,
@@ -726,7 +743,11 @@ impl StorageService {
         let old_str = project_path.to_string_lossy().to_string();
         // Переехать каталог мог и не успеть (идёт передача, место занято) — тогда
         // он там, где лежал, и переедет на следующем тике демона.
-        let new_str = if let Some(c) = self.dir_conflicts().into_iter().find(|c| c.project_id == project_id) {
+        let new_str = if let Some(c) = self
+            .dir_conflicts()
+            .into_iter()
+            .find(|c| c.project_id == project_id)
+        {
             return Err(format!(
                 "Проект переименован на сайте, но папка не переехала: {} уже существует. \
                  Освободите место — папка переедет сама.",
@@ -734,7 +755,9 @@ impl StorageService {
             ));
         } else {
             let pid = project_id.clone();
-            let stored = self.with_sync(move |s| Ok(s.index.project_dirs()?.remove(&pid))).await?;
+            let stored = self
+                .with_sync(move |s| Ok(s.index.project_dirs()?.remove(&pid)))
+                .await?;
             stored
                 .map(|(c, p)| root.join(c).join(p).to_string_lossy().to_string())
                 .unwrap_or_else(|| old_str.clone())
@@ -802,7 +825,10 @@ impl StorageService {
         let entry = self
             .with_sync({
                 let loc = loc.clone();
-                move |s| s.index.entry_by_path(&loc.project_id, &loc.folder_path, &loc.name)
+                move |s| {
+                    s.index
+                        .entry_by_path(&loc.project_id, &loc.folder_path, &loc.name)
+                }
             })
             .await?
             .ok_or_else(|| format!("Записи нет в каталоге: {}", path.display()))?;
@@ -937,7 +963,9 @@ impl StorageService {
             Some(crate::storage::MirrorNode::Client { .. }) => {
                 return Err("Папка пользователя переименовывается на сайте".into())
             }
-            Some(crate::storage::MirrorNode::Folder { folder_path, .. }) if folder_path.is_empty() => {
+            Some(crate::storage::MirrorNode::Folder { folder_path, .. })
+                if folder_path.is_empty() =>
+            {
                 return Err(
                     "Проект переименовывается на сайте: его имя хранится в каталоге, \
                      а не в имени папки"
@@ -959,7 +987,10 @@ impl StorageService {
         let entry = self
             .with_sync({
                 let loc = loc.clone();
-                move |s| s.index.entry_by_path(&loc.project_id, &loc.folder_path, &loc.name)
+                move |s| {
+                    s.index
+                        .entry_by_path(&loc.project_id, &loc.folder_path, &loc.name)
+                }
             })
             .await?
             .ok_or_else(|| format!("Записи нет в каталоге: {}", path.display()))?;

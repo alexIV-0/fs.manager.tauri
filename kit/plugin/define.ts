@@ -13,7 +13,7 @@
  *   export default defineRun<typeof node>(async ({ inputs, params }, ctx) => { … });
  */
 import type { PluginContext } from '../context';
-import type { NodeDescription, PluginHost, RunFn, SiteContext, UpgradeFn } from './contract';
+import type { NodeDescription, PluginHost, PollFn, RunFn, SiteContext, UpgradeFn } from './contract';
 
 /** Контекст машины: всё, что есть на сайте, плюс возможности программы (v1 ctx). */
 export type MachineContext = SiteContext & {
@@ -68,6 +68,19 @@ export function defineRun<N extends { hosts: readonly PluginHost[] } = { hosts: 
 ): RunFn<ContextFor<N['hosts']> & SiteContext>;
 export function defineRun(a: unknown, b?: unknown): unknown {
 	return typeof a === 'function' ? a : b;
+}
+
+/**
+ * Объявить `poll` — второй экспорт run.js (openspec/changes/add-plugin-service-calls): опрос
+ * долгой работы внешнего сервиса по номеру из ответа «в работе» (`RunPending`). `ctx` — как у
+ * `run` того же описания:
+ *
+ *   export const poll = definePoll<typeof node>(async ({ job, inputs, params }, ctx) => …);
+ */
+export function definePoll<N extends { hosts: readonly PluginHost[] } = { hosts: readonly ['site'] }>(
+	poll: PollFn<ContextFor<N['hosts']> & SiteContext>,
+): PollFn<ContextFor<N['hosts']> & SiteContext> {
+	return poll;
 }
 
 /** Объявить `upgrade` (экспорт `upgrade` из node.ts → node.js): только для проверки типов. */

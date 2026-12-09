@@ -21,14 +21,14 @@
 // Остальное (пул ресурсов, события лог-окна, проверка выходов, цена) — общее с v1 и
 // живёт в processItem.
 
-import type { FieldValue, NodeDescription, NodeField, RunFn, RunInputs, RunOutputs, RunParams } from '@kit/plugin/contract';
+import { isRunPending, type FieldValue, type NodeDescription, type NodeField, type PollFn, type RunFn, type RunInputs, type RunOutputs, type RunParams, type RunResult } from '@kit/plugin/contract';
 import type { MachineContext } from '@kit/plugin/define';
 import { effectiveParams } from '@kit/plugin/fields';
 import { baseName, extName } from '@kit/utils/fileName';
 import { convertTimecodeToSeconds } from '@kit/utils/timecode';
 import { isAbsolute, join } from '@plugin-api/path';
 import type { PluginContext } from '@/PluginAPI/host';
-import { createMachineContext } from '@/PluginAPI/machineContext';
+import { createMachineContext, type MachineUsageJob } from '@/PluginAPI/machineContext';
 import { repeatAddId } from '@/Utils/pluginNodeV2';
 import { nanoid } from 'nanoid';
 
@@ -213,6 +213,8 @@ export interface RunV2Args {
 	execObj: Record<string, any>;
 	node: NodeDescription;
 	run: RunFn<MachineContext>;
+	/** Второй экспорт run.js — опрос долгой работы сервиса. */
+	poll?: PollFn<MachineContext>;
 	pluginCtx: PluginContext;
 	runId: string;
 	/**
@@ -259,6 +261,28 @@ export interface CallArgsV2 {
 	mediaLinks: Record<string, string>;
 }
 
+/**
+ * Собственные значения полей ноды из графа (`execObj[id]`, без связей) — к виду полей, плюс
+ * значения независимых свойств (`customInputs`). Одна функция на запуск (`callArgsV2`) и на
+ * перенос графа в «Плейграунд» (`src/Utils/playgroundGraph.ts`, add-preset-library design Д2):
+ * что видит плагин при запуске, то и уходит в пресет.
+ */
+export function fieldValuesOf(execObj: Record<string, any>, node: NodeDescription, description: Record<string, any> = {}): Record<string, FieldValue> {
+	const values: Record<string, FieldValue> = {};
+	for (const field of node.fields) {
+		const value = fromGraph(field, execObj[field.id], description);
+		if (value !== undefined) values[field.id] = value;
+	}
+	if (node.customInputs?.length) {
+		for (const [key, value] of Object.entries(execObj)) {
+			if (!isCustomKey(key, node)) continue;
+			const param = customParam(value);
+			if (param !== undefined) values[key] = param;
+		}
+	}
+	return values;
+}
+
 /** Входы и параметры для `run` — отдельно, чтобы их было видно в журнале и проверке. */
 export function callArgsV2(execObj: Record<string, any>, node: NodeDescription, description: Record<string, any> = {}): CallArgsV2 {
 	const imported: Record<string, unknown> = execObj.import ?? {};
@@ -286,6 +310,7 @@ export function callArgsV2(execObj: Record<string, any>, node: NodeDescription, 
 		}
 	}
 
+	const own = fieldValuesOf(execObj, node, description);
 	const raw: Record<string, FieldValue> = {};
 	const saveToLinks: Record<string, string[]> = {};
 	// Связь в поле `linkList` плагин читает как `inputs.<id>` — тот же ключ, что у порта.
@@ -299,13 +324,13 @@ export function callArgsV2(execObj: Record<string, any>, node: NodeDescription, 
 			// у v1), а не замена самих частей: их по-прежнему берут из графа.
 			const links = inputList(connected);
 			if (links.length) saveToLinks[field.id] = links;
-			value = fromGraph(field, execObj[field.id], description);
+			value = own[field.id];
 		} else if (field.linkList) {
 			// Связь списком — отдельно от собственного значения (как `import.<id>` у v1):
 			// папка поиска приходит в `inputs.<id>`, части поля остаются в `params.<id>`.
 			const links = inputList(connected);
 			if (links.length) inputLinks[field.id] = links;
-			value = fromGraph(field, execObj[field.id], description);
+			value = own[field.id];
 		} else if (field.kind === 'text' && field.fromFile === 'name' && connected.length > 0) {
 			// Файл в текстовом поле — его имя без расширения; текст — как есть.
 			value = nameFromLinks(connected);
@@ -313,20 +338,18 @@ export function callArgsV2(execObj: Record<string, any>, node: NodeDescription, 
 			// Видео или звук в поле таймкода — его длительность. getInfo асинхронный, поэтому
 			// подставляет её runPluginV2; до того — собственное значение поля.
 			mediaLinks[field.id] = mediaPath(connected)!;
-			value = fromGraph(field, execObj[field.id], description);
+			value = own[field.id];
 		} else {
 			const linked = connected.length > 0 ? fromConnection(field, connected) : undefined;
-			value = linked !== undefined ? linked : fromGraph(field, execObj[field.id], description);
+			value = linked !== undefined ? linked : own[field.id];
 		}
 		if (value !== undefined) raw[field.id] = value;
 	}
 	if (node.customInputs?.length) {
-		for (const [key, value] of Object.entries(execObj)) {
-			if (!isCustomKey(key, node)) continue;
-			// Как _item[label] у v1: у Link здесь место значения ('' / accepted type), а
-			// inputs[label] затем перекрывает его. Это сохраняет и порядок ключей aeInput.
-			const param = customParam(value);
-			if (param !== undefined) raw[key] = param;
+		// Как _item[label] у v1: у Link здесь место значения ('' / accepted type), а
+		// inputs[label] затем перекрывает его. Это сохраняет и порядок ключей aeInput.
+		for (const key of Object.keys(execObj)) {
+			if (isCustomKey(key, node) && own[key] !== undefined) raw[key] = own[key];
 		}
 	}
 	// Поля `linkList` отдают связь под своим id — как порты; порт с тем же id запрещён описанием.
@@ -346,7 +369,7 @@ export function outputOfV2(outputs: RunOutputs, node: NodeDescription): unknown[
 	return Array.isArray(value) ? value : [value];
 }
 
-export async function runPluginV2({ execObj, node, run, pluginCtx, runId, description = {} }: RunV2Args): Promise<unknown[]> {
+export async function runPluginV2({ execObj, node, run, poll, pluginCtx, runId, description = {} }: RunV2Args): Promise<unknown[]> {
 	const { inputs, params, saveToLinks, mediaLinks } = callArgsV2(execObj, node, description);
 	// Медиафайл в поле таймкода — его длительность. Поле скрыто условием — в params его нет, не трогаем.
 	for (const [id, file] of Object.entries(mediaLinks)) {
@@ -355,12 +378,14 @@ export async function runPluginV2({ execObj, node, run, pluginCtx, runId, descri
 		if (!(typeof seconds === 'number' && seconds > 0)) throw new Error(`Не удалось узнать длительность файла «${file}» для поля «${id}»`);
 		params[id] = seconds;
 	}
-	return runPluginContract({ node, run, pluginCtx, runId, inputs, params, description, saveToLinks, isTerminal: Boolean(execObj.isTerminal) });
+	return runPluginContract({ node, run, poll, pluginCtx, runId, inputs, params, description, saveToLinks, isTerminal: Boolean(execObj.isTerminal) });
 }
 
 export interface ContractRunArgs {
 	node: NodeDescription;
 	run: RunFn<MachineContext>;
+	/** `pending` без poll — ошибка хозяина «плагин не умеет ждать». */
+	poll?: PollFn<MachineContext>;
 	pluginCtx: PluginContext;
 	runId: string;
 	/** Входы и параметры уже в виде договора — как их получает `run.js` на сайте. */
@@ -382,7 +407,7 @@ export interface ContractRunArgs {
  * (`runPluginV2` — входы и параметры из `execObj`), и шаг задачи «Плейграунда»
  * (runPlaygroundTask.ts — входы и параметры из нагрузки сайта как есть).
  */
-export async function runPluginContract({ node, run, pluginCtx, runId, inputs, params, description = {}, saveToLinks = {}, isTerminal = false, outputDir }: ContractRunArgs): Promise<unknown[]> {
+export async function runPluginContract({ node, run, poll, pluginCtx, runId, inputs, params, description = {}, saveToLinks = {}, isTerminal = false, outputDir }: ContractRunArgs): Promise<unknown[]> {
 	// Своя временная папка шага: сюда плагин кладёт выходные файлы (на сайте — то же).
 	const { fs, paths } = pluginCtx;
 	const safeStep = String(pluginCtx.stepId ?? 'step').replace(/[^A-Za-z0-9_.-]/g, '_');
@@ -390,17 +415,70 @@ export async function runPluginContract({ node, run, pluginCtx, runId, inputs, p
 	await fs.mkdir(tmpDir);
 
 	let keepTmp = false;
+	const billingJobs: MachineUsageJob[] = [];
+	// Локальный Play — отдельный отчёт на запуск шага, не общее имя полосы processing.
+	const localUsageRunId = `plugin:${nanoid(24)}`;
 	try {
-		const ctx = createMachineContext(pluginCtx, tmpDir, { node, description, params, saveToLinks, isTerminal, outputDir });
-		const outputs = await run({ inputs, params }, ctx);
-		const output = outputOfV2(outputs, node);
+		const ctx = createMachineContext(pluginCtx, tmpDir, { node, description, params, inputs, saveToLinks, isTerminal, outputDir, billingJobs });
+		const started = Date.now();
+		let result: RunResult = await run({ inputs, params }, ctx);
+		while (isRunPending(result)) {
+			if (!poll) throw new Error(`Плагин ${node.id}@${node.line} ответил «в работе», но не умеет ждать: нет export poll`);
+			if (Date.now() - started >= 2 * 60 * 60 * 1000) throw new Error(`Сервис не ответил за 2 часа (работа ${result.pending.job})`);
+			ctx.progress(result.pending.stage ?? 'ждём сервис');
+			const delay = typeof result.pending.afterSec === 'number' && Number.isFinite(result.pending.afterSec)
+				? Math.min(3600, Math.max(0, result.pending.afterSec))
+				: 15;
+			await sleepServicePoll(delay, pluginCtx.signal);
+			result = await poll({ job: result.pending.job, inputs, params }, ctx);
+		}
+		const output = outputOfV2(result, node);
 		// Выходные файлы во временной папке нужны следующим нодам — тогда папку не трогаем.
 		// Пустую или ненужную (результаты легли по путям `ctx.output`) убираем сразу.
 		keepTmp = output.some((v) => typeof v === 'string' && (v === tmpDir || v.startsWith(`${tmpDir}/`) || v.startsWith(`${tmpDir}\\`)));
 		return output;
 	} finally {
+		if (billingJobs.length > 0) {
+			const taskId = typeof description.dbItemId === 'string' && description.dbItemId ? description.dbItemId : null;
+			try {
+				await pluginCtx.invoke('vault_report_usage', {
+					taskId,
+					runId: taskId ? null : localUsageRunId,
+					entries: [],
+					jobs: billingJobs,
+				});
+			} catch (e) {
+				// IPC уже сохранил недошедший отчёт в pending-usage.json; шаг из-за учёта не портим.
+				pluginCtx.log('warn', `отчёт о работах сервиса не ушёл, сохранён для повтора: ${e instanceof Error ? e.message : String(e)}`);
+			}
+		}
 		if (!keepTmp) {
 			await fs.remove(tmpDir).catch((e: unknown) => pluginCtx.log('warn', `временная папка шага не убрана: ${tmpDir} (${e instanceof Error ? e.message : String(e)})`));
 		}
 	}
+}
+
+/** Не импортируем runtime host.ts ради класса: harness и так знает HostAbortError по полям. */
+function serviceAbortError(): Error {
+	return Object.assign(new Error('Остановлено во время ожидания сервиса'), { name: 'HostAbortError', hostAborted: true });
+}
+
+/** Пауза опроса слышит «Стоп» сразу, а не после afterSec. */
+function sleepServicePoll(seconds: number, signal: AbortSignal): Promise<void> {
+	if (signal.aborted) return Promise.reject(serviceAbortError());
+	return new Promise((resolve, reject) => {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const done = () => {
+			if (timer !== undefined) clearTimeout(timer);
+			signal.removeEventListener('abort', aborted);
+			resolve();
+		};
+		const aborted = () => {
+			if (timer !== undefined) clearTimeout(timer);
+			signal.removeEventListener('abort', aborted);
+			reject(serviceAbortError());
+		};
+		timer = setTimeout(done, Math.max(0, seconds * 1000));
+		signal.addEventListener('abort', aborted, { once: true });
+	});
 }

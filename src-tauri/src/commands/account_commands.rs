@@ -186,7 +186,10 @@ pub fn account_add_channel(
         return Err("channel must be a JSON object".into());
     }
     let new_id = channel.get("id").cloned();
-    let new_user = channel.get("username").and_then(|v| v.as_str()).map(str::to_string);
+    let new_user = channel
+        .get("username")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
 
     let path = platform_file(&app, &main_folder_name, &platform)?;
     let mut accounts = read_accounts(&path);
@@ -205,7 +208,10 @@ pub fn account_add_channel(
     let pos = arr.iter().position(|c| {
         let same_id = new_id.is_some() && c.get("id") == new_id.as_ref();
         let same_user = new_user.is_some()
-            && c.get("username").and_then(|v| v.as_str()).map(str::to_string) == new_user;
+            && c.get("username")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+                == new_user;
         same_id || same_user
     });
     match pos {

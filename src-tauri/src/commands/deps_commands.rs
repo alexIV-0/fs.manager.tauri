@@ -414,7 +414,9 @@ fn extract_binary_from_zip(zip_path: &Path, target: &str, dest: &Path) -> Result
 #[cfg(unix)]
 fn set_executable(path: &Path) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
-    let mut perms = std::fs::metadata(path).map_err(|e| e.to_string())?.permissions();
+    let mut perms = std::fs::metadata(path)
+        .map_err(|e| e.to_string())?
+        .permissions();
     perms.set_mode(0o755);
     std::fs::set_permissions(path, perms).map_err(|e| e.to_string())
 }
@@ -635,12 +637,23 @@ pub async fn deps_download_ffmpeg(app: tauri::AppHandle) -> Result<FfmpegInstall
                 continue;
             }
         }
-        let probe_zip_path = if same { ffmpeg_zip.clone() } else { ffprobe_zip.clone() };
+        let probe_zip_path = if same {
+            ffmpeg_zip.clone()
+        } else {
+            ffprobe_zip.clone()
+        };
 
         // 2+3) Распаковка zip и GATE — блокирующие (std::fs + subprocess ffmpeg), поэтому
         // уводим в spawn_blocking, чтобы не подвешивать async-runtime и параллельный IPC
         // (та же причина, что у ffprobe_get_info).
-        emit_progress(&app, "ffmpeg", "extract", "Распаковка и проверка возможностей…", 0, None);
+        emit_progress(
+            &app,
+            "ffmpeg",
+            "extract",
+            "Распаковка и проверка возможностей…",
+            0,
+            None,
+        );
         let (req_c, fz, pz, fmd, fpd, fmb, fpb) = (
             req.clone(),
             ffmpeg_zip.clone(),
@@ -668,7 +681,14 @@ pub async fn deps_download_ffmpeg(app: tauri::AppHandle) -> Result<FfmpegInstall
         let gate = match gate {
             Ok(g) => g,
             Err(e) => {
-                emit_progress(&app, "ffmpeg", "error", &format!("{} ({})", e, src.name), 0, None);
+                emit_progress(
+                    &app,
+                    "ffmpeg",
+                    "error",
+                    &format!("{} ({})", e, src.name),
+                    0,
+                    None,
+                );
                 continue;
             }
         };
@@ -685,8 +705,10 @@ pub async fn deps_download_ffmpeg(app: tauri::AppHandle) -> Result<FfmpegInstall
 
         if result.ok && result.missing_optional.is_empty() {
             // Идеальная сборка (есть всё, включая optional) — фиксируем в dest и выходим.
-            std::fs::copy(&stage_ffmpeg, &ffmpeg_dest).map_err(|e| format!("copy ffmpeg: {}", e))?;
-            std::fs::copy(&stage_ffprobe, &ffprobe_dest).map_err(|e| format!("copy ffprobe: {}", e))?;
+            std::fs::copy(&stage_ffmpeg, &ffmpeg_dest)
+                .map_err(|e| format!("copy ffmpeg: {}", e))?;
+            std::fs::copy(&stage_ffprobe, &ffprobe_dest)
+                .map_err(|e| format!("copy ffprobe: {}", e))?;
             emit_progress(
                 &app,
                 "ffmpeg",
@@ -802,7 +824,9 @@ fn check_model_filename(filename: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_model_filename, extract_binary_from_zip, human_size, parse_capability_names};
+    use super::{
+        check_model_filename, extract_binary_from_zip, human_size, parse_capability_names,
+    };
     use std::io::Write;
     use std::path::PathBuf;
 
@@ -819,7 +843,8 @@ mod tests {
         let f = std::fs::File::create(path).unwrap();
         let mut w = zip::ZipWriter::new(f);
         for (name, data) in entries {
-            w.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+            w.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
             w.write_all(data).unwrap();
         }
         w.finish().unwrap();
@@ -838,7 +863,13 @@ mod tests {
         assert_eq!(std::fs::read(&dest).unwrap(), b"BINARY");
 
         let nested = dir.join("nested.zip");
-        архив(&nested, &[("ffmpeg-7.1/README.txt", b"hi"), ("ffmpeg-7.1/bin/ffmpeg", b"NESTED")]);
+        архив(
+            &nested,
+            &[
+                ("ffmpeg-7.1/README.txt", b"hi"),
+                ("ffmpeg-7.1/bin/ffmpeg", b"NESTED"),
+            ],
+        );
         let dest2 = dir.join("out-nested");
         assert!(extract_binary_from_zip(&nested, "ffmpeg", &dest2).unwrap());
         assert_eq!(std::fs::read(&dest2).unwrap(), b"NESTED");
@@ -855,7 +886,10 @@ mod tests {
         архив(&z, &[("readme.txt", b"nothing here")]);
         let dest = dir.join("out");
         assert!(!extract_binary_from_zip(&z, "ffprobe", &dest).unwrap());
-        assert!(!dest.exists(), "файл-пустышка на месте бинаря хуже, чем его отсутствие");
+        assert!(
+            !dest.exists(),
+            "файл-пустышка на месте бинаря хуже, чем его отсутствие"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -889,10 +923,14 @@ Encoders:
             "ggml-../../x.bin",
             "ggml-a/b.bin",
             "ggml-a\\b.bin",
-            "large-v3.bin",   // без префикса
-            "ggml-large-v3",  // без расширения
+            "large-v3.bin",  // без префикса
+            "ggml-large-v3", // без расширения
         ] {
-            assert!(check_model_filename(плохое).is_err(), "пропущено: {}", плохое);
+            assert!(
+                check_model_filename(плохое).is_err(),
+                "пропущено: {}",
+                плохое
+            );
         }
     }
 
@@ -969,7 +1007,14 @@ pub async fn deps_download_whisper_model(
         match download_to(&app, &url, &part, &filename, &format!("⬇️ {}", filename)).await {
             Ok(_) => {
                 std::fs::rename(&part, &dest).map_err(|e| format!("rename: {}", e))?;
-                emit_progress(&app, &filename, "done", &format!("✅ {}", filename), 1, Some(1));
+                emit_progress(
+                    &app,
+                    &filename,
+                    "done",
+                    &format!("✅ {}", filename),
+                    1,
+                    Some(1),
+                );
                 return Ok(dest.to_string_lossy().to_string());
             }
             Err(e) => {
@@ -1013,7 +1058,8 @@ fn tg_server_asset() -> Option<&'static str> {
 }
 
 /// Релиз с собранными бинарями telegram-bot-api (CI-репо tg-bot-api-builds, тег latest).
-const TG_SERVER_RELEASE_BASE: &str = "https://github.com/alexIV-0/tg-bot-api-builds/releases/download/latest";
+const TG_SERVER_RELEASE_BASE: &str =
+    "https://github.com/alexIV-0/tg-bot-api-builds/releases/download/latest";
 
 /// Скачивает бинарь telegram-bot-api под текущую ОС из фиксированного релиза в app_data/bin,
 /// ставит +x и снимает карантин на macOS. Возвращает путь к бинарю.
@@ -1122,9 +1168,15 @@ fn parse_gf_css(css: &str, family: &str) -> Vec<GfFace> {
             continue;
         }
 
-        let italic = value("font-style").map(|v| v.contains("italic")).unwrap_or(false);
+        let italic = value("font-style")
+            .map(|v| v.contains("italic"))
+            .unwrap_or(false);
         let weight = value("font-weight")
-            .and_then(|v| v.split_whitespace().last().and_then(|w| w.parse::<u32>().ok()))
+            .and_then(|v| {
+                v.split_whitespace()
+                    .last()
+                    .and_then(|w| w.parse::<u32>().ok())
+            })
             .unwrap_or(400);
 
         let mut stem = family.to_string();
@@ -1137,7 +1189,11 @@ fn parse_gf_css(css: &str, family: &str) -> Vec<GfFace> {
             stem.push_str(" Italic");
         }
 
-        let ext = if lower.ends_with(".otf") { "otf" } else { "ttf" };
+        let ext = if lower.ends_with(".otf") {
+            "otf"
+        } else {
+            "ttf"
+        };
         let stem = format!("{}|{}", stem, ext);
         if !faces.iter().any(|f| f.stem == stem) {
             faces.push(GfFace { stem, url });
@@ -1181,12 +1237,22 @@ async fn fetch_gf_css(family: &str, axes: &str) -> Result<String, String> {
 /// на неудачу повторяем запрос без осей и берём что есть.
 #[tauri::command]
 #[specta::specta]
-pub async fn deps_download_font(app: tauri::AppHandle, family: String) -> Result<Vec<String>, String> {
+pub async fn deps_download_font(
+    app: tauri::AppHandle,
+    family: String,
+) -> Result<Vec<String>, String> {
     let family = family.trim().to_string();
     check_font_family(&family)?;
 
     let dir = fonts_dir(&app)?;
-    emit_progress(&app, "fonts", "download", &format!("⬇️ {}", family), 0, None);
+    emit_progress(
+        &app,
+        "fonts",
+        "download",
+        &format!("⬇️ {}", family),
+        0,
+        None,
+    );
 
     let css = match fetch_gf_css(&family, "ital,wght@0,400;0,700;1,400;1,700").await {
         Ok(css) => css,
@@ -1206,7 +1272,10 @@ pub async fn deps_download_font(app: tauri::AppHandle, family: String) -> Result
 
     let mut saved: Vec<String> = Vec::new();
     for face in &faces {
-        let (stem, ext) = face.stem.split_once('|').unwrap_or((face.stem.as_str(), "ttf"));
+        let (stem, ext) = face
+            .stem
+            .split_once('|')
+            .unwrap_or((face.stem.as_str(), "ttf"));
         let dest = dir.join(format!("{}.{}", stem, ext));
         if dest.exists() {
             saved.push(dest.to_string_lossy().to_string());
@@ -1295,7 +1364,10 @@ mod tests_fonts {
     fn разбирает_начертания_с_человеческими_именами() {
         let faces = parse_gf_css(CSS, "Roboto");
         let stems: Vec<&str> = faces.iter().map(|f| f.stem.as_str()).collect();
-        assert_eq!(stems, ["Roboto|ttf", "Roboto Bold|ttf", "Roboto Bold Italic|ttf"]);
+        assert_eq!(
+            stems,
+            ["Roboto|ttf", "Roboto Bold|ttf", "Roboto Bold Italic|ttf"]
+        );
         assert!(faces[0].url.ends_with("regular.ttf"));
     }
 

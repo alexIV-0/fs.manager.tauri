@@ -14,12 +14,12 @@
 //   files              — `fs` программы, без ограничений (плагин — полное доверие)
 //   output             — путь результата по полю `saveTo` через движок масок (`outputPath`):
 //                        то, что каждый плагин v1 делал сам (`copyFile`, `join`), теперь здесь
-import type { LogLevel, MediaInfo, NodeDescription, RunParams } from '@kit/plugin/contract';
+import { serviceSlugOf, type LogLevel, type MediaInfo, type NodeDescription, type RunInputs, type RunParams, type ServiceBillingEntry } from '@kit/plugin/contract';
 import type { MachineContext } from '@kit/plugin/define';
 import { DEFAULT_FILE_KINDS } from '@kit/utils/fileName';
 import { createPathForFileByPattern } from '@kit/utils/createPathForFileByPattern';
 import { formatNameByPattern } from '@kit/utils/formatNameByPattern';
-import { dirname, extname, isAbsolute, join } from './path';
+import { dirname, extname, isAbsolute, join, normalize, relative } from './path';
 import type { PluginContext, VideoFileInfo } from './host';
 
 /** Сведения о медиафайле в форме договора — из `ffmpeg.getInfo` программы. */
@@ -47,6 +47,11 @@ function safeName(name: string): string {
 }
 
 /** Что `ctx` знает о шаге: из описания ноды, элемента и параметров запуска. */
+export interface MachineUsageJob extends ServiceBillingEntry {
+	service: string;
+	account: string;
+}
+
 export interface MachineStep {
 	/** Описание ноды: `id` — в строку статуса, поля `saveTo` — для `output`. */
 	node: NodeDescription;
@@ -54,6 +59,10 @@ export interface MachineStep {
 	description: Record<string, any>;
 	/** Параметры запуска — видимые поля (части пути у полей `saveTo`). */
 	params: RunParams;
+	/** Входы шага: bodyFile разрешён только отсюда или из tmp. */
+	inputs: RunInputs;
+	/** Номера работ внешнего сервиса, которые runPluginContract отправит после шага. */
+	billingJobs: MachineUsageJob[];
 	/** Пути, пришедшие связью в поля `saveTo`: id поля → пути (runPluginV2, `callArgsV2`). */
 	saveToLinks: Record<string, string[]>;
 	/** Финальная ли нода в очереди (`execObj.isTerminal` v1). */
@@ -169,6 +178,32 @@ export function createMachineContext(pluginCtx: PluginContext, tmpDir: string, s
 	const { node, description, params, saveToLinks, isTerminal, outputDir } = step;
 	let outputCount = 0;
 	const { fs } = pluginCtx;
+	const taskId = typeof description.dbItemId === 'string' && description.dbItemId.trim() ? description.dbItemId : null;
+	// Метка учётки однозначно связывается с сервисом через описание ноды, а не через
+	// строку, которую плагин мог бы подменить. Значение должно совпасть с полем запуска.
+	const accountServices = new Map<string, string>();
+	for (const field of node.fields) {
+		const slug = serviceSlugOf(field.optionsFrom);
+		const value = params[field.id];
+		if (!slug || typeof value !== 'string' || !value) continue;
+		if (accountServices.has(value) && accountServices.get(value) !== slug) throw new Error(`Метка учётки «${value}» используется разными сервисами ноды`);
+		accountServices.set(value, slug);
+	}
+	const serviceOf = (account: string): string => {
+		const slug = accountServices.get(account);
+		if (!slug) throw new Error('Учётка не выбрана или недоступна');
+		return slug;
+	};
+	const inputPaths = Object.values(step.inputs).flat().filter((v): v is string => typeof v === 'string' && isAbsolute(v));
+	const inside = (file: string, root: string): boolean => {
+		const rel = relative(normalize(root), normalize(file));
+		return rel === '' || (rel !== '..' && !rel.startsWith(`..${root.includes('\\') ? '\\' : '/'}`) && !isAbsolute(rel));
+	};
+	const assertBodyFile = (file: string) => {
+		if (!isAbsolute(file) || (!inside(file, tmpDir) && !inputPaths.some((input) => normalize(input) === normalize(file)))) {
+			throw new Error('services.request: bodyFile вне входов и временной папки');
+		}
+	};
 	/** Строка статуса как у плагинов v1: `<infoText>: [<id>] <текст>`. */
 	const statusText = (text: string) => `${description.infoText ?? ''}: [${node.id}] ${text}`;
 	return {
@@ -238,6 +273,38 @@ export function createMachineContext(pluginCtx: PluginContext, tmpDir: string, s
 			});
 			await fs.mkdir(dirname(target));
 			return target;
+		},
+		services: {
+			request: async (account, req) => {
+				const slug = serviceOf(account);
+				if (req.bodyFile) assertBodyFile(req.bodyFile.path);
+				return (await pluginCtx.invoke('vault_service_request', {
+					...req,
+					taskId,
+					slug,
+					label: account,
+					// Список строит хозяин; одноимённое поле плагина в req перезаписано.
+					allowedPaths: [tmpDir, ...inputPaths],
+				})) as Awaited<ReturnType<MachineContext['services']['request']>>;
+			},
+			download: async (url, name) => {
+				let parsed: URL;
+				try { parsed = new URL(url); } catch { throw new Error('services.download: странный адрес'); }
+				if (parsed.protocol !== 'https:') throw new Error('services.download: только https');
+				const target = join(tmpDir, safeName(name || parsed.pathname.split('/').pop() || 'download'));
+				// externalOnly в http_download: DNS/IP и каждый redirect проверяет Rust.
+				await pluginCtx.http.download(url, target, { externalOnly: true, nodeId: pluginCtx.stepId, statusText: statusText('скачивание результата') });
+				return target;
+			},
+			billing: (account, entries) => {
+				const service = serviceOf(account);
+				for (const entry of entries) {
+					if (typeof entry.job !== 'string' || !entry.job.trim()) continue;
+					if (step.billingJobs.some((j) => j.service === service && j.account === account && j.job === entry.job)) continue;
+					step.billingJobs.push({ ...entry, job: entry.job.trim(), service, account });
+				}
+			},
+			callbackUrl: null,
 		},
 		machine: pluginCtx,
 		description,

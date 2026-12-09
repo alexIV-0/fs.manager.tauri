@@ -41,7 +41,10 @@ impl StorageService {
                     hydrated: false,
                 });
             }
-            if self.dest_is_up_to_date(src, dest, src_in_mirror, &dest_s).await? {
+            if self
+                .dest_is_up_to_date(src, dest, src_in_mirror, &dest_s)
+                .await?
+            {
                 return Ok(CopyReport {
                     action: CopyAction::SkippedUpToDate,
                     bytes: None,
@@ -129,9 +132,9 @@ impl StorageService {
                 // внедрения). Считаем устаревшей: безопасно и случай редкий.
                 return Ok(false);
             };
-            let Some(e) =
-                s.index
-                    .entry_by_path(&loc.project_id, &loc.folder_path, &loc.name)?
+            let Some(e) = s
+                .index
+                .entry_by_path(&loc.project_id, &loc.folder_path, &loc.name)?
             else {
                 return Ok(false);
             };
@@ -152,4 +155,3 @@ impl StorageService {
         .await
     }
 }
-

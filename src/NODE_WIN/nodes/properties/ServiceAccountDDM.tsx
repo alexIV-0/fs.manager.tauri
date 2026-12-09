@@ -16,6 +16,7 @@
 
 import { DDMProperty } from '@/NODE_WIN/definitions/types';
 import { commands, unwrap } from '@/Utils/specta';
+import { selectedVaultTeam } from '@/Utils/vaultTeam';
 import {
 	SERVICE_ADD_OPTION,
 	SERVICE_REFRESH_OPTION,
@@ -80,7 +81,7 @@ export default function ServiceAccountDDM({ property, onChange }: Props) {
 		if (!slug) return;
 		let alive = true;
 		commands
-			.vaultList(slug)
+			.vaultList(slug, null)
 			.then((r) => {
 				if (alive) setMetas(unwrap(r) as AccountMeta[]);
 			})
@@ -116,7 +117,7 @@ export default function ServiceAccountDDM({ property, onChange }: Props) {
 			// Метку не передаём: сайт присылает все доступные машине учётки сервиса, а
 			// какую взять — решает это самое поле. Иначе не собрать флоу: прогнать
 			// локально тестовым ключом и отправить в работу основным.
-			const report = unwrap(await commands.vaultSyncFromSite([slug], null));
+			const report = unwrap(await commands.vaultSyncFromSite([slug], null, selectedVaultTeam()));
 			setRefreshKey((k) => k + 1);
 			const parts: string[] = [];
 			if (report.issued.length) parts.push(`получено ${report.issued.length}`);

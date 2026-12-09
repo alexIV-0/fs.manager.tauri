@@ -64,10 +64,12 @@ export async function loadV2({ distr, exists }, id, line) {
 	const dir = path.join(distr, `${id}@${line}`);
 	if (!(await exists(path.join(dir, PLUGIN_FILES.run)))) return null;
 	const node = JSON.parse(await fs.readFile(path.join(dir, PLUGIN_FILES.node), 'utf8'));
-	const run = (await import(pathToFileURL(path.join(dir, PLUGIN_FILES.run)).href)).default;
+	const module = await import(pathToFileURL(path.join(dir, PLUGIN_FILES.run)).href);
+	const run = module.default;
+	const poll = typeof module.poll === 'function' ? module.poll : undefined;
 	const upgradeFile = path.join(dir, PLUGIN_FILES.upgrade);
 	const upgrade = (await exists(upgradeFile)) ? (await import(pathToFileURL(upgradeFile).href)).upgrade : null;
-	return { dir, node, run, upgrade };
+	return { dir, node, run, poll, upgrade };
 }
 
 /**
@@ -325,6 +327,7 @@ export async function machineRun(t, opts) {
 			execObj: opts.execObj ?? { import: {} },
 			node: opts.node,
 			run: opts.run,
+			poll: opts.poll,
 			pluginCtx: host.pluginCtx,
 			runId: 'processing',
 			description: opts.description ?? machineDescription(),

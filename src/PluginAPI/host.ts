@@ -427,7 +427,7 @@ export const http = {
 	download(
 		url: string,
 		dest: string,
-		opts: { headers?: [string, string][]; nodeId?: string; statusText?: string } = {},
+		opts: { headers?: [string, string][]; nodeId?: string; statusText?: string; externalOnly?: boolean } = {},
 	): Promise<number> {
 		return invokeHost('http_download', {
 			url,
@@ -435,6 +435,7 @@ export const http = {
 			headers: opts.headers,
 			nodeId: opts.nodeId,
 			statusText: opts.statusText,
+			externalOnly: opts.externalOnly,
 		});
 	},
 };
@@ -1032,8 +1033,8 @@ export type VaultAccountMeta = ContextTypes.VaultAccountMeta;
  */
 export const vault = {
 	/** Учётки сервиса — БЕЗ секретов (метка, источник, адрес, подсказка, срок). */
-	list(slug: string): Promise<VaultAccountMeta[]> {
-		return invokeHost('vault_list', { slug }).then((r) => (Array.isArray(r) ? (r as VaultAccountMeta[]) : []));
+	list(slug: string, taskId: string | null = null): Promise<VaultAccountMeta[]> {
+		return invokeHost('vault_list', { slug, taskId }).then((r) => (Array.isArray(r) ? (r as VaultAccountMeta[]) : []));
 	},
 
 	/**
@@ -1042,8 +1043,8 @@ export const vault = {
 	 * Бросает, если метки нет: это не «работаем без ключа», а «в поле проекта
 	 * выбрана учётка, которой на этой машине не существует».
 	 */
-	async account(slug: string, label: string): Promise<VaultAccountMeta> {
-		const found = (await vault.list(slug)).find((a) => a.label === label);
+	async account(slug: string, label: string, taskId: string | null = null): Promise<VaultAccountMeta> {
+		const found = (await vault.list(slug, taskId)).find((a) => a.label === label);
 		if (!found) throw new Error(`Учётки «${label}» для сервиса «${slug}» нет на этой машине`);
 		return found;
 	},
@@ -1055,8 +1056,8 @@ export const vault = {
 	 * Протухшую копию хост не отдаёт вовсе — бросает. Это не сбой, а штатный конец
 	 * срока: ключ надо запросить у сайта заново.
 	 */
-	getSecret(slug: string, label: string): Promise<Record<string, string>> {
-		return invokeHost('vault_get_secret', { slug, label });
+	getSecret(slug: string, label: string, taskId: string | null = null): Promise<Record<string, string>> {
+		return invokeHost('vault_get_secret', { slug, label, taskId });
 	},
 
 	/**
@@ -1071,8 +1072,8 @@ export const vault = {
 	 * Полей больше одного (OAuth-набор, логин с паролем) — зовите `getSecret` и
 	 * разбирайте карту сами: угадывать «главное» поле здесь нечем.
 	 */
-	async getSecretValue(slug: string, label: string): Promise<string> {
-		const fields = await vault.getSecret(slug, label);
+	async getSecretValue(slug: string, label: string, taskId: string | null = null): Promise<string> {
+		const fields = await vault.getSecret(slug, label, taskId);
 		const values = Object.values(fields ?? {});
 		if (values.length === 1) return values[0];
 		if (values.length === 0) throw new Error(`Учётка '${label}' (${slug}) пуста`);
@@ -1109,9 +1110,23 @@ export const vault = {
 		unpriced: string[];
 		noRate: string[];
 	}> {
-		return invokeHost('vault_report_usage', { taskId, entries });
+		return invokeHost('vault_report_usage', { taskId, runId: null, entries, jobs: [] });
 	},
 };
+
+
+/** Сейф под задачу для плагинов v1: метаданные и секрет ищутся сначала в её копиях. */
+export function vaultOnTask(base: ContextTypes.PluginVaultService, rawTaskId: unknown): ContextTypes.PluginVaultService {
+	const taskId = typeof rawTaskId === 'string' && rawTaskId.trim() ? rawTaskId : null;
+	if (!taskId) return base;
+	return {
+		...base,
+		list: (slug) => base.list(slug, taskId),
+		account: (slug, label) => base.account(slug, label, taskId),
+		getSecret: (slug, label) => base.getSecret(slug, label, taskId),
+		getSecretValue: (slug, label) => base.getSecretValue(slug, label, taskId),
+	};
+}
 
 
 export const telegram = {

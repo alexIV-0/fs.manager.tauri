@@ -9,8 +9,8 @@ use tauri::{Manager, State};
 
 use crate::storage::config::{self, ConnectionConfig};
 use crate::storage::{
-    CopyReport, EnsureResult, EvictionPolicy, EvictionReport, UploadResult, FileState, FolderAggregate, Index, MockApi, Provider, StorageApi,
-    StorageConfig, StorageService, Sync,
+    CopyReport, EnsureResult, EvictionPolicy, EvictionReport, FileState, FolderAggregate, Index,
+    MockApi, Provider, StorageApi, StorageConfig, StorageService, Sync, UploadResult,
 };
 
 /// Одна строка списка: всё, что нужно нарисовать, одним запросом.
@@ -94,7 +94,6 @@ fn remember_mode(app: &tauri::AppHandle, demo: bool) {
 fn open_index(app: &tauri::AppHandle) -> Result<Index, String> {
     Index::open(&config::index_path(&app_data(app)?))
 }
-
 
 // ─── Настройки и подключение ─────────────────────────────────────────────────
 
@@ -416,7 +415,9 @@ pub async fn storage_queue_done(
     out_files_by_node: Option<Vec<crate::storage::types::OutFileByNode>>,
     total_cost: f64,
 ) -> Result<(), String> {
-    state.queue_done(&task_id, out_files, out_files_by_node, total_cost).await
+    state
+        .queue_done(&task_id, out_files, out_files_by_node, total_cost)
+        .await
 }
 
 #[tauri::command]
@@ -453,7 +454,9 @@ pub async fn storage_projects(
     state: State<'_, StorageService>,
     client_id: Option<String>,
 ) -> Result<Vec<crate::storage::RemoteProject>, String> {
-    state.with_sync(|s| s.index.projects(client_id.as_deref())).await
+    state
+        .with_sync(|s| s.index.projects(client_id.as_deref()))
+        .await
 }
 
 /// Каталоги проектов, которые не смогли переехать: на новом месте уже что-то лежит.
@@ -519,58 +522,59 @@ pub async fn storage_list_dir(
     // Первый `/tree` по проекту: без него листинг честно отдаёт пустоту из индекса,
     // и «в облаке ничего нет» невозможно отличить от «мы ещё не спрашивали».
     state.ensure_catalog(&project_id).await?;
-    state.with_sync(|s| {
-        let entries = s.index.list_dir(&project_id, &folder_path)?;
-        let mut out = Vec::with_capacity(entries.len());
+    state
+        .with_sync(|s| {
+            let entries = s.index.list_dir(&project_id, &folder_path)?;
+            let mut out = Vec::with_capacity(entries.len());
 
-        for e in entries {
-            if e.is_folder {
-                // Путь поддерева — логический: 'IN' + '/' + имя папки.
-                let sub = if e.folder_path.is_empty() {
-                    e.name.clone()
+            for e in entries {
+                if e.is_folder {
+                    // Путь поддерева — логический: 'IN' + '/' + имя папки.
+                    let sub = if e.folder_path.is_empty() {
+                        e.name.clone()
+                    } else {
+                        format!("{}/{}", e.folder_path, e.name)
+                    };
+                    let agg = s.index.folder_badge(&project_id, &sub)?;
+                    out.push(StorageDirEntry {
+                        file_id: e.id,
+                        name: e.name,
+                        folder_path: e.folder_path,
+                        is_folder: true,
+                        size_bytes: None,
+                        content_type: None,
+                        state: None,
+                        pinned: false,
+                        progress: None,
+                        error: None,
+                        aggregate: Some(agg.aggregate),
+                        subtree_files: Some(agg.files),
+                        subtree_bytes: Some(agg.bytes),
+                        subtree_local_bytes: Some(agg.local_bytes),
+                    });
                 } else {
-                    format!("{}/{}", e.folder_path, e.name)
-                };
-                let agg = s.index.folder_badge(&project_id, &sub)?;
-                out.push(StorageDirEntry {
-                    file_id: e.id,
-                    name: e.name,
-                    folder_path: e.folder_path,
-                    is_folder: true,
-                    size_bytes: None,
-                    content_type: None,
-                    state: None,
-                    pinned: false,
-                    progress: None,
-                    error: None,
-                    aggregate: Some(agg.aggregate),
-                    subtree_files: Some(agg.files),
-                    subtree_bytes: Some(agg.bytes),
-                    subtree_local_bytes: Some(agg.local_bytes),
-                });
-            } else {
-                let b = s.index.badge_state(&e.id)?;
-                out.push(StorageDirEntry {
-                    file_id: e.id,
-                    name: e.name,
-                    folder_path: e.folder_path,
-                    is_folder: false,
-                    size_bytes: e.size_bytes,
-                    content_type: e.content_type,
-                    state: Some(b.as_ref().map(|b| b.state).unwrap_or(FileState::Cloud)),
-                    pinned: b.as_ref().map(|b| b.pinned).unwrap_or(false),
-                    progress: b.as_ref().and_then(|b| b.progress),
-                    error: b.and_then(|b| b.error),
-                    aggregate: None,
-                    subtree_files: None,
-                    subtree_bytes: None,
-                    subtree_local_bytes: None,
-                });
+                    let b = s.index.badge_state(&e.id)?;
+                    out.push(StorageDirEntry {
+                        file_id: e.id,
+                        name: e.name,
+                        folder_path: e.folder_path,
+                        is_folder: false,
+                        size_bytes: e.size_bytes,
+                        content_type: e.content_type,
+                        state: Some(b.as_ref().map(|b| b.state).unwrap_or(FileState::Cloud)),
+                        pinned: b.as_ref().map(|b| b.pinned).unwrap_or(false),
+                        progress: b.as_ref().and_then(|b| b.progress),
+                        error: b.and_then(|b| b.error),
+                        aggregate: None,
+                        subtree_files: None,
+                        subtree_bytes: None,
+                        subtree_local_bytes: None,
+                    });
+                }
             }
-        }
-        Ok(out)
-    })
-    .await
+            Ok(out)
+        })
+        .await
 }
 
 /// Содержимое папки в зеркале. `None` — путь не под зеркалом, читайте диск как обычно.
@@ -638,7 +642,9 @@ pub async fn storage_folder_badge(
     project_id: String,
     folder_path: String,
 ) -> Result<crate::storage::FolderBadge, String> {
-    state.with_sync(|s| s.index.folder_badge(&project_id, &folder_path)).await
+    state
+        .with_sync(|s| s.index.folder_badge(&project_id, &folder_path))
+        .await
 }
 
 /// «Оставить оффлайн» — локальный флаг этой машины, в облако не уходит.
@@ -649,7 +655,9 @@ pub async fn storage_set_pinned(
     file_id: String,
     pinned: bool,
 ) -> Result<(), String> {
-    state.with_sync(|s| s.index.set_pinned(&file_id, pinned)).await
+    state
+        .with_sync(|s| s.index.set_pinned(&file_id, pinned))
+        .await
 }
 
 /// Был ли по проекту полный `/tree`. Нужно, чтобы отличать «пусто» от «не знаю»:
@@ -792,9 +800,7 @@ pub async fn storage_download(
 /// оказались изменёнными локально.
 #[tauri::command]
 #[specta::specta]
-pub async fn storage_detect_local_changes(
-    state: State<'_, StorageService>,
-) -> Result<i64, String> {
+pub async fn storage_detect_local_changes(state: State<'_, StorageService>) -> Result<i64, String> {
     state.detect_local_changes().await
 }
 
@@ -1172,10 +1178,7 @@ pub async fn storage_move(
     dest_dir: String,
 ) -> Result<Option<crate::storage::RenameReport>, String> {
     state
-        .move_in_cloud(
-            std::path::Path::new(&path),
-            std::path::Path::new(&dest_dir),
-        )
+        .move_in_cloud(std::path::Path::new(&path), std::path::Path::new(&dest_dir))
         .await
 }
 

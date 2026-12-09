@@ -53,10 +53,18 @@ pub struct RoundOutcome {
 
 impl RoundOutcome {
     fn plain(result: CatalogCheckResult) -> Self {
-        Self { result, error: None, report: None }
+        Self {
+            result,
+            error: None,
+            report: None,
+        }
     }
     fn failed(error: String) -> Self {
-        Self { result: CatalogCheckResult::Failed, error: Some(error), report: None }
+        Self {
+            result: CatalogCheckResult::Failed,
+            error: Some(error),
+            report: None,
+        }
     }
 }
 
@@ -76,7 +84,12 @@ static ROUND: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Пора ли независимой проверки: подключились заново (новое поколение `attach`)
 /// или подошёл срок.
-pub(crate) fn direct_check_due(seen_generation: u64, generation: u64, next_at: Option<Instant>, now: Instant) -> bool {
+pub(crate) fn direct_check_due(
+    seen_generation: u64,
+    generation: u64,
+    next_at: Option<Instant>,
+    now: Instant,
+) -> bool {
     seen_generation != generation || next_at.is_none_or(|at| now >= at)
 }
 
@@ -106,7 +119,13 @@ pub fn start(app: tauri::AppHandle) {
             if direct_check_due(seen_generation, generation, next_direct, now) {
                 seen_generation = generation;
                 let outcome = round(&app, Trigger::Direct).await;
-                next_direct = Some(now + if outcome.result == CatalogCheckResult::Failed { RETRY_AFTER } else { CHECK_EVERY });
+                next_direct = Some(
+                    now + if outcome.result == CatalogCheckResult::Failed {
+                        RETRY_AFTER
+                    } else {
+                        CHECK_EVERY
+                    },
+                );
                 log_outcome("проверка набора", &outcome);
                 continue;
             }
@@ -135,7 +154,9 @@ fn log_outcome(what: &str, outcome: &RoundOutcome) {
             "[storage] набор плагинов {}: установлено {}, переиспользовано {}",
             r.set_number, r.installed, r.reused
         ),
-        (CatalogCheckResult::Failed, _, Some(e)) => eprintln!("[storage] каталог плагинов ({what}): {e}"),
+        (CatalogCheckResult::Failed, _, Some(e)) => {
+            eprintln!("[storage] каталог плагинов ({what}): {e}")
+        }
         _ => {}
     }
 }
@@ -176,7 +197,10 @@ pub async fn round(app: &tauri::AppHandle, trigger: Trigger) -> RoundOutcome {
     if let Trigger::Delta(revision) = &trigger {
         // Пока ждали замок, ревизию мог закрыть другой виток.
         let catalog = app.state::<Mutex<PluginCatalogState>>();
-        let due = catalog.lock().map(|g| g.should_sync_revision(revision, now)).unwrap_or(false);
+        let due = catalog
+            .lock()
+            .map(|g| g.should_sync_revision(revision, now))
+            .unwrap_or(false);
         if !due {
             return RoundOutcome::plain(CatalogCheckResult::Unchanged);
         }
@@ -207,7 +231,9 @@ fn record(app: &tauri::AppHandle, outcome: &RoundOutcome, checked: bool) {
         }
         g.sync.last_result = Some(outcome.result);
         match outcome.result {
-            CatalogCheckResult::Installed | CatalogCheckResult::Unchanged | CatalogCheckResult::NoSet => {
+            CatalogCheckResult::Installed
+            | CatalogCheckResult::Unchanged
+            | CatalogCheckResult::NoSet => {
                 g.sync.last_success_at = Some(now);
                 g.sync.last_error = None;
             }
@@ -299,7 +325,15 @@ async fn fetch_and_install(
             Ok(bytes) => {
                 archives.insert(key.clone(), bytes);
             }
-            Err(e) => return fail(format!("набор {} неполон; current не изменён: {}: {}", set.number, key, e), revision.as_deref()),
+            Err(e) => {
+                return fail(
+                    format!(
+                        "набор {} неполон; current не изменён: {}: {}",
+                        set.number, key, e
+                    ),
+                    revision.as_deref(),
+                )
+            }
         }
     }
 
@@ -316,7 +350,11 @@ async fn fetch_and_install(
                     .cloned()
                     .ok_or_else(|| format!("{}: архив не скачан", build.key()))
             })
-            .and_then(|report| g.cleanup().map_err(|e| format!("уборка: {e}")).map(|_| report));
+            .and_then(|report| {
+                g.cleanup()
+                    .map_err(|e| format!("уборка: {e}"))
+                    .map(|_| report)
+            });
         let report = match outcome {
             Ok(report) => report,
             Err(e) => {
@@ -333,7 +371,10 @@ async fn fetch_and_install(
         match plugins.lock() {
             Ok(mut pg) => {
                 if let Err(e) = super::plugin_commands::reload_plugins(&mut pg, &mut g) {
-                    eprintln!("[PluginCatalog] список плагинов после набора {}: {}", report.set_number, e);
+                    eprintln!(
+                        "[PluginCatalog] список плагинов после набора {}: {}",
+                        report.set_number, e
+                    );
                 }
             }
             Err(e) => eprintln!("[PluginCatalog] менеджер плагинов недоступен: {}", e),
@@ -348,12 +389,19 @@ async fn fetch_and_install(
             serde_json::json!({ "source": "set", "setNumber": report.set_number }),
         );
     }
-    RoundOutcome { result: CatalogCheckResult::Installed, error: None, report: Some(report) }
+    RoundOutcome {
+        result: CatalogCheckResult::Installed,
+        error: None,
+        report: Some(report),
+    }
 }
 
 /// Какие архивы качать: сборки набора, которых нет ни в папке установки, ни в
 /// стартовом наборе с тем же хешем.
-fn missing_archives(catalog: &mut PluginCatalogState, set: &PluginSet) -> Result<Vec<(String, String)>, String> {
+fn missing_archives(
+    catalog: &mut PluginCatalogState,
+    set: &PluginSet,
+) -> Result<Vec<(String, String)>, String> {
     let mut out = Vec::new();
     for build in &set.builds {
         if catalog.is_build_ready(build)? {
@@ -372,7 +420,12 @@ fn status_of(app: &tauri::AppHandle, connected: bool) -> Result<PluginCatalogSta
     let (is_dev, dev_root) = dev_state(app)?;
     let catalog = app.state::<Mutex<PluginCatalogState>>();
     let mut g = catalog.lock().map_err(|e| e.to_string())?;
-    Ok(g.status(is_dev, &dev_root, catalog_sync_enabled(is_dev, dev_catalog_live()), connected))
+    Ok(g.status(
+        is_dev,
+        &dev_root,
+        catalog_sync_enabled(is_dev, dev_catalog_live()),
+        connected,
+    ))
 }
 
 // ==================== IPC ====================

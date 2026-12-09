@@ -1,8 +1,8 @@
+use super::process_utils::HiddenConsole;
+use super::settings_commands::AppSettingsState;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Mutex;
-use super::settings_commands::AppSettingsState;
-use super::process_utils::HiddenConsole;
 
 // ==================== PATH RESOLUTION ====================
 
@@ -49,7 +49,10 @@ fn find_binary(name: &str) -> String {
 }
 
 /// Возвращает путь к программе: сначала из настроек пользователя, затем системный поиск.
-pub(crate) fn resolve_program_path(name: &str, state: &tauri::State<Mutex<AppSettingsState>>) -> String {
+pub(crate) fn resolve_program_path(
+    name: &str,
+    state: &tauri::State<Mutex<AppSettingsState>>,
+) -> String {
     if let Ok(guard) = state.lock() {
         if let Some(arr) = guard.program_paths.as_array() {
             for entry in arr {
@@ -99,7 +102,8 @@ pub async fn ffprobe_get_info(
     let ffprobe = resolve_program_path("ffprobe", &state);
 
     tokio::task::spawn_blocking(move || {
-        const STREAM_FIELDS: &str = "stream=codec_name,profile,level,pix_fmt,r_frame_rate,avg_frame_rate,time_base,\
+        const STREAM_FIELDS: &str =
+            "stream=codec_name,profile,level,pix_fmt,r_frame_rate,avg_frame_rate,time_base,\
              width,height,color_range,color_space,color_primaries,color_transfer,\
              sample_aspect_ratio,display_aspect_ratio,duration,duration_ts,start_pts,\
              start_time,codec_type,sample_rate,channels,channel_layout,bit_rate";
@@ -108,23 +112,36 @@ pub async fn ffprobe_get_info(
         // до -vf, поэтому фильтры получают перевёрнутые стороны, а width/height
         // потока остаются исходными. Без этого нода титров считала вертикальное
         // видео горизонтальным и рисовала титры в неверном масштабе.
-        let with_rotation = format!("{}:stream_side_data=rotation:stream_tags=rotate", STREAM_FIELDS);
+        let with_rotation = format!(
+            "{}:stream_side_data=rotation:stream_tags=rotate",
+            STREAM_FIELDS
+        );
 
         let run = |entries: &str| {
             Command::new(&ffprobe)
-                .args(["-v", "error", "-show_entries", entries, "-of", "json", &file_path])
+                .args([
+                    "-v",
+                    "error",
+                    "-show_entries",
+                    entries,
+                    "-of",
+                    "json",
+                    &file_path,
+                ])
                 .hide_console()
                 .output()
         };
 
-        let mut output = run(&with_rotation).map_err(|e| format!("ffprobe not found or failed to start: {}", e))?;
+        let mut output = run(&with_rotation)
+            .map_err(|e| format!("ffprobe not found or failed to start: {}", e))?;
 
         // Секции side_data/tags понимает не всякий ffprobe, а бинарь пользователь
         // может подменить своим (Settings → Paths). Неизвестная секция — жёсткая
         // ошибка, поэтому откатываемся на прежний набор полей, а не роняем пробу
         // для всех плагинов разом.
         if !output.status.success() {
-            output = run(STREAM_FIELDS).map_err(|e| format!("ffprobe not found or failed to start: {}", e))?;
+            output = run(STREAM_FIELDS)
+                .map_err(|e| format!("ffprobe not found or failed to start: {}", e))?;
         }
 
         if !output.status.success() {
@@ -140,7 +157,11 @@ pub async fn ffprobe_get_info(
 
 // ==================== VIDEO THUMBNAIL (ffmpeg) ====================
 
-pub(crate) fn ffmpeg_get_video_thumbnail_with_path(file_path: String, timestamp_sec: Option<f64>, ffmpeg: &str) -> Result<String, String> {
+pub(crate) fn ffmpeg_get_video_thumbnail_with_path(
+    file_path: String,
+    timestamp_sec: Option<f64>,
+    ffmpeg: &str,
+) -> Result<String, String> {
     // Хэш пути в имени temp-файла: fg и bg превью открываются одновременно — без него
     // два процесса ffmpeg могли бы писать в один файл в пределах одной миллисекунды и
     // перетереть кадр друг друга.
@@ -206,7 +227,11 @@ pub(crate) fn ffmpeg_get_video_thumbnail_with_path(file_path: String, timestamp_
 /// Снимает кадр из видеофайла и возвращает его как base64 data URL (image/png).
 #[tauri::command]
 #[specta::specta]
-pub fn ffmpeg_get_video_thumbnail(file_path: String, timestamp_sec: Option<f64>, state: tauri::State<Mutex<AppSettingsState>>) -> Result<String, String> {
+pub fn ffmpeg_get_video_thumbnail(
+    file_path: String,
+    timestamp_sec: Option<f64>,
+    state: tauri::State<Mutex<AppSettingsState>>,
+) -> Result<String, String> {
     let ffmpeg = resolve_program_path("ffmpeg", &state);
     ffmpeg_get_video_thumbnail_with_path(file_path, timestamp_sec, &ffmpeg)
 }
@@ -252,109 +277,110 @@ pub async fn ffmpeg_exec_with_progress(
     // мешает Tauri runtime'у.
     let app_for_blocking = app.clone();
     let node_id_for_blocking = node_id.clone();
-    let result: Result<(i32, String, String, bool), String> = tokio::task::spawn_blocking(move || {
-        use std::io::{BufRead, BufReader};
-        use std::process::Stdio;
-        use std::sync::Arc;
-        use std::sync::atomic::{AtomicU64, Ordering};
-        use std::time::{Instant, Duration};
-        use tauri::Emitter;
+    let result: Result<(i32, String, String, bool), String> =
+        tokio::task::spawn_blocking(move || {
+            use std::io::{BufRead, BufReader};
+            use std::process::Stdio;
+            use std::sync::atomic::{AtomicU64, Ordering};
+            use std::sync::Arc;
+            use std::time::{Duration, Instant};
+            use tauri::Emitter;
 
-        let mut child = Command::new(&ffmpeg)
-            .args(&args)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .hide_console()
-            .spawn()
-            .map_err(|e| format!("ffmpeg not found or failed to start: {}", e))?;
+            let mut child = Command::new(&ffmpeg)
+                .args(&args)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .hide_console()
+                .spawn()
+                .map_err(|e| format!("ffmpeg not found or failed to start: {}", e))?;
 
-        let stderr_reader = BufReader::new(child.stderr.take().unwrap());
-        let stdout_reader = BufReader::new(child.stdout.take().unwrap());
+            let stderr_reader = BufReader::new(child.stderr.take().unwrap());
+            let stdout_reader = BufReader::new(child.stdout.take().unwrap());
 
-        // Общий счётчик «последнего emit'а» (мс с момента старта) — для throttle.
-        let started = Instant::now();
-        let last_emit_ms = Arc::new(AtomicU64::new(0));
-        const THROTTLE_MS: u64 = 200;
+            // Общий счётчик «последнего emit'а» (мс с момента старта) — для throttle.
+            let started = Instant::now();
+            let last_emit_ms = Arc::new(AtomicU64::new(0));
+            const THROTTLE_MS: u64 = 200;
 
-        let app_clone = app_for_blocking.clone();
-        let node_id_clone = node_id_for_blocking.clone();
-        let text_clone = text.clone();
-        let last_emit_stderr = Arc::clone(&last_emit_ms);
+            let app_clone = app_for_blocking.clone();
+            let node_id_clone = node_id_for_blocking.clone();
+            let text_clone = text.clone();
+            let last_emit_stderr = Arc::clone(&last_emit_ms);
 
-        let stderr_handle = std::thread::spawn(move || {
-            let mut full_stderr = String::new();
-            for line in stderr_reader.lines() {
-                if let Ok(line) = line {
-                    full_stderr.push_str(&line);
-                    full_stderr.push('\n');
+            let stderr_handle = std::thread::spawn(move || {
+                let mut full_stderr = String::new();
+                for line in stderr_reader.lines() {
+                    if let Ok(line) = line {
+                        full_stderr.push_str(&line);
+                        full_stderr.push('\n');
 
-                    if let Some(progress) = parse_ffmpeg_progress(&line, duration) {
-                        let now_ms = started.elapsed().as_millis() as u64;
-                        let last = last_emit_stderr.load(Ordering::Relaxed);
-                        if now_ms.saturating_sub(last) < THROTTLE_MS {
-                            continue;
+                        if let Some(progress) = parse_ffmpeg_progress(&line, duration) {
+                            let now_ms = started.elapsed().as_millis() as u64;
+                            let last = last_emit_stderr.load(Ordering::Relaxed);
+                            if now_ms.saturating_sub(last) < THROTTLE_MS {
+                                continue;
+                            }
+                            last_emit_stderr.store(now_ms, Ordering::Relaxed);
+
+                            let event_payload = serde_json::json!({
+                                "type": "statusbar",
+                                "payload": {
+                                    "text": format!("{}: {:.1}%", text_clone, progress),
+                                    "progress": progress,
+                                },
+                                "nodeId": node_id_clone,
+                            });
+                            let _ = app_clone.emit("processing-event", event_payload);
                         }
-                        last_emit_stderr.store(now_ms, Ordering::Relaxed);
-
-                        let event_payload = serde_json::json!({
-                            "type": "statusbar",
-                            "payload": {
-                                "text": format!("{}: {:.1}%", text_clone, progress),
-                                "progress": progress,
-                            },
-                            "nodeId": node_id_clone,
-                        });
-                        let _ = app_clone.emit("processing-event", event_payload);
                     }
                 }
-            }
-            full_stderr
-        });
+                full_stderr
+            });
 
-        let stdout_handle = std::thread::spawn(move || {
-            let mut out = String::new();
-            for line in stdout_reader.lines() {
-                if let Ok(line) = line {
-                    out.push_str(&line);
-                    out.push('\n');
+            let stdout_handle = std::thread::spawn(move || {
+                let mut out = String::new();
+                for line in stdout_reader.lines() {
+                    if let Ok(line) = line {
+                        out.push_str(&line);
+                        out.push('\n');
+                    }
                 }
-            }
-            out
-        });
+                out
+            });
 
-        // Ждём с опросом флага прерывания — шаг 50 мс, как в exec_command.
-        // `try_wait` не блокирует, поэтому стоп доходит до нас за такт, а не после
-        // завершения процесса.
-        let mut killed = false;
-        let exit_code = loop {
-            if abort_flag.load(Ordering::Relaxed) {
-                let _ = child.kill();
-                // Забираем статус, чтобы не оставить зомби-процесс.
-                let _ = child.wait();
-                killed = true;
-                break -1;
-            }
-            match child.try_wait() {
-                Ok(Some(status)) => break status.code().unwrap_or(-1),
-                Ok(None) => std::thread::sleep(Duration::from_millis(50)),
-                Err(e) => return Err(e.to_string()),
-            }
-        };
+            // Ждём с опросом флага прерывания — шаг 50 мс, как в exec_command.
+            // `try_wait` не блокирует, поэтому стоп доходит до нас за такт, а не после
+            // завершения процесса.
+            let mut killed = false;
+            let exit_code = loop {
+                if abort_flag.load(Ordering::Relaxed) {
+                    let _ = child.kill();
+                    // Забираем статус, чтобы не оставить зомби-процесс.
+                    let _ = child.wait();
+                    killed = true;
+                    break -1;
+                }
+                match child.try_wait() {
+                    Ok(Some(status)) => break status.code().unwrap_or(-1),
+                    Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+                    Err(e) => return Err(e.to_string()),
+                }
+            };
 
-        // Читающие потоки завершатся сами: после kill/выхода процесса их пайпы
-        // закрываются, и BufReader доходит до EOF.
-        let stderr_output = stderr_handle.join().unwrap_or_default();
-        let stdout_output = stdout_handle.join().unwrap_or_default();
+            // Читающие потоки завершатся сами: после kill/выхода процесса их пайпы
+            // закрываются, и BufReader доходит до EOF.
+            let stderr_output = stderr_handle.join().unwrap_or_default();
+            let stdout_output = stdout_handle.join().unwrap_or_default();
 
-        // Подавляем неиспользуемый warning, last_emit_ms нужен внутри потока.
-        let _ = last_emit_ms;
+            // Подавляем неиспользуемый warning, last_emit_ms нужен внутри потока.
+            let _ = last_emit_ms;
 
-        // Финальное событие — без троттлинга, чтобы пользователь видел 100%.
-        let _ = Duration::from_millis(0);
-        Ok((exit_code, stdout_output, stderr_output, killed))
-    })
-    .await
-    .map_err(|e| format!("ffmpeg task join failed: {}", e))?;
+            // Финальное событие — без троттлинга, чтобы пользователь видел 100%.
+            let _ = Duration::from_millis(0);
+            Ok((exit_code, stdout_output, stderr_output, killed))
+        })
+        .await
+        .map_err(|e| format!("ffmpeg task join failed: {}", e))?;
 
     let (exit_code, stdout_output, stderr_output, killed) = result?;
 
@@ -373,12 +399,15 @@ pub async fn ffmpeg_exec_with_progress(
         } else {
             format!("ffmpeg finished with exit code: {}", exit_code)
         };
-        let _ = app.emit("processing-event", serde_json::json!({
-            "type": "log",
-            "level": level,
-            "message": message,
-            "nodeId": nid,
-        }));
+        let _ = app.emit(
+            "processing-event",
+            serde_json::json!({
+                "type": "log",
+                "level": level,
+                "message": message,
+                "nodeId": nid,
+            }),
+        );
     }
 
     Ok(serde_json::json!({
@@ -421,7 +450,10 @@ fn parse_ffmpeg_progress(line: &str, duration: f64) -> Option<f64> {
 /// Если ffmpeg не найден — возвращает пустую строку.
 #[tauri::command]
 #[specta::specta]
-pub fn read_media_preview_with_ffmpeg(file_path: String, state: tauri::State<Mutex<AppSettingsState>>) -> Result<String, String> {
+pub fn read_media_preview_with_ffmpeg(
+    file_path: String,
+    state: tauri::State<Mutex<AppSettingsState>>,
+) -> Result<String, String> {
     use std::fs;
     use std::path::Path;
 
@@ -479,20 +511,31 @@ mod tests {
     fn обычная_строка_прогресса() {
         let line = "frame= 120 fps=30 q=28.0 size=  512kB time=00:00:10.00 bitrate= 419.4kbits/s speed=1.2x";
         let p = parse_ffmpeg_progress(line, 100.0).unwrap();
-        assert!((p - 10.0).abs() < 0.001, "10 с из 100 = 10%, получено {}", p);
+        assert!(
+            (p - 10.0).abs() < 0.001,
+            "10 с из 100 = 10%, получено {}",
+            p
+        );
     }
 
     #[test]
     fn часы_и_минуты_складываются() {
         let p = parse_ffmpeg_progress("time=01:30:00.00 speed=1x", 7200.0).unwrap();
-        assert!((p - 75.0).abs() < 0.001, "1:30:00 из 2 часов = 75%, получено {}", p);
+        assert!(
+            (p - 75.0).abs() < 0.001,
+            "1:30:00 из 2 часов = 75%, получено {}",
+            p
+        );
     }
 
     /// Хронометраж ffmpeg знает приблизительно и регулярно переваливает за наш
     /// `duration`. Без потолка прогресс-бар уезжал бы за 100%.
     #[test]
     fn перелёт_за_длительность_упирается_в_сто() {
-        assert_eq!(parse_ffmpeg_progress("time=00:00:20.00 speed=2x", 10.0), Some(100.0));
+        assert_eq!(
+            parse_ffmpeg_progress("time=00:00:20.00 speed=2x", 10.0),
+            Some(100.0)
+        );
     }
 
     /// Известная граница, найденная этим же тестом: таймкод В КОНЦЕ строки не разбирается —
@@ -509,14 +552,24 @@ mod tests {
     /// давать None, а не 0% — иначе каждая такая строка сбрасывала бы шкалу в ноль.
     #[test]
     fn строки_без_прогресса_дают_none() {
-        assert_eq!(parse_ffmpeg_progress("ffmpeg version 7.1 Copyright (c)", 10.0), None);
+        assert_eq!(
+            parse_ffmpeg_progress("ffmpeg version 7.1 Copyright (c)", 10.0),
+            None
+        );
         assert_eq!(parse_ffmpeg_progress("time=N/A bitrate=N/A", 10.0), None);
-        assert_eq!(parse_ffmpeg_progress("time=10.00 speed=1x", 10.0), None, "без HH:MM:SS");
+        assert_eq!(
+            parse_ffmpeg_progress("time=10.00 speed=1x", 10.0),
+            None,
+            "без HH:MM:SS"
+        );
     }
 
     /// Длительность неизвестна (0 или отрицательная) — процент посчитать не из чего.
     #[test]
     fn нулевая_длительность_дает_none() {
-        assert_eq!(parse_ffmpeg_progress("time=00:00:05.00 speed=1x", 0.0), None);
+        assert_eq!(
+            parse_ffmpeg_progress("time=00:00:05.00 speed=1x", 0.0),
+            None
+        );
     }
 }

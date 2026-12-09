@@ -18,8 +18,11 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
 import { CircleAlert, Info, KeyRound, Loader2, RefreshCw, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import type { VaultAccountMeta } from '@/bindings';
+import type { VaultAccountMeta, VendorTeam } from '@/bindings';
 import { commands, unwrap } from '@/Utils/specta';
+import { saveSelectedVaultTeam, selectedVaultTeam } from '@/Utils/vaultTeam';
+import { Label } from '@kit/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@kit/ui/select';
 
 // Метка у строки учётки: источник, загружен ли, свежесть.
 const BADGE = 'h-[1.125rem] px-1.5 py-0 text-[0.625rem] font-normal';
@@ -40,11 +43,14 @@ export default function TabKeys() {
 	const [loading, setLoading] = useState(true);
 	const [busy, setBusy] = useState(false);
 	const [message, setMessage] = useState<{ kind: 'info' | 'error'; text: string } | null>(null);
+	const [teams, setTeams] = useState<VendorTeam[]>([]);
+	const [canPickTeam, setCanPickTeam] = useState(false);
+	const [teamId, setTeamId] = useState<string | null>(() => selectedVaultTeam());
 
 	const load = useCallback(async () => {
 		setLoading(true);
 		try {
-			setRows(unwrap(await commands.vaultList(null)));
+			setRows(unwrap(await commands.vaultList(null, null)));
 		} catch (e) {
 			setMessage({ kind: 'error', text: `Сейф не прочитался: ${String(e)}` });
 		} finally {
@@ -58,15 +64,18 @@ export default function TabKeys() {
 
 	const slugs = useMemo(() => [...new Set(rows.map((r) => r.slug))], [rows]);
 
-	const refreshFromSite = useCallback(async () => {
+	const refreshFromSite = useCallback(async (overrideTeam?: string | null) => {
 		if (slugs.length === 0) return;
+		const requestedTeam = overrideTeam === undefined ? teamId : overrideTeam;
 		setBusy(true);
 		setMessage(null);
 		try {
 			// Задачу не называем: здесь обновляется всё, что знаем, а не собирается
 			// конкретный прогон. Сайт присылает все доступные машине учётки сервиса —
 			// выбирать за ноду он не станет, и это правильно.
-			const report = unwrap(await commands.vaultSyncFromSite(slugs, null));
+			const report = unwrap(await commands.vaultSyncFromSite(slugs, null, requestedTeam));
+			setTeams(report.teams ?? []);
+			setCanPickTeam(report.siteKeysAllowed === true);
 			const parts: string[] = [];
 			if (report.issued.length) parts.push(`обновлено ${report.issued.length}`);
 			if (report.fresh.length) parts.push(`актуально ${report.fresh.length}`);
@@ -84,11 +93,16 @@ export default function TabKeys() {
 			setMessage({ kind: 'info', text: parts.length ? parts.join('; ') : 'сайт не прислал ничего нового' });
 			await load();
 		} catch (e) {
+			if (requestedTeam) {
+				// Токен мог смениться: старый выбор не должен навсегда блокировать обновление.
+				saveSelectedVaultTeam(null);
+				setTeamId(null);
+			}
 			setMessage({ kind: 'error', text: `Не получилось: ${String(e)}` });
 		} finally {
 			setBusy(false);
 		}
-	}, [slugs, load]);
+	}, [slugs, load, teamId]);
 
 	const remove = useCallback(
 		async (a: VaultAccountMeta) => {
@@ -111,7 +125,7 @@ export default function TabKeys() {
 				<Button
 					size='sm'
 					variant='outline'
-					onClick={refreshFromSite}
+					onClick={() => void refreshFromSite()}
 					disabled={busy || slugs.length === 0}
 					className='h-8 gap-1.5 px-3 text-[0.8125rem] [&_svg]:size-3.5'
 				>
@@ -120,12 +134,34 @@ export default function TabKeys() {
 				</Button>
 			</div>
 
+			{canPickTeam && teams.length > 0 && (
+				<div className='flex max-w-md flex-col gap-1'>
+					<Label htmlFor='vault-team' className='text-xs font-normal text-muted-foreground'>Команда</Label>
+					<Select
+						value={teamId ?? 'site'}
+						onValueChange={(value) => {
+							const next = value === 'site' ? null : value;
+							setTeamId(next);
+							saveSelectedVaultTeam(next);
+							void refreshFromSite(next);
+						}}
+					>
+						<SelectTrigger id='vault-team' className='h-9'><SelectValue /></SelectTrigger>
+						<SelectContent>
+							<SelectItem value='site'>Только ключи сайта</SelectItem>
+							{teams.map((team) => <SelectItem key={team.id} value={team.id}>{team.title}</SelectItem>)}
+						</SelectContent>
+					</Select>
+					<p className='text-xs text-ws-4'>Выбор действует на отладку без задачи. Под задачу владельца определяет сайт.</p>
+				</div>
+			)}
+
 			<p className='text-xs text-ws-5'>
 				Локальные ключи лежат в хранилище учётных данных ОС; выданные сайтом — только в памяти
 				программы и после перезапуска запрашиваются заново. Здесь в любом случае только метки. Кнопка обновляет
 				сервисы, которые уже есть в списке: каталог с сайта пока не приезжает, поэтому новый сервис
-				появляется здесь после того, как его выберут в ноде. Наши (платформенные) ключи сайт выдаёт только
-				машинам с токеном rc_ от админа; под личным токеном mch_ приходят только ваши и командные учётки.
+				появляется здесь после того, как его выберут в ноде. Наши (платформенные) ключи доступны машинным токенам rc_ и админскому
+				mch_ с рамкой «вся площадка»; у обычного личного mch_ приходят только его и командные учётки.
 			</p>
 
 			{message && (

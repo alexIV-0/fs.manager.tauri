@@ -23,7 +23,7 @@ import { ensureLocal, ensureLocalStrict, listFolderNames, pathInfo } from '@/Uti
 import { clearFileNameAndID } from '../utils/clearFileNameAndID';
 import { injectMachineLocals } from '../utils/machineLocals';
 import { sendFindItemToRegistrationProcessDatabase } from '../utils/sendFindItemToRegistrationProcessDatabase';
-import { checkRequiredAccounts, collectRequiredAccountsFromPayload, describeProblem } from '../utils/vendorAccountsGate';
+import { checkRequiredAccounts, collectRequiredAccountsFromPayload, collectRequiredAccountsFromPlaygroundPayload, describeProblem } from '../utils/vendorAccountsGate';
 import { processItem } from '../processItem';
 import { RUN_WORKER } from '../runLanes';
 import { showTaskInColumns } from './showTaskInColumns';
@@ -136,6 +136,26 @@ export async function runTask(
 	signal: AbortSignal,
 	log: (level: 'info' | 'warn' | 'error', text: string) => void,
 ): Promise<TaskOutcome> {
+	try {
+		return await runTaskInner(task, queue, signal, log);
+	} finally {
+		// done, error, released и ранние отказы проходят одну дверь: копия сайта не
+		// переживает задачу. Ошибка уборки не меняет уже известный исход, но видна в логе.
+		try {
+			const result = await commands.vaultForgetTask(task.taskId);
+			if (result.status === 'error') log('warn', `[worker] ключи задачи ${task.taskId} не стёрты: ${result.error}`);
+		} catch (e) {
+			log('warn', `[worker] ключи задачи ${task.taskId} не стёрты: ${e instanceof Error ? e.message : String(e)}`);
+		}
+	}
+}
+
+async function runTaskInner(
+	task: { taskId: string; projectId: string; payload: any; leaseExpiresAt?: string | null; pluginSet?: number | null },
+	queue: { progress: (t: string, s: string, st: any, m?: string) => Promise<void> },
+	signal: AbortSignal,
+	log: (level: 'info' | 'warn' | 'error', text: string) => void,
+): Promise<TaskOutcome> {
 	// Вид задачи (add-playground-machine-steps, design Д1): нет `kind` — конвейер, как раньше;
 	// `playground` — шаги плагинов сценария сайта; чужой вид — ошибка, а не угадывание.
 	const kind = taskKindOf(task.payload);
@@ -169,17 +189,16 @@ export async function runTask(
 	// что перезапустили — они живут в памяти процесса и после старта их ещё не спрашивали.
 	// Поэтому сперва идём на сайт за нужными сервисами (внутри `checkRequiredAccounts`),
 	// и только если ключа нет и там — отдаём задачу как проваленную.
+	// 0.5 Набор нужен до гейта: поля v2 читаются из node.json закреплённой сборки.
+	const notHeld = await holdTaskSet(task, log);
+	if (notHeld) return notHeld;
+
 	const accountProblems = await checkRequiredAccounts(await collectRequiredAccountsFromPayload(payload), task.taskId);
 	if (accountProblems.length > 0) {
 		const reason = accountProblems.map(describeProblem).join('; ');
+		await releaseTaskSet(task);
 		return { status: 'error', outFiles: [], outFilesByNode: [], totalCost: 0, error: reason };
 	}
-
-	// 0.5 Набор плагинов задачи (use-plugin-catalog, решение 3): обеспечить ЦЕЛИКОМ до
-	//     запуска и держать до конца. Неполный или чужой номер — задача возвращается в
-	//     очередь с причиной, а НЕ выполняется на текущем/стартовом наборе.
-	const notHeld = await holdTaskSet(task, log);
-	if (notHeld) return notHeld;
 
 	// 1. Каталог проекта в локальном индексе. Без этого `mirror_path_for` не знает, где
 	//    лежит файл: проект мог вообще ни разу не открываться на этой машине.
@@ -370,8 +389,8 @@ export async function runTask(
 }
 
 /**
- * Ветка «Плейграунда»: тот же набор плагинов задачи (шаг 0.5), учётки внешних сервисов не
- * собираются (design Д7 — шаг с полем учётки отказывает до запуска), дальше — шаги плагинов.
+ * Ветка «Плейграунда»: набор задачи, затем гейт учёток по node.json его сборок,
+ * выдача с taskId и шаги плагинов. Копии стирает внешний finally runTask.
  */
 async function runPlaygroundBranch(
 	task: { taskId: string; projectId: string; payload: any; leaseExpiresAt?: string | null; pluginSet?: number | null },
@@ -384,6 +403,11 @@ async function runPlaygroundBranch(
 	const notHeld = await holdTaskSet(task, log);
 	if (notHeld) return notHeld;
 	try {
+		const required = await collectRequiredAccountsFromPlaygroundPayload(parsed.payload, task.pluginSet ?? null);
+		const problems = await checkRequiredAccounts(required, task.taskId);
+		if (problems.length > 0) {
+			return { status: 'error', outFiles: [], outFilesByNode: [], totalCost: 0, error: problems.map(describeProblem).join('; ') };
+		}
 		return await runPlaygroundTask(task, parsed.payload, queue, signal, log);
 	} finally {
 		await releaseTaskSet(task);

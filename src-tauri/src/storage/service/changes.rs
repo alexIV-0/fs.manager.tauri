@@ -19,9 +19,8 @@ impl StorageService {
     /// потерянной работы.
     pub async fn detect_local_change(&self, file_id: &str) -> Result<Option<FileState>, String> {
         let id = file_id.to_string();
-        let Some((state, local_path, base_size, base_mtime)) = self
-            .with_sync(move |s| s.index.local_baseline(&id))
-            .await?
+        let Some((state, local_path, base_size, base_mtime)) =
+            self.with_sync(move |s| s.index.local_baseline(&id)).await?
         else {
             return Ok(None); // локальной копии никогда и не было
         };
@@ -98,7 +97,10 @@ impl StorageService {
         let known = self
             .with_sync({
                 let loc = loc.clone();
-                move |s| s.index.entry_by_path(&loc.project_id, &loc.folder_path, &loc.name)
+                move |s| {
+                    s.index
+                        .entry_by_path(&loc.project_id, &loc.folder_path, &loc.name)
+                }
             })
             .await?;
         let Some(entry) = known else {
@@ -143,9 +145,8 @@ impl StorageService {
     /// `detect_local_change`, которая ставит метки и для tombstone не годится.
     async fn copy_changed_since_sync(&self, file_id: &str) -> Result<bool, String> {
         let id = file_id.to_string();
-        let Some((_, local_path, base_size, base_mtime)) = self
-            .with_sync(move |s| s.index.local_baseline(&id))
-            .await?
+        let Some((_, local_path, base_size, base_mtime)) =
+            self.with_sync(move |s| s.index.local_baseline(&id)).await?
         else {
             return Ok(true);
         };
@@ -252,7 +253,8 @@ impl StorageService {
             else {
                 continue;
             };
-            if let Some(p) = crate::storage::paths::mirror_path(&root, &dirs, &pid, &folder, &name) {
+            if let Some(p) = crate::storage::paths::mirror_path(&root, &dirs, &pid, &folder, &name)
+            {
                 paths.push(p);
             }
         }
@@ -299,9 +301,7 @@ impl StorageService {
     /// Сверить все локальные копии разом. Для кнопки «проверить локальные
     /// изменения» и для прогона перед витком обработки.
     pub async fn detect_local_changes(&self) -> Result<i64, String> {
-        let ids = self
-            .with_sync(|s| s.index.local_file_ids())
-            .await?;
+        let ids = self.with_sync(|s| s.index.local_file_ids()).await?;
         let mut changed = 0;
         for id in ids {
             if matches!(
@@ -314,7 +314,6 @@ impl StorageService {
         Ok(changed)
     }
 }
-
 
 /// Корзина ОС. В тестах — обычное удаление: прогон тестов не должен засорять
 /// настоящую корзину машины.

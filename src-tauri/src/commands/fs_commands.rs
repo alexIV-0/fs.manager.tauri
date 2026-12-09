@@ -201,7 +201,9 @@ pub fn hash_file(path: String, algo: Option<String>) -> Result<String, String> {
             let mut hasher = Sha256::new();
             loop {
                 let n = file.read(&mut buf).map_err(|e| e.to_string())?;
-                if n == 0 { break; }
+                if n == 0 {
+                    break;
+                }
                 hasher.update(&buf[..n]);
             }
             Ok(format!("{:x}", hasher.finalize()))
@@ -211,7 +213,9 @@ pub fn hash_file(path: String, algo: Option<String>) -> Result<String, String> {
             let mut hasher = Sha1::new();
             loop {
                 let n = file.read(&mut buf).map_err(|e| e.to_string())?;
-                if n == 0 { break; }
+                if n == 0 {
+                    break;
+                }
                 hasher.update(&buf[..n]);
             }
             Ok(format!("{:x}", hasher.finalize()))
@@ -221,7 +225,9 @@ pub fn hash_file(path: String, algo: Option<String>) -> Result<String, String> {
             let mut hasher = Md5::new();
             loop {
                 let n = file.read(&mut buf).map_err(|e| e.to_string())?;
-                if n == 0 { break; }
+                if n == 0 {
+                    break;
+                }
                 hasher.update(&buf[..n]);
             }
             Ok(format!("{:x}", hasher.finalize()))
@@ -236,7 +242,10 @@ pub fn test_and_create_folders(paths: Vec<String>) -> Result<Vec<String>, String
     for p in &paths {
         let pb = std::path::Path::new(p);
         if !pb.is_absolute() {
-            return Err(format!("[test_and_create_folders] path is not absolute: {}", p));
+            return Err(format!(
+                "[test_and_create_folders] path is not absolute: {}",
+                p
+            ));
         }
         fs::create_dir_all(p).map_err(|e| e.to_string())?;
     }
@@ -249,7 +258,10 @@ pub fn test_and_create_folders(paths: Vec<String>) -> Result<Vec<String>, String
 #[specta::specta]
 pub fn ensure_and_read_dir(path: String) -> Result<serde_json::Value, String> {
     if !std::path::Path::new(&path).is_absolute() {
-        return Err(format!("[ensure_and_read_dir] path is not absolute: {}", path));
+        return Err(format!(
+            "[ensure_and_read_dir] path is not absolute: {}",
+            path
+        ));
     }
     fs::create_dir_all(&path).map_err(|e| e.to_string())?;
     let mut folders: Vec<String> = Vec::new();
@@ -408,7 +420,7 @@ fn copy_dir_all(src: impl AsRef<Path>, dst: impl AsRef<Path>) -> std::io::Result
         let ty = entry.file_type()?;
         let src_path = entry.path();
         let dst_path = dst.as_ref().join(entry.file_name());
-        
+
         if ty.is_dir() {
             copy_dir_all(src_path, dst_path)?;
         } else {
@@ -531,7 +543,6 @@ pub async fn delete_item(item_path: String) -> Result<bool, String> {
     .map_err(|e| format!("delete_item: задача прервана: {e}"))?
 }
 
-
 /// Атомарная запись файла: во временный файл рядом, затем переименование.
 ///
 /// Обычный `fs::write` сначала обрезает файл, а потом наполняет. Крах или потеря
@@ -619,7 +630,10 @@ pub fn read_media_preview(
     let path = Path::new(&file_path);
 
     if !path.exists() {
-        crate::commands::diag_log::write(&app, &format!("[media_preview] NOT FOUND '{}'", file_path));
+        crate::commands::diag_log::write(
+            &app,
+            &format!("[media_preview] NOT FOUND '{}'", file_path),
+        );
         return Ok("".to_string());
     }
 
@@ -663,7 +677,10 @@ pub fn read_media_preview(
             Err(e) => {
                 // Кадр снять не удалось — UI покажет файл без превью, не падая.
                 // Причину пишем в diag.log, чтобы не молчать (см. историю с trc:reserved).
-                crate::commands::diag_log::write(&app, &format!("[media_preview] FFMPEG ERR: {}", e));
+                crate::commands::diag_log::write(
+                    &app,
+                    &format!("[media_preview] FFMPEG ERR: {}", e),
+                );
                 return Ok(String::new());
             }
         }
@@ -738,7 +755,8 @@ pub fn append_file(file_path: String, content: String) -> Result<serde_json::Val
         .append(true)
         .open(path)
         .map_err(|e| e.to_string())?;
-    file.write_all(content.as_bytes()).map_err(|e| e.to_string())?;
+    file.write_all(content.as_bytes())
+        .map_err(|e| e.to_string())?;
 
     Ok(serde_json::json!({ "success": true }))
 }
@@ -813,7 +831,10 @@ pub fn check_folder_path(path: String, name: Option<String>) -> Result<String, S
         return Ok(String::new());
     }
     if p.is_file() {
-        return Ok(p.parent().map(|d| d.to_string_lossy().to_string()).unwrap_or_default());
+        return Ok(p
+            .parent()
+            .map(|d| d.to_string_lossy().to_string())
+            .unwrap_or_default());
     }
     Ok(check_path)
 }
@@ -859,7 +880,8 @@ fn ext_matches(path: &Path, exts: &[String]) -> bool {
         .map(|e| e.to_string_lossy().to_string())
         .unwrap_or_default()
         .to_lowercase();
-    exts.iter().any(|e| e.trim_start_matches('.').to_lowercase() == ext)
+    exts.iter()
+        .any(|e| e.trim_start_matches('.').to_lowercase() == ext)
 }
 
 /// Расширение файла в нижнем регистре, без точки. Пустая строка, если расширения нет.
@@ -905,13 +927,22 @@ pub fn get_some_from_folder(
         return Err(format!("Invalid directory: {}", path));
     }
 
-    let search = search.unwrap_or_else(|| vec![
-        SearchEntry { kind: "files".to_string(), ext: vec![] },
-        SearchEntry { kind: "folders".to_string(), ext: vec![] },
-    ]);
+    let search = search.unwrap_or_else(|| {
+        vec![
+            SearchEntry {
+                kind: "files".to_string(),
+                ext: vec![],
+            },
+            SearchEntry {
+                kind: "folders".to_string(),
+                ext: vec![],
+            },
+        ]
+    });
 
     // Подготовим map type → Vec<String>
-    let mut by_type: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+    let mut by_type: std::collections::HashMap<String, Vec<String>> =
+        std::collections::HashMap::new();
     for entry in &search {
         by_type.entry(entry.kind.clone()).or_default();
     }
@@ -920,7 +951,12 @@ pub fn get_some_from_folder(
     // цикла по файлам: новая строка на каждое расширение на каждый файл.
     let normalized: Vec<Vec<String>> = search
         .iter()
-        .map(|se| se.ext.iter().map(|e| e.trim_start_matches('.').to_lowercase()).collect())
+        .map(|se| {
+            se.ext
+                .iter()
+                .map(|e| e.trim_start_matches('.').to_lowercase())
+                .collect()
+        })
         .collect();
 
     for entry in fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
@@ -930,7 +966,11 @@ pub fn get_some_from_folder(
             continue;
         }
         // Расширение тоже считаем один раз на файл, а не на каждую запись фильтра.
-        let ext = if is_file { ext_lower(&entry.path()) } else { String::new() };
+        let ext = if is_file {
+            ext_lower(&entry.path())
+        } else {
+            String::new()
+        };
 
         for (se, exts) in search.iter().zip(&normalized) {
             if se.kind == "folders" {
@@ -960,7 +1000,6 @@ pub fn get_some_from_folder(
 
     Ok(serde_json::to_value(by_type).map_err(|e| e.to_string())?)
 }
-
 
 /// Возвращает имена подпапок (только верхний уровень) для каждой переданной директории.
 /// Output: `Record<dirPath, string[]>`. Если папка не существует — пустой массив.
@@ -1040,11 +1079,15 @@ pub fn recursive_find_files(
         return Err(format!("Invalid directory: {}", path));
     }
 
-    let search = search.unwrap_or_else(|| vec![
-        SearchEntry { kind: "files".to_string(), ext: vec![] },
-    ]);
+    let search = search.unwrap_or_else(|| {
+        vec![SearchEntry {
+            kind: "files".to_string(),
+            ext: vec![],
+        }]
+    });
 
-    let mut by_type: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+    let mut by_type: std::collections::HashMap<String, Vec<String>> =
+        std::collections::HashMap::new();
     for entry in &search {
         by_type.entry(entry.kind.clone()).or_default();
     }
@@ -1092,8 +1135,14 @@ pub fn recursive_find_files(
         Ok(())
     }
 
-    walk(dir, Path::new(""), &files_filter, take_folders, &mut by_type)
-        .map_err(|e| e.to_string())?;
+    walk(
+        dir,
+        Path::new(""),
+        &files_filter,
+        take_folders,
+        &mut by_type,
+    )
+    .map_err(|e| e.to_string())?;
 
     for arr in by_type.values_mut() {
         arr.sort();
@@ -1107,7 +1156,8 @@ pub fn recursive_find_files(
 #[tauri::command]
 #[specta::specta]
 pub fn get_user_data_path(app: tauri::AppHandle) -> Result<String, String> {
-    let path = app.path()
+    let path = app
+        .path()
         .app_data_dir()
         .map_err(|e| format!("Cannot get app data dir: {}", e))?;
 
@@ -1128,7 +1178,9 @@ pub fn get_plugins_dev_path() -> Result<String, String> {
     // Кандидаты: <cwd>/plugins-dev, <cwd>/../plugins-dev (когда CWD=src-tauri в dev).
     let candidates = [
         cwd.join("plugins-dev"),
-        cwd.parent().map(|p| p.join("plugins-dev")).unwrap_or_default(),
+        cwd.parent()
+            .map(|p| p.join("plugins-dev"))
+            .unwrap_or_default(),
     ];
     for c in &candidates {
         if c.is_dir() {
@@ -1201,7 +1253,13 @@ pub fn fonts_get_list(app: tauri::AppHandle) -> Result<Vec<FontInfo>, String> {
         "windows" => {
             font_dirs.push(PathBuf::from("C:\\Windows\\Fonts"));
             if let Some(home) = dirs::home_dir() {
-                font_dirs.push(home.join("AppData").join("Local").join("Microsoft").join("Windows").join("Fonts"));
+                font_dirs.push(
+                    home.join("AppData")
+                        .join("Local")
+                        .join("Microsoft")
+                        .join("Windows")
+                        .join("Fonts"),
+                );
             }
         }
         _ => {
@@ -1216,7 +1274,7 @@ pub fn fonts_get_list(app: tauri::AppHandle) -> Result<Vec<FontInfo>, String> {
 
     let loadable_exts = ["ttf", "otf", "woff", "woff2"];
     let all_exts = ["ttf", "otf", "woff", "woff2", "ttc"];
-    
+
     let mut seen = std::collections::HashSet::new();
     let mut results: Vec<FontInfo> = Vec::new();
 
@@ -1240,33 +1298,33 @@ fn walk_fonts(
     if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.flatten() {
             let path = entry.path();
-            
+
             if path.is_dir() {
                 walk_fonts(&path, all_exts, loadable_exts, seen, results);
                 continue;
             }
-            
+
             let ext = path
                 .extension()
                 .map(|e| e.to_string_lossy().to_lowercase())
                 .unwrap_or_default();
-            
+
             if !all_exts.contains(&ext.as_str()) {
                 continue;
             }
-            
+
             let name = path
                 .file_stem()
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_default();
-            
+
             if seen.contains(&name) {
                 continue;
             }
             seen.insert(name.clone());
-            
+
             let loadable = loadable_exts.contains(&ext.as_str());
-            
+
             results.push(FontInfo {
                 name,
                 path: path.to_string_lossy().to_string(),
@@ -1280,7 +1338,7 @@ fn walk_fonts(
 #[specta::specta]
 pub fn fonts_load_one(font_path: String) -> Result<Option<String>, String> {
     let path = Path::new(&font_path);
-    
+
     if !path.exists() {
         return Ok(None);
     }
@@ -1355,7 +1413,10 @@ pub fn shell_open_path(folder_path: String) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{base64_decode, base64_encode, get_some_from_folder, is_inside, move_item, read_json_or, write_atomic, CopyMoveOptions};
+    use super::{
+        base64_decode, base64_encode, get_some_from_folder, is_inside, move_item, read_json_or,
+        write_atomic, CopyMoveOptions,
+    };
     use std::fs;
     use std::path::PathBuf;
 
@@ -1498,9 +1559,15 @@ mod tests {
         fs::set_permissions(&src_dir, orig).unwrap();
 
         let err = res.expect_err("перемещение обязано вернуть ошибку");
-        assert!(err.contains("откачена"), "ожидали сообщение об откате, получили: {err}");
+        assert!(
+            err.contains("откачена"),
+            "ожидали сообщение об откате, получили: {err}"
+        );
         assert!(src.exists(), "источник должен остаться на месте");
-        assert!(!dst.exists(), "копия должна быть удалена — иначе файл в двух местах");
+        assert!(
+            !dst.exists(),
+            "копия должна быть удалена — иначе файл в двух местах"
+        );
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -1537,7 +1604,10 @@ mod tests {
         fs::set_permissions(&src_dir, orig).unwrap();
 
         let err = res.expect_err("перемещение обязано вернуть ошибку");
-        assert!(err.contains("и там, и там"), "ожидали отказ от откатa, получили: {err}");
+        assert!(
+            err.contains("и там, и там"),
+            "ожидали отказ от откатa, получили: {err}"
+        );
         assert!(dst.exists(), "перезаписанную цель удалять нельзя");
 
         let _ = fs::remove_dir_all(&root);
@@ -1549,7 +1619,14 @@ mod tests {
 
     #[test]
     fn base64_туда_и_обратно() {
-        for payload in [b"".as_ref(), b"a", b"ab", b"abc", b"abcd", b"\x00\xff\x7f binary"] {
+        for payload in [
+            b"".as_ref(),
+            b"a",
+            b"ab",
+            b"abc",
+            b"abcd",
+            b"\x00\xff\x7f binary",
+        ] {
             let enc = base64_encode(payload);
             let dec = base64_decode(&enc).expect("должно декодироваться");
             assert_eq!(dec, payload, "round-trip сломался на {:?}", payload);
@@ -1600,11 +1677,24 @@ mod tests {
         std::os::unix::fs::symlink(&real, &link).unwrap();
 
         let out = get_some_from_folder(root.to_string_lossy().to_string(), None).unwrap();
-        let files = out.get("files").and_then(|v| v.as_array()).cloned().unwrap_or_default();
-        let names: Vec<String> = files.iter().filter_map(|v| v.as_str().map(String::from)).collect();
+        let files = out
+            .get("files")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let names: Vec<String> = files
+            .iter()
+            .filter_map(|v| v.as_str().map(String::from))
+            .collect();
 
-        assert!(names.contains(&"real.mp4".to_string()), "обычный файл: {names:?}");
-        assert!(names.contains(&"link.mp4".to_string()), "симлинк тоже файл: {names:?}");
+        assert!(
+            names.contains(&"real.mp4".to_string()),
+            "обычный файл: {names:?}"
+        );
+        assert!(
+            names.contains(&"link.mp4".to_string()),
+            "симлинк тоже файл: {names:?}"
+        );
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -1618,12 +1708,26 @@ mod tests {
         fs::write(root.join("clip.mp4"), b"x").unwrap();
 
         let search = vec![
-            SearchEntry { kind: "files".to_string(), ext: vec![] },
-            SearchEntry { kind: "files".to_string(), ext: vec!["mp4".to_string()] },
+            SearchEntry {
+                kind: "files".to_string(),
+                ext: vec![],
+            },
+            SearchEntry {
+                kind: "files".to_string(),
+                ext: vec!["mp4".to_string()],
+            },
         ];
         let out = get_some_from_folder(root.to_string_lossy().to_string(), Some(search)).unwrap();
-        let files = out.get("files").and_then(|v| v.as_array()).cloned().unwrap_or_default();
-        assert_eq!(files.len(), 1, "файл должен попасть в выдачу один раз: {files:?}");
+        let files = out
+            .get("files")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        assert_eq!(
+            files.len(),
+            1,
+            "файл должен попасть в выдачу один раз: {files:?}"
+        );
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -1656,7 +1760,10 @@ mod tests {
             .filter(|n| n.ends_with(".tmp"))
             .collect();
 
-        assert!(leftovers.is_empty(), "временные файлы должны исчезать: {leftovers:?}");
+        assert!(
+            leftovers.is_empty(),
+            "временные файлы должны исчезать: {leftovers:?}"
+        );
         assert_eq!(fs::read_to_string(&p).unwrap(), "second");
         let _ = fs::remove_dir_all(&root);
     }

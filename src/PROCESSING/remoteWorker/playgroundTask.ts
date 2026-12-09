@@ -8,7 +8,7 @@
 // design.md, Д2 (`lib/playground/machine-payload.ts` там). Шаги — плагины v2: `run.js` получает
 // ровно те `inputs`/`params`, что получил бы на сервере сайта.
 
-import type { NodeDescription, RunFn, RunInputs, RunParams } from '@kit/plugin/contract';
+import type { NodeDescription, PollFn, RunFn, RunInputs, RunParams } from '@kit/plugin/contract';
 import type { MachineContext } from '@kit/plugin/define';
 import { toLogicalPath } from './logicalPath';
 
@@ -112,13 +112,14 @@ export interface LoadedStep {
 	resolution: StepResolution;
 	node: NodeDescription;
 	run: RunFn<MachineContext>;
+	poll?: PollFn<MachineContext>;
 }
 
 export interface PlaygroundDeps {
 	/** `plugin_resolve(id, line, set)`; бросает — линии нет совсем. */
 	resolve(plugin: string, line: string, setNumber: number): Promise<StepResolution>;
 	/** Описание и `run` разрешённой сборки (только v2). */
-	load(resolution: StepResolution, step: PlaygroundTaskStep): Promise<{ node: NodeDescription; run: RunFn<MachineContext> }>;
+	load(resolution: StepResolution, step: PlaygroundTaskStep): Promise<{ node: NodeDescription; run: RunFn<MachineContext>; poll?: PollFn<MachineContext> }>;
 	/** Файл проекта задачи → путь в зеркале, скачанный целиком. */
 	fileLocal(ref: Extract<MachineInputRef, { kind: 'file' }>): Promise<string>;
 	/** Папка запуска в зеркале проекта задачи — залитое отсюда уходит на сайт. */
@@ -210,8 +211,6 @@ export async function executePlaygroundTask(payload: PlaygroundTaskPayload, setN
 		} catch (e) {
 			return { status: 'error', error: `${step.plugin} ${step.line}: ${e instanceof Error ? e.message : String(e)}` };
 		}
-		const service = serviceFieldOf(module.node);
-		if (service) return { status: 'error', error: `нода ${step.nodeId}: поле учётки внешнего сервиса ${service} — машинные шаги с сервисами пока не исполняются` };
 		loaded.set(step.nodeId, { resolution, ...module });
 	}
 

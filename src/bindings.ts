@@ -1238,9 +1238,9 @@ async accountDelete(mainFolderName: string, platform: string, name: string) : Pr
  * Хранилище ОС здесь не трогается вовсе: дропдаун открывается часто, а запрос к
  * связке — операция с возможным диалогом.
  */
-async vaultList(slug: string | null) : Promise<Result<VaultAccountMeta[], string>> {
+async vaultList(slug: string | null, taskId: string | null) : Promise<Result<VaultAccountMeta[], string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("vault_list", { slug }) };
+    return { status: "ok", data: await TAURI_INVOKE("vault_list", { slug, taskId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1268,24 +1268,43 @@ async vaultSave(slug: string, label: string, fields: Partial<{ [key in string]: 
 },
 /**
  * Достать поля секрета — только в момент вызова вендора.
- * 
- * Зеркало `account_get_token`: список отдаёт метаданные, секрет отдаёт отдельная
- * команда. Протухшую копию не отдаём вовсе — иначе TTL был бы украшением.
  */
-async vaultGetSecret(slug: string, label: string) : Promise<Result<Partial<{ [key in string]: string }>, string>> {
+async vaultGetSecret(slug: string, label: string, taskId: string | null) : Promise<Result<Partial<{ [key in string]: string }>, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("vault_get_secret", { slug, label }) };
+    return { status: "ok", data: await TAURI_INVOKE("vault_get_secret", { slug, label, taskId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
 },
 /**
- * Удалить учётку целиком. `false` — такой не было.
+ * Удалить учётку целиком, включая все её копии под задачи. `false` — такой не было.
  */
 async vaultDelete(slug: string, label: string) : Promise<Result<boolean, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("vault_delete", { slug, label }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Зовётся воркером в `finally` при done/error/released: ключ не переживает задачу.
+ */
+async vaultForgetTask(taskId: string) : Promise<Result<number, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("vault_forget_task", { taskId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Запрос плагина к сервису: ключ подставляется здесь и в ответ IPC не попадает.
+ */
+async vaultServiceRequest(req: VaultServiceRequest) : Promise<Result<VaultServiceResponse, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("vault_service_request", { req }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1301,28 +1320,21 @@ async vaultDelete(slug: string, label: string) : Promise<Result<boolean, string>
  * Секрет в renderer не возвращается ни в каком виде: сюда приезжает ответ сайта,
  * здесь же он кладётся в сейф, наружу уходит только отчёт «что с чем случилось».
  */
-async vaultSyncFromSite(services: string[], taskId: string | null) : Promise<Result<VaultSyncReport, string>> {
+async vaultSyncFromSite(services: string[], taskId: string | null, teamId: string | null) : Promise<Result<VaultSyncReport, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("vault_sync_from_site", { services, taskId }) };
+    return { status: "ok", data: await TAURI_INVOKE("vault_sync_from_site", { services, taskId, teamId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
 },
 /**
- * Отправить потребление сайту — в единицах, не в деньгах.
- * 
- * Звать сразу после ответа вендора, не дожидаясь конца задачи: вендор уже получил
- * свои деньги, и упади машина следом — расход всё равно должен быть учтён.
- * 
- * ⚠️ Ответ надо разбирать: `unpriced` и `noRate` означают, что строка НЕ записана
- * и расход надо прислать позже. Буфера переотправки здесь нет — он принадлежит
- * раннеру, который знает, когда повторить. Ошибка 403/404 — расход НЕ принят
- * (задача вне рамки токена или аренда не у этой машины), повтор ответит тем же.
+ * Отправить потребление сайту — в единицах и номерах работ, не в деньгах.
+ * Сбой сети и временно отсутствующий прайс сохраняются в `pending-usage.json`.
  */
-async vaultReportUsage(taskId: string, entries: VendorUsageEntry[]) : Promise<Result<VendorUsageResult, string>> {
+async vaultReportUsage(taskId: string | null, runId: string | null, entries: VendorUsageEntry[], jobs: VendorUsageJob[]) : Promise<Result<VendorUsageResult, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("vault_report_usage", { taskId, entries }) };
+    return { status: "ok", data: await TAURI_INVOKE("vault_report_usage", { taskId, runId, entries, jobs }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1785,6 +1797,72 @@ async storageQueueFailed(taskId: string, error: string) : Promise<Result<null, s
 async storageQueueRelease(taskId: string) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("storage_queue_release", { taskId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Библиотеки, доступные токену программы.
+ */
+async storagePresetsScopes() : Promise<Result<PresetHttp, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("storage_presets_scopes") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Папки и пресеты библиотеки `scope`.
+ */
+async storagePresetsList(scope: string) : Promise<Result<PresetHttp, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("storage_presets_list", { scope }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Пресет с графом текущей версии.
+ */
+async storagePresetsGet(id: string) : Promise<Result<PresetHttp, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("storage_presets_get", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Новый пресет в библиотеке.
+ */
+async storagePresetsCreate(body: JsonValue) : Promise<Result<PresetHttp, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("storage_presets_create", { body }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Новая версия пресета (граф и учётки).
+ */
+async storagePresetsVersion(id: string, body: JsonValue) : Promise<Result<PresetHttp, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("storage_presets_version", { id, body }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Название, описание, папка, видимость.
+ */
+async storagePresetsUpdate(id: string, body: JsonValue) : Promise<Result<PresetHttp, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("storage_presets_update", { id, body }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -2800,7 +2878,7 @@ async httpUpload(args: HttpUploadArgs) : Promise<Result<HttpResponse, string>> {
 },
 /**
  * Скачивает URL в локальный файл потоково (чанками). Возвращает количество записанных байт.
- * Если передан nodeId/statusText — эмитит прогресс в UI (статусбар/нода).
+ * Если передан nodeId/statusText — прогресс скачивания шлётся в статусбаре/ноде.
  */
 async httpDownload(args: HttpDownloadArgs) : Promise<Result<number, string>> {
     try {
@@ -3443,7 +3521,11 @@ nodeId?: string | null;
  * Префикс текста в статусбаре (напр. "⬇️ Скачивание result.mp3"). Само наличие
  * nodeId ИЛИ statusText включает показ прогресса; без них — тихое скачивание как раньше.
  */
-statusText?: string | null }
+statusText?: string | null; 
+/**
+ * Результат внешнего сервиса: только HTTPS, публичный DNS/IP и повторная проверка redirect.
+ */
+externalOnly?: boolean }
 export type HttpFetchArgs = { url: string; method?: string | null; headers?: ([string, string])[] | null; body?: string | null }
 export type HttpResponse = { status: number; ok: boolean; body: string }
 export type HttpUploadArgs = { url: string; headers?: ([string, string])[] | null; files?: UploadFile[] | null; fields?: UploadField[] | null }
@@ -3721,6 +3803,14 @@ protocolPath: string; line: string; build: string;
  */
 source: string; setNumber: number | null; path: string; heldByTask: boolean }
 export type PluginUINode = { id: string; type: string; position: JsonValue; width: number; height: number; plugin_id?: string | null; plugin_version?: string | null; plugin_path?: string | null; plugin_name?: string | null; ui_type?: string | null; data: JsonValue }
+/**
+ * Ответ API пресетов как есть: статус и тело (JSON; не JSON — строкой).
+ * 
+ * Отказ сайта — часть протокола, а не сбой: 404 на `scopes` значит «сайт без пресетов»,
+ * 400 `invalid-account` — какие ноды на локальных учётках. Окно показывает это словами,
+ * поэтому статус уходит наверх, а разбор тела живёт в TS (`src/Utils/presetApi.ts`).
+ */
+export type PresetHttp = { status: number; body: JsonValue }
 export type PreviewAudioResult = { 
 /**
  * Абсолютный путь к WAV в кэше (фронт превращает в asset-URL через toFileUrl).
@@ -4356,7 +4446,38 @@ owner?: string;
  * заводились с секретом, и прочитать их как «без ключа» значило бы сломать
  * работающие учётки при обновлении программы.
  */
-hasSecret?: boolean }
+hasSecret?: boolean; 
+/**
+ * Задача, которой выдана копия. Пусто — отладочная копия без задачи; у local всегда пусто.
+ */
+taskId?: string | null; 
+/**
+ * id учётки на сайте: одинаковые метки разных владельцев не подтверждают друг друга.
+ */
+accountId?: string; 
+/**
+ * Как подставлять ключ: bearer | header:<Имя> | query:<имя>. У ручной — bearer.
+ */
+authScheme?: string; 
+/**
+ * Разрешённые источники запроса. Пусто — только источник base_url учётки.
+ */
+apiOrigins?: string[] }
+export type VaultServiceBodyFile = { path: string; contentType?: string | null; 
+/**
+ * Задано — multipart/form-data с этим именем поля; иначе файл — всё тело.
+ */
+field?: string | null; name?: string | null }
+export type VaultServiceRequest = { taskId?: string | null; slug: string; 
+/**
+ * Метка из поля плагина `services:<слаг>`.
+ */
+label: string; method?: string | null; path: string; query?: Partial<{ [key in string]: JsonValue }>; json?: JsonValue | null; bodyFile?: VaultServiceBodyFile | null; headers?: Partial<{ [key in string]: string }>; 
+/**
+ * Канонические пути входов и tmp; заполняет JS-хозяин, не сам плагин.
+ */
+allowedPaths?: string[] }
+export type VaultServiceResponse = { status: number; headers: Partial<{ [key in string]: string }>; json: JsonValue | null; text: string | null }
 /**
  * Итог похода за ключами. Секретов здесь нет — только что с чем случилось.
  */
@@ -4381,7 +4502,15 @@ revoked: VaultSyncedAccount[];
  * Каталожная часть: адрес, состав учёток и поля секрета по каждому сервису.
  * Приходит и тогда, когда секрет не менялся, — адрес нужен всегда.
  */
-services: VendorServiceEndpoint[]; vaultRevision: number }
+services: VendorServiceEndpoint[]; 
+/**
+ * Команды владельца токена для отладки (без задачи).
+ */
+teams?: VendorTeam[]; 
+/**
+ * Доступны ли токену ключи сайта; вместе с teams управляет выбором команды в UI.
+ */
+siteKeysAllowed?: boolean; vaultRevision: number }
 /**
  * Пара «сервис + метка» в отчёте о синхронизации.
  */
@@ -4390,6 +4519,10 @@ export type VaultSyncedAccount = { slug: string; label: string }
  * Учётка сервиса в каталожной части ответа. Секрета здесь нет.
  */
 export type VendorAccountEndpoint = { label: string; 
+/**
+ * Не секрет: нужен для привязки копии и подтверждения версии конкретного владельца.
+ */
+accountId?: string; 
 /**
  * Адрес ЭТОЙ установки. У вендора с одним публичным API совпадает с
  * сервисным; у своих, поднятых по-разному, различается — и звать надо его.
@@ -4432,10 +4565,22 @@ export type VendorServiceEndpoint = { slug: string;
  */
 baseUrl?: string; 
 /**
+ * `bearer`, `header:<Имя>` или `query:<имя>`; не секрет.
+ */
+authScheme?: string; 
+/**
+ * Разрешённые источники запросов с ключом. Пусто — только источник base_url учётки.
+ */
+apiOrigins?: string[]; 
+/**
  * Учётки, доступные этой машине: все наши плюс учётка владельца задачи,
  * если задача названа. Чужие клиентские сюда не попадают никогда.
  */
 accounts?: VendorAccountEndpoint[]; secretFields?: VendorSecretField[] }
+/**
+ * Команда владельца машинного токена, доступная для отладки в программе.
+ */
+export type VendorTeam = { id: string; title: string }
 /**
  * Строка потребления: единицы, а не деньги. Цену считает сайт по своему прайсу.
  */
@@ -4449,6 +4594,12 @@ unit: string; units: number;
  * Считать «чей это расход» нам не нужно: владельца знает сайт.
  */
 account?: string | null }
+/**
+ * Работа внешнего сервиса из `ctx.services.billing` плагина v2.
+ * 
+ * Сумму узнаёт сайт по `job`; `amount`/`unit` — объём результата, а не деньги.
+ */
+export type VendorUsageJob = { service: string; account: string; job: string; model?: string | null; amount?: number | null; unit?: string | null }
 /**
  * Ответ `{action:"usage"}`. Разбирать обязательно: `unpriced` и `noRate` означают,
  * что строка НЕ записана — расход потерян и его надо прислать позже.

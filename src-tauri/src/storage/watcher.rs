@@ -140,7 +140,9 @@ mod tests {
     }
 
     fn scope_of(roots: &[&Path]) -> Arc<StdMutex<Vec<PathBuf>>> {
-        Arc::new(StdMutex::new(roots.iter().map(|r| r.to_path_buf()).collect()))
+        Arc::new(StdMutex::new(
+            roots.iter().map(|r| r.to_path_buf()).collect(),
+        ))
     }
 
     #[test]
@@ -175,7 +177,10 @@ mod tests {
             }
         }
         let _ = std::fs::remove_dir_all(&tmp);
-        assert!(seen, "путь нового файла обязан попасть в очередь кандидатов");
+        assert!(
+            seen,
+            "путь нового файла обязан попасть в очередь кандидатов"
+        );
     }
 
     /// Папка лежит в зеркале, но в программу её не добавляли — её файлы в очередь
@@ -208,10 +213,19 @@ mod tests {
 
         std::fs::write(other.join("theirs.json"), b"{}").unwrap();
         std::fs::write(mine.join("mine.json"), b"{}").unwrap();
-        assert!(wait_for(1), "файл из добавленной папки обязан попасть в очередь");
+        assert!(
+            wait_for(1),
+            "файл из добавленной папки обязан попасть в очередь"
+        );
         // Подождать, не доедет ли и чужой — события приходят пачкой.
         std::thread::sleep(std::time::Duration::from_millis(300));
-        let snap: Vec<String> = q.lock().unwrap().snapshot().into_iter().map(|i| i.path).collect();
+        let snap: Vec<String> = q
+            .lock()
+            .unwrap()
+            .snapshot()
+            .into_iter()
+            .map(|i| i.path)
+            .collect();
         assert!(
             snap.iter().all(|p| !p.contains("owner-other")),
             "файл из папки вне охвата попал в очередь: {snap:?}"
@@ -223,13 +237,22 @@ mod tests {
         let mut seen = false;
         for _ in 0..30 {
             std::thread::sleep(std::time::Duration::from_millis(100));
-            let snap: Vec<String> = q.lock().unwrap().snapshot().into_iter().map(|i| i.path).collect();
+            let snap: Vec<String> = q
+                .lock()
+                .unwrap()
+                .snapshot()
+                .into_iter()
+                .map(|i| i.path)
+                .collect();
             if snap.iter().any(|p| p.contains("now-mine")) {
                 seen = true;
                 break;
             }
         }
         let _ = std::fs::remove_dir_all(&tmp);
-        assert!(seen, "после добавления папки её файлы обязаны попадать в очередь");
+        assert!(
+            seen,
+            "после добавления папки её файлы обязаны попадать в очередь"
+        );
     }
 }

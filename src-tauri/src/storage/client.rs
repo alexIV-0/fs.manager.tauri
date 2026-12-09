@@ -166,6 +166,17 @@ impl StorageApi {
         })
     }
 
+    // ─── Пресеты библиотеки (add-preset-library) ─────────────────────────────
+
+    /// Операция API пресетов. Статус и тело — как есть (см. `PresetHttp`): неуспешный
+    /// статус здесь не ошибка, его разбирает окно. Ошибка — только «не настроено», сеть
+    /// и недопустимый id.
+    pub async fn presets(&self, op: &PresetsOp) -> StorageResult<PresetHttp> {
+        let (method, path, query, body) = presets_request(op)?;
+        let (status, text) = self.request_text(method, &path, &query, body).await?;
+        Ok(preset_http(status.as_u16(), &text))
+    }
+
     // ─── Чтение ──────────────────────────────────────────────────────────────
 
     /// Что бэкенд умеет прямо сейчас. Зовём при подключении; по флагам гасим UI.
@@ -180,7 +191,11 @@ impl StorageApi {
     }
 
     /// Полное поддерево + курсор. Bootstrap индекса, а также фолбэк при `truncated`.
-    pub async fn tree(&self, project_id: &str, prefix: Option<&str>) -> StorageResult<TreeResponse> {
+    pub async fn tree(
+        &self,
+        project_id: &str,
+        prefix: Option<&str>,
+    ) -> StorageResult<TreeResponse> {
         let mut q = vec![("projectId", project_id.to_string())];
         if let Some(p) = prefix {
             q.push(("prefix", p.to_string()));
@@ -263,7 +278,11 @@ impl StorageApi {
             if !m.api_versions.is_empty() {
                 q.push((
                     "api",
-                    m.api_versions.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(","),
+                    m.api_versions
+                        .iter()
+                        .map(|v| v.to_string())
+                        .collect::<Vec<_>>()
+                        .join(","),
                 ));
             }
             if let Some(n) = m.plugin_set {
@@ -445,7 +464,11 @@ impl StorageApi {
         error: &str,
     ) -> StorageResult<()> {
         let _: serde_json::Value = self
-            .queue_call("failed", machine, json!({ "taskId": task_id, "error": error }))
+            .queue_call(
+                "failed",
+                machine,
+                json!({ "taskId": task_id, "error": error }),
+            )
             .await?;
         Ok(())
     }
@@ -473,10 +496,14 @@ impl StorageApi {
         services: &[String],
         known: &std::collections::BTreeMap<String, VendorKnownKey>,
         task_id: Option<&str>,
+        team_id: Option<&str>,
     ) -> StorageResult<VendorKeysResponse> {
         let mut body = json!({ "action": "keys", "services": services, "known": known });
         if let Some(id) = task_id {
             body["taskId"] = json!(id);
+        }
+        if let Some(id) = team_id.filter(|id| !id.is_empty()) {
+            body["teamId"] = json!(id);
         }
         self.send(Method::POST, "vault", &[], Some(body)).await
     }
@@ -492,8 +519,10 @@ impl StorageApi {
     /// повторять такой запрос бессмысленно.
     pub async fn vault_usage(
         &self,
-        task_id: &str,
+        task_id: Option<&str>,
+        run_id: Option<&str>,
         entries: &[VendorUsageEntry],
+        jobs: &[VendorUsageJob],
     ) -> StorageResult<VendorUsageResult> {
         self.send(
             Method::POST,
@@ -502,14 +531,20 @@ impl StorageApi {
             Some(json!({
                 "action": "usage",
                 "taskId": task_id,
+                "runId": run_id,
                 "entries": entries,
+                "jobs": jobs,
             })),
         )
         .await
     }
 
     /// Вернуть задачу в очередь — аварийный стоп, не дожидаясь протухания аренды.
-    pub async fn queue_release(&self, machine: &MachineRef<'_>, task_id: &str) -> StorageResult<()> {
+    pub async fn queue_release(
+        &self,
+        machine: &MachineRef<'_>,
+        task_id: &str,
+    ) -> StorageResult<()> {
         let _: serde_json::Value = self
             .queue_call("release", machine, json!({ "taskId": task_id }))
             .await?;
@@ -891,6 +926,53 @@ fn map_status(status: StatusCode, body: &str) -> StorageError {
     }
 }
 
+/// Операция → метод, путь, запрос и тело. Id проверяется до сборки пути.
+pub(crate) fn presets_request(
+    op: &PresetsOp,
+) -> StorageResult<(
+    Method,
+    String,
+    Vec<(&'static str, String)>,
+    Option<serde_json::Value>,
+)> {
+    let id_path = |id: &str, tail: &str| -> StorageResult<String> {
+        if !preset_id_ok(id) {
+            return Err(StorageError::Other(format!(
+                "Недопустимый id пресета: {}",
+                truncate(id, 80)
+            )));
+        }
+        Ok(format!("presets/{id}{tail}"))
+    };
+    Ok(match op {
+        PresetsOp::Scopes => (Method::GET, "presets/scopes".into(), vec![], None),
+        PresetsOp::List { scope } => (
+            Method::GET,
+            "presets".into(),
+            vec![("scope", scope.clone())],
+            None,
+        ),
+        PresetsOp::Get { id } => (Method::GET, id_path(id, "")?, vec![], None),
+        PresetsOp::Create { body } => (Method::POST, "presets".into(), vec![], Some(body.clone())),
+        PresetsOp::Version { id, body } => (
+            Method::POST,
+            id_path(id, "/versions")?,
+            vec![],
+            Some(body.clone()),
+        ),
+        PresetsOp::Update { id, body } => {
+            (Method::PATCH, id_path(id, "")?, vec![], Some(body.clone()))
+        }
+    })
+}
+
+/// Тело ответа: JSON — как есть, иначе строкой (обрезанной), чтобы окно показало причину.
+pub(crate) fn preset_http(status: u16, text: &str) -> PresetHttp {
+    let body = serde_json::from_str::<serde_json::Value>(text)
+        .unwrap_or_else(|_| serde_json::Value::String(truncate(text, 500)));
+    PresetHttp { status, body }
+}
+
 fn truncate(s: &str, max: usize) -> String {
     let t = s.trim();
     if t.chars().count() <= max {
@@ -929,7 +1011,11 @@ fn plugins_set_query(
         ("app", app_version.to_string()),
         (
             "api",
-            api_versions.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(","),
+            api_versions
+                .iter()
+                .map(|v| v.to_string())
+                .collect::<Vec<_>>()
+                .join(","),
         ),
         // Как у /delta: по нему сайт находит машину и её test-набор.
         ("machineUuid", machine_uuid.to_string()),
@@ -947,10 +1033,16 @@ mod tests {
     #[test]
     fn запрос_набора_сообщает_текущий_набор_машины() {
         let q = plugins_set_query("0.4.0", &[1, 2], Some(12), "uuid-1");
-        let req = api().build_request(Method::GET, "plugins", &q, None).build().unwrap();
+        let req = api()
+            .build_request(Method::GET, "plugins", &q, None)
+            .build()
+            .unwrap();
         assert_eq!(req.url().path(), "/api/storage/v1/plugins");
-        let pairs: Vec<(String, String)> =
-            req.url().query_pairs().map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
+        let pairs: Vec<(String, String)> = req
+            .url()
+            .query_pairs()
+            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+            .collect();
         assert_eq!(
             pairs,
             vec![
@@ -975,19 +1067,31 @@ mod tests {
     #[test]
     fn done_без_привязки_совпадает_с_прежним() {
         let b = queue_done_body("t1", vec!["OUT/a.mp4".into()], None, 1.5);
-        assert_eq!(b, json!({ "taskId": "t1", "outFiles": ["OUT/a.mp4"], "totalCost": 1.5 }));
+        assert_eq!(
+            b,
+            json!({ "taskId": "t1", "outFiles": ["OUT/a.mp4"], "totalCost": 1.5 })
+        );
         let b = queue_done_body("t1", vec![], Some(vec![]), 0.0);
         assert!(b.get("outFilesByNode").is_none());
     }
 
     #[test]
     fn done_с_привязкой_к_нодам() {
-        let pairs = vec![OutFileByNode { node_id: "n1".into(), path: "OUT/a.mp4".into() }];
+        let pairs = vec![OutFileByNode {
+            node_id: "n1".into(),
+            path: "OUT/a.mp4".into(),
+        }];
         let b = queue_done_body("t1", vec!["OUT/a.mp4".into()], Some(pairs), 0.0);
-        assert_eq!(b["outFilesByNode"], json!([{ "nodeId": "n1", "path": "OUT/a.mp4" }]));
+        assert_eq!(
+            b["outFilesByNode"],
+            json!([{ "nodeId": "n1", "path": "OUT/a.mp4" }])
+        );
 
         let many = (0..600)
-            .map(|i| OutFileByNode { node_id: "n".into(), path: format!("OUT/{i}.mp4") })
+            .map(|i| OutFileByNode {
+                node_id: "n".into(),
+                path: format!("OUT/{i}.mp4"),
+            })
             .collect();
         let b = queue_done_body("t1", vec![], Some(many), 0.0);
         assert_eq!(b["outFilesByNode"].as_array().unwrap().len(), 500);
@@ -1016,10 +1120,16 @@ mod tests {
     /// обязан ехать на каждом запросе, в том числе на `GET /projects`.
     #[test]
     fn заголовок_возможностей_на_каждом_запросе() {
-        for (m, path) in [(Method::GET, "projects"), (Method::POST, "presign"), (Method::GET, "delta")] {
+        for (m, path) in [
+            (Method::GET, "projects"),
+            (Method::POST, "presign"),
+            (Method::GET, "delta"),
+        ] {
             let req = api().build_request(m, path, &[], None).build().unwrap();
             assert_eq!(
-                req.headers().get("x-client-features").and_then(|v| v.to_str().ok()),
+                req.headers()
+                    .get("x-client-features")
+                    .and_then(|v| v.to_str().ok()),
                 Some("team-folders"),
                 "{path}"
             );
@@ -1052,7 +1162,9 @@ mod tests {
             StatusCode::CONFLICT,
             r#"{"code":"machine-uuid-conflict","message":"machineUuid is already bound to another machine."}"#,
         );
-        assert!(matches!(e, StorageError::Conflict(ref m) if m.starts_with("machine-uuid-conflict: ")));
+        assert!(
+            matches!(e, StorageError::Conflict(ref m) if m.starts_with("machine-uuid-conflict: "))
+        );
         assert!(e.to_string().contains("machine-uuid-conflict"));
     }
 }

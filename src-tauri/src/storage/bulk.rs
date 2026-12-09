@@ -395,11 +395,8 @@ impl StorageService {
             return Ok(None);
         };
 
-        let items: Vec<(PathBuf, i64)> = s
-            .download
-            .iter()
-            .map(|(p, b, _)| (p.clone(), *b))
-            .collect();
+        let items: Vec<(PathBuf, i64)> =
+            s.download.iter().map(|(p, b, _)| (p.clone(), *b)).collect();
         let (added, capped) = {
             let mut q = self.downloads.lock().unwrap();
             q.push_all(&items)

@@ -11,7 +11,7 @@ import { loadNodeDescriptionAt, loadPluginBuild, loadPluginManifestAt, resolvePl
 import { runPluginV2 } from './runPluginV2';
 // Host-API плагинов: единственная живая копия обёрток. Раньше они инлайнились в
 // каждый бандл из plugins-dev/_template/tauri.ts — см. шапку host.ts.
-import { hostServices, invokeHost, execOnLane, ffmpegOnLane, isHostAbort, pluginMasks, type PluginContext } from '@/PluginAPI/host';
+import { hostServices, invokeHost, execOnLane, ffmpegOnLane, isHostAbort, pluginMasks, vaultOnTask, type PluginContext } from '@/PluginAPI/host';
 import { acquirePool, releasePool, resolvePool } from './ResourcePool';
 import { typeOfFile_store } from '@/Store/MainWin/pathPattern_store';
 import { commands, unwrap } from '@/Utils/specta';
@@ -638,6 +638,8 @@ async function executeDefault(stepId: string, stepObj: any, ctx: ExecutionContex
 			// Host-сервисы (fs/ffmpeg/http/exec/ae/paths/system/fonts): один и тот же
 			// объект на все вызовы — состояния в нём нет, делить безопасно.
 			...hostServices,
+			// v1 под задачей сначала ищет ключ её выдачи; после задачи копии стирает runTask.
+			vault: vaultOnTask(hostServices.vault, ctx.description?.dbItemId),
 
 			// ...кроме запуска процессов: он привязывается к ПОЛОСЕ прогона, чтобы
 			// стоп обработки не убивал процессы постинга и наоборот. Сам host остаётся
@@ -684,7 +686,7 @@ async function executeDefault(stepId: string, stepObj: any, ctx: ExecutionContex
 			// Строка состояния на старте шага; дальше плагин пишет её сам (`ctx.progress`), как v1.
 			sendToMW('statusbar', { text: `${ctx.description?.infoText ?? ''}: [${execObj.nodeLabel ?? execObj.pluginId}]` });
 			const node = await loadNodeDescriptionAt(resolution.protocolPath);
-			output = await runPluginV2({ execObj, node, run: pluginFn, pluginCtx, runId: ctx.runId, description: ctx.description ?? {} });
+			output = await runPluginV2({ execObj, node, run: pluginFn, poll: typeof pluginModule?.poll === 'function' ? pluginModule.poll : undefined, pluginCtx, runId: ctx.runId, description: ctx.description ?? {} });
 		} else {
 			const result = await pluginFn(execObj, ctx.description, pluginCtx);
 			output = Array.isArray(result) ? result : [result];

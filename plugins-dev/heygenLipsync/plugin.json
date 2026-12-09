@@ -1,0 +1,11 @@
+{
+	"id": "heygenLipsync",
+	"name": "HeyGen Lipsync",
+	"version": "0.1",
+	"apiVersion": 2,
+	"description": "HeyGen: новое аудио на готовое видео (липсинк). Ключ подставляет хозяин по учётке сервиса.",
+	"colorType": "ai",
+	"minApp": "0.4.1",
+	"cost": "0",
+	"costUnit": "run"
+}

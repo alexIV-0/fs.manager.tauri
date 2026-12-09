@@ -30,19 +30,19 @@ pub fn save_window_state(
     app: tauri::AppHandle,
 ) -> Result<(), String> {
     let path = get_store_path(&app)?;
-    
+
     let mut states: std::collections::HashMap<String, WindowState> = if path.exists() {
         let content = fs::read_to_string(&path).map_err(|e| e.to_string())?;
         serde_json::from_str(&content).unwrap_or_default()
     } else {
         std::collections::HashMap::new()
     };
-    
+
     states.insert(label.clone(), state.clone());
-    
+
     let content = serde_json::to_string_pretty(&states).map_err(|e| e.to_string())?;
     super::fs_commands::write_atomic(&path, content.as_bytes())?;
-    
+
     println!("[WindowState] Saved {}: {:?}", label, state);
     Ok(())
 }
@@ -83,8 +83,12 @@ const DEBOUNCE_MS: u64 = 350;
 /// Восстанавливает сохранённые размер/позицию для окна по его label из window-state.json.
 /// Безопасно при отсутствии файла или записи — окно просто остаётся с initial размером.
 pub fn apply_saved_state(app: &tauri::AppHandle, label: &str) {
-    let Some(win) = app.get_webview_window(label) else { return; };
-    let Ok(Some(state)) = load_window_state(label.to_string(), app.clone()) else { return; };
+    let Some(win) = app.get_webview_window(label) else {
+        return;
+    };
+    let Ok(Some(state)) = load_window_state(label.to_string(), app.clone()) else {
+        return;
+    };
     apply_state_to_window(&win, &state);
 }
 
@@ -99,8 +103,17 @@ pub fn apply_state_to_window(win: &tauri::WebviewWindow, state: &WindowState) {
     }));
 
     if let (Some(x), Some(y)) = (state.x, state.y) {
-        let (px, py) = clamp_to_visible(win, x as i32, y as i32, state.width as u32, state.height as u32);
-        let _ = win.set_position(tauri::Position::Physical(tauri::PhysicalPosition { x: px, y: py }));
+        let (px, py) = clamp_to_visible(
+            win,
+            x as i32,
+            y as i32,
+            state.width as u32,
+            state.height as u32,
+        );
+        let _ = win.set_position(tauri::Position::Physical(tauri::PhysicalPosition {
+            x: px,
+            y: py,
+        }));
     }
 }
 
@@ -139,7 +152,10 @@ fn clamp_to_visible(win: &tauri::WebviewWindow, x: i32, y: i32, w: u32, h: u32) 
         let ms = m.size();
         let cx = mp.x + (ms.width as i32 - w).max(0) / 2;
         let cy = mp.y + (ms.height as i32 - h).max(0) / 2;
-        println!("[WindowState] Saved position off-screen → recenter to ({}, {})", cx, cy);
+        println!(
+            "[WindowState] Saved position off-screen → recenter to ({}, {})",
+            cx, cy
+        );
         return (cx, cy);
     }
     (x, y)
@@ -225,7 +241,9 @@ fn schedule_save(app: tauri::AppHandle, label: String) {
             return;
         }
 
-        let Some(win) = app.get_webview_window(&label) else { return; };
+        let Some(win) = app.get_webview_window(&label) else {
+            return;
+        };
 
         // Геометрию СКРЫТОГО или свёрнутого окна не сохраняем. Windows отдаёт для такого
         // окна `outer_position() == (-32000, -32000)` — координаты «нигде», и записав их

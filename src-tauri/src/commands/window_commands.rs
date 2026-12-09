@@ -51,7 +51,6 @@ mod ns_window_aspect {
             std::mem::transmute(objc_msgSend as *const ());
         msg(ns_window, sel, ratio);
     }
-
 }
 
 // Windows-аналог macOS-ного setContentAspectRatio:.
@@ -65,8 +64,8 @@ mod win_aspect {
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetClientRect, GetWindowRect, WMSZ_BOTTOM, WMSZ_BOTTOMLEFT, WMSZ_BOTTOMRIGHT,
-        WMSZ_LEFT, WMSZ_RIGHT, WMSZ_TOP, WMSZ_TOPLEFT, WMSZ_TOPRIGHT, WM_NCDESTROY, WM_SIZING,
+        GetClientRect, GetWindowRect, WMSZ_BOTTOM, WMSZ_BOTTOMLEFT, WMSZ_BOTTOMRIGHT, WMSZ_LEFT,
+        WMSZ_RIGHT, WMSZ_TOP, WMSZ_TOPLEFT, WMSZ_TOPRIGHT, WM_NCDESTROY, WM_SIZING,
     };
 
     /// Соотношение сторон НА КАЖДОЕ окно, ключ — HWND.
@@ -252,7 +251,10 @@ pub struct PreviewInstance {
 
 impl PreviewWindowState {
     pub fn new() -> Self {
-        Self { instances: std::collections::HashMap::new(), counter: 0 }
+        Self {
+            instances: std::collections::HashMap::new(),
+            counter: 0,
+        }
     }
 }
 
@@ -303,7 +305,10 @@ pub async fn open_node_window(
     data: String,
     state: tauri::State<'_, Mutex<NodeWindowState>>,
 ) -> Result<bool, String> {
-    println!("[NodeWindow] 🚀 open_node_window called with data: {}", data);
+    println!(
+        "[NodeWindow] 🚀 open_node_window called with data: {}",
+        data
+    );
 
     // Сохраняем данные в глобальное состояние
     {
@@ -328,32 +333,33 @@ pub async fn open_node_window(
 
     println!("[NodeWindow] ✨ Creating new window");
     // Создаём новое окно. disable_drag_drop_handler() — иначе HTML5 drag-and-drop ломается.
-    let window = WebviewWindowBuilder::new(
-        &app,
-        "nodeWin",
-        WebviewUrl::App("nodeWin.html".into()),
-    )
-    .title("fsManager — Node Editor")
-    .inner_size(1400.0, 900.0)
-    .visible(true)
-    .disable_drag_drop_handler()
-    .build()
-    .map_err(|e| e.to_string())?;
+    let window = WebviewWindowBuilder::new(&app, "nodeWin", WebviewUrl::App("nodeWin.html".into()))
+        .title("fsManager — Node Editor")
+        .inner_size(1400.0, 900.0)
+        .visible(true)
+        .disable_drag_drop_handler()
+        .build()
+        .map_err(|e| e.to_string())?;
 
     // Edit-меню для нового окна: без него macOS не маршрутизирует Cmd+C/V.
     #[cfg(target_os = "macos")]
     {
-        use tauri::menu::{Menu, Submenu, PredefinedMenuItem};
+        use tauri::menu::{Menu, PredefinedMenuItem, Submenu};
         let _ = (|| -> Result<(), tauri::Error> {
-            let edit = Submenu::with_items(&app, "Edit", true, &[
-                &PredefinedMenuItem::undo(&app, None)?,
-                &PredefinedMenuItem::redo(&app, None)?,
-                &PredefinedMenuItem::separator(&app)?,
-                &PredefinedMenuItem::cut(&app, None)?,
-                &PredefinedMenuItem::copy(&app, None)?,
-                &PredefinedMenuItem::paste(&app, None)?,
-                &PredefinedMenuItem::select_all(&app, None)?,
-            ])?;
+            let edit = Submenu::with_items(
+                &app,
+                "Edit",
+                true,
+                &[
+                    &PredefinedMenuItem::undo(&app, None)?,
+                    &PredefinedMenuItem::redo(&app, None)?,
+                    &PredefinedMenuItem::separator(&app)?,
+                    &PredefinedMenuItem::cut(&app, None)?,
+                    &PredefinedMenuItem::copy(&app, None)?,
+                    &PredefinedMenuItem::paste(&app, None)?,
+                    &PredefinedMenuItem::select_all(&app, None)?,
+                ],
+            )?;
             let menu = Menu::with_items(&app, &[&edit])?;
             window.set_menu(menu)?;
             Ok(())
@@ -404,7 +410,10 @@ pub async fn preview_open(
     use crate::commands::preview_bounds as pb;
 
     let parsed: PreviewOpenData = serde_json::from_str(&data).map_err(|e| e.to_string())?;
-    println!("[Preview] Opening: {} (type={})", parsed.file_path, parsed.file_type);
+    println!(
+        "[Preview] Opening: {} (type={})",
+        parsed.file_path, parsed.file_type
+    );
     let next_type = pb::normalize_type(&parsed.file_type);
 
     // 1) Тот же файл уже открыт в каком-то окне → фокусируем его, без дубля.
@@ -435,7 +444,10 @@ pub async fn preview_open(
 
     // 3) Базовый размер/позиция из сохранённого слота типа (любой ориентации).
     let any_saved = pb::any_bounds_for_type(&app, &next_type);
-    let (init_w, init_h) = any_saved.as_ref().map(|b| (b.width, b.height)).unwrap_or((800.0, 600.0));
+    let (init_w, init_h) = any_saved
+        .as_ref()
+        .map(|b| (b.width, b.height))
+        .unwrap_or((800.0, 600.0));
     let base_pos: Option<(f64, f64)> = any_saved.as_ref().and_then(|b| match (b.x, b.y) {
         (Some(x), Some(y)) => Some((x, y)),
         _ => None,
@@ -444,7 +456,10 @@ pub async fn preview_open(
     // 4) Позиция: первое окно типа → база; последующие → каскад от последнего спавна.
     let open_count = {
         let st = state.lock().map_err(|e| e.to_string())?;
-        st.instances.values().filter(|i| i.file_type == next_type).count()
+        st.instances
+            .values()
+            .filter(|i| i.file_type == next_type)
+            .count()
     };
     let spawn_pos: Option<(f64, f64)> = if open_count == 0 {
         base_pos
@@ -453,7 +468,8 @@ pub async fn preview_open(
             let bs = bounds_state.lock().map_err(|e| e.to_string())?;
             bs.type_last_spawn.get(&next_type).copied()
         };
-        last.or(base_pos).map(|(x, y)| (x + PREVIEW_CASCADE_OFFSET, y + PREVIEW_CASCADE_OFFSET))
+        last.or(base_pos)
+            .map(|(x, y)| (x + PREVIEW_CASCADE_OFFSET, y + PREVIEW_CASCADE_OFFSET))
     };
     let should_center = spawn_pos.is_none();
     let is_primary = open_count == 0;
@@ -461,14 +477,17 @@ pub async fn preview_open(
     // 5) Регистрируем инстанс + запоминаем якорь каскада типа.
     {
         let mut st = state.lock().map_err(|e| e.to_string())?;
-        st.instances.insert(label.clone(), PreviewInstance {
-            file_path: parsed.file_path.clone(),
-            file_type: next_type.clone(),
-            last_data: data.clone(),
-            is_primary,
-            should_center,
-            last_geometry: None,
-        });
+        st.instances.insert(
+            label.clone(),
+            PreviewInstance {
+                file_path: parsed.file_path.clone(),
+                file_type: next_type.clone(),
+                last_data: data.clone(),
+                is_primary,
+                should_center,
+                last_geometry: None,
+            },
+        );
     }
     if let Some(pos) = spawn_pos {
         let mut bs = bounds_state.lock().map_err(|e| e.to_string())?;
@@ -499,15 +518,20 @@ pub async fn preview_open(
     {
         use tauri::menu::{Menu, PredefinedMenuItem, Submenu};
         let _ = (|| -> Result<(), tauri::Error> {
-            let edit = Submenu::with_items(&app, "Edit", true, &[
-                &PredefinedMenuItem::undo(&app, None)?,
-                &PredefinedMenuItem::redo(&app, None)?,
-                &PredefinedMenuItem::separator(&app)?,
-                &PredefinedMenuItem::cut(&app, None)?,
-                &PredefinedMenuItem::copy(&app, None)?,
-                &PredefinedMenuItem::paste(&app, None)?,
-                &PredefinedMenuItem::select_all(&app, None)?,
-            ])?;
+            let edit = Submenu::with_items(
+                &app,
+                "Edit",
+                true,
+                &[
+                    &PredefinedMenuItem::undo(&app, None)?,
+                    &PredefinedMenuItem::redo(&app, None)?,
+                    &PredefinedMenuItem::separator(&app)?,
+                    &PredefinedMenuItem::cut(&app, None)?,
+                    &PredefinedMenuItem::copy(&app, None)?,
+                    &PredefinedMenuItem::paste(&app, None)?,
+                    &PredefinedMenuItem::select_all(&app, None)?,
+                ],
+            )?;
             let menu = Menu::with_items(&app, &[&edit])?;
             window.set_menu(menu)?;
             Ok(())
@@ -534,16 +558,14 @@ pub async fn preview_open(
     let app_evt = app.clone();
     let label_evt = label.clone();
     let type_evt = next_type.clone();
-    window.on_window_event(move |event| {
-        match event {
-            tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Moved(_) => {
-                update_instance_geometry(&app_evt, &label_evt);
-            }
-            tauri::WindowEvent::Destroyed => {
-                on_preview_destroyed(&app_evt, &label_evt, &type_evt);
-            }
-            _ => {}
+    window.on_window_event(move |event| match event {
+        tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Moved(_) => {
+            update_instance_geometry(&app_evt, &label_evt);
         }
+        tauri::WindowEvent::Destroyed => {
+            on_preview_destroyed(&app_evt, &label_evt, &type_evt);
+        }
+        _ => {}
     });
 
     Ok(())
@@ -558,7 +580,9 @@ pub async fn preview_open(
 fn update_instance_geometry(app: &tauri::AppHandle, label: &str) {
     use crate::commands::preview_bounds as pb;
 
-    let Some(win) = app.get_webview_window(label) else { return };
+    let Some(win) = app.get_webview_window(label) else {
+        return;
+    };
     let Ok(inner) = win.inner_size() else { return };
     let pos = win.outer_position().ok();
     let scale = win.scale_factor().unwrap_or(1.0);
@@ -582,7 +606,10 @@ fn update_instance_geometry(app: &tauri::AppHandle, label: &str) {
     // 1) Память инстанса + забираем тип и is_primary.
     let (file_type, is_primary) = {
         let st = app.state::<Mutex<PreviewWindowState>>();
-        let mut guard = match st.lock() { Ok(g) => g, Err(_) => return };
+        let mut guard = match st.lock() {
+            Ok(g) => g,
+            Err(_) => return,
+        };
         match guard.instances.get_mut(label) {
             Some(inst) => {
                 inst.last_geometry = Some(bounds.clone());
@@ -595,7 +622,9 @@ fn update_instance_geometry(app: &tauri::AppHandle, label: &str) {
     // 2) Якорь каскада типа (рантайм, сбрасывается на закрытии последнего окна типа).
     if let (Some(x), Some(y)) = (bounds.x, bounds.y) {
         let bs = app.state::<Mutex<pb::PreviewBoundsState>>();
-        let _ = bs.lock().map(|mut g| { g.type_last_spawn.insert(file_type.clone(), (x, y)); });
+        let _ = bs.lock().map(|mut g| {
+            g.type_last_spawn.insert(file_type.clone(), (x, y));
+        });
     }
 
     // 3) Персист базы — только первичное окно (каскадные позицию не пишут → нет дрейфа).
@@ -642,7 +671,11 @@ fn on_preview_destroyed(app: &tauri::AppHandle, label: &str, file_type: &str) {
         let removed = guard.instances.remove(label);
         let is_primary = removed.as_ref().map(|i| i.is_primary).unwrap_or(false);
         let geometry = removed.and_then(|i| i.last_geometry);
-        let remaining = guard.instances.values().filter(|i| i.file_type == file_type).count();
+        let remaining = guard
+            .instances
+            .values()
+            .filter(|i| i.file_type == file_type)
+            .count();
 
         // Роль первичного передаём дальше, если окна типа ещё остались.
         //
@@ -671,7 +704,9 @@ fn on_preview_destroyed(app: &tauri::AppHandle, label: &str, file_type: &str) {
     // Якорь каскада типа сбрасываем, когда закрылось последнее окно типа.
     if remaining_of_type == 0 {
         let bs = app.state::<Mutex<pb::PreviewBoundsState>>();
-        let _ = bs.lock().map(|mut g| { g.type_last_spawn.remove(file_type); });
+        let _ = bs.lock().map(|mut g| {
+            g.type_last_spawn.remove(file_type);
+        });
     }
 }
 
@@ -800,10 +835,8 @@ pub async fn preview_resize(
     //    и сваливались в стопку — это и был баг «второе окно в том же месте»).
     if is_primary {
         if let (Some(x), Some(y)) = (saved.x, saved.y) {
-            let _ = preview_win.set_position(tauri::Position::Logical(tauri::LogicalPosition {
-                x,
-                y,
-            }));
+            let _ =
+                preview_win.set_position(tauri::Position::Logical(tauri::LogicalPosition { x, y }));
         }
     }
 
@@ -848,7 +881,11 @@ pub async fn preview_resize(
     // 4) Центрируем один раз, если у инстанса стоит should_center и нет сохранённой позиции.
     let should_center = {
         let st = state.lock().map_err(|e| e.to_string())?;
-        st.instances.get(&label).map(|i| i.should_center).unwrap_or(false) && !has_saved
+        st.instances
+            .get(&label)
+            .map(|i| i.should_center)
+            .unwrap_or(false)
+            && !has_saved
     };
     if should_center {
         let _ = preview_win.center();
@@ -892,7 +929,11 @@ pub async fn log_window_open(app: tauri::AppHandle) -> Result<bool, String> {
     let existed = app.get_webview_window("logWindow").is_some();
     crate::commands::diag_log::write(
         &app,
-        &format!("log_window_open called (existed={}) | {}", existed, crate::commands::diag_log::counters_snapshot()),
+        &format!(
+            "log_window_open called (existed={}) | {}",
+            existed,
+            crate::commands::diag_log::counters_snapshot()
+        ),
     );
     if let Some(existing_win) = app.get_webview_window("logWindow") {
         // Окно живёт с момента старта приложения (создаётся скрытым в lib.rs) и никогда
@@ -907,19 +948,19 @@ pub async fn log_window_open(app: tauri::AppHandle) -> Result<bool, String> {
     }
 
     let t0 = std::time::Instant::now();
-    let _window = WebviewWindowBuilder::new(
-        &app,
-        "logWindow",
-        WebviewUrl::App("logWindow.html".into()),
-    )
-    .title("fsManager — Log Window")
-    .inner_size(1000.0, 700.0)
-    .visible(true)
-    .build()
-    .map_err(|e| e.to_string())?;
+    let _window =
+        WebviewWindowBuilder::new(&app, "logWindow", WebviewUrl::App("logWindow.html".into()))
+            .title("fsManager — Log Window")
+            .inner_size(1000.0, 700.0)
+            .visible(true)
+            .build()
+            .map_err(|e| e.to_string())?;
     crate::commands::diag_log::write(
         &app,
-        &format!("log_window_open: WebviewWindowBuilder build done in {}ms", t0.elapsed().as_millis()),
+        &format!(
+            "log_window_open: WebviewWindowBuilder build done in {}ms",
+            t0.elapsed().as_millis()
+        ),
     );
 
     // После destroy → пересоздание: восстановить сохранённый размер/позицию и переподписать
@@ -1010,7 +1051,10 @@ pub fn log_window_get_history(
 
 #[tauri::command]
 #[specta::specta]
-pub fn log_window_clear(app: tauri::AppHandle, state: tauri::State<Mutex<LogState>>) -> Result<bool, String> {
+pub fn log_window_clear(
+    app: tauri::AppHandle,
+    state: tauri::State<Mutex<LogState>>,
+) -> Result<bool, String> {
     {
         let mut state = state.lock().map_err(|e| e.to_string())?;
         state.items.clear();
@@ -1075,7 +1119,10 @@ pub fn log_window_export(
 /// Возвращает mut-ссылку на найденный шаг. Сначала ищется индекс (без &mut), затем
 /// возвращается &mut по этому индексу — иначе borrow checker не пропускает один &mut
 /// борровинг через двухпроходный поиск.
-fn find_step_mut<'a>(steps: &'a mut Vec<serde_json::Value>, step_id: &str) -> Option<&'a mut serde_json::Value> {
+fn find_step_mut<'a>(
+    steps: &'a mut Vec<serde_json::Value>,
+    step_id: &str,
+) -> Option<&'a mut serde_json::Value> {
     enum Hit {
         Top(usize),
         Nested(usize),
@@ -1132,15 +1179,21 @@ pub fn log_window_emit_item_log(
     // Опционально аккумулируем лог в соответствующем item.
     if let Ok(mut st) = state.lock() {
         if let Some(item_id) = payload.get("itemId").and_then(|v| v.as_str()) {
-            if let Some(it) = st.items.iter_mut().find(|it| {
-                it.get("itemId").and_then(|v| v.as_str()) == Some(item_id)
-            }) {
-                let step_id = payload.get("stepId").and_then(|v| v.as_str()).map(String::from);
+            if let Some(it) = st
+                .items
+                .iter_mut()
+                .find(|it| it.get("itemId").and_then(|v| v.as_str()) == Some(item_id))
+            {
+                let step_id = payload
+                    .get("stepId")
+                    .and_then(|v| v.as_str())
+                    .map(String::from);
                 let mut routed_to_step = false;
                 if let Some(sid) = step_id.as_deref() {
                     if let Some(steps) = it.get_mut("steps").and_then(|v| v.as_array_mut()) {
                         if let Some(step) = find_step_mut(steps, sid) {
-                            if let Some(logs) = step.get_mut("logs").and_then(|v| v.as_array_mut()) {
+                            if let Some(logs) = step.get_mut("logs").and_then(|v| v.as_array_mut())
+                            {
                                 logs.push(payload.clone());
                                 routed_to_step = true;
                             }
@@ -1157,7 +1210,8 @@ pub fn log_window_emit_item_log(
         }
     }
     crate::commands::diag_log::bump_item_log();
-    app.emit("log-window:item-log", &payload).map_err(|e| e.to_string())
+    app.emit("log-window:item-log", &payload)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1172,9 +1226,11 @@ pub fn log_window_emit_node_update(
             payload.get("itemId").and_then(|v| v.as_str()),
             payload.get("nodeId").and_then(|v| v.as_str()),
         ) {
-            if let Some(it) = st.items.iter_mut().find(|it| {
-                it.get("itemId").and_then(|v| v.as_str()) == Some(item_id)
-            }) {
+            if let Some(it) = st
+                .items
+                .iter_mut()
+                .find(|it| it.get("itemId").and_then(|v| v.as_str()) == Some(item_id))
+            {
                 if let Some(steps) = it.get_mut("steps").and_then(|v| v.as_array_mut()) {
                     if let Some(step) = find_step_mut(steps, node_id) {
                         if let Some(s) = step.as_object_mut() {
@@ -1190,7 +1246,8 @@ pub fn log_window_emit_node_update(
         }
     }
     crate::commands::diag_log::bump_node_update();
-    app.emit("log-window:node-update", &payload).map_err(|e| e.to_string())
+    app.emit("log-window:node-update", &payload)
+        .map_err(|e| e.to_string())
 }
 
 /// Нормализует payload `ProcessingItemGroup`: добавляет дефолты для полей, которые
@@ -1199,17 +1256,24 @@ pub fn log_window_emit_node_update(
 fn normalize_item_group(payload: &mut serde_json::Value) {
     let now = chrono::Utc::now().to_rfc3339();
     if let Some(obj) = payload.as_object_mut() {
-        obj.entry("itemLogs").or_insert_with(|| serde_json::json!([]));
-        obj.entry("errorCount").or_insert_with(|| serde_json::json!(0));
-        obj.entry("warnCount").or_insert_with(|| serde_json::json!(0));
-        obj.entry("status").or_insert_with(|| serde_json::json!("queued"));
-        obj.entry("startTime").or_insert_with(|| serde_json::json!(now.clone()));
+        obj.entry("itemLogs")
+            .or_insert_with(|| serde_json::json!([]));
+        obj.entry("errorCount")
+            .or_insert_with(|| serde_json::json!(0));
+        obj.entry("warnCount")
+            .or_insert_with(|| serde_json::json!(0));
+        obj.entry("status")
+            .or_insert_with(|| serde_json::json!("queued"));
+        obj.entry("startTime")
+            .or_insert_with(|| serde_json::json!(now.clone()));
         if let Some(steps) = obj.get_mut("steps").and_then(|s| s.as_array_mut()) {
             for step in steps {
                 if let Some(so) = step.as_object_mut() {
                     so.entry("logs").or_insert_with(|| serde_json::json!([]));
-                    so.entry("errorCount").or_insert_with(|| serde_json::json!(0));
-                    so.entry("status").or_insert_with(|| serde_json::json!("queued"));
+                    so.entry("errorCount")
+                        .or_insert_with(|| serde_json::json!(0));
+                    so.entry("status")
+                        .or_insert_with(|| serde_json::json!("queued"));
                 }
             }
         }
@@ -1276,9 +1340,11 @@ pub fn log_window_emit_substep_batch(
             payload.get("itemId").and_then(|v| v.as_str()),
             payload.get("parentStepId").and_then(|v| v.as_str()),
         ) {
-            if let Some(it) = st.items.iter_mut().find(|it| {
-                it.get("itemId").and_then(|v| v.as_str()) == Some(item_id)
-            }) {
+            if let Some(it) = st
+                .items
+                .iter_mut()
+                .find(|it| it.get("itemId").and_then(|v| v.as_str()) == Some(item_id))
+            {
                 if let Some(steps) = it.get_mut("steps").and_then(|v| v.as_array_mut()) {
                     if let Some(parent) = find_step_mut(steps, parent_id) {
                         if let Some(parent_obj) = parent.as_object_mut() {
@@ -1286,22 +1352,32 @@ pub fn log_window_emit_substep_batch(
                                 .entry("subSteps".to_string())
                                 .or_insert_with(|| serde_json::json!([]));
                             if let Some(arr) = entry.as_array_mut() {
-                                if let Some(incoming) = payload.get("subSteps").and_then(|v| v.as_array()) {
+                                if let Some(incoming) =
+                                    payload.get("subSteps").and_then(|v| v.as_array())
+                                {
                                     // Дедуп по stepId — защита от двойной доставки.
                                     let existing: std::collections::HashSet<String> = arr
                                         .iter()
-                                        .filter_map(|s| s.get("stepId").and_then(|v| v.as_str()).map(String::from))
+                                        .filter_map(|s| {
+                                            s.get("stepId")
+                                                .and_then(|v| v.as_str())
+                                                .map(String::from)
+                                        })
                                         .collect();
                                     for s in incoming {
-                                        let sid = s.get("stepId").and_then(|v| v.as_str()).unwrap_or("");
+                                        let sid =
+                                            s.get("stepId").and_then(|v| v.as_str()).unwrap_or("");
                                         if existing.contains(sid) {
                                             continue;
                                         }
                                         let mut sub = s.clone();
                                         if let Some(so) = sub.as_object_mut() {
-                                            so.entry("logs").or_insert_with(|| serde_json::json!([]));
-                                            so.entry("errorCount").or_insert_with(|| serde_json::json!(0));
-                                            so.entry("status").or_insert_with(|| serde_json::json!("queued"));
+                                            so.entry("logs")
+                                                .or_insert_with(|| serde_json::json!([]));
+                                            so.entry("errorCount")
+                                                .or_insert_with(|| serde_json::json!(0));
+                                            so.entry("status")
+                                                .or_insert_with(|| serde_json::json!("queued"));
                                         }
                                         arr.push(sub);
                                     }
@@ -1322,7 +1398,8 @@ pub fn log_window_emit_substep_batch(
             item_id_for_diag, parent_id_for_diag, incoming_count, parent_total_after,
         ),
     );
-    app.emit("log-window:substep-batch", &payload).map_err(|e| e.to_string())
+    app.emit("log-window:substep-batch", &payload)
+        .map_err(|e| e.to_string())
 }
 
 /// Item поставлен в очередь — добавляется в LogState и эмитит событие item-start (с status="queued").
@@ -1341,9 +1418,11 @@ pub fn log_window_emit_item_queued(
             .and_then(|v| v.as_str())
             .unwrap_or_default()
             .to_string();
-        if let Some(pos) = st.items.iter().position(|it| {
-            it.get("itemId").and_then(|v| v.as_str()) == Some(&id)
-        }) {
+        if let Some(pos) = st
+            .items
+            .iter()
+            .position(|it| it.get("itemId").and_then(|v| v.as_str()) == Some(&id))
+        {
             st.items[pos] = payload.clone();
         } else {
             st.items.push(payload.clone());
@@ -1352,7 +1431,8 @@ pub fn log_window_emit_item_queued(
     crate::commands::diag_log::bump_item_queued();
     let id = payload.get("itemId").and_then(|v| v.as_str()).unwrap_or("");
     crate::commands::diag_log::write(&app, &format!("item-queued: id={}", id));
-    app.emit("log-window:item-start", &payload).map_err(|e| e.to_string())
+    app.emit("log-window:item-start", &payload)
+        .map_err(|e| e.to_string())
 }
 
 /// Отмена ожидающих item'ов — статус всех queued items меняется на "aborted".
@@ -1382,7 +1462,11 @@ pub fn log_window_emit_abort_queued(
         }
     }
     for it in updated {
-        let item_id = it.get("itemId").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let item_id = it
+            .get("itemId")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
         let payload = serde_json::json!({
             "itemId": item_id,
             "status": "aborted",
@@ -1405,9 +1489,11 @@ pub fn log_window_emit_item_end(
     let mut finished_group: Option<serde_json::Value> = None;
     if let Ok(mut st) = state.lock() {
         if let Some(item_id) = payload.get("itemId").and_then(|v| v.as_str()) {
-            if let Some(it) = st.items.iter_mut().find(|it| {
-                it.get("itemId").and_then(|v| v.as_str()) == Some(item_id)
-            }) {
+            if let Some(it) = st
+                .items
+                .iter_mut()
+                .find(|it| it.get("itemId").and_then(|v| v.as_str()) == Some(item_id))
+            {
                 if let Some(s) = it.as_object_mut() {
                     for k in ["status", "endTime", "totalCost"] {
                         if let Some(v) = payload.get(k) {
@@ -1427,10 +1513,22 @@ pub fn log_window_emit_item_end(
     }
 
     if let Some(item_id) = payload.get("itemId").and_then(|v| v.as_str()) {
-        let status    = payload.get("status").and_then(|v| v.as_str()).unwrap_or("unknown");
-        let cost      = payload.get("totalCost").and_then(|v| v.as_f64()).unwrap_or(0.0);
-        let ended_at  = payload.get("endTime").and_then(|v| v.as_str()).unwrap_or("");
-        let duration  = payload.get("duration").and_then(|v| v.as_str()).unwrap_or("00:00:00");
+        let status = payload
+            .get("status")
+            .and_then(|v| v.as_str())
+            .unwrap_or("unknown");
+        let cost = payload
+            .get("totalCost")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
+        let ended_at = payload
+            .get("endTime")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let duration = payload
+            .get("duration")
+            .and_then(|v| v.as_str())
+            .unwrap_or("00:00:00");
         // startedAt берём из лог-группы (ставится на item:start), а НЕ из registeredAt (= время находки).
         let started_at = finished_group
             .as_ref()
@@ -1442,7 +1540,11 @@ pub fn log_window_emit_item_end(
         let out_files: Vec<String> = payload
             .get("outFiles")
             .and_then(|v| v.as_array())
-            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect()
+            })
             .unwrap_or_default();
         // Пути архивов статистики считает фронт (`src/PROCESSING/utils/statsArchivePaths.ts`):
         // маски живут там, в одном экземпляре. Сюда приходят готовые строки.
@@ -1459,7 +1561,10 @@ pub fn log_window_emit_item_end(
                 arr.iter()
                     .filter_map(|a| {
                         let template_id = a.get("templateId").and_then(|v| v.as_str())?.to_string();
-                        let path = a.get("path").and_then(|v| v.as_str()).filter(|s| !s.is_empty())?;
+                        let path = a
+                            .get("path")
+                            .and_then(|v| v.as_str())
+                            .filter(|s| !s.is_empty())?;
                         Some(super::db_analytics::ArchiveTarget {
                             template_id,
                             path: std::path::PathBuf::from(path),
@@ -1489,7 +1594,11 @@ pub fn log_window_emit_item_end(
     if let Some(group) = &finished_group {
         // Замеряем размер сохраняемого item'а — субшаги loop'а накапливаются именно тут.
         let bytes = serde_json::to_string(group).map(|s| s.len()).unwrap_or(0);
-        let steps_count = group.get("steps").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0);
+        let steps_count = group
+            .get("steps")
+            .and_then(|v| v.as_array())
+            .map(|a| a.len())
+            .unwrap_or(0);
         let mut subs_total = 0usize;
         let mut logs_total = 0usize;
         if let Some(steps) = group.get("steps").and_then(|v| v.as_array()) {
@@ -1516,12 +1625,18 @@ pub fn log_window_emit_item_end(
             &app,
             &format!(
                 "item-end: id={} status={} steps={} subSteps={} logs={} bytes={} | {}",
-                id, status, steps_count, subs_total, logs_total, bytes,
+                id,
+                status,
+                steps_count,
+                subs_total,
+                logs_total,
+                bytes,
                 crate::commands::diag_log::counters_snapshot(),
             ),
         );
     }
-    app.emit("log-window:item-end", &payload).map_err(|e| e.to_string())
+    app.emit("log-window:item-end", &payload)
+        .map_err(|e| e.to_string())
 }
 
 // ==================== CONSOLE ====================
@@ -1593,7 +1708,10 @@ mod preview_primary_tests {
         let promoted = promote_primary(&mut m, "video");
 
         assert_eq!(promoted.as_deref(), Some("preview-video-2"));
-        assert!(m["preview-video-2"].is_primary, "оставшееся окно должно стать первичным");
+        assert!(
+            m["preview-video-2"].is_primary,
+            "оставшееся окно должно стать первичным"
+        );
     }
 
     #[test]
@@ -1601,7 +1719,10 @@ mod preview_primary_tests {
         let mut m = HashMap::new();
         m.insert("preview-image-1".to_string(), inst("image", false));
         assert_eq!(promote_primary(&mut m, "video"), None);
-        assert!(!m["preview-image-1"].is_primary, "окно другого типа трогать нельзя");
+        assert!(
+            !m["preview-image-1"].is_primary,
+            "окно другого типа трогать нельзя"
+        );
     }
 
     #[test]
@@ -1611,6 +1732,9 @@ mod preview_primary_tests {
         m.insert("preview-video-3".to_string(), inst("video", false));
         promote_primary(&mut m, "video");
         let primaries = m.values().filter(|i| i.is_primary).count();
-        assert_eq!(primaries, 1, "нельзя плодить первичные — иначе база задрейфует");
+        assert_eq!(
+            primaries, 1,
+            "нельзя плодить первичные — иначе база задрейфует"
+        );
     }
 }

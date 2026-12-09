@@ -150,6 +150,7 @@ const PICKS = ['file', 'folder'];
 /** Словари хозяина (contract.ts, OptionsSource): `fileKinds` — у обоих, остальные — только машина. */
 const OPTIONS_FROM = ['fileKinds', 'folders', 'whisperModels', 'tgAccounts', 'tgChannels', 'vkAccounts', 'vkGroups', 'youtubeAccounts'];
 const SITE_OPTIONS_FROM = ['fileKinds'];
+// Семейство services:<слаг> доступно обоим хозяевам (add-plugin-service-calls).
 /** Учётка внешнего сервиса: `services:<слаг>`. */
 const SERVICE_SOURCE = /^services:[a-z0-9][a-z0-9_-]*$/;
 const isOptionsSource = (v) => OPTIONS_FROM.includes(v) || (typeof v === 'string' && SERVICE_SOURCE.test(v));
@@ -313,7 +314,7 @@ export function validateNodeDescription(desc, manifest) {
 		desc.fields.forEach((f, i) => {
 			if (isObj(f) && f.kind === 'path') errors.push(`fields[${i}]: путь на машине (path) — только у нод без site в hosts`);
 			// Списки из настроек программы (учётки, каналы, модели) у сайта нет.
-			if (isObj(f) && f.optionsFrom !== undefined && !SITE_OPTIONS_FROM.includes(f.optionsFrom)) {
+			if (isObj(f) && f.optionsFrom !== undefined && !SITE_OPTIONS_FROM.includes(f.optionsFrom) && !SERVICE_SOURCE.test(f.optionsFrom)) {
 				errors.push(`fields[${i}]: словарь «${f.optionsFrom}» есть только у машины — нода без site в hosts`);
 			}
 			if (isObj(f) && f.linkList === true) errors.push(`fields[${i}]: связь списком («linkList») — только у нод без site в hosts`);

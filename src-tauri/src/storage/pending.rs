@@ -122,7 +122,13 @@ impl Pending {
             return;
         }
         let seq = self.bump_seq();
-        self.items.insert(path, Entry { seq, ..Default::default() });
+        self.items.insert(
+            path,
+            Entry {
+                seq,
+                ..Default::default()
+            },
+        );
     }
 
     fn bump_seq(&mut self) -> u64 {
@@ -344,7 +350,10 @@ mod tests {
         use super::*;
         let mut q = Pending::new();
         let p = PathBuf::from("/m/большой.mov");
-        let seen = Seen { size: 100, mtime: 7 };
+        let seen = Seen {
+            size: 100,
+            mtime: 7,
+        };
 
         q.touch(p.clone());
         q.decline(p.clone(), Some(seen));
@@ -365,9 +374,18 @@ mod tests {
         use super::*;
         let mut q = Pending::new();
         let p = PathBuf::from("/m/большой.mov");
-        q.decline(p.clone(), Some(Seen { size: 100, mtime: 7 }));
+        q.decline(
+            p.clone(),
+            Some(Seen {
+                size: 100,
+                mtime: 7,
+            }),
+        );
 
-        let новый = Seen { size: 250, mtime: 9 };
+        let новый = Seen {
+            size: 250,
+            mtime: 9,
+        };
         q.touch(p.clone());
         // Первый осмотр запоминает новое состояние, второй видит затишье.
         assert!(q.collect_ready(|_| Some(новый), 1, 10).is_empty());
@@ -381,7 +399,10 @@ mod tests {
         use super::*;
         let mut q = Pending::new();
         let p = PathBuf::from("/m/большой.mov");
-        let seen = Seen { size: 100, mtime: 7 };
+        let seen = Seen {
+            size: 100,
+            mtime: 7,
+        };
         q.decline(p.clone(), Some(seen));
 
         // Именно `allow` — то, что зовёт явная команда. `mark_ready` сам по себе
@@ -484,7 +505,11 @@ mod tests {
         }
         let ready = p.collect_ready(|_| seen(1, 1), 2, 4);
         assert_eq!(ready.len(), 4);
-        assert_eq!(p.len(), 6, "остальные ждут следующего осмотра, а не теряются");
+        assert_eq!(
+            p.len(),
+            6,
+            "остальные ждут следующего осмотра, а не теряются"
+        );
     }
 
     #[test]
@@ -502,14 +527,19 @@ mod tests {
     fn затишье_копится_у_всех_а_выдача_по_порядку() {
         let mut q = Pending::new();
         let seen = Seen { size: 1, mtime: 1 };
-        let paths: Vec<PathBuf> = (0..6).map(|i| PathBuf::from(format!("/m/f{i}.mp4"))).collect();
+        let paths: Vec<PathBuf> = (0..6)
+            .map(|i| PathBuf::from(format!("/m/f{i}.mp4")))
+            .collect();
         for p in &paths {
             q.touch(p.clone());
         }
         // Два осмотра с лимитом 1: первый запоминает, второй даёт затишье и
         // выдаёт самого раннего. Остальные при этом тоже уже готовы.
         assert!(q.collect_ready(|_| Some(seen), 1, 1).is_empty());
-        assert_eq!(q.collect_ready(|_| Some(seen), 1, 1), vec![paths[0].clone()]);
+        assert_eq!(
+            q.collect_ready(|_| Some(seen), 1, 1),
+            vec![paths[0].clone()]
+        );
         let snap = q.snapshot();
         assert_eq!(snap.len(), 6);
         assert_eq!(snap[0].state, UploadQueueState::Taken);
@@ -518,7 +548,9 @@ mod tests {
         q.finish(&paths[0]);
         assert_eq!(q.snapshot().len(), 5);
         // Следующий заход — без ожидания, по порядку поступления.
-        assert_eq!(q.collect_ready(|_| Some(seen), 1, 2), vec![paths[1].clone(), paths[2].clone()]);
+        assert_eq!(
+            q.collect_ready(|_| Some(seen), 1, 2),
+            vec![paths[1].clone(), paths[2].clone()]
+        );
     }
-
 }

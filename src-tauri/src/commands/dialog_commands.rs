@@ -51,7 +51,9 @@ pub async fn select_folders(
     use std::sync::{Arc, Mutex};
     use tauri_plugin_dialog::DialogExt;
 
-    let opts = options.unwrap_or(SelectFoldersOptions { multi_select: false });
+    let opts = options.unwrap_or(SelectFoldersOptions {
+        multi_select: false,
+    });
     let result: Arc<Mutex<Option<Vec<String>>>> = Arc::new(Mutex::new(None));
     let result_clone = result.clone();
     let (tx, rx) = std::sync::mpsc::channel();
@@ -60,7 +62,11 @@ pub async fn select_folders(
 
     if opts.multi_select {
         dialog.pick_folders(move |paths| {
-            let r: Vec<String> = paths.iter().flat_map(|v| v.iter()).map(fp_to_string).collect();
+            let r: Vec<String> = paths
+                .iter()
+                .flat_map(|v| v.iter())
+                .map(fp_to_string)
+                .collect();
             let mut guard = result_clone.lock().unwrap();
             *guard = Some(r);
             let _ = tx.send(());
@@ -88,7 +94,10 @@ pub async fn select_files(
     use std::sync::{Arc, Mutex};
     use tauri_plugin_dialog::DialogExt;
 
-    let opts = options.unwrap_or(SelectFilesOptions { multi_select: false, filters: None });
+    let opts = options.unwrap_or(SelectFilesOptions {
+        multi_select: false,
+        filters: None,
+    });
     let result: Arc<Mutex<Option<Vec<String>>>> = Arc::new(Mutex::new(None));
     let result_clone = result.clone();
     let (tx, rx) = std::sync::mpsc::channel();
@@ -104,7 +113,11 @@ pub async fn select_files(
 
     if opts.multi_select {
         dialog.pick_files(move |paths| {
-            let r: Vec<String> = paths.iter().flat_map(|v| v.iter()).map(fp_to_string).collect();
+            let r: Vec<String> = paths
+                .iter()
+                .flat_map(|v| v.iter())
+                .map(fp_to_string)
+                .collect();
             let mut guard = result_clone.lock().unwrap();
             *guard = Some(r);
             let _ = tx.send(());
@@ -138,7 +151,9 @@ pub fn copy_to_clipboard(_app: tauri::AppHandle, path: String) -> Result<(), Str
             .spawn()
             .map_err(|e| e.to_string())?;
         if let Some(ref mut stdin) = child.stdin {
-            stdin.write_all(path.as_bytes()).map_err(|e| e.to_string())?;
+            stdin
+                .write_all(path.as_bytes())
+                .map_err(|e| e.to_string())?;
         }
         let _ = child.wait();
     }
@@ -203,7 +218,10 @@ pub fn save_flow_to_options_folder(
     let path_buf = std::path::PathBuf::from(&path);
 
     if !path_buf.is_absolute() {
-        return Err(format!("[save_flow_to_options_folder] path is not absolute: {}", path));
+        return Err(format!(
+            "[save_flow_to_options_folder] path is not absolute: {}",
+            path
+        ));
     }
 
     // Сохраняем в {path}/options/options.json
@@ -234,7 +252,8 @@ pub fn get_node_obj_from_file(path: String) -> Result<serde_json::Value, String>
     }
 
     let content = fs::read_to_string(&json_path).map_err(|e| e.to_string())?;
-    serde_json::from_str(&content).map_err(|e| format!("Invalid JSON in {}: {}", json_path.display(), e))
+    serde_json::from_str(&content)
+        .map_err(|e| format!("Invalid JSON in {}: {}", json_path.display(), e))
 }
 
 #[tauri::command]

@@ -178,11 +178,20 @@ impl MockApi {
     ///
     /// Не пустой ответ, а именно `unavailable` — пустой означал бы «спросили ни о
     /// чём», и гейт пропустил бы задачу без ключей дальше.
+    /// Демо-режим пресетов не знает: как сайт без машинного API пресетов — 404.
+    pub async fn presets(&self, _op: &PresetsOp) -> StorageResult<PresetHttp> {
+        Ok(PresetHttp {
+            status: 404,
+            body: serde_json::json!({ "message": "Not found." }),
+        })
+    }
+
     pub async fn vault_keys(
         &self,
         services: &[String],
         _known: &std::collections::BTreeMap<String, VendorKnownKey>,
         _task_id: Option<&str>,
+        _team_id: Option<&str>,
     ) -> StorageResult<VendorKeysResponse> {
         Ok(VendorKeysResponse {
             unavailable: services.to_vec(),
@@ -192,8 +201,10 @@ impl MockApi {
 
     pub async fn vault_usage(
         &self,
-        _task_id: &str,
+        _task_id: Option<&str>,
+        _run_id: Option<&str>,
         _entries: &[VendorUsageEntry],
+        _jobs: &[VendorUsageJob],
     ) -> StorageResult<VendorUsageResult> {
         Ok(VendorUsageResult::default())
     }
@@ -392,8 +403,8 @@ impl MockApi {
                 });
             }
 
-            let parsed: HashMap<String, Vec<SettingsEntry>> =
-                serde_json::from_value(domains).map_err(|e| {
+            let parsed: HashMap<String, Vec<SettingsEntry>> = serde_json::from_value(domains)
+                .map_err(|e| {
                     StorageError::Other(format!("мок: не разобраны домены настроек: {e}"))
                 })?;
             for (domain, entries) in parsed {
@@ -414,10 +425,7 @@ impl MockApi {
     /// Регистрирует файл в дереве мока — как это делает бэкенд, добавляя строку
     /// в Postgres. Считает вызовы: тест проверяет, что заливка без `notify` не
     /// считается успешной.
-    pub async fn notify(
-        &self,
-        args: super::client::NotifyArgs<'_>,
-    ) -> StorageResult<ProjectFile> {
+    pub async fn notify(&self, args: super::client::NotifyArgs<'_>) -> StorageResult<ProjectFile> {
         if let Some(e) = self.take_failure() {
             return Err(e);
         }
@@ -672,8 +680,14 @@ fn sidecar_key(project_id: &str, which: Sidecar) -> String {
 /// иначе легко принять фикстуры за настоящее хранилище.
 pub fn demo_state() -> MockState {
     let clients = vec![
-        RemoteClient { id: "c1".into(), display_name: "Мегафон".into() },
-        RemoteClient { id: "c2".into(), display_name: "Внутренние".into() },
+        RemoteClient {
+            id: "c1".into(),
+            display_name: "Мегафон".into(),
+        },
+        RemoteClient {
+            id: "c2".into(),
+            display_name: "Внутренние".into(),
+        },
     ];
     let projects = vec![
         proj("p1", "Реклама Q3", Some("c1")),
@@ -689,11 +703,46 @@ pub fn demo_state() -> MockState {
             dir("p1", "d-out", "", "OUT"),
             dir("p1", "d-opt", "", "options"),
             dir("p1", "d-mus", "", "music"),
-            file("p1", "f-opt", "options", "options.json", 4_096, "text/plain"),
-            file("p1", "f-st", "options", "folderState.json", 512, "application/json"),
-            file("p1", "f-in1", "IN", "исходник_01.mov", 48_000_000, "video/quicktime"),
-            file("p1", "f-in2", "IN", "исходник_02.mov", 31_500_000, "video/quicktime"),
-            file("p1", "f-out1", "OUT", "ролик_финал.mp4", 12_800_000, "video/mp4"),
+            file(
+                "p1",
+                "f-opt",
+                "options",
+                "options.json",
+                4_096,
+                "text/plain",
+            ),
+            file(
+                "p1",
+                "f-st",
+                "options",
+                "folderState.json",
+                512,
+                "application/json",
+            ),
+            file(
+                "p1",
+                "f-in1",
+                "IN",
+                "исходник_01.mov",
+                48_000_000,
+                "video/quicktime",
+            ),
+            file(
+                "p1",
+                "f-in2",
+                "IN",
+                "исходник_02.mov",
+                31_500_000,
+                "video/quicktime",
+            ),
+            file(
+                "p1",
+                "f-out1",
+                "OUT",
+                "ролик_финал.mp4",
+                12_800_000,
+                "video/mp4",
+            ),
             file("p1", "f-mus1", "music", "трек.mp3", 8_400_000, "audio/mpeg"),
         ],
     );
@@ -753,7 +802,11 @@ fn proj(id: &str, name: &str, client: Option<&str>) -> RemoteProject {
         // Демо показывает и архивный проект: значок в колонке проектов и пропуск
         // обработки иначе не проверить глазами.
         is_archived: id == "p3",
-        archived_at: if id == "p3" { Some("2026-08-01T10:00:00.000Z".into()) } else { None },
+        archived_at: if id == "p3" {
+            Some("2026-08-01T10:00:00.000Z".into())
+        } else {
+            None
+        },
         mirror_name: None,
         created_by: None,
         creator_tag: None,
@@ -789,14 +842,7 @@ fn dir(project: &str, id: &str, folder: &str, name: &str) -> TreeEntry {
     }
 }
 
-fn file(
-    project: &str,
-    id: &str,
-    folder: &str,
-    name: &str,
-    size: i64,
-    ct: &str,
-) -> TreeEntry {
+fn file(project: &str, id: &str, folder: &str, name: &str, size: i64, ct: &str) -> TreeEntry {
     TreeEntry {
         id: id.into(),
         project_id: project.into(),

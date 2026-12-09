@@ -65,7 +65,10 @@ pub(crate) fn sanitize_relative(decoded: &str) -> Option<PathBuf> {
     // это обычное имя, и путь остался бы внутри цели — вреда нет, но поведение
     // разъезжается по платформам. Одинаковый отказ везде надёжнее.
     let first = decoded.split(['/', '\\']).next().unwrap_or("");
-    if first.len() == 2 && first.ends_with(':') && first.starts_with(|c: char| c.is_ascii_alphabetic()) {
+    if first.len() == 2
+        && first.ends_with(':')
+        && first.starts_with(|c: char| c.is_ascii_alphabetic())
+    {
         return None;
     }
 
@@ -105,7 +108,12 @@ pub(crate) const RESOURCE_PLUGIN_ROOTS: [&str; 2] = ["system", "starter"];
 
 /// Где искать относительный путь: базы по порядку приоритета. Чистая функция —
 /// правило проверяется тестом без AppHandle.
-fn candidate_bases(rel: &Path, dev: Option<PathBuf>, app_data: Option<PathBuf>, resource: Option<PathBuf>) -> Vec<PathBuf> {
+fn candidate_bases(
+    rel: &Path,
+    dev: Option<PathBuf>,
+    app_data: Option<PathBuf>,
+    resource: Option<PathBuf>,
+) -> Vec<PathBuf> {
     let first = rel
         .components()
         .next()
@@ -125,7 +133,11 @@ fn resolve_plugin_path(app: &AppHandle, rel_path: &str) -> Option<PathBuf> {
     // плагин с тем же id@version подтянулся бы из app_data, а не из папки проекта.
     // Это согласует резолвер с PluginManagerState, который в dev читает только distr-plugins.
     #[cfg(debug_assertions)]
-    let dev = Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("distr-plugins"));
+    let dev = Some(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("distr-plugins"),
+    );
     #[cfg(not(debug_assertions))]
     let dev: Option<PathBuf> = None;
     let app_data = app.path().app_data_dir().ok().map(|d| d.join("plugins"));
@@ -169,10 +181,7 @@ fn hex_digit(b: u8) -> Option<u8> {
     }
 }
 
-pub fn handle_plugin_request(
-    app: &AppHandle,
-    uri_path: &str,
-) -> Response<Vec<u8>> {
+pub fn handle_plugin_request(app: &AppHandle, uri_path: &str) -> Response<Vec<u8>> {
     let path = match resolve_plugin_path(app, uri_path) {
         Some(p) => p,
         None => {
@@ -235,14 +244,33 @@ mod tests {
         let dev = Some(PathBuf::from("/dev"));
         let data = Some(PathBuf::from("/data"));
         let res = Some(PathBuf::from("/res"));
-        let bases = |rel: &str| candidate_bases(Path::new(rel), dev.clone(), data.clone(), res.clone());
-        assert_eq!(bases("system/updater@1.0.0/updater.js"), vec![PathBuf::from("/res")]);
-        assert_eq!(bases("starter/fileInfo@0.2.1/run.js"), vec![PathBuf::from("/res")]);
-        assert_eq!(bases("fileInfo@0.2.1/run.js"), vec![PathBuf::from("/dev"), PathBuf::from("/data")]);
+        let bases =
+            |rel: &str| candidate_bases(Path::new(rel), dev.clone(), data.clone(), res.clone());
+        assert_eq!(
+            bases("system/updater@1.0.0/updater.js"),
+            vec![PathBuf::from("/res")]
+        );
+        assert_eq!(
+            bases("starter/fileInfo@0.2.1/run.js"),
+            vec![PathBuf::from("/res")]
+        );
+        assert_eq!(
+            bases("fileInfo@0.2.1/run.js"),
+            vec![PathBuf::from("/dev"), PathBuf::from("/data")]
+        );
         // Старый путь `updater@1.0.0` (ручная установка 0.3) ресурсы не задевает.
-        assert_eq!(bases("updater@1.0.0/updater.js"), vec![PathBuf::from("/dev"), PathBuf::from("/data")]);
+        assert_eq!(
+            bases("updater@1.0.0/updater.js"),
+            vec![PathBuf::from("/dev"), PathBuf::from("/data")]
+        );
         // Без папки ресурсов `starter/…` не находится нигде, а не в app_data.
-        assert!(candidate_bases(Path::new("starter/x@0.1.1/run.js"), dev.clone(), data.clone(), None).is_empty());
+        assert!(candidate_bases(
+            Path::new("starter/x@0.1.1/run.js"),
+            dev.clone(),
+            data.clone(),
+            None
+        )
+        .is_empty());
         // Имя, лишь начинающееся с `system`, — обычная папка установки.
         assert_eq!(bases("systemTool@0.1/run.js").len(), 2);
     }
@@ -250,11 +278,17 @@ mod tests {
     #[test]
     fn нормальные_пути_проходят() {
         assert_eq!(
-            safe_relative("/copyFile@0.1/copyFile.js").unwrap().to_str().unwrap(),
+            safe_relative("/copyFile@0.1/copyFile.js")
+                .unwrap()
+                .to_str()
+                .unwrap(),
             "copyFile@0.1/copyFile.js"
         );
         // ведущих слэшей может быть несколько, `./` — безвредно
-        assert_eq!(safe_relative("///a/./b.js").unwrap().to_str().unwrap(), "a/b.js");
+        assert_eq!(
+            safe_relative("///a/./b.js").unwrap().to_str().unwrap(),
+            "a/b.js"
+        );
         // percent-decode работает: пробел в имени папки
         assert!(safe_relative("/my%20plugin@1.0/main.js").is_some());
     }
@@ -312,14 +346,23 @@ mod tests {
             "..\\..\\evil.dll",
             "",
         ] {
-            assert!(sanitize_relative(bad).is_none(), "должно отвергаться: {bad:?}");
+            assert!(
+                sanitize_relative(bad).is_none(),
+                "должно отвергаться: {bad:?}"
+            );
         }
     }
 
     #[test]
     fn обычные_имена_из_архива_проходят() {
-        assert_eq!(sanitize_relative("copyFile.js").unwrap().to_str().unwrap(), "copyFile.js");
-        assert_eq!(sanitize_relative("./ui.json").unwrap().to_str().unwrap(), "ui.json");
+        assert_eq!(
+            sanitize_relative("copyFile.js").unwrap().to_str().unwrap(),
+            "copyFile.js"
+        );
+        assert_eq!(
+            sanitize_relative("./ui.json").unwrap().to_str().unwrap(),
+            "ui.json"
+        );
         assert!(sanitize_relative("bin/mac-arm64/whisper-cli").is_some());
     }
 }

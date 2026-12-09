@@ -86,14 +86,21 @@ pub async fn youtube_upload_video(
         .await
         .map_err(|e| format!("upload bytes: {}", e))?;
     let st = put.status();
-    let text = put.text().await.map_err(|e| format!("read upload resp: {}", e))?;
+    let text = put
+        .text()
+        .await
+        .map_err(|e| format!("read upload resp: {}", e))?;
     if !st.is_success() {
         return Err(format!("upload {}: {}", st, text));
     }
 
-    let v: Value = serde_json::from_str(&text)
-        .map_err(|e| format!("parse upload resp: {} ({})", e, text))?;
-    let video_id = v.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let v: Value =
+        serde_json::from_str(&text).map_err(|e| format!("parse upload resp: {} ({})", e, text))?;
+    let video_id = v
+        .get("id")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
     if video_id.is_empty() {
         return Err(format!("нет id видео в ответе: {}", text));
     }
@@ -114,7 +121,11 @@ pub async fn youtube_set_thumbnail(
         .await
         .map_err(|e| format!("read image {}: {}", image_path, e))?;
     let lower = image_path.to_lowercase();
-    let content_type = if lower.ends_with(".png") { "image/png" } else { "image/jpeg" };
+    let content_type = if lower.ends_with(".png") {
+        "image/png"
+    } else {
+        "image/jpeg"
+    };
 
     let url = format!(
         "https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId={}",
@@ -129,7 +140,10 @@ pub async fn youtube_set_thumbnail(
         .await
         .map_err(|e| format!("thumbnail request: {}", e))?;
     let st = res.status();
-    let text = res.text().await.map_err(|e| format!("read thumbnail resp: {}", e))?;
+    let text = res
+        .text()
+        .await
+        .map_err(|e| format!("read thumbnail resp: {}", e))?;
     if !st.is_success() {
         return Err(format!("set thumbnail {}: {}", st, text));
     }

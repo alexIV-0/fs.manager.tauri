@@ -175,12 +175,15 @@ pub fn start(app: tauri::AppHandle) {
                     // Помечаем несвежими — и ближайший запрос перед следующей
                     // задачей пойдёт за ключами заново, не полагаясь на `known`.
                     Ok(revision) => {
-                        let changed = matches!(known_vault_revision, Some(prev) if prev != revision);
+                        let changed =
+                            matches!(known_vault_revision, Some(prev) if prev != revision);
                         known_vault_revision = Some(revision);
                         if changed {
                             match crate::commands::vault_commands::mark_site_stale(&app) {
                                 Ok(n) if n > 0 => {
-                                    println!("[storage] ревизия сейфа {revision}: помечено копий {n}")
+                                    println!(
+                                        "[storage] ревизия сейфа {revision}: помечено копий {n}"
+                                    )
                                 }
                                 Ok(_) => {}
                                 Err(e) => eprintln!("[storage] пометка копий сейфа: {e}"),
@@ -188,6 +191,13 @@ pub fn start(app: tauri::AppHandle) {
                         }
                     }
                     Err(e) => eprintln!("[storage] ping очереди: {e}"),
+                }
+                // Недошедшие работы плагинов повторяем тем же отчётом: сайт дедуплицирует
+                // по taskId/runId и номеру работы, а файл секретов не содержит.
+                if let Err(e) =
+                    crate::commands::vault_commands::flush_pending_usage(&app, &svc).await
+                {
+                    eprintln!("[storage] повтор отчёта о работах сервисов: {e}");
                 }
             }
 

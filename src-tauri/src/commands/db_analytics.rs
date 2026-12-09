@@ -3,10 +3,10 @@
 // Аналог electron/main/dbExporter.ts + templates/*.ts, но реализован на Rust.
 // Вызывается из settings_commands (db_register_found) и window_commands (log_window_emit_item_end).
 
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
 use chrono::{DateTime, Datelike, FixedOffset, TimeZone, Utc};
 use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 // ── Структура записи об item'е ────────────────────────────────────────────────
 
@@ -46,7 +46,9 @@ pub struct DbState {
 
 impl DbState {
     pub fn new() -> Self {
-        Self { items: HashMap::new() }
+        Self {
+            items: HashMap::new(),
+        }
     }
 }
 
@@ -58,13 +60,13 @@ fn parse_duration_secs(s: &str) -> u64 {
     let parts: Vec<&str> = s.split(':').collect();
     match parts.as_slice() {
         [h, m, sec] => {
-            let h: u64  = h.parse().unwrap_or(0);
-            let m: u64  = m.parse().unwrap_or(0);
+            let h: u64 = h.parse().unwrap_or(0);
+            let m: u64 = m.parse().unwrap_or(0);
             let sc: u64 = sec.parse::<f64>().unwrap_or(0.0) as u64;
             h * 3600 + m * 60 + sc
         }
         [m, sec] => {
-            let m: u64  = m.parse().unwrap_or(0);
+            let m: u64 = m.parse().unwrap_or(0);
             let sc: u64 = sec.parse::<f64>().unwrap_or(0.0) as u64;
             m * 60 + sc
         }
@@ -74,19 +76,21 @@ fn parse_duration_secs(s: &str) -> u64 {
 }
 
 fn secs_to_hms(secs: u64) -> String {
-    format!("{:02}:{:02}:{:02}", secs / 3600, (secs % 3600) / 60, secs % 60)
+    format!(
+        "{:02}:{:02}:{:02}",
+        secs / 3600,
+        (secs % 3600) / 60,
+        secs % 60
+    )
 }
 
 /// Считает разницу в секундах между двумя ISO-8601 строками (ended_at - registered_at).
 fn render_secs(registered_at: &str, ended_at: &str) -> u64 {
     use chrono::DateTime;
-    let parse = |s: &str| -> Option<i64> {
-        DateTime::parse_from_rfc3339(s)
-            .map(|d| d.timestamp())
-            .ok()
-    };
+    let parse =
+        |s: &str| -> Option<i64> { DateTime::parse_from_rfc3339(s).map(|d| d.timestamp()).ok() };
     let start = parse(registered_at).unwrap_or(0);
-    let end   = parse(ended_at).unwrap_or(start);
+    let end = parse(ended_at).unwrap_or(start);
     (end - start).max(0) as u64
 }
 
@@ -96,7 +100,10 @@ fn render_secs(registered_at: &str, ended_at: &str) -> u64 {
 fn iso_utc_z(s: &str) -> String {
     use chrono::{DateTime, SecondsFormat};
     DateTime::parse_from_rfc3339(s)
-        .map(|d| d.with_timezone(&Utc).to_rfc3339_opts(SecondsFormat::Millis, true))
+        .map(|d| {
+            d.with_timezone(&Utc)
+                .to_rfc3339_opts(SecondsFormat::Millis, true)
+        })
         .unwrap_or_else(|_| s.to_string())
 }
 
@@ -132,10 +139,18 @@ fn rel_to_project(abs: &str, project_root: &str) -> String {
 
 fn month_name(month: u32) -> &'static str {
     match month {
-        1 => "January", 2 => "February", 3 => "March",
-        4 => "April", 5 => "May", 6 => "June",
-        7 => "July", 8 => "August", 9 => "September",
-        10 => "October", 11 => "November", 12 => "December",
+        1 => "January",
+        2 => "February",
+        3 => "March",
+        4 => "April",
+        5 => "May",
+        6 => "June",
+        7 => "July",
+        8 => "August",
+        9 => "September",
+        10 => "October",
+        11 => "November",
+        12 => "December",
         _ => "Unknown",
     }
 }
@@ -150,7 +165,10 @@ fn month_name(month: u32) -> &'static str {
 fn stamp_time(record: &DbItemRecord) -> DateTime<FixedOffset> {
     let offset = FixedOffset::east_opt(record.tz_offset_min * 60)
         .unwrap_or_else(|| FixedOffset::east_opt(0).expect("нулевое смещение всегда валидно"));
-    match record.stamped_at.and_then(|ms| Utc.timestamp_millis_opt(ms).single()) {
+    match record
+        .stamped_at
+        .and_then(|ms| Utc.timestamp_millis_opt(ms).single())
+    {
         Some(at) => at.with_timezone(&offset),
         None => Utc::now().with_timezone(&offset),
     }
@@ -189,8 +207,7 @@ fn read_json(path: &Path) -> Value {
 /// **вся накопленная статистика периода молча обнулялась** и начинала считаться заново.
 /// Окно возникает постоянно: на каждый обработанный item пишется четыре таких файла.
 fn write_json(path: &Path, value: &Value) -> Result<(), String> {
-    let content = serde_json::to_string_pretty(value)
-        .map_err(|e| format!("serialize: {}", e))?;
+    let content = serde_json::to_string_pretty(value).map_err(|e| format!("serialize: {}", e))?;
     // write_atomic сам создаёт родительские каталоги.
     super::fs_commands::write_atomic(path, content.as_bytes())
 }
@@ -204,7 +221,12 @@ fn write_json(path: &Path, value: &Value) -> Result<(), String> {
 /// "05 (21 May)"
 pub fn day_key(record: &DbItemRecord) -> String {
     let now = stamp_time(record);
-    format!("{:02} ({:02} {})", now.month(), now.day(), month_name(now.month()))
+    format!(
+        "{:02} ({:02} {})",
+        now.month(),
+        now.day(),
+        month_name(now.month())
+    )
 }
 
 /// "05 May"
@@ -230,30 +252,47 @@ pub fn year_key(record: &DbItemRecord) -> String {
 /// запись и работать с файлами без него — обычно так и правильно), инкременты начнут
 /// теряться: два одновременно завершившихся item'а прочитают одно значение и запишут
 /// каждый своё. Тогда сюда нужен собственный замок.
-fn upsert_period(existing: &mut Value, key: &str, record: &DbItemRecord, status: &str, cost: f64, ended_at: &str, duration: &str) {
+fn upsert_period(
+    existing: &mut Value,
+    key: &str,
+    record: &DbItemRecord,
+    status: &str,
+    cost: f64,
+    ended_at: &str,
+    duration: &str,
+) {
     let success: u64 = if status == "done" { 1 } else { 0 };
-    let error:   u64 = if status == "error" { 1 } else { 0 };
+    let error: u64 = if status == "error" { 1 } else { 0 };
 
     // duration — суммарная длительность выходных медиафайлов, переданная из processItem.
-    let media_secs  = parse_duration_secs(duration);
+    let media_secs = parse_duration_secs(duration);
     // renderTime — фактическое время обработки (конец − старт).
-    let render_s    = render_secs(&record.registered_at, ended_at);
+    let render_s = render_secs(&record.registered_at, ended_at);
 
     match existing.get_mut(key).and_then(|e| e.as_object_mut()) {
         Some(obj) => {
             let files = obj.get("files").and_then(|v| v.as_u64()).unwrap_or(0) + 1;
             obj.insert("files".into(), json!(files));
 
-            let mut projects: Vec<String> = obj.get("project")
+            let mut projects: Vec<String> = obj
+                .get("project")
                 .and_then(|v| v.as_array())
-                .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(String::from))
+                        .collect()
+                })
                 .unwrap_or_default();
             if !projects.contains(&record.project_name) {
                 projects.push(record.project_name.clone());
             }
             obj.insert("project".into(), json!(projects));
 
-            let sc = obj.get("successCount").and_then(|v| v.as_u64()).unwrap_or(0) + success;
+            let sc = obj
+                .get("successCount")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0)
+                + success;
             obj.insert("successCount".into(), json!(sc));
             let ec = obj.get("errorCount").and_then(|v| v.as_u64()).unwrap_or(0) + error;
             obj.insert("errorCount".into(), json!(ec));
@@ -261,10 +300,18 @@ fn upsert_period(existing: &mut Value, key: &str, record: &DbItemRecord, status:
             let tc = obj.get("totalCost").and_then(|v| v.as_f64()).unwrap_or(0.0) + cost;
             obj.insert("totalCost".into(), json!(tc));
 
-            let dur = parse_duration_secs(obj.get("duration").and_then(|v| v.as_str()).unwrap_or("00:00:00"));
+            let dur = parse_duration_secs(
+                obj.get("duration")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("00:00:00"),
+            );
             obj.insert("duration".into(), json!(secs_to_hms(dur + media_secs)));
 
-            let rt = parse_duration_secs(obj.get("renderTime").and_then(|v| v.as_str()).unwrap_or("00:00:00"));
+            let rt = parse_duration_secs(
+                obj.get("renderTime")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("00:00:00"),
+            );
             obj.insert("renderTime".into(), json!(secs_to_hms(rt + render_s)));
         }
         None => {
@@ -281,38 +328,94 @@ fn upsert_period(existing: &mut Value, key: &str, record: &DbItemRecord, status:
     }
 }
 
-pub fn write_by_day(path: &Path, record: &DbItemRecord, status: &str, cost: f64, ended_at: &str, duration: &str) -> Result<(), String> {
+pub fn write_by_day(
+    path: &Path,
+    record: &DbItemRecord,
+    status: &str,
+    cost: f64,
+    ended_at: &str,
+    duration: &str,
+) -> Result<(), String> {
     let mut data = read_json(path);
-    upsert_period(&mut data, &day_key(record), record, status, cost, ended_at, duration);
+    upsert_period(
+        &mut data,
+        &day_key(record),
+        record,
+        status,
+        cost,
+        ended_at,
+        duration,
+    );
     write_json(path, &data)
 }
 
-pub fn write_by_month(path: &Path, record: &DbItemRecord, status: &str, cost: f64, ended_at: &str, duration: &str) -> Result<(), String> {
+pub fn write_by_month(
+    path: &Path,
+    record: &DbItemRecord,
+    status: &str,
+    cost: f64,
+    ended_at: &str,
+    duration: &str,
+) -> Result<(), String> {
     let mut data = read_json(path);
-    upsert_period(&mut data, &month_key(record), record, status, cost, ended_at, duration);
+    upsert_period(
+        &mut data,
+        &month_key(record),
+        record,
+        status,
+        cost,
+        ended_at,
+        duration,
+    );
     write_json(path, &data)
 }
 
-pub fn write_by_year(path: &Path, record: &DbItemRecord, status: &str, cost: f64, ended_at: &str, duration: &str) -> Result<(), String> {
+pub fn write_by_year(
+    path: &Path,
+    record: &DbItemRecord,
+    status: &str,
+    cost: f64,
+    ended_at: &str,
+    duration: &str,
+) -> Result<(), String> {
     let mut data = read_json(path);
-    upsert_period(&mut data, &year_key(record), record, status, cost, ended_at, duration);
+    upsert_period(
+        &mut data,
+        &year_key(record),
+        record,
+        status,
+        cost,
+        ended_at,
+        duration,
+    );
     write_json(path, &data)
 }
 
-pub fn write_total_by_project(path: &Path, record: &DbItemRecord, status: &str, cost: f64, ended_at: &str, duration: &str) -> Result<(), String> {
+pub fn write_total_by_project(
+    path: &Path,
+    record: &DbItemRecord,
+    status: &str,
+    cost: f64,
+    ended_at: &str,
+    duration: &str,
+) -> Result<(), String> {
     let mut data = read_json(path);
     let success: u64 = if status == "done" { 1 } else { 0 };
-    let error:   u64 = if status == "error" { 1 } else { 0 };
+    let error: u64 = if status == "error" { 1 } else { 0 };
 
     let media_secs = parse_duration_secs(duration);
-    let render_s   = render_secs(&record.registered_at, ended_at);
+    let render_s = render_secs(&record.registered_at, ended_at);
 
     if let Some(obj) = data.as_object_mut() {
         let files = obj.get("files").and_then(|v| v.as_u64()).unwrap_or(0) + 1;
         obj.insert("files".into(), json!(files));
         obj.insert("project".into(), json!(&record.project_name));
 
-        let sc = obj.get("successCount").and_then(|v| v.as_u64()).unwrap_or(0) + success;
+        let sc = obj
+            .get("successCount")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0)
+            + success;
         obj.insert("successCount".into(), json!(sc));
         let ec = obj.get("errorCount").and_then(|v| v.as_u64()).unwrap_or(0) + error;
         obj.insert("errorCount".into(), json!(ec));
@@ -320,19 +423,34 @@ pub fn write_total_by_project(path: &Path, record: &DbItemRecord, status: &str, 
         let tc = obj.get("totalCost").and_then(|v| v.as_f64()).unwrap_or(0.0) + cost;
         obj.insert("totalCost".into(), json!(tc));
 
-        let mut contacts: Vec<String> = obj.get("contact")
+        let mut contacts: Vec<String> = obj
+            .get("contact")
             .and_then(|v| v.as_array())
-            .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect()
+            })
             .unwrap_or_default();
         for c in &record.contact {
-            if !contacts.contains(c) { contacts.push(c.clone()); }
+            if !contacts.contains(c) {
+                contacts.push(c.clone());
+            }
         }
         obj.insert("contact".into(), json!(contacts));
 
-        let dur = parse_duration_secs(obj.get("duration").and_then(|v| v.as_str()).unwrap_or("00:00:00"));
+        let dur = parse_duration_secs(
+            obj.get("duration")
+                .and_then(|v| v.as_str())
+                .unwrap_or("00:00:00"),
+        );
         obj.insert("duration".into(), json!(secs_to_hms(dur + media_secs)));
 
-        let rt = parse_duration_secs(obj.get("renderTime").and_then(|v| v.as_str()).unwrap_or("00:00:00"));
+        let rt = parse_duration_secs(
+            obj.get("renderTime")
+                .and_then(|v| v.as_str())
+                .unwrap_or("00:00:00"),
+        );
         obj.insert("renderTime".into(), json!(secs_to_hms(rt + render_s)));
     } else {
         data = json!({
@@ -403,8 +521,7 @@ pub fn write_local_archive(
     let plain = path.with_extension("jsonl");
     let jsonl_path = machine_scoped_if(&plain, crate::storage::paths::under_global_mirror(&plain));
     if let Some(parent) = jsonl_path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("mkdir: {}", e))?;
+        std::fs::create_dir_all(parent).map_err(|e| format!("mkdir: {}", e))?;
     }
 
     // Пути финальных файлов — относительно корня проекта (projectPathGD не пишем: на разных
@@ -438,9 +555,13 @@ pub fn write_local_archive(
     // O_APPEND на локальной ФС делает такой write атомарным, поэтому параллельная
     // обработка нескольких item'ов не переплетает строки в середине (в отличие от
     // writeln!, который мог дробить вывод на data + '\n').
-    let line = format!("{}\n", serde_json::to_string(&entry).map_err(|e| e.to_string())?);
+    let line = format!(
+        "{}\n",
+        serde_json::to_string(&entry).map_err(|e| e.to_string())?
+    );
     let mut file = std::fs::OpenOptions::new()
-        .create(true).append(true)
+        .create(true)
+        .append(true)
         .open(&jsonl_path)
         .map_err(|e| format!("open {}: {}", jsonl_path.display(), e))?;
     file.write_all(line.as_bytes())
@@ -520,7 +641,9 @@ pub fn write_analytics(
     // чтения settings.json не должен уносить с собой статистику проекта.
     match project_stats_path {
         Some(p) => {
-            match write_local_archive(p, &record, status, total_cost, ended_at, started_at, duration, out_files) {
+            match write_local_archive(
+                p, &record, status, total_cost, ended_at, started_at, duration, out_files,
+            ) {
                 Ok(()) => println!("[db_analytics] ✓ проект: {}", p.display()),
                 Err(e) => println!("[db_analytics] ✗ проект: {}", e),
             }
@@ -534,8 +657,13 @@ pub fn write_analytics(
     }
 
     // ── 2. Дополнительные архивы ─────────────────────────────────────────────
-    println!("[db_analytics] {} archives, item={} project={} status={}",
-        archives.len(), item_id, record.project_name, status);
+    println!(
+        "[db_analytics] {} archives, item={} project={} status={}",
+        archives.len(),
+        item_id,
+        record.project_name,
+        status
+    );
 
     for archive in archives {
         let template_id = archive.template_id.as_str();
@@ -559,14 +687,22 @@ pub fn write_analytics(
             continue;
         }
 
-        println!("[db_analytics] template={} → {}", template_id, resolved.display());
+        println!(
+            "[db_analytics] template={} → {}",
+            template_id,
+            resolved.display()
+        );
 
         let result = match template_id {
-            "by-day"            => write_by_day(resolved, &record, status, total_cost, ended_at, duration),
-            "by-month"          => write_by_month(resolved, &record, status, total_cost, ended_at, duration),
-            "by-year"           => write_by_year(resolved, &record, status, total_cost, ended_at, duration),
-            "total-by-project"  => write_total_by_project(resolved, &record, status, total_cost, ended_at, duration),
-            "local-archive"     => write_local_archive(resolved, &record, status, total_cost, ended_at, started_at, duration, out_files),
+            "by-day" => write_by_day(resolved, &record, status, total_cost, ended_at, duration),
+            "by-month" => write_by_month(resolved, &record, status, total_cost, ended_at, duration),
+            "by-year" => write_by_year(resolved, &record, status, total_cost, ended_at, duration),
+            "total-by-project" => {
+                write_total_by_project(resolved, &record, status, total_cost, ended_at, duration)
+            }
+            "local-archive" => write_local_archive(
+                resolved, &record, status, total_cost, ended_at, started_at, duration, out_files,
+            ),
             other => {
                 println!("[db_analytics] unknown template: {}", other);
                 continue;
@@ -693,7 +829,10 @@ mod project_stats_tests {
     #[test]
     fn без_пути_проекта_дублей_нет() {
         let r = record("");
-        assert!(!is_project_stats_dir(Path::new("options/_stats/2026.08.json"), &r));
+        assert!(!is_project_stats_dir(
+            Path::new("options/_stats/2026.08.json"),
+            &r
+        ));
     }
 }
 
@@ -747,7 +886,10 @@ mod tests {
             "2026-07-08T13:55:54.011Z"
         );
         // смещение приводится к UTC
-        assert_eq!(iso_utc_z("2026-07-08T16:44:54.000+03:00"), "2026-07-08T13:44:54.000Z");
+        assert_eq!(
+            iso_utc_z("2026-07-08T16:44:54.000+03:00"),
+            "2026-07-08T13:44:54.000Z"
+        );
         // мусор — оставляем как есть, без паники
         assert_eq!(iso_utc_z(""), "");
         assert_eq!(iso_utc_z("not-a-date"), "not-a-date");
@@ -767,7 +909,10 @@ mod tests {
     fn rel_to_project_strips_root() {
         let root = "/Users/x/newMainFolder/reels from vid";
         assert_eq!(
-            rel_to_project("/Users/x/newMainFolder/reels from vid/OUT/shorts/clip_01.mp4", root),
+            rel_to_project(
+                "/Users/x/newMainFolder/reels from vid/OUT/shorts/clip_01.mp4",
+                root
+            ),
             "OUT/shorts/clip_01.mp4"
         );
         // соседний проект в той же главной папке — режем от неё, с '../'

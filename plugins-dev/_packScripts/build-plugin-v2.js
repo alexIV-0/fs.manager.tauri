@@ -485,6 +485,12 @@ export async function buildPluginV2({ root, pluginDir, manifest, buildNumber, ou
 		await bundle(ctx, { entryPoints: [src.run], outfile: path.join(stage, PLUGIN_FILES.run), sourcemap: devSourcemap(ctx) });
 		const runCode = await fs.readFile(path.join(stage, PLUGIN_FILES.run), 'utf8');
 		if (!hasDefaultExport(runCode)) throw new BuildError('run.ts: нет export default — нужен export default defineRun(...)');
+		// Второй экспорт `poll` (add-plugin-service-calls) — только функция: хозяин зовёт его
+		// опросом долгой работы. Проверяем загрузкой собранного run.js (импортов в нём нет).
+		if (/\bpoll\b/.test(runCode)) {
+			const runMod = await import(`${pathToFileURL(path.join(stage, PLUGIN_FILES.run)).href}?check=${Date.now()}`);
+			if ('poll' in runMod && typeof runMod.poll !== 'function') throw new BuildError('run.ts: export poll — только функция (definePoll(...))');
+		}
 
 		// ── graph.ts → graph.js ─────────────────────────────────────────────────
 		if (await exists(src.graph)) {

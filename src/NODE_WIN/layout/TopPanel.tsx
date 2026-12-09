@@ -10,7 +10,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
 import { cn } from '@kit/ui/cn';
 import { useReactFlow } from '@xyflow/react';
 import { FileText, Play, Square } from 'lucide-react';
-import { memo, useCallback, useState } from 'react';
+import { memo, useCallback, useEffect, useState } from 'react';
+import { isDraftPath, readDraftSource } from '@/Utils/scenarioDrafts';
 import PresetsModal from './PresetsModal';
 import DocModal from './DocModal';
 import { saveFlow } from '@/NODE_WIN/utils/saveFlow';
@@ -32,6 +33,22 @@ function TopPanel({ title }: TopPanelProps) {
 	const reactFlow = useReactFlow();
 	const { path } = usePathStore();
 	const { isScanningProcess } = isScanningStore();
+
+	// Черновик сценария (add-preset-library, design Д3): в заголовке — его имя, а не id папки.
+	const [draftName, setDraftName] = useState<string | null>(null);
+	useEffect(() => {
+		let alive = true;
+		setDraftName(null);
+		if (!path) return;
+		void (async () => {
+			if (!(await isDraftPath(path))) return;
+			const source = await readDraftSource(path);
+			if (alive) setDraftName(source?.name ?? 'Без названия');
+		})();
+		return () => {
+			alive = false;
+		};
+	}, [path]);
 
 	const handleStart = useCallback(async () => {
 		if (!path || isScanningProcess) return;
@@ -64,7 +81,7 @@ function TopPanel({ title }: TopPanelProps) {
 			{/* z-40: под окнами kit/ui (z-50), над холстом. */}
 			<div className='fixed left-0 right-0 top-0 z-40 flex h-10 flex-row items-center border-b border-border bg-ws-panel'>
 				{/* Левая часть — название папки */}
-				<span className='px-4 text-sm opacity-60'>{folderName}</span>
+				<span className='px-4 text-sm opacity-60'>{draftName !== null ? `Черновик: ${draftName}` : folderName}</span>
 				<Separator orientation='vertical' />
 
 				{/* Описание проекта — размер и толщина как у иконок главного окна */}

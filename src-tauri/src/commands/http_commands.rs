@@ -197,7 +197,9 @@ pub async fn http_upload(args: HttpUploadArgs) -> Result<HttpResponse, String> {
                     .unwrap_or_else(|| "file".to_string())
             });
 
-            let mime_str = f.mime.unwrap_or_else(|| "application/octet-stream".to_string());
+            let mime_str = f
+                .mime
+                .unwrap_or_else(|| "application/octet-stream".to_string());
 
             let body = reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::new(file));
             let part = reqwest::multipart::Part::stream_with_length(body, size)
@@ -217,7 +219,10 @@ pub async fn http_upload(args: HttpUploadArgs) -> Result<HttpResponse, String> {
         }
     }
 
-    let res = req.send().await.map_err(|e| format!("Upload failed: {}", e.without_url()))?;
+    let res = req
+        .send()
+        .await
+        .map_err(|e| format!("Upload failed: {}", e.without_url()))?;
     let status = res.status().as_u16();
     let ok = res.status().is_success();
     let body = read_capped_text(res).await?;
@@ -242,35 +247,147 @@ pub struct HttpDownloadArgs {
     /// nodeId ИЛИ statusText включает показ прогресса; без них — тихое скачивание как раньше.
     #[serde(default)]
     pub status_text: Option<String>,
+    /// Результат внешнего сервиса: только HTTPS, публичный DNS/IP и повторная проверка redirect.
+    #[serde(default)]
+    pub external_only: bool,
+}
+
+fn public_external_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(ip) => {
+            let [a, b, _, _] = ip.octets();
+            !(ip.is_private()
+                || ip.is_loopback()
+                || ip.is_link_local()
+                || ip.is_multicast()
+                || ip.is_broadcast()
+                || ip.is_documentation()
+                || ip.is_unspecified()
+                || a == 0
+                || (a == 100 && (64..=127).contains(&b))
+                || (a == 198 && (18..=19).contains(&b))
+                || a >= 224)
+        }
+        std::net::IpAddr::V6(ip) => {
+            if let Some(v4) = ip.to_ipv4_mapped() {
+                return public_external_ip(std::net::IpAddr::V4(v4));
+            }
+            let first = ip.segments()[0];
+            !(ip.is_loopback()
+                || ip.is_unspecified()
+                || ip.is_multicast()
+                || (first & 0xfe00) == 0xfc00
+                || (first & 0xffc0) == 0xfe80)
+        }
+    }
+}
+
+/// Внешний результат: HTTPS и ни одного частного адреса. Вызывается на каждом redirect.
+async fn validate_external_download(raw: &str) -> Result<url::Url, String> {
+    let url = url::Url::parse(raw).map_err(|_| "services.download: странный адрес".to_string())?;
+    if url.scheme() != "https" {
+        return Err("services.download: только https".into());
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("services.download: адрес с логином не разрешён".into());
+    }
+    let host = url
+        .host_str()
+        .ok_or_else(|| "services.download: нет хоста".to_string())?;
+    let port = url
+        .port_or_known_default()
+        .ok_or_else(|| "services.download: нет порта".to_string())?;
+    let addresses: Vec<std::net::IpAddr> = match host.parse::<std::net::IpAddr>() {
+        Ok(ip) => vec![ip],
+        Err(_) => tokio::net::lookup_host((host, port))
+            .await
+            .map_err(|e| format!("services.download: DNS: {e}"))?
+            .map(|a| a.ip())
+            .collect(),
+    };
+    if addresses.is_empty() || addresses.into_iter().any(|ip| !public_external_ip(ip)) {
+        return Err("services.download: адрес локальной или служебной сети".into());
+    }
+    Ok(url)
 }
 
 /// Скачивает URL в локальный файл потоково (чанками). Возвращает количество записанных байт.
-/// Если передан nodeId/statusText — эмитит прогресс в UI (статусбар/нода).
+/// Если передан nodeId/statusText — прогресс скачивания шлётся в статусбаре/ноде.
 #[tauri::command]
 #[specta::specta]
 pub async fn http_download(args: HttpDownloadArgs, app: tauri::AppHandle) -> Result<u64, String> {
     use std::io::Write;
 
-    let client = transfer_client();
-    let mut req = client.get(&args.url);
-
-    if let Some(headers) = &args.headers {
-        for pair in headers {
-            req = req.header(&pair[0], &pair[1]);
+    // Для результата сервиса редиректы разбираем сами и проверяем каждый адрес.
+    // Обычные загрузки сохраняют прежний клиент и поведение.
+    let external_client = if args.external_only {
+        Some(
+            reqwest::Client::builder()
+                .user_agent("fs-manager-tauri")
+                .connect_timeout(std::time::Duration::from_secs(15))
+                .read_timeout(std::time::Duration::from_secs(60))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .map_err(|e| format!("services.download: HTTP-клиент: {e}"))?,
+        )
+    } else {
+        None
+    };
+    let client = external_client
+        .as_ref()
+        .unwrap_or_else(|| transfer_client());
+    let mut current = args.url.clone();
+    let mut redirects = 0u8;
+    let mut res = loop {
+        if args.external_only {
+            current = validate_external_download(&current).await?.to_string();
         }
-    }
-
-    let mut res = req.send().await.map_err(|e| format!("Download request failed: {}", e.without_url()))?;
+        let mut req = client.get(&current);
+        if let Some(headers) = &args.headers {
+            for pair in headers {
+                req = req.header(&pair[0], &pair[1]);
+            }
+        }
+        let response = req
+            .send()
+            .await
+            .map_err(|e| format!("Download request failed: {}", e.without_url()))?;
+        if args.external_only && response.status().is_redirection() {
+            if let Some(location) = response
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+            {
+                redirects += 1;
+                if redirects > 3 {
+                    return Err("services.download: больше 3 redirect".into());
+                }
+                current = url::Url::parse(&current)
+                    .and_then(|base| base.join(location))
+                    .map_err(|_| "services.download: неверный redirect".to_string())?
+                    .to_string();
+                continue;
+            }
+        }
+        break response;
+    };
 
     if !res.status().is_success() {
-        return Err(format!("HTTP {} downloading {}", res.status(), args.url));
+        return Err(if args.external_only {
+            format!("HTTP {} downloading external service result", res.status())
+        } else {
+            format!("HTTP {} downloading {}", res.status(), args.url)
+        });
     }
 
     // Прогресс показываем только если вызывающий явно попросил — иначе служебные/мелкие
     // загрузки (updater и т.п.) качаются молча, как и раньше.
     let want_progress = args.node_id.is_some() || args.status_text.is_some();
     let total = res.content_length(); // None, если сервер не прислал Content-Length
-    let label = args.status_text.clone().unwrap_or_else(|| "Download".to_string());
+    let label = args
+        .status_text
+        .clone()
+        .unwrap_or_else(|| "Download".to_string());
 
     let path = std::path::Path::new(&args.dest);
     if let Some(parent) = path.parent() {
@@ -377,7 +494,9 @@ mod tests {
 
     #[tokio::test]
     async fn нормальный_ответ_читается_целиком() {
-        let body = read_capped_text(ответ(b"{\"ok\":1}".to_vec())).await.unwrap();
+        let body = read_capped_text(ответ(b"{\"ok\":1}".to_vec()))
+            .await
+            .unwrap();
         assert_eq!(body, "{\"ok\":1}");
     }
 
@@ -389,7 +508,10 @@ mod tests {
         let big = vec![b'x'; MAX_RESPONSE_BYTES + 1];
         let err = read_capped_text(ответ(big)).await.unwrap_err();
         assert!(err.contains("лимит"), "ошибка должна называть лимит: {err}");
-        assert!(err.contains("http_download"), "ошибка должна подсказывать выход: {err}");
+        assert!(
+            err.contains("http_download"),
+            "ошибка должна подсказывать выход: {err}"
+        );
     }
 
     /// Вторая, независимая линия обороны: сервер САМ объявил размер — отказываем
@@ -409,14 +531,19 @@ mod tests {
     #[tokio::test]
     async fn ровно_на_границе_проходит() {
         let edge = vec![b'y'; MAX_RESPONSE_BYTES];
-        assert_eq!(read_capped_text(ответ(edge)).await.unwrap().len(), MAX_RESPONSE_BYTES);
+        assert_eq!(
+            read_capped_text(ответ(edge)).await.unwrap().len(),
+            MAX_RESPONSE_BYTES
+        );
     }
 
     /// Не-UTF-8 (VK умеет windows-1251) должен отдаваться испорченным, но
     /// отдаваться — прежний `res.text()` вёл себя так же, ошибкой это не было.
     #[tokio::test]
     async fn не_utf8_не_становится_ошибкой() {
-        let body = read_capped_text(ответ(vec![0xff, 0xfe, b'a'])).await.unwrap();
+        let body = read_capped_text(ответ(vec![0xff, 0xfe, b'a']))
+            .await
+            .unwrap();
         assert!(body.contains('a'));
     }
 }

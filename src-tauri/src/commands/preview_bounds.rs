@@ -64,9 +64,13 @@ pub fn normalize_type(t: &str) -> String {
 /// каждой ориентации был свой сохранённый размер — иначе горизонтальный 16:9
 /// видео попадает в "залипшее" вертикальное окно от 9:16 и получает letterbox.
 pub fn orientation_bucket(aspect: f64) -> &'static str {
-    if aspect < 0.9 { "vertical" }
-    else if aspect > 1.1 { "horizontal" }
-    else { "square" }
+    if aspect < 0.9 {
+        "vertical"
+    } else if aspect > 1.1 {
+        "horizontal"
+    } else {
+        "square"
+    }
 }
 
 /// Композитный ключ: "video_vertical", "image_horizontal", и т.д.
@@ -75,19 +79,20 @@ pub fn make_key(file_type: &str, aspect: f64) -> String {
 }
 
 pub fn read_bounds_map(app: &tauri::AppHandle) -> HashMap<String, PreviewBounds> {
-    let Ok(path) = store_path(app) else { return HashMap::new() };
+    let Ok(path) = store_path(app) else {
+        return HashMap::new();
+    };
     if !path.exists() {
         return HashMap::new();
     }
-    let Ok(content) = fs::read_to_string(&path) else { return HashMap::new() };
+    let Ok(content) = fs::read_to_string(&path) else {
+        return HashMap::new();
+    };
     serde_json::from_str(&content).unwrap_or_default()
 }
 
 /// Возвращает bounds для типа + флаг hasSaved (есть ли запись именно для этого типа).
-pub fn bounds_for_type(
-    app: &tauri::AppHandle,
-    file_type: &str,
-) -> (PreviewBounds, bool) {
+pub fn bounds_for_type(app: &tauri::AppHandle, file_type: &str) -> (PreviewBounds, bool) {
     let map = read_bounds_map(app);
     if let Some(b) = map.get(file_type) {
         return (b.clone(), true);
@@ -98,7 +103,11 @@ pub fn bounds_for_type(
     (DEFAULT_BOUNDS.clone(), false)
 }
 
-pub fn save_bounds(app: &tauri::AppHandle, file_type: &str, bounds: PreviewBounds) -> Result<(), String> {
+pub fn save_bounds(
+    app: &tauri::AppHandle,
+    file_type: &str,
+    bounds: PreviewBounds,
+) -> Result<(), String> {
     let path = store_path(app)?;
     let mut map = read_bounds_map(app);
     map.insert(file_type.to_string(), bounds);

@@ -9,160 +9,162 @@ impl StorageService {
     /// одну и ту же функцию, а откуда пришёл список — их не касается. Файл, которого
     /// ещё нет на диске, здесь ЕСТЬ: он существует, просто пока не здесь.
     pub async fn browse(&self, path: &str) -> Result<Option<Vec<BrowseEntry>>, String> {
-    let state = self;
-    let root = std::path::PathBuf::from(state.mirror_root_str());
-    if root.as_os_str().is_empty() {
-        return Ok(None);
-    }
-    let p = std::path::PathBuf::from(path);
-    let dirs = state.dirs();
-    let Some(node) = crate::storage::classify(&root, &dirs, &p) else {
-        return Ok(None);
-    };
-
-    match node {
-        crate::storage::MirrorNode::Root => Ok(Some(
-            dirs.clients()
-                .iter()
-                .map(|c| BrowseEntry {
-                    name: c.display_name.clone(),
-                    path: root.join(&c.dir).to_string_lossy().to_string(),
-                    is_dir: true,
-                    size_bytes: None,
-                    file_id: Some(c.id.clone()),
-                    state: None,
-                    aggregate: None,
-                    pinned: false,
-                    progress: None,
-                    error: None,
-                    archived: false,
-                    paused: false,
-                })
-                .collect(),
-        )),
-
-        crate::storage::MirrorNode::Client { client_id } => {
-            let client_dir = dirs
-                .client_dir_of(&client_id)
-                .ok_or_else(|| format!("Клиент {client_id} пропал из раскладки"))?
-                .to_string();
-            let list = dirs.projects_of_client_dir(&client_dir);
-            let base = root.join(&client_dir);
-            state
-                .with_sync(|s| {
-                    // Архивность читаем одним запросом на всю колонку, а не на строку:
-                    // проектов немного, а N запросов на листинг — привычная ловушка.
-                    let flags: std::collections::HashMap<String, (bool, bool)> = s
-                        .index
-                        .projects(None)?
-                        .into_iter()
-                        .map(|p| (p.id, (p.is_archived, p.is_paused)))
-                        .collect();
-                    let mut out = Vec::with_capacity(list.len());
-                    for (project_dir, project_id) in &list {
-                        let agg = s.index.folder_badge(project_id, "")?;
-                        out.push(BrowseEntry {
-                            name: project_dir.clone(),
-                            path: base.join(project_dir).to_string_lossy().to_string(),
-                            is_dir: true,
-                            size_bytes: Some(agg.bytes),
-                            file_id: Some(project_id.clone()),
-                            state: None,
-                            aggregate: Some(agg.aggregate),
-                            pinned: false,
-                            progress: None,
-                            error: None,
-                            archived: flags.get(project_id).map(|f| f.0).unwrap_or(false),
-                            paused: flags.get(project_id).map(|f| f.1).unwrap_or(false),
-                        });
-                    }
-                    Ok(Some(out))
-                })
-                .await
+        let state = self;
+        let root = std::path::PathBuf::from(state.mirror_root_str());
+        if root.as_os_str().is_empty() {
+            return Ok(None);
         }
+        let p = std::path::PathBuf::from(path);
+        let dirs = state.dirs();
+        let Some(node) = crate::storage::classify(&root, &dirs, &p) else {
+            return Ok(None);
+        };
 
-        crate::storage::MirrorNode::Folder {
-            project_id,
-            folder_path,
-        } => {
-            // Дерево проекта тянем при первом обращении. Раньше это делала отдельная
-            // онлайн-колонка; она удалена, и без этого каталог по проекту пуст —
-            // папка выглядела бы пустой, хотя в хранилище файлы есть.
-            //
-            // Через `ensure_catalog`, а не здесь же: там single-flight по проекту
-            // (открыли три папки подряд — обход один) и лок каталога не держится на
-            // всё время `/tree`.
-            state.ensure_catalog(&project_id).await?;
+        match node {
+            crate::storage::MirrorNode::Root => Ok(Some(
+                dirs.clients()
+                    .iter()
+                    .map(|c| BrowseEntry {
+                        name: c.display_name.clone(),
+                        path: root.join(&c.dir).to_string_lossy().to_string(),
+                        is_dir: true,
+                        size_bytes: None,
+                        file_id: Some(c.id.clone()),
+                        state: None,
+                        aggregate: None,
+                        pinned: false,
+                        progress: None,
+                        error: None,
+                        archived: false,
+                        paused: false,
+                    })
+                    .collect(),
+            )),
 
-            let entries = state
-                .with_sync(|s| {
-                    let list = s.index.list_dir(&project_id, &folder_path)?;
-                    let mut out = Vec::with_capacity(list.len());
-                    for e in list {
-                        if e.is_folder {
-                            let sub = if e.folder_path.is_empty() {
-                                e.name.clone()
-                            } else {
-                                format!("{}/{}", e.folder_path, e.name)
-                            };
-                            let agg = s.index.folder_badge(&project_id, &sub)?;
+            crate::storage::MirrorNode::Client { client_id } => {
+                let client_dir = dirs
+                    .client_dir_of(&client_id)
+                    .ok_or_else(|| format!("Клиент {client_id} пропал из раскладки"))?
+                    .to_string();
+                let list = dirs.projects_of_client_dir(&client_dir);
+                let base = root.join(&client_dir);
+                state
+                    .with_sync(|s| {
+                        // Архивность читаем одним запросом на всю колонку, а не на строку:
+                        // проектов немного, а N запросов на листинг — привычная ловушка.
+                        let flags: std::collections::HashMap<String, (bool, bool)> = s
+                            .index
+                            .projects(None)?
+                            .into_iter()
+                            .map(|p| (p.id, (p.is_archived, p.is_paused)))
+                            .collect();
+                        let mut out = Vec::with_capacity(list.len());
+                        for (project_dir, project_id) in &list {
+                            let agg = s.index.folder_badge(project_id, "")?;
                             out.push(BrowseEntry {
-                                name: e.name.clone(),
-                                path: p.join(&e.name).to_string_lossy().to_string(),
+                                name: project_dir.clone(),
+                                path: base.join(project_dir).to_string_lossy().to_string(),
                                 is_dir: true,
                                 size_bytes: Some(agg.bytes),
-                                file_id: Some(e.id),
+                                file_id: Some(project_id.clone()),
                                 state: None,
                                 aggregate: Some(agg.aggregate),
                                 pinned: false,
                                 progress: None,
                                 error: None,
-                                archived: false,
-                                paused: false,
-                            });
-                        } else {
-                            let b = s.index.badge_state(&e.id)?;
-                            out.push(BrowseEntry {
-                                name: e.name.clone(),
-                                path: p.join(&e.name).to_string_lossy().to_string(),
-                                is_dir: false,
-                                size_bytes: e.size_bytes,
-                                file_id: Some(e.id),
-                                state: Some(
-                                    b.as_ref().map(|b| b.state).unwrap_or(crate::storage::FileState::Cloud),
-                                ),
-                                aggregate: None,
-                                pinned: b.as_ref().map(|b| b.pinned).unwrap_or(false),
-                                progress: b.as_ref().and_then(|b| b.progress),
-                                error: b.and_then(|b| b.error),
-                                archived: false,
-                                paused: false,
+                                archived: flags.get(project_id).map(|f| f.0).unwrap_or(false),
+                                paused: flags.get(project_id).map(|f| f.1).unwrap_or(false),
                             });
                         }
-                    }
-                    Ok(out)
-                })
-                .await?;
+                        Ok(Some(out))
+                    })
+                    .await
+            }
 
-            let active: HashMap<String, (String, Option<f64>)> = state
-                .with_sync(|s| {
-                    Ok(s.index
-                        .active_transfers_by_path()?
-                        .into_iter()
-                        .map(|(path, dir, pct)| (path, (dir, pct)))
-                        .collect())
-                })
-                .await?;
-            Ok(Some(merge_local_only(&p, entries, &active)))
+            crate::storage::MirrorNode::Folder {
+                project_id,
+                folder_path,
+            } => {
+                // Дерево проекта тянем при первом обращении. Раньше это делала отдельная
+                // онлайн-колонка; она удалена, и без этого каталог по проекту пуст —
+                // папка выглядела бы пустой, хотя в хранилище файлы есть.
+                //
+                // Через `ensure_catalog`, а не здесь же: там single-flight по проекту
+                // (открыли три папки подряд — обход один) и лок каталога не держится на
+                // всё время `/tree`.
+                state.ensure_catalog(&project_id).await?;
+
+                let entries = state
+                    .with_sync(|s| {
+                        let list = s.index.list_dir(&project_id, &folder_path)?;
+                        let mut out = Vec::with_capacity(list.len());
+                        for e in list {
+                            if e.is_folder {
+                                let sub = if e.folder_path.is_empty() {
+                                    e.name.clone()
+                                } else {
+                                    format!("{}/{}", e.folder_path, e.name)
+                                };
+                                let agg = s.index.folder_badge(&project_id, &sub)?;
+                                out.push(BrowseEntry {
+                                    name: e.name.clone(),
+                                    path: p.join(&e.name).to_string_lossy().to_string(),
+                                    is_dir: true,
+                                    size_bytes: Some(agg.bytes),
+                                    file_id: Some(e.id),
+                                    state: None,
+                                    aggregate: Some(agg.aggregate),
+                                    pinned: false,
+                                    progress: None,
+                                    error: None,
+                                    archived: false,
+                                    paused: false,
+                                });
+                            } else {
+                                let b = s.index.badge_state(&e.id)?;
+                                out.push(BrowseEntry {
+                                    name: e.name.clone(),
+                                    path: p.join(&e.name).to_string_lossy().to_string(),
+                                    is_dir: false,
+                                    size_bytes: e.size_bytes,
+                                    file_id: Some(e.id),
+                                    state: Some(
+                                        b.as_ref()
+                                            .map(|b| b.state)
+                                            .unwrap_or(crate::storage::FileState::Cloud),
+                                    ),
+                                    aggregate: None,
+                                    pinned: b.as_ref().map(|b| b.pinned).unwrap_or(false),
+                                    progress: b.as_ref().and_then(|b| b.progress),
+                                    error: b.and_then(|b| b.error),
+                                    archived: false,
+                                    paused: false,
+                                });
+                            }
+                        }
+                        Ok(out)
+                    })
+                    .await?;
+
+                let active: HashMap<String, (String, Option<f64>)> = state
+                    .with_sync(|s| {
+                        Ok(s.index
+                            .active_transfers_by_path()?
+                            .into_iter()
+                            .map(|(path, dir, pct)| (path, (dir, pct)))
+                            .collect())
+                    })
+                    .await?;
+                Ok(Some(merge_local_only(&p, entries, &active)))
+            }
+
+            // Под зеркалом, но каталог о таком не знает. Пустой список соврал бы
+            // («здесь ничего нет»), поэтому говорим правду.
+            crate::storage::MirrorNode::Unknown => Err(format!(
+                "Папка не найдена в каталоге: {path}. Обновите список проектов."
+            )),
         }
-
-        // Под зеркалом, но каталог о таком не знает. Пустой список соврал бы
-        // («здесь ничего нет»), поэтому говорим правду.
-        crate::storage::MirrorNode::Unknown => Err(format!(
-            "Папка не найдена в каталоге: {path}. Обновите список проектов."
-        )),
     }
-}
 
     /// Состав папки зеркала — только имена. `None` — путь не под зеркалом,
     /// читайте диск как обычно.
@@ -356,7 +358,9 @@ fn merge_local_only(
         for de in rd.flatten() {
             let name = de.file_name().to_string_lossy().to_string();
             // `.part` — недокачанный огрызок, показывать его нельзя.
-            if name.starts_with('.') || name.ends_with(".part") || known.contains(&name.to_lowercase())
+            if name.starts_with('.')
+                || name.ends_with(".part")
+                || known.contains(&name.to_lowercase())
             {
                 continue;
             }

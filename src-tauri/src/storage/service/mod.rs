@@ -17,9 +17,9 @@ use std::sync::{Arc, Mutex as StdMutex};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use super::paths::{self, parse_mirror_path, under_mirror};
 #[cfg(test)]
 use super::index::Index;
+use super::paths::{self, parse_mirror_path, under_mirror};
 use super::provider::Provider;
 use super::state::FileState;
 use super::sync::Sync;
@@ -215,7 +215,6 @@ pub struct MirrorName {
     pub is_folder: bool,
 }
 
-
 /// Строка вкладки «Не в облаке»: файл есть здесь, а в хранилище его нет.
 ///
 /// Зачем отдельный список: значок такого файла видно только в той папке, куда
@@ -368,7 +367,8 @@ impl StorageService {
 
     /// Номер подключения (0 — ещё не подключались ни разу).
     pub fn attach_generation(&self) -> u64 {
-        self.attach_generation.load(std::sync::atomic::Ordering::SeqCst)
+        self.attach_generation
+            .load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Отметить, что с проектом работают. Зовётся из каждой точки касания.
@@ -418,7 +418,8 @@ impl StorageService {
         // не разберётся, и первое же обращение ушло бы мимо каталога.
         Self::build_dirs_into(&self.dirs, &sync);
         *self.sync.lock().await = Some(sync);
-        self.attach_generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.attach_generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         // Статистика спрашивает корень зеркала глобально: ей надо знать, уедет ли
         // её файл в облако.
         paths::set_global_mirror_root(Some(mirror_root.clone()));
@@ -463,7 +464,9 @@ impl StorageService {
     /// Если файла на диске больше нет — это не ошибка передачи, а исчезнувший
     /// источник; задачу тогда просто снимаем и говорим об этом прямо.
     pub async fn retry_transfer(&self, id: i64) -> Result<String, String> {
-        let Some((direction, local_path, _)) = self.with_sync(move |s| s.index.transfer_row(id)).await? else {
+        let Some((direction, local_path, _)) =
+            self.with_sync(move |s| s.index.transfer_row(id)).await?
+        else {
             return Err(format!("Передача {id} не найдена"));
         };
         let path = PathBuf::from(&local_path);
@@ -475,7 +478,9 @@ impl StorageService {
         if direction == "up" {
             if !path.exists() {
                 self.dismiss_transfer(id).await?;
-                return Ok(format!("«{name}»: файла больше нет на диске — задача снята"));
+                return Ok(format!(
+                    "«{name}»: файла больше нет на диске — задача снята"
+                ));
             }
             // Спрашиваем ДО постановки в очередь: файл мог доехать в облако с
             // прошлой попытки, и тогда повтор не сделает ничего. Задача при этом
@@ -682,7 +687,8 @@ impl StorageService {
         // Где каталоги лежат сейчас: при совпадении имён каталог остаётся за тем,
         // кто его уже занимает (`relocate.rs`).
         let held = sync.index.project_dirs().unwrap_or_default();
-        *slot.lock().unwrap() = super::layout::MirrorDirs::build_with_held(&users, &projects, &held);
+        *slot.lock().unwrap() =
+            super::layout::MirrorDirs::build_with_held(&users, &projects, &held);
     }
 
     /// Узнать владельцев проектов, о которых бэкенд умолчал.
@@ -704,9 +710,7 @@ impl StorageService {
     ///
     /// Возвращает, сколько владельцев определили.
     pub async fn discover_owners(&self) -> Result<usize, String> {
-        let unknown = self
-            .with_sync(|s| s.index.projects_without_owner())
-            .await?;
+        let unknown = self.with_sync(|s| s.index.projects_without_owner()).await?;
         if unknown.is_empty() {
             return Ok(0);
         }
@@ -803,8 +807,9 @@ impl StorageService {
         let forced = *self.multipart_part_size.lock().unwrap();
         match forced {
             Some(p)
-                if p > 0 && crate::storage::upload::parts_count(size, p)
-                    <= crate::storage::upload::MAX_PARTS =>
+                if p > 0
+                    && crate::storage::upload::parts_count(size, p)
+                        <= crate::storage::upload::MAX_PARTS =>
             {
                 p
             }
@@ -813,7 +818,11 @@ impl StorageService {
     }
 
     pub fn mirror_root_str(&self) -> String {
-        self.mirror_root.lock().unwrap().to_string_lossy().to_string()
+        self.mirror_root
+            .lock()
+            .unwrap()
+            .to_string_lossy()
+            .to_string()
     }
 
     pub(super) fn mirror_root(&self) -> PathBuf {
@@ -884,7 +893,8 @@ impl StorageService {
         if known == revision {
             return;
         }
-        self.known_settings_revision.store(revision, Ordering::Relaxed);
+        self.known_settings_revision
+            .store(revision, Ordering::Relaxed);
         // Первое известное значение — не «изменилось»: при подключении словари
         // читаются безусловно, и лишнее событие только удвоило бы запрос.
         if known < 0 {
@@ -926,7 +936,11 @@ impl StorageService {
     ) -> Result<crate::commands::plugin_catalog::PluginSet, String> {
         let p = self.require_provider()?;
         let set = p
-            .plugins_set(env!("CARGO_PKG_VERSION"), super::client::PLUGIN_API_VERSIONS, current_set)
+            .plugins_set(
+                env!("CARGO_PKG_VERSION"),
+                super::client::PLUGIN_API_VERSIONS,
+                current_set,
+            )
             .await
             .map_err(|e| e.to_string())?;
         set.check_requested_api(super::client::PLUGIN_API_VERSIONS)?;
@@ -942,7 +956,11 @@ impl StorageService {
     ) -> Result<Option<crate::commands::plugin_catalog::PluginSet>, String> {
         let p = self.require_provider()?;
         match p
-            .plugins_set(env!("CARGO_PKG_VERSION"), super::client::PLUGIN_API_VERSIONS, current_set)
+            .plugins_set(
+                env!("CARGO_PKG_VERSION"),
+                super::client::PLUGIN_API_VERSIONS,
+                current_set,
+            )
             .await
         {
             Ok(set) => {
@@ -960,7 +978,12 @@ impl StorageService {
     /// ошибкой, набор не активируется, виток повторяется позже. `self.http` (без
     /// таймаутов, им ходят заливки и докачки зеркала) сюда намеренно не берётся.
     pub async fn download_bytes(&self, url: &str) -> Result<Vec<u8>, String> {
-        download_archive(crate::commands::http_client::transfer(), url, PLUGIN_ARCHIVE_TIMEOUT).await
+        download_archive(
+            crate::commands::http_client::transfer(),
+            url,
+            PLUGIN_ARCHIVE_TIMEOUT,
+        )
+        .await
     }
 
     pub async fn queue_ping(&self) -> Result<i64, String> {
@@ -971,6 +994,15 @@ impl StorageService {
             .map_err(|e| e.to_string())
     }
 
+    // ─── Пресеты библиотеки (add-preset-library) ─────────────────────────────
+
+    /// Операция API пресетов от имени токена программы. Токен остаётся здесь: окно получает
+    /// только статус и тело ответа.
+    pub async fn presets(&self, op: PresetsOp) -> Result<PresetHttp, String> {
+        let p = self.require_provider()?;
+        p.presets(&op).await.map_err(|e| e.to_string())
+    }
+
     // ─── Сейф вендорских ключей ──────────────────────────────────────────────
 
     pub async fn vault_keys(
@@ -978,20 +1010,23 @@ impl StorageService {
         services: &[String],
         known: &std::collections::BTreeMap<String, VendorKnownKey>,
         task_id: Option<&str>,
+        team_id: Option<&str>,
     ) -> Result<VendorKeysResponse, String> {
         let p = self.require_provider()?;
-        p.vault_keys(services, known, task_id)
+        p.vault_keys(services, known, task_id, team_id)
             .await
             .map_err(|e| e.to_string())
     }
 
     pub async fn vault_usage(
         &self,
-        task_id: &str,
+        task_id: Option<&str>,
+        run_id: Option<&str>,
         entries: &[VendorUsageEntry],
+        jobs: &[VendorUsageJob],
     ) -> Result<VendorUsageResult, String> {
         let p = self.require_provider()?;
-        p.vault_usage(task_id, entries)
+        p.vault_usage(task_id, run_id, entries, jobs)
             .await
             .map_err(|e| e.to_string())
     }
@@ -1051,9 +1086,13 @@ impl StorageService {
     pub async fn queue_failed(&self, task_id: &str, error: &str) -> Result<(), String> {
         let p = self.require_provider()?;
         let (uuid, hostname) = self.machine();
-        p.queue_failed(&super::client::MachineRef { uuid, hostname }, task_id, error)
-            .await
-            .map_err(|e| e.to_string())
+        p.queue_failed(
+            &super::client::MachineRef { uuid, hostname },
+            task_id,
+            error,
+        )
+        .await
+        .map_err(|e| e.to_string())
     }
 
     pub async fn queue_release(&self, task_id: &str) -> Result<(), String> {
@@ -1155,7 +1194,12 @@ impl StorageService {
     /// записи в каталоге. Нужен для источников, у которых записи нет вовсе: папка в
     /// `IN` в каталоге не значится (папки там — производное от путей файлов), и
     /// задача на неё приходит без `file_id`.
-    pub fn mirror_path_at(&self, project_id: &str, folder_path: &str, name: &str) -> Result<String, String> {
+    pub fn mirror_path_at(
+        &self,
+        project_id: &str,
+        folder_path: &str,
+        name: &str,
+    ) -> Result<String, String> {
         let root = self.mirror_root();
         if root.as_os_str().is_empty() {
             return Err("Папка зеркала не настроена".into());
@@ -1331,7 +1375,6 @@ pub struct CopyReport {
     pub hydrated: bool,
 }
 
-
 fn now_sec() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1400,7 +1443,11 @@ pub(crate) async fn download_archive(
         // without_url: текст ошибки reqwest иначе несёт ссылку с подписью целиком.
         .map_err(|e| format!("архив {}: {}", redact_query(url), e.without_url()))?;
     if !resp.status().is_success() {
-        return Err(format!("архив {}: HTTP {}", redact_query(url), resp.status()));
+        return Err(format!(
+            "архив {}: HTTP {}",
+            redact_query(url),
+            resp.status()
+        ));
     }
     let bytes = resp
         .bytes()
@@ -1442,8 +1489,14 @@ mod download_tests {
         )
         .await
         .unwrap_err();
-        assert!(started.elapsed() < std::time::Duration::from_secs(10), "таймаут не сработал: {err}");
-        assert!(!err.contains("secret"), "подпись ссылки не должна попадать в текст ошибки: {err}");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(10),
+            "таймаут не сработал: {err}"
+        );
+        assert!(
+            !err.contains("secret"),
+            "подпись ссылки не должна попадать в текст ошибки: {err}"
+        );
     }
 
     #[tokio::test]
@@ -1460,9 +1513,13 @@ mod download_tests {
             )
             .await;
         });
-        let err = download_archive(crate::commands::http_client::transfer(), &format!("http://{addr}/a.zip"), PLUGIN_ARCHIVE_TIMEOUT)
-            .await
-            .unwrap_err();
+        let err = download_archive(
+            crate::commands::http_client::transfer(),
+            &format!("http://{addr}/a.zip"),
+            PLUGIN_ARCHIVE_TIMEOUT,
+        )
+        .await
+        .unwrap_err();
         assert!(err.contains("403"), "{err}");
     }
 }

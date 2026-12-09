@@ -1,12 +1,12 @@
 #![allow(dead_code)]
 
+use chrono::Datelike;
+use chrono::Timelike;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::Emitter;
-use chrono::Datelike;
-use chrono::Timelike;
 
 // ==================== TYPES ====================
 
@@ -85,7 +85,8 @@ impl ProcessingState {
 /// Старые установленные бандлы плагинов зовут `exec_command` без полосы — для них
 /// это ровно прежнее поведение (единственный флаг был флагом обработки).
 pub fn lane_name(lane: Option<String>) -> String {
-    lane.filter(|l| !l.is_empty()).unwrap_or_else(|| LANE_PROCESSING.to_string())
+    lane.filter(|l| !l.is_empty())
+        .unwrap_or_else(|| LANE_PROCESSING.to_string())
 }
 
 // ==================== COMMANDS ====================
@@ -97,7 +98,9 @@ pub fn abort_processing(
     state: tauri::State<'_, Mutex<ProcessingState>>,
 ) -> Result<(), String> {
     let state = state.lock().map_err(|e| e.to_string())?;
-    state.lane_flag(&lane_name(lane)).store(true, Ordering::SeqCst);
+    state
+        .lane_flag(&lane_name(lane))
+        .store(true, Ordering::SeqCst);
     Ok(())
 }
 
@@ -170,7 +173,10 @@ pub fn get_processing_progress(
 
 #[tauri::command]
 #[specta::specta]
-pub fn add_processing_error(error: String, state: tauri::State<'_, Mutex<ProcessingState>>) -> Result<(), String> {
+pub fn add_processing_error(
+    error: String,
+    state: tauri::State<'_, Mutex<ProcessingState>>,
+) -> Result<(), String> {
     let state = state.lock().map_err(|e| e.to_string())?;
     state.errors.lock().map_err(|e| e.to_string())?.push(error);
     Ok(())
@@ -189,7 +195,7 @@ pub fn move_to_errors(
 
     let item_path_buf = std::path::PathBuf::from(&item_path);
     let project_path_buf = std::path::PathBuf::from(&project_path);
-    
+
     if !item_path_buf.exists() {
         return Ok(MoveToErrorsResult {
             success: false,
@@ -197,7 +203,7 @@ pub fn move_to_errors(
             error: Some(format!("Item not found: {}", item_path)),
         });
     }
-    
+
     // 1. Ищем существующую папку errors (*) в корне проекта.
     // Регистр не важен: старые версии программы создавали "Errors (...)" с большой
     // буквы — такую папку подхватываем и на шаге 5 приводим к каноническому имени.
@@ -217,14 +223,14 @@ pub fn move_to_errors(
             }
         }
     }
-    
+
     // 2. Если не нашли — создаём папку errors
     let errors_folder = errors_folder.unwrap_or_else(|| {
         let path = project_path_buf.join("errors");
         let _ = fs::create_dir_all(&path);
         path
     });
-    
+
     // 3. Определяем имя назначения
     let ext = item_path_buf
         .extension()
@@ -235,28 +241,33 @@ pub fn move_to_errors(
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
     let is_dir = item_path_buf.is_dir();
-    
+
     let mut dest_path = errors_folder.join(item_path_buf.file_name().unwrap_or_default());
-    
+
     if dest_path.exists() {
         let now = chrono::Local::now();
-        let date_str = format!("{:02}.{:02}-{:02}.{:02}", 
-            now.month(), now.day(), now.hour(), now.minute());
-        
+        let date_str = format!(
+            "{:02}.{:02}-{:02}.{:02}",
+            now.month(),
+            now.day(),
+            now.hour(),
+            now.minute()
+        );
+
         let dest_name = if is_dir {
             format!("{} ({})", base_name, date_str)
         } else {
             format!("{} ({}){}", base_name, date_str, ext)
         };
-        
+
         dest_path = errors_folder.join(&dest_name);
     }
-    
+
     // 4. Перемещаем
     if let Some(parent) = dest_path.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    
+
     if let Err(_e) = fs::rename(&item_path_buf, &dest_path) {
         // Fallback: copy + delete
         if is_dir {
@@ -279,13 +290,18 @@ pub fn move_to_errors(
             let _ = fs::remove_file(&item_path_buf);
         }
     }
-    
+
     // 5. Переименовываем папку errors → errors (MM.DD-HH.mm) — метка ПОСЛЕДНЕЙ
     // ошибки. Формат тот же, что у суффикса файлов на шаге 3 (месяц.день-час.минута);
     // раньше здесь был DD.MM, и два формата жили рядом в одной команде.
     let now = chrono::Local::now();
-    let date_str = format!("{:02}.{:02}-{:02}.{:02}",
-        now.month(), now.day(), now.hour(), now.minute());
+    let date_str = format!(
+        "{:02}.{:02}-{:02}.{:02}",
+        now.month(),
+        now.day(),
+        now.hour(),
+        now.minute()
+    );
     let new_folder_name = format!("errors ({})", date_str);
     let new_folder_path = project_path_buf.join(&new_folder_name);
 
@@ -304,11 +320,19 @@ pub fn move_to_errors(
         .join(dest_path.file_name().unwrap_or_default())
         .to_string_lossy()
         .to_string();
-    
-    println!("[Processing] Error — moved to \"{}\": {}",
-        final_folder.file_name().map(|n| n.to_string_lossy()).unwrap_or_default(),
-        dest_path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default());
-    
+
+    println!(
+        "[Processing] Error — moved to \"{}\": {}",
+        final_folder
+            .file_name()
+            .map(|n| n.to_string_lossy())
+            .unwrap_or_default(),
+        dest_path
+            .file_name()
+            .map(|n| n.to_string_lossy())
+            .unwrap_or_default()
+    );
+
     Ok(MoveToErrorsResult {
         success: true,
         moved_to: Some(moved_to),
@@ -316,7 +340,10 @@ pub fn move_to_errors(
     })
 }
 
-fn copy_dir_all(src: impl AsRef<std::path::Path>, dst: impl AsRef<std::path::Path>) -> std::io::Result<()> {
+fn copy_dir_all(
+    src: impl AsRef<std::path::Path>,
+    dst: impl AsRef<std::path::Path>,
+) -> std::io::Result<()> {
     use std::fs;
     fs::create_dir_all(&dst)?;
     for entry in fs::read_dir(src)? {
@@ -324,7 +351,7 @@ fn copy_dir_all(src: impl AsRef<std::path::Path>, dst: impl AsRef<std::path::Pat
         let ty = entry.file_type()?;
         let src_path = entry.path();
         let dst_path = dst.as_ref().join(entry.file_name());
-        
+
         if ty.is_dir() {
             copy_dir_all(src_path, dst_path)?;
         } else {
@@ -369,26 +396,28 @@ pub fn path_exists(path: String) -> Result<bool, String> {
 pub fn get_item_info(path: String) -> Result<serde_json::Value, String> {
     use std::fs;
     use std::path::Path;
-    
+
     let p = Path::new(&path);
-    
+
     if !p.exists() {
         return Err(format!("Path not found: {}", path));
     }
-    
+
     let metadata = fs::metadata(p).map_err(|e| e.to_string())?;
     let is_dir = metadata.is_dir();
     let is_file = metadata.is_file();
     let size = metadata.len();
-    
-    let name = p.file_name()
+
+    let name = p
+        .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
-    
-    let ext = p.extension()
+
+    let ext = p
+        .extension()
         .map(|e| e.to_string_lossy().to_string())
         .unwrap_or_default();
-    
+
     Ok(serde_json::json!({
         "path": path,
         "name": name,
@@ -418,16 +447,12 @@ pub async fn process_item(
 
 // ==================== EVENT HELPERS ====================
 
-pub fn emit_processing_event(
-    app: &tauri::AppHandle,
-    event_type: &str,
-    payload: serde_json::Value,
-) {
+pub fn emit_processing_event(app: &tauri::AppHandle, event_type: &str, payload: serde_json::Value) {
     let event = ProcessingEvent {
         event_type: event_type.to_string(),
         payload,
     };
-    
+
     let _ = app.emit("processing-event", &event);
 }
 
@@ -436,37 +461,42 @@ pub fn emit_processing_event(
 #[tauri::command]
 #[specta::specta]
 pub fn set_status_bar(text: String, app: tauri::AppHandle) -> Result<(), String> {
-    app.emit("processing-event", &ProcessingEvent {
-        event_type: "statusbar".to_string(),
-        payload: serde_json::json!({ "text": text }),
-    }).map_err(|e| e.to_string())?;
+    app.emit(
+        "processing-event",
+        &ProcessingEvent {
+            event_type: "statusbar".to_string(),
+            payload: serde_json::json!({ "text": text }),
+        },
+    )
+    .map_err(|e| e.to_string())?;
     Ok(())
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn send_log(
-    level: String,
-    text: String,
-    app: tauri::AppHandle,
-) -> Result<(), String> {
-    app.emit("processing-event", &ProcessingEvent {
-        event_type: "log".to_string(),
-        payload: serde_json::json!({ "level": level, "text": text }),
-    }).map_err(|e| e.to_string())?;
+pub fn send_log(level: String, text: String, app: tauri::AppHandle) -> Result<(), String> {
+    app.emit(
+        "processing-event",
+        &ProcessingEvent {
+            event_type: "log".to_string(),
+            payload: serde_json::json!({ "level": level, "text": text }),
+        },
+    )
+    .map_err(|e| e.to_string())?;
     Ok(())
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn send_node_start(
-    node_id: String,
-    app: tauri::AppHandle,
-) -> Result<(), String> {
-    app.emit("processing-event", &ProcessingEvent {
-        event_type: "node:start".to_string(),
-        payload: serde_json::json!({ "nodeId": node_id }),
-    }).map_err(|e| e.to_string())?;
+pub fn send_node_start(node_id: String, app: tauri::AppHandle) -> Result<(), String> {
+    app.emit(
+        "processing-event",
+        &ProcessingEvent {
+            event_type: "node:start".to_string(),
+            payload: serde_json::json!({ "nodeId": node_id }),
+        },
+    )
+    .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -477,10 +507,14 @@ pub fn send_node_done(
     output: serde_json::Value,
     app: tauri::AppHandle,
 ) -> Result<(), String> {
-    app.emit("processing-event", &ProcessingEvent {
-        event_type: "node:done".to_string(),
-        payload: serde_json::json!({ "nodeId": node_id, "output": output }),
-    }).map_err(|e| e.to_string())?;
+    app.emit(
+        "processing-event",
+        &ProcessingEvent {
+            event_type: "node:done".to_string(),
+            payload: serde_json::json!({ "nodeId": node_id, "output": output }),
+        },
+    )
+    .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -491,20 +525,28 @@ pub fn send_node_error(
     message: String,
     app: tauri::AppHandle,
 ) -> Result<(), String> {
-    app.emit("processing-event", &ProcessingEvent {
-        event_type: "node:error".to_string(),
-        payload: serde_json::json!({ "nodeId": node_id, "message": message }),
-    }).map_err(|e| e.to_string())?;
+    app.emit(
+        "processing-event",
+        &ProcessingEvent {
+            event_type: "node:error".to_string(),
+            payload: serde_json::json!({ "nodeId": node_id, "message": message }),
+        },
+    )
+    .map_err(|e| e.to_string())?;
     Ok(())
 }
 
 #[tauri::command]
 #[specta::specta]
 pub fn send_process_complete(app: tauri::AppHandle) -> Result<(), String> {
-    app.emit("processing-event", &ProcessingEvent {
-        event_type: "process:complete".to_string(),
-        payload: serde_json::json!(null),
-    }).map_err(|e| e.to_string())?;
+    app.emit(
+        "processing-event",
+        &ProcessingEvent {
+            event_type: "process:complete".to_string(),
+            payload: serde_json::json!(null),
+        },
+    )
+    .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -521,7 +563,9 @@ mod lane_tests {
     fn полосы_не_видят_прерывание_друг_друга() {
         let state = ProcessingState::new();
 
-        state.lane_flag(LANE_PROCESSING).store(true, Ordering::SeqCst);
+        state
+            .lane_flag(LANE_PROCESSING)
+            .store(true, Ordering::SeqCst);
 
         assert!(state.lane_flag(LANE_PROCESSING).load(Ordering::SeqCst));
         assert!(
@@ -531,7 +575,9 @@ mod lane_tests {
 
         // И наоборот: сброс одной полосы не снимает стоп с другой.
         state.lane_flag("posting").store(true, Ordering::SeqCst);
-        state.lane_flag(LANE_PROCESSING).store(false, Ordering::SeqCst);
+        state
+            .lane_flag(LANE_PROCESSING)
+            .store(false, Ordering::SeqCst);
         assert!(state.lane_flag("posting").load(Ordering::SeqCst));
     }
 

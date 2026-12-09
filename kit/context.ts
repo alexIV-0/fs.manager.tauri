@@ -46,7 +46,8 @@ export interface AccountInfo {
 export interface VaultAccountMeta {
 	slug: string; label: string; source: string; hint: string; secretVersion: number;
 	expiresAt: number | null; updatedAt: number; expired: boolean; baseUrl: string;
-	owner: string; hasSecret: boolean;
+	owner: string; hasSecret: boolean; stale: boolean; loaded: boolean;
+	taskId: string | null; accountId: string; authScheme: string; apiOrigins: string[];
 }
 export type SendFn = (type: string, payload: any) => void;
 export interface PluginMasks { format(opts: { string: string; file?: string; strict?: boolean }): string }
@@ -87,7 +88,7 @@ export interface PluginFsService {
 export interface PluginHttpService {
 	fetch(url: string, opts?: { method?: string; headers?: [string, string][]; body?: string }): Promise<HttpResponse>;
 	upload(url: string, opts?: { files?: UploadFile[]; fields?: UploadField[]; headers?: [string, string][] }): Promise<HttpResponse>;
-	download(url: string, dest: string, opts?: { headers?: [string, string][]; nodeId?: string; statusText?: string }): Promise<number>;
+	download(url: string, dest: string, opts?: { headers?: [string, string][]; nodeId?: string; statusText?: string; externalOnly?: boolean }): Promise<number>;
 }
 export interface PluginFfmpegService {
 	probe(filePath: string): Promise<FfprobeStream[]>;
@@ -118,8 +119,8 @@ export interface PluginFontsService {
 }
 export interface PluginAccountsService { list(mainFolderName: string, platform: string): Promise<AccountInfo[]>; getToken(mainFolderName: string, platform: string, name: string): Promise<string> }
 export interface PluginVaultService {
-	list(slug: string): Promise<VaultAccountMeta[]>; account(slug: string, label: string): Promise<VaultAccountMeta>;
-	getSecret(slug: string, label: string): Promise<Record<string, string>>; getSecretValue(slug: string, label: string): Promise<string>;
+	list(slug: string, taskId?: string | null): Promise<VaultAccountMeta[]>; account(slug: string, label: string, taskId?: string | null): Promise<VaultAccountMeta>;
+	getSecret(slug: string, label: string, taskId?: string | null): Promise<Record<string, string>>; getSecretValue(slug: string, label: string, taskId?: string | null): Promise<string>;
 	reportUsage(taskId: string, entries: Array<{ service: string; unit: string; units: number }>): Promise<{ recorded: number; duplicate: number; unknown: string[]; unpriced: string[]; noRate: string[] }>;
 }
 export interface PluginTelegramService { baseUrl(): Promise<string> }

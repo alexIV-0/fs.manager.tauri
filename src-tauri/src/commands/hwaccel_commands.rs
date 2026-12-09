@@ -118,14 +118,31 @@ fn quality_probes(encoder: &str) -> Vec<(HwQualityMode, Vec<String>)> {
     if encoder.ends_with("_nvenc") {
         out.push((
             HwQualityMode::Cq,
-            vec!["-rc".into(), "vbr".into(), "-cq".into(), "23".into(), "-b:v".into(), "0".into()],
+            vec![
+                "-rc".into(),
+                "vbr".into(),
+                "-cq".into(),
+                "23".into(),
+                "-b:v".into(),
+                "0".into(),
+            ],
         ));
     } else if encoder.ends_with("_qsv") {
-        out.push((HwQualityMode::Cq, vec!["-global_quality".into(), "23".into()]));
+        out.push((
+            HwQualityMode::Cq,
+            vec!["-global_quality".into(), "23".into()],
+        ));
     } else if encoder.ends_with("_amf") {
         out.push((
             HwQualityMode::Qp,
-            vec!["-rc".into(), "cqp".into(), "-qp_i".into(), "23".into(), "-qp_p".into(), "23".into()],
+            vec![
+                "-rc".into(),
+                "cqp".into(),
+                "-qp_i".into(),
+                "23".into(),
+                "-qp_p".into(),
+                "23".into(),
+            ],
         ));
     } else if encoder.ends_with("_vaapi") {
         out.push((HwQualityMode::Qp, vec!["-qp".into(), "23".into()]));
@@ -218,8 +235,20 @@ fn device_available(ffmpeg: &Path, backend: &str) -> bool {
     matches!(
         run_limited(
             ffmpeg,
-            &["-hide_banner", "-loglevel", "error", "-init_hw_device", &dev,
-              "-f", "lavfi", "-i", "nullsrc=s=64x64:d=0.1", "-f", "null", "-"],
+            &[
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-init_hw_device",
+                &dev,
+                "-f",
+                "lavfi",
+                "-i",
+                "nullsrc=s=64x64:d=0.1",
+                "-f",
+                "null",
+                "-"
+            ],
         ),
         Some((0, _))
     )
@@ -232,7 +261,15 @@ fn device_available(ffmpeg: &Path, backend: &str) -> bool {
 fn probe_encoder(ffmpeg: &Path, id: &str) -> Result<HwQualityMode, String> {
     let src = format!("color=black:s={}:d=0.2:r=25", PROBE_SIZE);
     let base: Vec<&str> = vec![
-        "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", &src, "-c:v", id,
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        &src,
+        "-c:v",
+        id,
     ];
 
     let mut plain = base.clone();
@@ -322,7 +359,11 @@ fn cache_key(ffmpeg: &Path, version: &str) -> String {
     format!("{}|{}", ffmpeg.to_string_lossy(), version)
 }
 
-fn probe_blocking(app: &tauri::AppHandle, ffmpeg_path: &str, force: bool) -> Result<HwCaps, String> {
+fn probe_blocking(
+    app: &tauri::AppHandle,
+    ffmpeg_path: &str,
+    force: bool,
+) -> Result<HwCaps, String> {
     let ffmpeg = Path::new(ffmpeg_path);
     let version = ffmpeg_version(ffmpeg);
     if version.is_empty() {
@@ -351,7 +392,10 @@ fn probe_blocking(app: &tauri::AppHandle, ffmpeg_path: &str, force: bool) -> Res
         if let Some(dir) = p.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        if let Ok(json) = serde_json::to_string_pretty(&CachedCaps { key, caps: caps.clone() }) {
+        if let Ok(json) = serde_json::to_string_pretty(&CachedCaps {
+            key,
+            caps: caps.clone(),
+        }) {
             let _ = std::fs::write(&p, json);
         }
     }
@@ -394,7 +438,10 @@ mod tests {
         eprintln!("версия:        {}", caps.ffmpeg_version);
         eprintln!("декод:         {:?}", caps.decode_backend);
         for e in &caps.encoders {
-            eprintln!("энкодер:       {} ({}, {:?})", e.id, e.backend, e.quality_mode);
+            eprintln!(
+                "энкодер:       {} ({}, {:?})",
+                e.id, e.backend, e.quality_mode
+            );
         }
         for r in &caps.rejected {
             eprintln!("отвергнут:     {}", r);

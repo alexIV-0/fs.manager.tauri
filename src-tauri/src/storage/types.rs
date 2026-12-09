@@ -265,7 +265,9 @@ impl<'de> Deserialize<'de> for ChangeOp {
             "delete" => ChangeOp::Delete,
             "move" => ChangeOp::Move,
             other => {
-                eprintln!("[storage] незнакомая операция журнала «{other}» — перечитаем проект целиком");
+                eprintln!(
+                    "[storage] незнакомая операция журнала «{other}» — перечитаем проект целиком"
+                );
                 ChangeOp::Unknown
             }
         })
@@ -446,6 +448,9 @@ pub struct QueuePingResponse {
 #[serde(rename_all = "camelCase")]
 pub struct VendorKnownKey {
     pub account: String,
+    /// id учётки: одинаковые метка и версия у разных владельцев не подтверждают друг друга.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub account_id: String,
     pub version: i64,
 }
 
@@ -457,6 +462,9 @@ pub struct VendorKnownKey {
 #[serde(rename_all = "camelCase")]
 pub struct VendorKeyIssued {
     pub slug: String,
+    /// id учётки для безопасного `known` при совпадающих метках разных владельцев.
+    #[serde(default)]
+    pub account_id: String,
     /// Метка учётки. Она же лежит в поле проекта — не секрет и не id.
     pub account: String,
     pub version: i64,
@@ -496,6 +504,9 @@ pub struct VendorSecretField {
 #[serde(rename_all = "camelCase")]
 pub struct VendorAccountEndpoint {
     pub label: String,
+    /// Не секрет: нужен для привязки копии и подтверждения версии конкретного владельца.
+    #[serde(default)]
+    pub account_id: String,
     /// Адрес ЭТОЙ установки. У вендора с одним публичным API совпадает с
     /// сервисным; у своих, поднятых по-разному, различается — и звать надо его.
     #[serde(default)]
@@ -520,12 +531,29 @@ pub struct VendorServiceEndpoint {
     /// Адрес сервиса. Пусто — адрес знает сама нода.
     #[serde(default)]
     pub base_url: String,
+    /// `bearer`, `header:<Имя>` или `query:<имя>`; не секрет.
+    #[serde(default = "default_vendor_auth_scheme")]
+    pub auth_scheme: String,
+    /// Разрешённые источники запросов с ключом. Пусто — только источник base_url учётки.
+    #[serde(default)]
+    pub api_origins: Vec<String>,
     /// Учётки, доступные этой машине: все наши плюс учётка владельца задачи,
     /// если задача названа. Чужие клиентские сюда не попадают никогда.
     #[serde(default)]
     pub accounts: Vec<VendorAccountEndpoint>,
     #[serde(default)]
     pub secret_fields: Vec<VendorSecretField>,
+}
+
+fn default_vendor_auth_scheme() -> String {
+    "bearer".into()
+}
+
+/// Команда владельца машинного токена, доступная для отладки в программе.
+#[derive(Debug, Clone, Deserialize, Serialize, specta::Type)]
+pub struct VendorTeam {
+    pub id: String,
+    pub title: String,
 }
 
 /// Ответ `{action:"keys"}`.
@@ -544,11 +572,16 @@ pub struct VendorKeysResponse {
     #[serde(default)]
     pub services: Vec<VendorServiceEndpoint>,
     #[serde(default)]
+    pub teams: Vec<VendorTeam>,
+    /// Может ли токен получать платформенные ключи (вместе с teams — показ выбора команды).
+    #[serde(default)]
+    pub site_keys_allowed: bool,
+    #[serde(default)]
     pub vault_revision: i64,
 }
 
 /// Строка потребления: единицы, а не деньги. Цену считает сайт по своему прайсу.
-#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct VendorUsageEntry {
     pub service: String,
@@ -559,6 +592,23 @@ pub struct VendorUsageEntry {
     /// Считать «чей это расход» нам не нужно: владельца знает сайт.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
+}
+
+/// Работа внешнего сервиса из `ctx.services.billing` плагина v2.
+///
+/// Сумму узнаёт сайт по `job`; `amount`/`unit` — объём результата, а не деньги.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct VendorUsageJob {
+    pub service: String,
+    pub account: String,
+    pub job: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub amount: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
 }
 
 /// Ответ `{action:"usage"}`. Разбирать обязательно: `unpriced` и `noRate` означают,
@@ -916,4 +966,47 @@ pub struct SubtreeStats {
 pub struct OutFileByNode {
     pub node_id: String,
     pub path: String,
+}
+
+// ─── Пресеты библиотеки (add-preset-library, design Д4) ─────────────────────
+
+/// Операция API пресетов `/api/storage/v1/presets/**` (сайт `add-preset-library`, design Д8).
+///
+/// Закрытый перечень, а не «путь от renderer'а»: адрес собирает Rust, поэтому окно с токеном
+/// программы ходит только в эти пять ручек и никуда больше.
+#[derive(Debug, Clone)]
+pub enum PresetsOp {
+    /// Библиотеки, доступные токену: команда машины, команды человека, сайт.
+    Scopes,
+    /// Папки и пресеты одной библиотеки (`scope` — ключ из `Scopes`).
+    List { scope: String },
+    /// Пресет с графом текущей версии.
+    Get { id: String },
+    /// Новый пресет: `{ scope, folderId?, name, description, graph, accounts?, visibility? }`.
+    Create { body: serde_json::Value },
+    /// Новая версия: `{ graph, accounts? }`.
+    Version { id: String, body: serde_json::Value },
+    /// Название, описание, папка, видимость.
+    Update { id: String, body: serde_json::Value },
+}
+
+/// Ответ API пресетов как есть: статус и тело (JSON; не JSON — строкой).
+///
+/// Отказ сайта — часть протокола, а не сбой: 404 на `scopes` значит «сайт без пресетов»,
+/// 400 `invalid-account` — какие ноды на локальных учётках. Окно показывает это словами,
+/// поэтому статус уходит наверх, а разбор тела живёт в TS (`src/Utils/presetApi.ts`).
+#[derive(Debug, Clone, Serialize, specta::Type)]
+pub struct PresetHttp {
+    pub status: u16,
+    pub body: serde_json::Value,
+}
+
+/// Id пресета в адресе: только то, что выдаёт сайт (`[A-Za-z0-9_-]`, до 64). Иначе `../`
+/// в id увёл бы запрос с токеном в чужую ручку.
+pub fn preset_id_ok(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }

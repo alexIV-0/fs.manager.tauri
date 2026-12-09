@@ -6,7 +6,8 @@ import { Dialog, DialogContent, DialogTitle } from '@kit/ui/dialog';
 import { Input } from '@kit/ui/input';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
 import { cn } from '@kit/ui/cn';
-import { BookmarkPlus, Check, Loader2, LogIn, LogOut, Save, Search, Trash2, X } from 'lucide-react';
+import { BookmarkPlus, Check, CloudUpload, FileOutput, Loader2, LogIn, LogOut, Save, Search, Trash2, X } from 'lucide-react';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@kit/ui/tabs';
 import { useNodes, useReactFlow } from '@xyflow/react';
 import { nanoid } from 'nanoid';
 import { migrateTimecodeSeconds } from '../utils/migrateTimecodeSeconds';
@@ -14,6 +15,14 @@ import { joinPath } from '@/Utils/joinPath';
 import { tauriAPI } from '@/Utils/tauri-api';
 import { commands, unwrap } from '@/Utils/specta';
 import { basename, dirname } from '@/Utils/path';
+import { usePathStore } from '@/Store/Node/usePathStore';
+import { fromPlaygroundGraph, toPlaygroundGraph, type DescriptionLookup, type FlowGraph } from '@/Utils/playgroundGraph';
+import { loadPluginDescriptions } from '@/Utils/presetApi';
+import { buildPresetFile, parsePresetFile, presetFileName, PRESET_FILE_FORMAT } from '@/Utils/presetFile';
+import LibraryPresetsTab from './presets/LibraryPresetsTab';
+import LibrarySaveDialog from './presets/LibrarySaveDialog';
+import DraftsTab from './presets/DraftsTab';
+import { addFlow, applyFlowKeepingProject, reportIsEmpty } from './presets/presetFlow';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -206,6 +215,14 @@ function PresetsModal({ open, onClose }: PresetsModalProps) {
 	const [loading, setLoading] = useState(false);
 	const [saveModalOpen, setSaveModalOpen] = useState(false);
 	const [saveMode, setSaveMode] = useState<'all' | 'selected'>('all');
+	// Библиотека сайта и черновики (add-preset-library): вкладка, описания сборок для перевода
+	// графа, окно «В библиотеку», строка-итог импорта/экспорта файлов сайта.
+	const [tab, setTab] = useState<'local' | 'library' | 'drafts'>('local');
+	const [lookup, setLookup] = useState<DescriptionLookup | null>(null);
+	const [libSaveOpen, setLibSaveOpen] = useState(false);
+	const [notice, setNotice] = useState<string | null>(null);
+	const currentPath = usePathStore((s) => s.path);
+	const addPath = usePathStore((s) => s.addPath);
 
 	const allNodes = useNodes();
 	const selectedNodeCount = useMemo(() => allNodes.filter((n) => n.selected).length, [allNodes]);
@@ -226,7 +243,13 @@ function PresetsModal({ open, onClose }: PresetsModalProps) {
 			setActiveTags(new Set());
 			setSaveModalOpen(false);
 			setSaveMode('all');
+			setNotice(null);
+			setLookup(null);
 			loadPresets();
+			// Описания установленных сборок v2 — для перевода графа в формат сайта и обратно.
+			loadPluginDescriptions()
+				.then(setLookup)
+				.catch(() => setLookup(() => undefined));
 		}
 	}, [open, loadPresets]);
 
@@ -361,15 +384,36 @@ function PresetsModal({ open, onClose }: PresetsModalProps) {
 	const handleImport = useCallback(async () => {
 		const files = unwrap(await commands.selectFiles({
 			multiSelect: true,
-			filters: [{ name: 'JSON Flow Files', extensions: ['json'] }],
+			filters: [{ name: 'JSON Flow Files / yuver-preset', extensions: ['json'] }],
 		}));
 		if (!files?.length) return;
 		const dir = await getPressetDir();
 		let imported = 0;
+		const skipped: string[] = [];
 		for (const filePath of files) {
 			try {
 				const raw = unwrap(await commands.readFileSync(filePath));
-				const flow = JSON.parse(raw);
+				const parsedJson = JSON.parse(raw);
+				// Файл сайта (`yuver-preset`, add-preset-library design Д6) — переводим в граф окна нод.
+				if (parsedJson?.format === PRESET_FILE_FORMAT) {
+					const parsed = parsePresetFile(parsedJson);
+					if (!parsed.ok || !lookup) {
+						skipped.push(`${basename(filePath)}: ${parsed.ok ? 'плагины ещё не прочитаны' : parsed.problem}`);
+						continue;
+					}
+					const { flow: converted, report } = fromPlaygroundGraph(parsed.file.graph, lookup);
+					if (!converted.nodes.length) {
+						skipped.push(`${basename(filePath)}: ни одна нода не переносится в программу`);
+						continue;
+					}
+					if (!reportIsEmpty(report)) skipped.push(`${basename(filePath)}: не перенесено нод ${report.nodes.length}`);
+					const finalName = await getUniqueName(dir, parsed.file.name);
+					const flowFile = { nodes: converted.nodes, edges: converted.edges, viewport: { x: 0, y: 0, zoom: 1 } };
+					unwrap(await commands.writeFileAtomic(joinPath(dir, `${finalName}.json`), JSON.stringify(flowFile, null, 2)));
+					imported++;
+					continue;
+				}
+				const flow = parsedJson;
 				if (!isValidPresetFlow(flow)) continue;
 				const baseName = basename(filePath, '.json');
 				const finalName = await getUniqueName(dir, baseName);
@@ -381,7 +425,35 @@ function PresetsModal({ open, onClose }: PresetsModalProps) {
 			}
 		}
 		if (imported > 0) loadPresets();
-	}, [loadPresets]);
+		setNotice(skipped.length ? `Загружено: ${imported}. ${skipped.join('; ')}` : imported ? `Загружено: ${imported}` : null);
+	}, [loadPresets, lookup]);
+
+	// ── Export selected as site files (yuver-preset) ──────────────────────────
+	const handleExportForSite = useCallback(async () => {
+		if (!selected.size || !lookup) return;
+		const folders = unwrap(await commands.selectFolders({ multiSelect: false }));
+		if (!folders?.length) return;
+		const done: string[] = [];
+		const problems: string[] = [];
+		for (const preset of presets) {
+			if (!selected.has(preset.name)) continue;
+			try {
+				const flow = JSON.parse(unwrap(await commands.readFileSync(preset.filePath))) as FlowGraph;
+				const { graph, report } = toPlaygroundGraph({ nodes: flow.nodes ?? [], edges: flow.edges ?? [] }, lookup);
+				if (!graph.nodes.length) {
+					problems.push(`${preset.name}: нет нод плагинов v2`);
+					continue;
+				}
+				const file = buildPresetFile({ name: preset.name, description: preset.description, graph });
+				unwrap(await commands.writeFileAtomic(joinPath(folders[0], presetFileName(preset.name)), JSON.stringify(file, null, 2)));
+				done.push(preset.name);
+				if (report.nodes.length) problems.push(`${preset.name}: не перенесено нод ${report.nodes.length}`);
+			} catch (e) {
+				problems.push(`${preset.name}: ${e instanceof Error ? e.message : String(e)}`);
+			}
+		}
+		setNotice(`Выгружено для сайта: ${done.length}${problems.length ? `. ${problems.join('; ')}` : ''}`);
+	}, [selected, presets, lookup]);
 
 	// ── Export selected to folder ─────────────────────────────────────────────
 	const handleExport = useCallback(async () => {
@@ -440,11 +512,31 @@ function PresetsModal({ open, onClose }: PresetsModalProps) {
 					showClose={false}
 					className='flex max-h-[85vh] w-[80vw] max-w-[800px] flex-col gap-0 overflow-hidden rounded-sm border-border bg-ws-panel p-0 sm:rounded-sm'
 				>
+					<Tabs value={tab} onValueChange={(v) => setTab(v as typeof tab)} className='flex min-h-0 flex-1 flex-col'>
 					{/* Header */}
 					<div className='shrink-0 p-4 pb-3'>
-						<DialogTitle className='mb-3 text-base font-semibold tracking-normal'>Pressets</DialogTitle>
+						<div className='mb-3 flex items-center gap-3'>
+							<DialogTitle className='text-base font-semibold tracking-normal'>Pressets</DialogTitle>
+							<TabsList className='h-8'>
+								<TabsTrigger value='local' className='text-xs'>
+									На этом компьютере
+								</TabsTrigger>
+								<TabsTrigger value='library' className='text-xs'>
+									Библиотека
+								</TabsTrigger>
+								<TabsTrigger value='drafts' className='text-xs'>
+									Черновики
+								</TabsTrigger>
+							</TabsList>
+							<div className='ml-auto'>
+								<IconAction title='В библиотеку сайта (весь граф или выделенное)' onClick={() => setLibSaveOpen(true)}>
+									<CloudUpload size={18} />
+								</IconAction>
+							</div>
+						</div>
 
 						{/* Search + action buttons */}
+						{tab === 'local' && (
 						<div className='flex flex-row items-center gap-2'>
 							<div className='relative flex-1'>
 								<Search size={16} className='pointer-events-none absolute left-1 top-1/2 -translate-y-1/2 text-muted-foreground' />
@@ -479,10 +571,18 @@ function PresetsModal({ open, onClose }: PresetsModalProps) {
 							>
 								<LogOut size={18} className='-rotate-90' />
 							</IconAction>
+							<IconAction
+								title={selected.size ? `Выгрузить ${selected.size} для сайта (yuver-preset)` : 'Отметьте пресеты, чтобы выгрузить для сайта'}
+								onClick={handleExportForSite}
+								disabled={!selected.size || !lookup}
+							>
+								<FileOutput size={18} />
+							</IconAction>
 						</div>
+						)}
 
 						{/* Tag filter row */}
-						{allTags.length > 0 && (
+						{tab === 'local' && allTags.length > 0 && (
 							<div className='flex flex-wrap gap-1 pt-3'>
 								{allTags.map((tag) => (
 									<Badge
@@ -503,10 +603,11 @@ function PresetsModal({ open, onClose }: PresetsModalProps) {
 								))}
 							</div>
 						)}
+						{notice && <p className='pt-2 text-xs text-ws-3'>{notice}</p>}
 					</div>
 
 					{/* List */}
-					<div className='flex-1 overflow-auto px-4 pb-4'>
+					<TabsContent value='local' className='mt-0 flex-1 overflow-auto px-4 pb-4'>
 						{loading ? (
 							<div className='flex justify-center py-8'>
 								<Loader2 className='h-6 w-6 animate-spin text-primary' />
@@ -530,9 +631,44 @@ function PresetsModal({ open, onClose }: PresetsModalProps) {
 								))}
 							</ul>
 						)}
-					</div>
+					</TabsContent>
+
+					<TabsContent value='library' className='mt-0 flex min-h-0 flex-1 flex-col'>
+						{tab === 'library' && (
+							<LibraryPresetsTab
+								lookup={lookup}
+								onApply={(flow) => {
+									applyFlowKeepingProject(reactFlow, flow);
+									onClose();
+								}}
+								onAdd={(flow) => {
+									addFlow(reactFlow, flow);
+									onClose();
+								}}
+								onOpenDraft={(path) => {
+									addPath(path);
+									onClose();
+								}}
+							/>
+						)}
+					</TabsContent>
+
+					<TabsContent value='drafts' className='mt-0 flex min-h-0 flex-1 flex-col'>
+						{tab === 'drafts' && (
+							<DraftsTab
+								currentPath={currentPath}
+								onOpen={(path) => {
+									addPath(path);
+									onClose();
+								}}
+							/>
+						)}
+					</TabsContent>
+					</Tabs>
 				</DialogContent>
 			</Dialog>
+
+			<LibrarySaveDialog open={libSaveOpen} onClose={() => setLibSaveOpen(false)} lookup={lookup} />
 
 			{/* Save name modal — separate, small, on top */}
 			<SaveNameModal open={saveModalOpen} onClose={() => setSaveModalOpen(false)} onConfirm={handleSaveConfirm} />

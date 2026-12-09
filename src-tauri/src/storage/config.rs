@@ -230,7 +230,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("fsm-storage-demo-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
 
-        let cfg = ConnectionConfig { demo: true, ..Default::default() };
+        let cfg = ConnectionConfig {
+            demo: true,
+            ..Default::default()
+        };
         save(&dir, &cfg).unwrap();
         assert!(load(&dir).demo);
 

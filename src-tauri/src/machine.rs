@@ -67,8 +67,12 @@ fn load_or_create(app_data_dir: &Path) -> Identity {
 
     let uuid = uuid::Uuid::new_v4().to_string();
     let body = serde_json::json!({ "uuid": uuid, "createdLabel": label });
-    let written = std::fs::create_dir_all(app_data_dir)
-        .and_then(|_| std::fs::write(&path, serde_json::to_string_pretty(&body).unwrap_or_default()));
+    let written = std::fs::create_dir_all(app_data_dir).and_then(|_| {
+        std::fs::write(
+            &path,
+            serde_json::to_string_pretty(&body).unwrap_or_default(),
+        )
+    });
 
     match written {
         Ok(()) => Identity {
@@ -105,7 +109,11 @@ fn read_uuid(path: &Path) -> Option<String> {
 /// всё-таки писали в разные файлы; четырёх шестнадцатеричных знаков на парк из
 /// десятка машин с запасом.
 fn build_slug(label: &str, uuid: &str) -> String {
-    let tail: String = uuid.chars().filter(|c| c.is_ascii_alphanumeric()).take(4).collect();
+    let tail: String = uuid
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .take(4)
+        .collect();
     if tail.is_empty() {
         label.to_string()
     } else {

@@ -11,7 +11,7 @@ import { commands, unwrap } from '@/Utils/specta';
 import { basename, dirname } from '@/Utils/path';
 import { ensureLocalStrict } from '@/Utils/storageSeam';
 import { getHwCaps } from '@/Utils/hwaccel';
-import { execOnLane, ffmpegOnLane, hostServices, invokeHost, pluginMasks, type PluginContext } from '@/PluginAPI/host';
+import { execOnLane, ffmpegOnLane, hostServices, invokeHost, pluginMasks, vaultOnTask, type PluginContext } from '@/PluginAPI/host';
 import { loadNodeDescriptionAt, loadPluginBuild, loadPluginManifestAt } from '@/PluginAPI/loader';
 import { runPluginContract } from '../runPluginV2';
 import { acquirePool, releasePool, resolvePool } from '../ResourcePool';
@@ -101,7 +101,7 @@ export async function runPlaygroundTask(
 			if (manifest.apiVersion !== 2) throw new Error(`сборка ${res.key} — не v2, на машинном шаге «Плейграунда» не исполняется`);
 			const module = await loadPluginBuild(res as any, `${task.taskId}-${step.nodeId}-${Date.now().toString(36)}`);
 			if (typeof module?.default !== 'function') throw new Error(`в run.js сборки ${res.key} нет export default`);
-			return { node: await loadNodeDescriptionAt(res.protocolPath), run: module.default };
+			return { node: await loadNodeDescriptionAt(res.protocolPath), run: module.default, poll: typeof module.poll === 'function' ? module.poll : undefined };
 		},
 		async fileLocal(ref) {
 			const path = ref.fileId
@@ -128,6 +128,7 @@ export async function runPlaygroundTask(
 			// Тот же ctx, что у шага воркера в processItem: сервисы хозяина, процессы — на полосе воркера.
 			const pluginCtx: PluginContext = {
 				...hostServices,
+				vault: vaultOnTask(hostServices.vault, task.taskId),
 				exec: (cmd, args, opts) => execOnLane(RUN_WORKER, cmd, args, opts),
 				ffmpeg: ffmpegOnLane(RUN_WORKER),
 				ae: { ...hostServices.ae, runScript: (a) => hostServices.ae.runScript({ ...a, runLane: RUN_WORKER }) },
@@ -144,7 +145,7 @@ export async function runPlaygroundTask(
 				invoke: (command, args) => invokeHost(command, args),
 			};
 			try {
-				return await runPluginContract({ node: loaded.node, run: loaded.run, pluginCtx, runId: RUN_WORKER, inputs, params: step.params, description, outputDir });
+				return await runPluginContract({ node: loaded.node, run: loaded.run, poll: loaded.poll, pluginCtx, runId: RUN_WORKER, inputs, params: step.params, description, outputDir });
 			} finally {
 				releasePool(RUN_WORKER, pool);
 				current = null;
