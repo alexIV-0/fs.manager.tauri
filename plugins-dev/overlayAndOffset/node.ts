@@ -54,7 +54,10 @@ export default defineNode({
 			id: 'overlaySettings',
 			kind: 'window',
 			label: { ru: 'Настройки наложения', en: 'Overlay Settings' },
-			hint: { ru: 'Позиция, масштаб и поворот слоя для landscape / portrait / square.', en: 'Position, scale and rotation for each format.' },
+			hint: {
+				ru: 'Позиция, масштаб и поворот слоя для landscape / portrait / square; фон другой пропорции — как есть или под формат.',
+				en: 'Position, scale and rotation for each format; background of another aspect — as is or fitted to the format.',
+			},
 			default: asObject(defaultOverlaySettings()),
 			site: true,
 		},

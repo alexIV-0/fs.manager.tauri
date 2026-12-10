@@ -28,6 +28,8 @@ const MEDIA = {
 	[`${IN}/logo.png`]: videoInfo({ width: 600, height: 300, durationInSeconds: 0, codec_name: 'png', pix_fmt: 'rgba' }),
 	[`${IN}/front.mov`]: videoInfo({ width: 500, height: 500, durationInSeconds: 3, hasAudio: true, codec_name: 'prores', pix_fmt: 'yuva420p' }),
 	[`${IN}/full.mov`]: videoInfo({ width: 1920, height: 1080, durationInSeconds: 6, hasAudio: true, codec_name: 'prores', pix_fmt: 'yuva444p10le' }),
+	[`${IN}/four3.mp4`]: videoInfo({ width: 1440, height: 1080, durationInSeconds: 5, hasAudio: true }),
+	[`${IN}/nearsq.mp4`]: videoInfo({ width: 1080, height: 1060, durationInSeconds: 5, hasAudio: true }),
 };
 const DISK = Object.fromEntries(Object.keys(MEDIA).map((p) => [p, '']));
 const probe = async (p) => {
@@ -51,7 +53,10 @@ export default async function overlayCase(t) {
 		const old = { ...base, landscape: { ...base.landscape, posX: 17 }, encode: { container: 'mov', codec: 'prores', preset: 'faster', crf: 22, pixFmt: 'yuv422p10le' } };
 		const upgraded = v2.upgrade({ targetPath: '$clearName', originalSoundFG: 'true', originalSoundBG: 'false', offsetBG: true, overlaySettings: JSON.stringify(old) }, '0.1');
 		expectEqual(`${where}: upgrade JSON 0.1`, [upgraded.targetPath, upgraded.originalSoundFG, upgraded.originalSoundBG, upgraded.offsetBG, upgraded.overlaySettings.landscape.posX, upgraded.overlaySettings.encode.codec], [['$clearName'], true, false, true, 17, 'prores']);
-		expectEqual(`${where}: upgrade пустых`, v2.upgrade({}, '0.1'), { targetPath: [], originalSoundFG: false, originalSoundBG: true, offsetBG: false, overlaySettings: base });
+		// Старые настройки без ключей подгонки — поведение 0.1 (растянуть, слой тянется по осям).
+		const legacy = { ...base, bgFit: 'stretch', keepFgAspect: false };
+		expectEqual(`${where}: upgrade пустых`, v2.upgrade({}, '0.1'), { targetPath: [], originalSoundFG: false, originalSoundBG: true, offsetBG: false, overlaySettings: legacy });
+		expectEqual(`${where}: умолчание новой ноды — пропорции FG сохраняются`, [base.bgFit, base.keepFgAspect], ['stretch', true]);
 		const fresh = { overlaySettings: 'уже новые' };
 		expectEqual(`${where}: upgrade чужой линии`, v2.upgrade(fresh, '0.2'), fresh);
 	}
@@ -87,8 +92,13 @@ export default async function overlayCase(t) {
 		};
 	}
 
+	const graphMod = await import(pathToFileURL(path.join(v2.dir, 'graph.js')).href);
+	const fitBackgroundOf = (fmt, dims) => graphMod.fitBackground(fmt, dims, 'crop');
 	const custom = structuredClone(base);
-	for (const format of ['landscape', 'portrait', 'square']) Object.assign(custom[format], { posX: -20.5, posY: 33.25, scaleW: format === 'portrait' ? 1200 : 2100, scaleH: format === 'portrait' ? 1300 : 1250, rotation: 30 });
+	// Без поворота: поворот у 0.2 другой (прозрачные углы, вокруг центра) — отдельная проверка ниже.
+	for (const format of ['landscape', 'portrait', 'square']) Object.assign(custom[format], { posX: -20.5, posY: 33.25, scaleW: format === 'portrait' ? 1200 : 2100, scaleH: format === 'portrait' ? 1300 : 1250, rotation: 0 });
+	const rotated = structuredClone(custom);
+	for (const format of ['landscape', 'portrait', 'square']) rotated[format].rotation = 30;
 	const prores = structuredClone(base);
 	prores.encode = { container: 'mov', codec: 'prores', preset: 'faster', crf: 22, pixFmt: 'yuva444p10le', alpha: true };
 	const original = structuredClone(base);
@@ -146,6 +156,65 @@ export default async function overlayCase(t) {
 	}
 	notes.push(`${where}: ffmpeg args/outputs/probe совпали с 0.1 — ${compared} сценариев`);
 
+	// Отличие поворота: углы рамки повёрнутого слоя прозрачные (`c=none`), а не чёрные, и слой
+	// вращается вокруг своего центра, как в окне: левый верхний угол рамки сдвинут на половину её
+	// прироста. У 0.1 в posX/posY стоял угол рамки — слой уезжал вправо-вниз. Остальное — как у 0.1.
+	{
+		const filterOf = (args) => args[args.indexOf('-filter_complex') + 1];
+		const expected = (v1Filter) => {
+			const [, w, h] = v1Filter.match(/scale=(\d+):(\d+)/) ?? [];
+			return v1Filter
+				.replace(/(rotate=[^[]*?)\[fg\]/, '$1:c=none[fg]')
+				.replace(/overlay=(-?[\d.]+):(-?[\d.]+)/, (_, x, y) => `overlay=x='${x}-(overlay_w-${w})/2':y='${y}-(overlay_h-${h})/2'`);
+		};
+		for (const [name, input] of [
+			['поворот', { bg: ['portrait.mp4'], fg: ['logo.png'], settings: rotated }],
+			['поворот + offset BG', { fg: ['full.mov'], settings: rotated, offsetBG: true, originalSoundFG: true }],
+		]) {
+			const r = await both(input);
+			const v1Args = r.v1.ffmpeg[0];
+			const v2Args = r.v2.ffmpeg[0];
+			expectEqual(`${where}: ${name} — граф`, filterOf(v2Args), expected(filterOf(v1Args)));
+			expectEqual(`${where}: ${name} — остальное как у 0.1`, [v2Args.filter((a) => a !== filterOf(v2Args)), r.v2.output, r.v2.getInfo], [v1Args.filter((a) => a !== filterOf(v1Args)), r.v1.output, r.v1.getInfo]);
+		}
+		expectEqual(
+			`${where}: поворот — опорный граф`,
+			filterOf((await both({ fg: ['logo.png'], settings: rotated })).v2.ffmpeg[0]),
+			"[1:v]setparams=color_trc=bt709:color_primaries=bt709:colorspace=bt709,format=rgba,scale=2100:1250,rotate=0.523599:ow='rotw(0.523599)':oh='roth(0.523599)':c=none[fg];[0:v][fg]overlay=x='-20-(overlay_w-2100)/2':y='33-(overlay_h-1250)/2',format=yuv420p[v]",
+		);
+		notes.push(`${where}: отличие — поворот: прозрачные углы и вращение вокруг центра слоя (как в окне)`);
+	}
+	// Фон другой пропорции (4:3 при шаблоне 16:9). Шаблон: слой 1152×648 в центре кадра 1920×1080.
+	{
+		const filterOf = (args) => args[args.indexOf('-filter_complex') + 1];
+		const NORM = '[1:v]setparams=color_trc=bt709:color_primaries=bt709:colorspace=bt709,format=yuva420p,format=rgba,';
+		const stretch = { ...base, bgFit: 'stretch', keepFgAspect: false };
+		const keep = { ...base, bgFit: 'stretch', keepFgAspect: true };
+		const crop = { ...base, bgFit: 'crop', keepFgAspect: false };
+		const old = await both({ bg: ['four3.mp4'], settings: stretch });
+		expectEqual(`${where}: 4:3, растянуть — как 0.1`, old.v2, old.v1);
+		expectEqual(`${where}: 4:3, растянуть — слой искажён (864×648)`, filterOf(old.v2.ffmpeg[0]), `${NORM}scale=864:648[fg];[0:v][fg]overlay=288:216,format=yuv420p[v]`);
+		const kept = await both({ bg: ['four3.mp4'], settings: keep });
+		expectEqual(`${where}: 4:3, пропорции FG — 864×486 по центру, фон целиком`, filterOf(kept.v2.ffmpeg[0]), `${NORM}scale=864:486[fg];[0:v][fg]overlay=288:297,format=yuv420p[v]`);
+		const cropped = await both({ bg: ['four3.mp4'], settings: crop });
+		expectEqual(
+			`${where}: 4:3, под формат — фон 1440×810 (верх и низ по 135), слой 864×486`,
+			filterOf(cropped.v2.ffmpeg[0]),
+			`[0:v]crop=1440:810:0:135[bgfit];${NORM}scale=864:486[fg];[bgfit][fg]overlay=288:162,format=yuv420p[v]`,
+		);
+		// Угол: логотип у правого верхнего края остаётся у края с тем же пропорциональным отступом.
+		const corner = structuredClone(keep);
+		Object.assign(corner.landscape, { posX: 1560, posY: 60, scaleW: 300, scaleH: 300 });
+		const c = await both({ bg: ['four3.mp4'], fg: ['logo.png'], settings: corner });
+		expectEqual(`${where}: 4:3, логотип в углу — у края, квадратный`, filterOf(c.v2.ffmpeg[0]).replace(/^.*scale=/, 'scale='), 'scale=225:225[fg];[0:v][fg]overlay=1170:45,format=yuv420p[v]');
+		// Широкий фон под формат — режутся бока: 2560×1080 → 1920×1080.
+		const wide = fitBackgroundOf(base.landscape, { width: 2560, height: 1080 });
+		expectEqual(`${where}: шире формата — режутся бока`, wide, { width: 1920, height: 1080, crop: 'crop=1920:1080:320:0' });
+		// Почти квадрат (1080×1060) — шаблон square (у 0.1 — landscape, слой сплющивался).
+		const sq = await both({ bg: ['nearsq.mp4'], settings: stretch });
+		expectEqual(`${where}: почти квадрат → square`, filterOf(sq.v2.ffmpeg[0]).includes('scale=648:636'), true);
+		notes.push(`${where}: отличие — фон другой пропорции: «как есть» с пропорциями FG (умолчание новой ноды) или «под формат» (обрезка по центру); старые настройки — как 0.1; почти квадрат (±5%) — square`);
+	}
 	// Отличие абсолютной папки: у 0.2 её разбирает общий ctx.output.
 	{
 		const r = await both({ targetPath: ['/abs/dir'] });

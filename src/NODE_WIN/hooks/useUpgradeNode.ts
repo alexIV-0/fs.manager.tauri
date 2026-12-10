@@ -35,6 +35,7 @@ import type { CustomNode } from '../definitions/types';
 import { buildUpgradedNode, describeDroppedEdges, paramsOfNode, transferEdges, type UpgradeTargetDefinition } from '../utils/upgradeNode';
 import { pluginIdOfNode } from '../utils/legacyNodeTypes';
 import { useCascadeValidation } from './useCascadeValidation';
+import { outputTypesOf } from '../utils/selectedTypeOf';
 
 function errorText(e: unknown): string {
 	return e instanceof Error ? e.message : String(e);
@@ -122,13 +123,13 @@ export function useUpgradeNode() {
 			});
 
 			// Тип источника входящей связи — по его computedOutput, как в `validateConnection`.
-			const sourceTypeOf = (edge: Edge): string | undefined => {
+			// Несколько типов (mergeToArray: video + audio) — все: новый вход должен принимать каждый.
+			const sourceTypeOf = (edge: Edge): string[] => {
 				const co = (reactFlow.getNode(edge.source)?.data as CustomNode['data'] | undefined)?.computedOutput as
-					| Record<string, { type?: string | string[] }>
+					| Record<string, { type?: string | string[]; types?: string[] }>
 					| null
 					| undefined;
-				const t = co?.[edge.sourceHandle ?? '']?.type;
-				return Array.isArray(t) ? t[0] : t || undefined;
+				return outputTypesOf(co?.[edge.sourceHandle ?? '']);
 			};
 			const { edges, dropped } = transferEdges(node, next, reactFlow.getEdges(), sourceTypeOf);
 			const droppedText = dropped.length

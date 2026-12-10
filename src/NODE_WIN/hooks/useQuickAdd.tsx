@@ -5,12 +5,24 @@ import { findAddableDefinition } from '../definitions';
 import { Property } from '../definitions/types';
 import { isValueValid } from '../utils/validation';
 import { getPropertyValueAndType } from '../utils/getPropertyData';
+import { initialOutputType } from '@/NODE_WIN/utils/selectedTypeOf';
 import { findSingletonDuplicate } from '../utils/singletonGuard';
 import { useNodeWarning_store } from '@/Store/Node/useNodeWarning_store';
 import { useNodeQuickAdd_store } from '@/Store/Node/useNodeQuickAdd_store';
+import type { FinalConnectionState } from '@xyflow/react';
+import type { QuickAddMode } from '../layout/QuickAddModal';
+import { acceptsTypes, outputTypesOf } from '@/NODE_WIN/utils/selectedTypeOf';
+import { afterFlowCommit } from '@/NODE_WIN/utils/afterFlowCommit';
+import { useConnection } from './useConnection';
 
 const MODAL_W = 280;
 const MODAL_H = 260;
+/** Меню по группам (список до 320 + поиск, строка связи и подсказка) — выше. */
+const MODAL_H_ALL = 420;
+const MODAL_W_ALL = 440;
+
+/** Связь, брошенная в пустоту: откуда она и какие типы несёт. */
+type ConnectFrom = { source: string; sourceHandle: string; types: string[] };
 
 function findParentLoopNode(nodes: Node[], position: { x: number; y: number }): Node | undefined {
 	return nodes.find((node) => {
@@ -27,10 +39,70 @@ export function useQuickAdd() {
 	const reactFlow = useReactFlow();
 	const addUsed = useNodeQuickAdd_store((s) => s.addUsed);
 
+	const { onConnect } = useConnection();
 	const [open, setOpen] = useState(false);
 	const [modalPos, setModalPos] = useState({ x: 0, y: 0 });
+	const [mode, setMode] = useState<QuickAddMode>('recent');
+	const [connectFrom, setConnectFrom] = useState<ConnectFrom | null>(null);
 	const mouseScreenPosRef = useRef({ x: 0, y: 0 });
 	const capturedScreenPosRef = useRef({ x: 0, y: 0 });
+
+	/**
+	 * Открыть меню в точке экрана; нода встанет в эту точку. Tab — недавние, меню по центру
+	 * курсора (как было); правая кнопка и связь в пустоту — все ноды по группам, меню левым
+	 * верхним углом в точке, как контекстное.
+	 */
+	const openAt = useCallback((screenPos: { x: number; y: number }, nextMode: QuickAddMode, from: ConnectFrom | null = null) => {
+		capturedScreenPosRef.current = { ...screenPos };
+		const { innerWidth, innerHeight } = window;
+		// Меню в два уровня шире (группы + ноды, QuickAddModal w-[440px]).
+		const width = nextMode === 'recent' ? MODAL_W : MODAL_W_ALL;
+		let x = nextMode === 'recent' ? screenPos.x - MODAL_W / 2 : screenPos.x;
+		let y = screenPos.y;
+		if (x + width > innerWidth) x = innerWidth - width - 10;
+		if (x < 0) x = 10;
+		if (nextMode === 'recent') {
+			if (y + MODAL_H > innerHeight) y = screenPos.y - MODAL_H;
+		} else if (y + MODAL_H_ALL > innerHeight) {
+			y = innerHeight - MODAL_H_ALL - 10;
+		}
+		if (y < 0) y = 0;
+		setModalPos({ x, y });
+		setMode(nextMode);
+		setConnectFrom(from);
+		setOpen(true);
+	}, []);
+
+	/** Правая кнопка по пустому холсту — все ноды по группам (как меню нод на сайте). */
+	const openFromContextMenu = useCallback(
+		(event: { preventDefault: () => void; clientX: number; clientY: number }) => {
+			event.preventDefault();
+			openAt({ x: event.clientX, y: event.clientY }, 'all');
+		},
+		[openAt],
+	);
+
+	/**
+	 * Связь с выхода отпустили на пустом холсте — меню только с нодами, которые её примут;
+	 * выбранная нода встаёт в точку и сразу соединяется (`addNodeToCanvas`). Связь со входа,
+	 * на ноду или с хендлов Loop — как раньше, без меню.
+	 */
+	const onConnectEnd = useCallback(
+		(event: MouseEvent | TouchEvent, state: FinalConnectionState) => {
+			if (state.isValid || state.toNode || !state.fromNode || !state.fromHandle) return;
+			if (state.fromHandle.type !== 'source' || !state.fromHandle.id) return;
+			const fromNode = reactFlow.getNode(state.fromNode.id);
+			if (!fromNode || (fromNode.data as any)?.executionType === 'loop') return;
+			// Отпустили на теле ноды (мимо входа) — это промах, а не «в пустоту»: меню не нужно.
+			if ((event.target as Element | null)?.closest?.('.react-flow__node')) return;
+			const point = 'changedTouches' in event ? event.changedTouches[0] : event;
+			if (!point) return;
+			const co = (fromNode.data as any)?.computedOutput as Record<string, { type?: unknown; types?: unknown }> | null | undefined;
+			const types = outputTypesOf(co?.[state.fromHandle.id]);
+			openAt({ x: point.clientX, y: point.clientY }, 'all', { source: fromNode.id, sourceHandle: state.fromHandle.id, types });
+		},
+		[openAt, reactFlow],
+	);
 
 	useEffect(() => {
 		const onMouseMove = (e: MouseEvent) => {
@@ -52,23 +124,11 @@ export function useQuickAdd() {
 			if (tag === 'INPUT' || tag === 'TEXTAREA' || target.isContentEditable) return;
 
 			e.preventDefault();
-
-			const screenPos = mouseScreenPosRef.current;
-			capturedScreenPosRef.current = { ...screenPos };
-
-			const { innerWidth, innerHeight } = window;
-			let x = screenPos.x - MODAL_W / 2;
-			let y = screenPos.y;
-			if (x + MODAL_W > innerWidth) x = innerWidth - MODAL_W - 10;
-			if (x < 0) x = 10;
-			if (y + MODAL_H > innerHeight) y = screenPos.y - MODAL_H;
-			if (y < 0) y = 0;
-
-			setModalPos({ x, y });
-			setOpen(true);
+			openAt(mouseScreenPosRef.current, 'recent');
 		};
 		window.addEventListener('keydown', onKeyDown);
 		return () => window.removeEventListener('keydown', onKeyDown);
+		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [open]);
 
 	const addNodeToCanvas = useCallback(
@@ -96,10 +156,10 @@ export function useQuickAdd() {
 			const screenPos = capturedScreenPosRef.current;
 
 			const cursorFlowPos = reactFlow.screenToFlowPosition(screenPos);
-			const flowPosition = {
-				x: cursorFlowPos.x - nodeWidth / 2,
-				y: cursorFlowPos.y - 18,
-			};
+			// От связи — левым краем (входы там) в точку отпускания; иначе — по центру курсора.
+			const flowPosition = connectFrom
+				? { x: cursorFlowPos.x + 8, y: cursorFlowPos.y - 60 }
+				: { x: cursorFlowPos.x - nodeWidth / 2, y: cursorFlowPos.y - 18 };
 
 			const allNodes = reactFlow.getNodes();
 			const parentLoopNode = findParentLoopNode(allNodes, flowPosition);
@@ -114,7 +174,7 @@ export function useQuickAdd() {
 					const outputProperty = (nodeReference.data.properties as Property[]).find((p) => p.id === outputPropertyId);
 					if (outputProperty) {
 						const { value, type } = getPropertyValueAndType(outputProperty);
-						computedOutput = { [outputPropertyId]: { value, type } };
+						computedOutput = { [outputPropertyId]: { value, ...initialOutputType(type, nodeReference.data.properties as Property[], (nodeReference.data as any).output) } };
 					}
 				}
 			}
@@ -149,17 +209,31 @@ export function useQuickAdd() {
 
 			reactFlow.setNodes((nodes) => [...nodes, newNode]);
 
+			// Связь, брошенная в пустоту: соединяем с первым входом, который примет её типы.
+			// После коммита ноды — onConnect читает её из стора.
+			if (connectFrom) {
+				const target = (nodeReference.data.properties as Property[]).find((p) => p.isInput && acceptsTypes(p.acceptedTypes, connectFrom.types));
+				if (target) {
+					const { source, sourceHandle } = connectFrom;
+					afterFlowCommit(() => onConnect({ source, sourceHandle, target: newId, targetHandle: target.id }));
+				}
+			}
+
 			addUsed({
 				type: nodeReference.type as string,
 				label: (nodeReference.data as any).label ?? nodeReference.type,
 			});
 
 			setOpen(false);
+			setConnectFrom(null);
 		},
-		[reactFlow, addUsed],
+		[reactFlow, addUsed, connectFrom, onConnect],
 	);
 
-	const close = useCallback(() => setOpen(false), []);
+	const close = useCallback(() => {
+		setOpen(false);
+		setConnectFrom(null);
+	}, []);
 
-	return { open, modalPos, addNodeToCanvas, close };
+	return { open, modalPos, mode, connectTypes: connectFrom?.types ?? null, addNodeToCanvas, close, openFromContextMenu, onConnectEnd };
 }

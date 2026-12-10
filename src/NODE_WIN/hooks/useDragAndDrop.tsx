@@ -3,6 +3,7 @@ import { Node } from '@xyflow/react';
 import { nanoid } from 'nanoid';
 import { DragEvent, useCallback } from 'react';
 import { getPropertyValueAndType } from '../utils/getPropertyData';
+import { initialOutputType } from '@/NODE_WIN/utils/selectedTypeOf';
 import { Property } from '../definitions/types';
 import { isValueValid } from '../utils/validation';
 import { findAddableDefinition } from '../definitions';
@@ -63,7 +64,7 @@ export const useDragAndDrop = () => {
 					const outputProperty = nodeReference.data.properties.find((p: Property) => p.id === outputPropertyId);
 					if (outputProperty) {
 						const { value, type } = getPropertyValueAndType(outputProperty);
-						computedOutput = { [outputPropertyId]: { value, type } };
+						computedOutput = { [outputPropertyId]: { value, ...initialOutputType(type, nodeReference.data.properties, nodeReference.data.output) } };
 					}
 				}
 			}

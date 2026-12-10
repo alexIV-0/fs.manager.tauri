@@ -5,7 +5,7 @@ import { resolveTypeByExtension } from '@/NODE_WIN/utils/resolveTypeByExtension'
 import { Position, useEdges, useNodesData, useReactFlow } from '@xyflow/react';
 import { memo, useEffect, useState } from 'react';
 import CustomHandle from './CustomHandle';
-import { selectedTypeOf } from '@/NODE_WIN/utils/selectedTypeOf';
+import { outputTypesOf, selectedTypesOf } from '@/NODE_WIN/utils/selectedTypeOf';
 import { windowOutputExtension } from '@/NODE_WIN/utils/windowOutputExtension';
 
 function OutputHandle() {
@@ -55,11 +55,18 @@ function OutputHandle() {
 		// ── Стандартная логика ───────────────────────────────────────────
 		if (!outputProperty) return resetHandle();
 
-		// Тип выхода задан отдельным свойством (см. OutputConfig.typeFromProperty).
-		const typeOverride = selectedTypeOf(data.properties, data.output?.typeFromProperty);
-		if (typeOverride) {
-			setLabel(typeOverride);
-			setColor(typeOverride);
+		// Тип выхода задан отдельным свойством (см. OutputConfig.typeFromProperty). Типов
+		// несколько (mergeToArray: video + audio) — цвет по первому, в подписи все.
+		const typeOverrides = selectedTypesOf(data.properties, data.output?.typeFromProperty);
+		if (typeOverrides.length > 0) {
+			setLabel(typeOverrides.join(' + '));
+			setColor(typeOverrides[0]);
+			return;
+		}
+		// Ничего не выбрано — запасной тип описания («любой файл»).
+		if (data.output?.typeFromProperty && data.output?.typeFallback) {
+			setLabel(data.output.typeFallback);
+			setColor(data.output.typeFallback);
 			return;
 		}
 
@@ -68,10 +75,11 @@ function OutputHandle() {
 			const incomingEdge = edges.find((e) => e.target === nodeId && e.targetHandle === outputProperty.id);
 			if (incomingEdge) {
 				const sourceNode = reactFlow.getNode(incomingEdge.source) as CustomNode;
-				const computedOutput = sourceNode?.data?.computedOutput as Record<string, { value: any; type: string }> | null;
+				const computedOutput = sourceNode?.data?.computedOutput as Record<string, { value: any; type: string; types?: string[] }> | null;
 				const sourceOutput = computedOutput?.[incomingEdge.sourceHandle ?? ''];
 				if (sourceOutput?.type) {
-					setLabel(sourceOutput.type);
+					// Выход-список (video + audio) проходит дальше: в подписи все, цвет по первому.
+					setLabel(outputTypesOf(sourceOutput).join(' + ') || sourceOutput.type);
 					setColor(sourceOutput.type);
 					return;
 				}

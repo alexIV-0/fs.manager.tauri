@@ -10,7 +10,7 @@ const controlStyle = {
 	zIndex: 100,
 };
 
-/** `followSkin` — только для холста NODE_WIN: там высота обычной ноды — по содержимому; в превью билдера/доках — нет. */
+/** `followSkin` — высота обычной ноды по содержимому, тянется только ширина: холст NODE_WIN, превью билдера, документация. */
 function NodeResize({ followSkin = false }: { followSkin?: boolean }) {
 	// useViewport() подписывает на весь viewport-объект (x, y, zoom) — ре-рендер
 	// на каждый пиксель pan'а. Селектор ниже подписывает только на zoom.

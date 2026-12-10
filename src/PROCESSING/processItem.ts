@@ -19,6 +19,7 @@ import { pathExists as seamPathExists, markUploads, deleteEverywhere, renameInCl
 import { getHwCaps } from '@/Utils/hwaccel';
 import { buildStatsTargets } from './utils/statsArchivePaths';
 import { RUN_WORKER } from './runLanes';
+import { guardFsForTest } from './utils/testRunFsGuard';
 import { nanoid } from 'nanoid';
 
 // ─── Типы ────────────────────────────────────────────────────────────────────
@@ -44,6 +45,8 @@ export interface ExecutionContext {
 	 *  разрешаются в его рамках на всё время выполнения. Локальный прогон —
 	 *  без него: берётся текущий набор. */
 	pluginSet?: number | null;
+	/** Тестовый прогон: IN проекта и сам исходник — плагины их не удаляют и не переносят (testRunFsGuard.ts). */
+	protectedRoots?: string[];
 }
 
 /**
@@ -368,6 +371,8 @@ export async function processItem(
 		accumulatedCost: 0,
 		runId,
 		pluginSet: opts?.pluginSet ?? null,
+		// Тест не трогает IN: ни сам processItem (ниже, ранний выход), ни плагины шагов.
+		...(test ? { protectedRoots: [desc.projectPathGD ? join(desc.projectPathGD, 'IN') : '', desc.pathForDelete ?? ''].filter(Boolean) } : {}),
 	};
 
 	// Главный поиск (первый элемент queue) уже имеет output из findItemAndCreateProps
@@ -638,6 +643,15 @@ async function executeDefault(stepId: string, stepObj: any, ctx: ExecutionContex
 			// Host-сервисы (fs/ffmpeg/http/exec/ae/paths/system/fonts): один и тот же
 			// объект на все вызовы — состояния в нём нет, делить безопасно.
 			...hostServices,
+			// Тест: плагин не удалит и не перенесёт файл из IN (Copy File «удалить исходник» и т. п.).
+			...(ctx.protectedRoots?.length
+				? {
+						fs: guardFsForTest(hostServices.fs, ctx.protectedRoots, (text) => {
+							console.info('[processItem]', text);
+							send('statusbar', { text });
+						}),
+					}
+				: {}),
 			// v1 под задачей сначала ищет ключ её выдачи; после задачи копии стирает runTask.
 			vault: vaultOnTask(hostServices.vault, ctx.description?.dbItemId),
 
@@ -773,6 +787,8 @@ async function executeLoop(stepId: string, stepObj: any, ctx: ExecutionContext, 
 			accumulatedCost: 0,
 			// Итерации loop'а принадлежат тому же прогону: слоты берутся из его набора.
 			runId: ctx.runId,
+			// И тот же тест: IN под защитой и внутри Loop.
+			protectedRoots: ctx.protectedRoots,
 		};
 		innerCtx.results.set(`${stepId}__inputInLoop`, [currentItem]);
 

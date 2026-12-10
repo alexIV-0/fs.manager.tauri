@@ -341,6 +341,22 @@ try {
 		};
 		const { errors: customGoodErrs } = validateNodeDescription(customGood);
 		expectEqual('самопроверка customInputs/typeFrom: правильное описание', customGoodErrs, []);
+		// Метки (tags) как тип выхода — можно и с site: они только сужают объявленный тип
+		// (mergeToArray «Виды файлов»); выбор (select) с site — по-прежнему нельзя.
+		{
+			const tagsBase = {
+				id: 'x', line: '0.1', title: 'x', hosts: ['machine', 'site'], inputs: [],
+				fields: [
+					field({ id: 'kinds', kind: 'tags', optionsFrom: 'fileKinds', default: ['video'] }),
+					field({ id: 'kind', kind: 'select', options: [{ value: 'video' }], default: 'video' }),
+				],
+				outputs: [{ id: 'out', type: 'file', label: 'Out', list: true, typeFrom: 'kinds' }],
+			};
+			expectEqual('самопроверка typeFrom: метки с site', validateNodeDescription(tagsBase).errors, []);
+			const { errors: selectSite } = validateNodeDescription({ ...tagsBase, outputs: [{ id: 'out', type: 'file', label: 'Out', typeFrom: 'kind' }] });
+			if (selectSite.some((e) => e.includes('только у нод без site'))) ok();
+			else fail('самопроверка typeFrom', `выбор с site прошёл (${selectSite.join('; ') || 'ошибок нет'})`);
+		}
 		const { errors: finalErrs } = validateNodeDescription({ ...customGood, isFinal: 'yes' });
 		if (finalErrs.some((e) => e.includes('isFinal — true/false'))) ok();
 		else fail('самопроверка isFinal', `значение не boolean принято (${finalErrs.join('; ')})`);

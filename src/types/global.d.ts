@@ -72,6 +72,7 @@ export interface PluginUINode {
 			functionName?: string;
 			sourceProperty?: string;
 			typeFromProperty?: string;
+			typeFallback?: string;
 		};
 		isUnique?: boolean;
 		/** Во флоу только одна такая нода. Не то же, что `isUnique` (тот про шапку). */

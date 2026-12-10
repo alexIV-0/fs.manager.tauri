@@ -320,8 +320,14 @@ export function validateNodeDescription(desc, manifest) {
 			if (isObj(f) && f.linkList === true) errors.push(`fields[${i}]: связь списком («linkList») — только у нод без site в hosts`);
 		});
 		customInputs.forEach((g, i) => errors.push(`customInputs[${i}]: свойства с именами человека — только у нод без site в hosts`));
+		// Исключение — метки (`tags`, «Виды файлов» у mergeToArray): они только СУЖАЮТ объявленный
+		// тип выхода в программе, а сайт оставляет объявленный — расхождения нет.
+		const fieldKindOf = (id) => desc.fields.find((f) => isObj(f) && f.id === id)?.kind;
 		desc.outputs.forEach((p, i) => {
-			if (isObj(p) && p.typeFrom !== undefined) errors.push(`outputs[${i}]: вычисляемый тип выхода (typeFrom) — только у нод без site в hosts`);
+			if (!isObj(p) || p.typeFrom === undefined) return;
+			const tf = typeof p.typeFrom === 'string' ? { field: p.typeFrom } : p.typeFrom;
+			const narrowing = isObj(tf) && tf.by === undefined && tf.map === undefined && fieldKindOf(tf.field) === 'tags';
+			if (!narrowing) errors.push(`outputs[${i}]: вычисляемый тип выхода (typeFrom) — только у нод без site в hosts (у нод с site — только из меток tags)`);
 		});
 	}
 
@@ -371,7 +377,8 @@ export function validateNodeDescription(desc, manifest) {
 			if (field?.kind !== 'checkbox') errors.push(`${where}: map бывает у галочки (checkbox)`);
 			if (isObj(tf.map) && (!isStr(tf.map.true) || !isStr(tf.map.false))) errors.push(`${where}: у map галочки нужны строки true и false`);
 		} else {
-			if (field && !['select', 'segmented'].includes(field.kind)) errors.push(`${where}: значение типа берётся из select/segmented или группы customInputs`);
+			// tags — выход несёт все выбранные типы (первый — основной), пусто — объявленный тип.
+			if (field && !['select', 'segmented', 'tags'].includes(field.kind)) errors.push(`${where}: значение типа берётся из select/segmented/tags или группы customInputs`);
 			if (custom && !isStr(custom.defaultType)) errors.push(`${where}: у группы «${tf.field}» нужен defaultType`);
 		}
 	}

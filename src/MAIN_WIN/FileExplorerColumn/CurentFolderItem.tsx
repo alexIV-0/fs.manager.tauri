@@ -27,6 +27,7 @@ import { storageSelectionItems } from '@/MAIN_WIN/Storage/useStorageMenuItems';
 import { selectionTargets } from '@/Store/MainWin/useColumnView_store';
 import type { FileItem } from '@/Store/helpers/readDirContent';
 import { handleDragOutMouseDown } from '@/Utils/dragOut';
+import { safeFileName } from '@kit/utils/safeFileName';
 
 interface CurentFolderItemProps {
 	name: string;
@@ -58,6 +59,10 @@ export function CurentFolderItem({
 }: CurentFolderItemProps) {
 	const { isEditing, startEditing, inputProps } = useEditableField({
 		initialValue: name,
+		// Запрещённые для файловых систем знаки — по смыслу (`19:30` → `19.30`), kit/utils/safeFileName.ts.
+		sanitize: (value, final) => safeFileName(value, { final }),
+		// Выделено имя целиком, стрелки — на край выделения.
+		select: 'all',
 		onSave: async (newName) => {
 			const parentDir = dirname(path);
 			const newPath = joinPath(parentDir, newName);

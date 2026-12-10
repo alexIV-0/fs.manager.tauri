@@ -2,8 +2,6 @@
 // outputExtension живёт только внутри объекта окна; NODE_WIN читает его через typeFrom window.
 
 import type { FrameSpec, MediaInfo, PluginWindowHost } from '../../kit/plugin/contract';
-import type { PreviewCellState } from '../../kit/plugin/previewQueue';
-import type { PreviewState } from './previewState';
 import { defaultVideoCodec, videoCodecsForContainer } from '../../kit/media/ffmpegCaps';
 import { frameInputsOf, type FrameTarget } from '../../kit/media/windowMedia';
 import { pickHwEncoder, type HwCaps } from '../../kit/media/hwEncode';
@@ -78,17 +76,6 @@ export function convertOriginalFrameSpec(target: FrameTarget | null, time: numbe
 /** Кеш кадров зависит от файла, режима, настроек и размера входа (original-кадр берётся из него). */
 export function convertGraphKey(sourceKey: string, settings: ConvertSettings, mode: ConvertOutputMode, width: number, height: number): string {
 	return JSON.stringify([sourceKey, mode, width, height, settings]);
-}
-
-export function convertLegacyCellStates(states: Readonly<Record<number, PreviewCellState>>): Record<number, PreviewState> {
-	const out: Record<number, PreviewState> = {};
-	for (const [rawIndex, state] of Object.entries(states)) {
-		const index = Number(rawIndex);
-		if (!Number.isInteger(index) || index < 0) continue;
-		if (state === 'ready') out[index] = 'cached';
-		else if (state === 'loading' || state === 'error') out[index] = 'approx';
-	}
-	return out;
 }
 
 /** Тот же выбор, что исполнение: alpha и не-yuv420p явно уходят на CPU. */

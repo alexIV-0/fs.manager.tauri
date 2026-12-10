@@ -72,6 +72,13 @@ function literal(node) {
 	if (n.kind === ts.SyntaxKind.FalseKeyword) return false;
 	if (n.kind === ts.SyntaxKind.NullKeyword) return null;
 	if (ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(n.operand)) return -Number(n.operand.text);
+	// Длинный текст в исходниках режут склейкой: 'первая часть ' + 'вторая'. Это всё ещё
+	// литерал — конструктор его показывает и правит; при правке пишется одной строкой.
+	if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+		const a = literal(n.left);
+		const b = literal(n.right);
+		return typeof a === 'string' && typeof b === 'string' ? a + b : CODE;
+	}
 	if (ts.isArrayLiteralExpression(n)) {
 		const out = [];
 		for (const el of n.elements) {

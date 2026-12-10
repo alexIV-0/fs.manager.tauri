@@ -18,6 +18,7 @@ import PropertyLabelEditor from './PropertyLabelEditor';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { useReactFlow } from '@xyflow/react';
 import { MaskHint, maskHintOf } from '@kit/utils/masks';
+import { caretAfterClean, safePathText } from '@kit/utils/safeFileName';
 import { pathPattern_store, typeOfFile_store } from '@/Store/MainWin/pathPattern_store';
 import { CHIP_DROPDOWN_CLASS, ChipOptionRow } from '@kit/ui/chip-field';
 
@@ -102,6 +103,22 @@ function ChipAutocompleteProperty(props: ChipAutocompletePropertyProps) {
 		const m = historyOption.match(/^#historyValue\((.+)\)$/);
 		return m ? m[1] : (props.property?.id ?? null);
 	})();
+
+	// Поле пути (маски путей `#pathPattern`: «Куда сохранить» v2, `targetPath` v1) — запрещённые для
+	// файловых систем знаки заменяются по ходу ввода (`19:30` → `19.30`, kit/utils/safeFileName.ts).
+	// Папка из окна («Custom Folder…») не трогается: она уже существует под своим именем.
+	const isPathField = settings?.options?.includes('#pathPattern') ?? false;
+	/** Набранный текст поля пути — без запрещённых знаков; курсор остаётся у набранного места. */
+	const cleanTyped = (input: HTMLInputElement): { value: string; cursor: number } => {
+		const raw = input.value;
+		const caretNow = input.selectionStart ?? raw.length;
+		if (!isPathField) return { value: raw, cursor: caretNow };
+		const clean = safePathText(raw);
+		if (clean === raw) return { value: raw, cursor: caretNow };
+		const pos = caretAfterClean(raw, clean, caretNow);
+		requestAnimationFrame(() => input.setSelectionRange(pos, pos));
+		return { value: clean, cursor: pos };
+	};
 
 	// Поле выбирает типы файлов (`#typeOfFile`) — справа у пункта его расширения, как на сайте.
 	const listsFileTypes = settings?.options?.includes('#typeOfFile') ?? false;
@@ -243,7 +260,10 @@ function ChipAutocompleteProperty(props: ChipAutocompletePropertyProps) {
 	);
 
 	/** Добавление чипа */
-	const addChip = (value: string) => {
+	const addChip = (raw: string) => {
+		// Набранная часть пути — итоговая чистка (хвостовые точки, `CON`); абсолютный путь — как есть:
+		// это папка из окна выбора или путь, уже очищенный по ходу ввода.
+		const value = isPathField && !/^([\\/]|[A-Za-z]:[\\/])/.test(raw) ? safePathText(raw, { final: true }) : raw;
 		if (!value.trim()) return;
 		const at = caretAt();
 		const next = settings.multiSelect ? [...chips.slice(0, at), value, ...chips.slice(at)] : [value];
@@ -342,8 +362,7 @@ function ChipAutocompleteProperty(props: ChipAutocompletePropertyProps) {
 
 	/** Обработка изменения input */
 	const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-		const value = e.target.value;
-		const cursor = e.target.selectionStart ?? value.length;
+		const { value, cursor } = cleanTyped(e.target);
 		setInputValue(value);
 		setDropdownType('input');
 		filterOptions(value, cursor);
@@ -351,8 +370,7 @@ function ChipAutocompleteProperty(props: ChipAutocompletePropertyProps) {
 
 	/** Обработка изменения редактируемого чипа */
 	const handleEditingChipChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-		const value = e.target.value;
-		const cursor = e.target.selectionStart ?? value.length;
+		const { value, cursor } = cleanTyped(e.target);
 		setEditingChipValue(value);
 
 		if (editingChipIndex !== null) {

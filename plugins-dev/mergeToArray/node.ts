@@ -30,7 +30,18 @@ export default defineNode({
 			repeat: true,
 		},
 	],
-	outputs: [{ id: 'files', type: 'file', label: { ru: 'Общий список', en: 'Merged' }, list: true }],
+	outputs: [
+		{
+			id: 'files',
+			type: 'file',
+			label: { ru: 'Общий список', en: 'Merged' },
+			list: true,
+			// Тип выхода в программе — выбранные виды: только video — выход video; video + audio —
+			// выход несёт оба (цвет по первому), связь примет вход, который берёт каждый из них.
+			// Ничего не выбрано — объявленный «любой файл» (files). На сайте — всегда объявленный.
+			typeFrom: 'fileTypes',
+		},
+	],
 	fields: [
 		{
 			id: 'fileTypes',

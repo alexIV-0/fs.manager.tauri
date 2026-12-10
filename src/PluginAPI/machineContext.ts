@@ -19,6 +19,7 @@ import type { MachineContext } from '@kit/plugin/define';
 import { DEFAULT_FILE_KINDS } from '@kit/utils/fileName';
 import { createPathForFileByPattern } from '@kit/utils/createPathForFileByPattern';
 import { formatNameByPattern } from '@kit/utils/formatNameByPattern';
+import { safePathText } from '@kit/utils/safeFileName';
 import { dirname, extname, isAbsolute, join, normalize, relative } from './path';
 import type { PluginContext, VideoFileInfo } from './host';
 
@@ -114,7 +115,10 @@ export function outputPath(opts: {
 		: withList;
 	const from = opts.from ?? '';
 	const fallback = suffix ? `$clearName (${suffix} $random(3))` : '$clearName ($random(3))';
-	const segs = opts.parts.filter((s) => typeof s === 'string' && s !== '');
+	// Набранное руками — без запрещённых знаков (`19:30` → `19.30`, kit/utils/safeFileName.ts):
+	// старые графы и значения, введённые до замены при вводе. Абсолютный путь — как есть: это
+	// папка, выбранная в окне («Custom Folder…»), она уже существует под своим именем.
+	const segs = opts.parts.filter((s) => typeof s === 'string' && s !== '').map((s) => (isAbsolute(s) ? s : safePathText(s, { final: true })));
 	if (segs.length === 0) segs.push(fallback);
 
 	const links = (opts.links ?? []).filter((s) => typeof s === 'string' && s !== '');

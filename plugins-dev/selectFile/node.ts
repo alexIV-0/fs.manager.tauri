@@ -15,10 +15,8 @@ export default defineNode({
 	hosts: ['machine'],
 	title: { ru: 'Выбрать файл', en: 'Select File' },
 	description: {
-		ru:
-			'Полный путь к указанному файлу или папке; синхронизирует их локально. Путь можно указать в ноде или подать на вход — вход приоритетнее. ' +
-			'Папка скачивается рекурсивно целиком. Это не копирование: файлы остаются на своих местах, просто появляются локально.',
-		en: 'Full path to the chosen file or folder, synced locally. A linked path wins over the chosen one.',
+		ru: 'Формирует полный путь к указанному файлу или папке и синхронизирует их локально.\nПуть можно указать в самой ноде либо подать на вход (например с getFileFromFolder) — вход приоритетнее.\n\nЕсли указана папка, рекурсивно скачивается всё её содержимое. Это не копирование: файлы остаются на своих местах, просто появляются локально.\n\nДля необлачных проектов синхронизация — пустая операция, путь просто передаётся дальше.\n\nТип берётся из расширения, для папки — folders',
+		en: 'Generates the full path to the specified file or folder and synchronizes it locally.\nThe path can be specified within the node itself or provided as input (for example, via `getFileFromFolder`)—input takes precedence.\n\nIf a folder is specified, all of its contents are downloaded recursively. This is not a copy: the files remain in their original locations; they simply become available locally.\n\nFor non-cloud projects, synchronization is a no-op; the path is simply passed on.\n\nThe type is determined by the file extension; for folders, it is `folders`.',
 	},
 	colorType: 'helpers',
 	inputs: [],

@@ -186,9 +186,15 @@ function SimpleDDM({ property, onChange, onOptionDelete, isOptionDeletable, opti
 					</PopoverTrigger>
 					<PopoverContent
 						align='start'
-						className='nodrag w-auto min-w-[var(--radix-popover-trigger-width)] max-w-[480px] overflow-hidden p-0'
-						// Масштабируем список под текущий zoom канваса
-						style={{ transform: `scale(${zoom})`, transformOrigin: 'top left' }}
+						className='nodrag w-auto max-w-[480px] overflow-hidden p-0'
+						// Масштабируем список под текущий zoom канваса. Ширину поля Radix меряет на экране —
+						// уже с зумом, — поэтому делим её на zoom: иначе scale применялся к ней второй раз,
+						// и при зуме меньше 100% список был уже поля (при большем — шире).
+						style={{
+							transform: `scale(${zoom})`,
+							transformOrigin: 'top left',
+							minWidth: `calc(var(--radix-popover-trigger-width) / ${zoom || 1})`,
+						}}
 						// Фокус — в поиск (его ставит handleOpen); без поиска — в список, чтобы работали стрелки.
 						onOpenAutoFocus={(e) => {
 							if (showSearch) return;

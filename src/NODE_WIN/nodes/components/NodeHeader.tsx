@@ -1,7 +1,6 @@
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { useCascadeValidation } from '@/NODE_WIN/hooks/useCascadeValidation';
 import { complimentColor } from '@/NODE_WIN/utils/complimentColor';
-import { getMultiVersionPlugins, useNodeDefinitionsRevision } from '@/NODE_WIN/definitions';
 import { colorTypes_store } from '@/Store/Color/colorTypes_store';
 import { defGray } from '@/Store/Color/grayColor';
 import { Button } from '@kit/ui/button';
@@ -11,6 +10,7 @@ import { Power, X } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { NodeName } from './NodeName';
+import { NodePluginInfo, type PluginInfoOverride } from './NodePluginInfo';
 import NodeFinalFlag, { useFinalState } from './NodeFinalFlag';
 import NodeEncodeSettings from './NodeEncodeSettings';
 import NodeTestRun from './NodeTestRun';
@@ -130,15 +130,10 @@ function NodeHeader() {
 		}
 	}, [node.data.isValid, node.data.colorType, colorTypes, defColor, isDisabled]);
 
-	// Ревизия: после `plugins-changed` линий у плагина может стать больше или меньше.
-	const definitionsRevision = useNodeDefinitionsRevision();
-	const showVersion = useMemo(() => {
-		const pid = node.data?.pluginId;
-		const pver = node.data?.pluginVersion;
-		if (!pid || !pver) return null;
-		return getMultiVersionPlugins().has(pid) ? pver : null;
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [node.data?.pluginId, node.data?.pluginVersion, definitionsRevision]);
+	// Версия видна у каждой ноды плагина (раньше — только когда загружено несколько линий):
+	// по клику на неё — справка о плагине, чтобы переименованную ноду можно было опознать.
+	const pluginId = node.data?.pluginId as string | undefined;
+	const pluginVersion = node.data?.pluginVersion as string | undefined;
 
 	// Правый край шапки показывает финальность: зелёный (цвет main-нод) — результат витка,
 	// серый — тупик, чей результат нигде не учитывается, однотонная шапка — нода отдаёт дальше
@@ -170,13 +165,20 @@ function NodeHeader() {
 					<Power size={16} strokeWidth={2} />
 				</Button>
 			)}
-			{showVersion && (
-				<span className='-ml-1 mr-2 select-none text-[1.3rem] font-semibold leading-none opacity-35'>{showVersion}</span>
-			)}
 			<NodeName />
 			<span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center' }}>
 				<NodeTestRun textColor={textColor} />
 			</span>
+			{/* Версия справа — после запуска, перед «финальной»; по клику — справка о плагине. */}
+			{pluginId && pluginVersion && (
+				<NodePluginInfo
+					pluginId={pluginId}
+					pluginVersion={pluginVersion}
+					label={String(node.data.label ?? '')}
+					textColor={textColor}
+					override={(node.data as { pluginInfo?: PluginInfoOverride }).pluginInfo}
+				/>
+			)}
 			<NodeFinalFlag textColor={textColor} />
 			<NodeEncodeSettings textColor={textColor} />
 			{node.data.isUnique ? null : (

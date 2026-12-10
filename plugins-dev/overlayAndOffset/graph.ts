@@ -5,7 +5,7 @@
 import type { MediaInfo, RunParams } from '../../kit/plugin/contract';
 import { buildEncodeArgs, encodeExt, parseEncodeSettings } from '../../kit/media/ffmpegCaps';
 import type { HwCaps } from '../../kit/media/hwEncode';
-import { normalizeOverlaySettings, type OverlaySettings } from './settings';
+import { normalizeOverlaySettings, placeOnAxis, type BgFit, type OverlayFormatSettings, type OverlaySettings } from './settings';
 
 export interface OverlayGraphParams {
 	overlaySettings: OverlaySettings;
@@ -26,29 +26,80 @@ function buildFgNormalizationFilter(pixFmt: string): string {
 	return `${setparams},format=rgba`;
 }
 
+/** Почти квадратный кадр — разница сторон не больше этой доли большей стороны — считается квадратом. */
+export const SQUARE_TOLERANCE = 0.05;
+
+/**
+ * Формат по кадру фона. Почти квадрат (1080×1060, 1080×1100) — `square`: у 0.1 он уходил в
+ * landscape/portrait, и шаблон 1920×1080 или 1080×1920 сплющивал слой почти вдвое.
+ */
 export function getOverlayFormatType(width: number, height: number): 'landscape' | 'portrait' | 'square' {
-	if (width > height) return 'landscape';
-	if (height > width) return 'portrait';
-	return 'square';
+	if (Math.abs(width - height) <= SQUARE_TOLERANCE * Math.max(width, height)) return 'square';
+	return width > height ? 'landscape' : 'portrait';
 }
 
-/** Видео-граф — перенос buildOverlayGraph 0.1 без изменения аргументов. */
+const even = (v: number): number => Math.max(2, Math.floor(v / 2) * 2);
+
+export interface BackgroundFit {
+	/** Размер фона после подгонки — по нему ставится слой; это и размер результата. */
+	width: number;
+	height: number;
+	/** Фильтр обрезки фона или '' — фон как есть. */
+	crop: string;
+}
+
+/**
+ * `crop`: фон обрезается по центру до пропорций формата. Сторона выбирается сама и это всегда
+ * наименьшая потеря: фон шире формата — режутся бока, уже — верх и низ. Стороны чётные (yuv420p).
+ */
+export function fitBackground(fmt: Pick<OverlayFormatSettings, 'bgWidth' | 'bgHeight'>, bg: { width: number; height: number }, bgFit: BgFit | undefined): BackgroundFit {
+	const W = bg.width;
+	const H = bg.height;
+	if (bgFit !== 'crop' || !(fmt.bgWidth > 0) || !(fmt.bgHeight > 0) || !(W > 0) || !(H > 0)) return { width: W, height: H, crop: '' };
+	const target = fmt.bgWidth / fmt.bgHeight;
+	const cw = W / H > target ? even(H * target) : W;
+	const ch = W / H < target ? even(W / target) : H;
+	if (W - cw < 2 && H - ch < 2) return { width: W, height: H, crop: '' };
+	return { width: cw, height: ch, crop: `crop=${cw}:${ch}:${Math.floor((W - cw) / 2)}:${Math.floor((H - ch) / 2)}` };
+}
+
+/** Видео-граф — перенос buildOverlayGraph 0.1; отличие — поворот (прозрачные углы, вокруг центра). */
 export function buildOverlayGraph(p: OverlayGraphParams): OverlayGraph {
 	const { overlaySettings, bgDims, fgPixFmt, offsetBG } = p;
 	const fmt = overlaySettings[getOverlayFormatType(bgDims.width, bgDims.height)];
-	const scaleFactorX = bgDims.width / fmt.bgWidth;
-	const scaleFactorY = bgDims.height / fmt.bgHeight;
-	const fgW = Math.round(fmt.scaleW * scaleFactorX);
-	const fgH = Math.round(fmt.scaleH * scaleFactorY);
-	const fgX = Math.round(fmt.posX * scaleFactorX);
-	const fgY = Math.round(fmt.posY * scaleFactorY);
-	const bgW = bgDims.width;
-	const bgH = bgDims.height;
+	const fit = fitBackground(fmt, bgDims, overlaySettings.bgFit);
+	const bgW = fit.width;
+	const bgH = fit.height;
+	const scaleFactorX = bgW / fmt.bgWidth;
+	const scaleFactorY = bgH / fmt.bgHeight;
+	let fgW = Math.round(fmt.scaleW * scaleFactorX);
+	let fgH = Math.round(fmt.scaleH * scaleFactorY);
+	let fgX = Math.round(fmt.posX * scaleFactorX);
+	let fgY = Math.round(fmt.posY * scaleFactorY);
+	// Пропорции фона другие — слой без искажения: один масштаб (сторона, что влезает целиком) и
+	// привязка к краю или центру по каждой оси. При тех же пропорциях — те же числа, что выше.
+	const uniform = overlaySettings.bgFit === 'crop' || overlaySettings.keepFgAspect === true;
+	if (uniform && Math.abs(scaleFactorX - scaleFactorY) > 1e-9) {
+		const k = Math.min(scaleFactorX, scaleFactorY);
+		fgW = Math.round(fmt.scaleW * k);
+		fgH = Math.round(fmt.scaleH * k);
+		fgX = Math.round(placeOnAxis(fmt.posX, fmt.scaleW, fmt.bgWidth, bgW, fmt.scaleW * k, k));
+		fgY = Math.round(placeOnAxis(fmt.posY, fmt.scaleH, fmt.bgHeight, bgH, fmt.scaleH * k, k));
+	}
+	// Обрезанный фон идёт в граф своей меткой; без обрезки — прежний `[0:v]`.
+	const bgPrep = fit.crop ? `[0:v]${fit.crop}[bgfit];` : '';
+	const bgIn = fit.crop ? '[bgfit]' : '[0:v]';
 	const fgScaleFilter = `scale=${fgW}:${fgH}`;
+	// Поворот: углы рамки, которые не закрывает повёрнутый слой, — прозрачные (`c=none`, слой уже
+	// rgba), а не чёрные. Рамка после поворота больше слоя, поэтому её левый верхний угол сдвигаем
+	// на половину прироста (`overlay_w/h` — размеры уже повёрнутого слоя): слой вращается вокруг
+	// своего центра — как в окне настроек. У 0.1 угол рамки стоял в posX/posY, и слой уезжал.
 	let rotateFilter = '';
+	let rotShift = (x: number, y: number) => `${x}:${y}`;
 	if (fmt.rotation !== 0) {
 		const rotRad = (fmt.rotation * Math.PI) / 180;
-		rotateFilter = `,rotate=${rotRad.toFixed(6)}:ow='rotw(${rotRad.toFixed(6)})':oh='roth(${rotRad.toFixed(6)})'`;
+		rotateFilter = `,rotate=${rotRad.toFixed(6)}:ow='rotw(${rotRad.toFixed(6)})':oh='roth(${rotRad.toFixed(6)})':c=none`;
+		rotShift = (x, y) => `x='${x}-(overlay_w-${fgW})/2':y='${y}-(overlay_h-${fgH})/2'`;
 	}
 	const fgNormalization = buildFgNormalizationFilter(fgPixFmt);
 	const fgColorFilter = `${fgNormalization},`;
@@ -76,12 +127,13 @@ export function buildOverlayGraph(p: OverlayGraphParams): OverlayGraph {
 		const padX = bgShiftX <= 0 ? -bgShiftX / 2 : 0;
 		const croppedW = bgW - Math.abs(bgShiftX) / 2;
 		videoFilter =
-			`[0:v]crop=w=${croppedW}:h=${croppedH}:x=${cropX}:y=${cropY},` +
+			bgPrep +
+			`${bgIn}crop=w=${croppedW}:h=${croppedH}:x=${cropX}:y=${cropY},` +
 			`pad=w=${bgW}:h=${bgH}:x=${padX}:y=${padY}:color=black[bg];` +
 			`[1:v]${fgColorFilter}${fgScaleFilter}${rotateFilter}[fg];` +
-			`[bg][fg]overlay=${fgX + padX}:${fgY + padY},format=yuv420p[v]`;
+			`[bg][fg]overlay=${rotShift(fgX + padX, fgY + padY)},format=yuv420p[v]`;
 	} else {
-		videoFilter = `[1:v]${fgColorFilter}${fgScaleFilter}${rotateFilter}[fg];[0:v][fg]overlay=${fgX}:${fgY},format=yuv420p[v]`;
+		videoFilter = `${bgPrep}[1:v]${fgColorFilter}${fgScaleFilter}${rotateFilter}[fg];${bgIn}[fg]overlay=${rotShift(fgX, fgY)},format=yuv420p[v]`;
 	}
 	return { videoFilter, outLabel: '[v]', fgNormalization };
 }

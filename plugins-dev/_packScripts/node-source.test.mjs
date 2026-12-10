@@ -154,3 +154,21 @@ test('create: плагин из заготовки с названием, пов
 	await assert.rejects(create('nsNew', { name: 'x' }), (e) => e.errors?.[0]?.includes('уже есть'));
 	await assert.rejects(create('1bad', { name: 'x' }), (e) => e.errors?.[0]?.includes('латиница'));
 });
+
+test('склейка строк (\'…\' + \'…\') — литерал: описание правится у всех плагинов одной строкой', async () => {
+	const { node: before, locked } = await read('selectFile');
+	assert.ok(!isLocked(locked, 'description'), JSON.stringify(locked));
+	assert.ok(before.description.ru.includes('Папка скачивается рекурсивно'), 'склейка прочитана целиком');
+	let edited = 0;
+	for (const id of ids) {
+		const { node, locked: l } = await read(id);
+		if (isLocked(l, 'description')) continue;
+		const want = clone(node);
+		want.description = { ru: `Описание ${id}: «кавычки» и 'апостроф'`, en: 'Check' };
+		const r = await write(id, { node: want });
+		assert.equal(r.ok, true, id);
+		assert.deepEqual((await read(id)).node, want, id);
+		edited++;
+	}
+	assert.equal(edited, ids.length, 'описание открыто у каждого плагина');
+});
