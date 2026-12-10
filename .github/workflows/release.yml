@@ -57,6 +57,11 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
 
+      # До подъёма версии: имя, недопустимое на Windows, роняет checkout в сборке
+      # windows-latest уже после тега — ловим на Linux, пока версия не сгорела.
+      - name: Имена файлов допустимы на Windows
+        run: node scripts/windows-paths-check.mjs
+
       - name: Determine next patch version
         id: bump
         env:

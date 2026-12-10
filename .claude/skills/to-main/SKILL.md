@@ -27,6 +27,7 @@ npx tsc --noEmit                                 # приложение
 npx tsc --noEmit -p plugins-dev/tsconfig.json    # плагины (отдельная программа!)
 cargo check --manifest-path src-tauri/Cargo.toml
 cargo test  --manifest-path src-tauri/Cargo.toml
+npm run win-paths:check                          # имена файлов, которые не выкачаются на Windows
 ```
 
 Вторая строка обязательна: корневой `tsconfig.json` ограничен `"include": ["src"]`, поэтому 9 тысяч строк плагинов он не видит, а esbuild типы не проверяет.
