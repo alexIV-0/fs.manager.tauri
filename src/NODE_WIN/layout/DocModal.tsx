@@ -1,4 +1,4 @@
-import { createContext, useContext, memo, useState, useMemo, useRef, useCallback, useEffect } from 'react';
+import { createContext, useContext, memo, useState, useMemo, useRef, useCallback, useEffect, useLayoutEffect } from 'react';
 import { Badge } from '@kit/ui/badge';
 import { Collapsible, CollapsibleContent } from '@kit/ui/collapsible';
 import { Dialog, DialogContent, DialogTitle } from '@kit/ui/dialog';
@@ -9,7 +9,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
 import { cn } from '@kit/ui/cn';
 import { ChevronDown, ChevronRight, Search } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
-import { ReactFlow, ReactFlowProvider, NodeProps, NodeChange, applyNodeChanges, Background } from '@xyflow/react';
+import { ReactFlow, ReactFlowProvider, NodeProps, NodeChange, applyNodeChanges, Background, useReactFlow } from '@xyflow/react';
 import { colorTypes_store } from '@/Store/Color/colorTypes_store';
 import { getNodeDefinitions } from '@/NODE_WIN/definitions';
 import { CustomNodeData, Property } from '@/NODE_WIN/definitions/types';
@@ -19,6 +19,8 @@ import { Comment, GenericProperty, NodeHeader, NodeResize, NodeShell, OutputHand
 import '@/NODE_WIN/nodes/index.css';
 import SidebarAccordion from './SidebarAccordion';
 import MyDivider from '@/components/myDivider';
+import { inlineLayout } from '@/Utils/pluginNodeV2';
+import { PREVIEW_SCOPE_CLASS, ensurePreviewStyles } from '@/NODE_WIN/utils/flowPreviewStyles';
 
 /** Detect if a string contains HTML tags */
 function isHtml(s: string): boolean {
@@ -48,25 +50,38 @@ const useDocContext = () => useContext(DocContext);
 function DocGenericNodeInner(props: NodeProps) {
 	const properties = props.data.properties as Property[];
 	const { activePropertyId } = useDocContext();
+	// Как на холсте (GenericNode): поле в строке другого (`inlineBefore`) — в его строке.
+	const { rows, inlineOf } = useMemo(() => inlineLayout(properties), [properties]);
 
 	return (
 		<NodeContextProvider nodeId={props.id}>
 			<NodeShell nodeId={props.id} sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
 				<NodeHeader />
-				{properties.map((property) => (
-					<div
-						key={property.id}
-						data-prop-id={property.id}
-						className={cn('relative', activePropertyId === property.id ? 'bg-ws-1/[0.07]' : 'bg-transparent')}
-					>
-						<GenericProperty property={property} />
-					</div>
-				))}
+				{rows.map((property) => {
+					const inline = inlineOf.get(property.id);
+					// Описание поля «в строке» подсвечивает строку, где оно стоит.
+					const active = activePropertyId === property.id || !!inline?.some((p) => p.id === activePropertyId);
+					return (
+						<div
+							key={property.id}
+							data-prop-id={property.id}
+							data-inline-ids={inline?.map((p) => p.id).join(' ')}
+							className={cn('relative', active ? 'bg-primary/10' : 'bg-transparent')}
+						>
+							{/* Полоска — как у выбранного описания справа (border-l-primary). */}
+							{active && <span aria-hidden className='pointer-events-none absolute inset-y-0 left-0 w-[3px] bg-primary' />}
+							<GenericProperty property={property} inline={inline} />
+						</div>
+					);
+				})}
 				<Comment />
 				<div className='nodrag output-handlers'>
 					<OutputHandle />
 				</div>
-				<NodeResize />
+				{/* Высота — по содержимому, как на холсте. Без followSkin нода держала высоту из
+				    определения (у v2 — прикидка по числу строк), содержимое вылезало за рамку,
+				    а выход вставал посреди ноды. */}
+				<NodeResize followSkin />
 			</NodeShell>
 		</NodeContextProvider>
 	);
@@ -368,9 +383,11 @@ interface DocDescriptionEntryProps {
 	property: Property;
 	isActive: boolean;
 	entryRef: (el: HTMLDivElement | null) => void;
+	/** Клик по описанию — выделить его и подсветить свойство на ноде. */
+	onSelect: () => void;
 }
 
-function DocDescriptionEntry({ property, isActive, entryRef }: DocDescriptionEntryProps) {
+function DocDescriptionEntry({ property, isActive, entryRef, onSelect }: DocDescriptionEntryProps) {
 	const cp = (property as any).controlProps ?? {};
 	const label: string = cp.label ?? property.id;
 	const tooltip: string = cp.tooltip ?? '';
@@ -379,9 +396,14 @@ function DocDescriptionEntry({ property, isActive, entryRef }: DocDescriptionEnt
 		<>
 			<div
 				ref={entryRef}
+				onClick={(e) => {
+					// Ссылка в описании ведёт по ссылке, а не выделяет.
+					if ((e.target as HTMLElement).closest('a')) return;
+					onSelect();
+				}}
 				className={cn(
-					'scroll-mt-2 border-l-[3px] px-4 py-3 transition-colors duration-300',
-					isActive ? 'border-l-primary bg-ws-1/[0.06]' : 'border-l-transparent bg-transparent',
+					'scroll-mt-2 cursor-pointer border-l-[3px] px-4 py-3 transition-colors duration-300',
+					isActive ? 'border-l-primary bg-ws-1/[0.06]' : 'border-l-transparent bg-transparent hover:bg-ws-1/[0.03]',
 				)}
 			>
 				<p className='mb-1.5 text-sm font-semibold text-ws-2'>{label}</p>
@@ -428,13 +450,36 @@ function DocDescriptionEntry({ property, isActive, entryRef }: DocDescriptionEnt
 // Isolated mini ReactFlow that renders a single doc node.
 // Wrapped in its own ReactFlowProvider so it doesn't interfere with main flow.
 
+const DOC_VIEWPORT = { x: 20, y: 20, zoom: 1 };
+
 interface DocMiniFlowProps {
 	selectedNode: ReturnType<typeof getNodeDefinitions>[number];
 	onWidthChange: (w: number) => void;
 }
 
 function DocMiniFlow({ selectedNode, onWidthChange }: DocMiniFlowProps) {
-	const { onPropertyClick } = useDocContext();
+	const { onPropertyClick, activePropertyId } = useDocContext();
+	const flowRef = useRef<HTMLDivElement>(null);
+	const { getViewport, setViewport } = useReactFlow();
+
+	// Выбрали описание справа, а свойство ноды за краем области — двигаем ноду по вертикали,
+	// чтобы оно было видно. Выше начального положения не уводим: шапка не уезжает вниз.
+	useEffect(() => {
+		const box = flowRef.current;
+		if (!activePropertyId || !box) return;
+		const id = CSS.escape(activePropertyId);
+		const el = box.querySelector<HTMLElement>(`[data-prop-id="${id}"], [data-inline-ids~="${id}"]`);
+		if (!el) return;
+		const area = box.getBoundingClientRect();
+		const r = el.getBoundingClientRect();
+		const pad = 20;
+		let dy = 0;
+		if (r.top < area.top + pad) dy = area.top + pad - r.top;
+		else if (r.bottom > area.bottom - pad) dy = Math.max(area.bottom - pad - r.bottom, area.top + pad - r.top);
+		if (!dy) return;
+		const vp = getViewport();
+		setViewport({ ...vp, y: Math.min(DOC_VIEWPORT.y, vp.y + dy) }, { duration: 200 });
+	}, [activePropertyId, getViewport, setViewport]);
 
 	const initialWidth = selectedNode.width ?? 350;
 	const initialHeight = selectedNode.height ?? 400;
@@ -508,6 +553,7 @@ function DocMiniFlow({ selectedNode, onWidthChange }: DocMiniFlowProps) {
 
 	return (
 		<ReactFlow
+			ref={flowRef}
 			nodes={nodes}
 			edges={[]}
 			nodeTypes={docNodeTypes}
@@ -520,7 +566,7 @@ function DocMiniFlow({ selectedNode, onWidthChange }: DocMiniFlowProps) {
 			zoomOnDoubleClick={false}
 			preventScrolling={false}
 			proOptions={{ hideAttribution: true }}
-			defaultViewport={{ x: 20, y: 20, zoom: 1 }}
+			defaultViewport={DOC_VIEWPORT}
 			style={{ background: 'hsl(var(--ws-control))' }}
 			// Do NOT set elementsSelectable={false} — it adds pointer-events:none to nodes,
 			// which blocks all clicks to inner property controls.
@@ -537,6 +583,9 @@ interface DocModalProps {
 
 function DocModal({ open, onClose }: DocModalProps) {
 	const colorTypes = colorTypes_store((s) => s.colorTypes);
+	// Стили холста (React Flow + NODE_WIN) внутри обёртки мини-холста — те же, что у холста и
+	// превью конструктора. В главном окне без них хендлеры квадратные (flowPreviewStyles.ts).
+	useLayoutEffect(ensurePreviewStyles, []);
 
 	const [selectedType, setSelectedType] = useState<string | null>(null);
 	const [activePropertyId, setActivePropertyId] = useState<string | null>(null);
@@ -678,8 +727,9 @@ function DocModal({ open, onClose }: DocModalProps) {
 							<DocContext.Provider value={docContextValue}>
 								<div className='flex flex-1 overflow-hidden'>
 									{/* Mini ReactFlow — width tracks node resize */}
-									<div className='shrink-0 overflow-hidden transition-[width] duration-100' style={{ width: canvasWidth }}>
-										<ReactFlowProvider>
+									<div className={cn(PREVIEW_SCOPE_CLASS, 'shrink-0 overflow-hidden transition-[width] duration-100')} style={{ width: canvasWidth }}>
+										{/* key — у каждой ноды свой холст: сдвиг к свойству у прошлой ноды не переезжает. */}
+										<ReactFlowProvider key={selectedType ?? ''}>
 											<DocMiniFlow selectedNode={selectedNode} onWidthChange={handleWidthChange} />
 										</ReactFlowProvider>
 									</div>
@@ -696,6 +746,8 @@ function DocModal({ open, onClose }: DocModalProps) {
 													key={property.id}
 													property={property}
 													isActive={activePropertyId === property.id}
+													// Справа — без прокрутки: описание уже перед глазами; ноду к свойству подвинет DocMiniFlow.
+													onSelect={() => setActivePropertyId(property.id)}
 													entryRef={(el) => {
 														descRefs.current[property.id] = el;
 													}}

@@ -6,6 +6,7 @@ import { addEdge, useReactFlow } from '@xyflow/react';
 import { useCallback } from 'react';
 import { useCascadeValidation } from './useCascadeValidation';
 import { PREVIEW_TYPE } from '@/NODE_WIN/utils/previewNode';
+import { acceptsTypes, outputTypesOf } from '@/NODE_WIN/utils/selectedTypeOf';
 
 // Хелпер: новые edges создаются всегда активными.
 function withActive(connection: Connection): Connection & { data: { active: true } } {
@@ -156,10 +157,9 @@ export const useConnection = () => {
 				const targetProperty = targetNode.data.properties.find((p: Property) => p.id === connection.targetHandle);
 				if (!targetProperty?.acceptedTypes) return true;
 				if (targetProperty.acceptedTypes.includes('all')) return true;
-				const co = sourceNode.data.computedOutput as Record<string, { value: any; type: string }> | null;
-				const spyType = co?.['out']?.type;
-				if (!spyType) return true; // ещё не определился — разрешаем
-				return targetProperty.acceptedTypes.includes(spyType);
+				const co = sourceNode.data.computedOutput as Record<string, { value: any; type: string; types?: string[] }> | null;
+				// Ещё не определился — разрешаем; несколько типов — вход должен принимать каждый.
+				return acceptsTypes(targetProperty.acceptedTypes, outputTypesOf(co?.['out']));
 			}
 
 			// Стандартная валидация для обычных нод
@@ -174,17 +174,12 @@ export const useConnection = () => {
 			if (targetProperty.acceptedTypes.includes('all')) return true;
 
 			// Проверяем реальный тип из computedOutput
-			const sourceOutput = sourceNode.data.computedOutput as Record<string, { value: any; type: string }> | null;
+			// Выход нескольких типов (mergeToArray: video + audio) вход принимает, только если
+			// у него есть каждый из них. Тип не определён (computedOutput = null или тип ещё не
+			// вычислен) — разрешаем: проверка будет в каскадной валидации после соединения.
+			const sourceOutput = sourceNode.data.computedOutput as Record<string, { value: any; type: string; types?: string[] }> | null;
 			const sourceHandle = connection.sourceHandle as string;
-			const actualType = sourceOutput?.[sourceHandle]?.type;
-
-			if (actualType) {
-				return targetProperty.acceptedTypes.includes(actualType);
-			}
-
-			// Тип не определён (computedOutput = null или тип ещё не вычислен) — разрешаем.
-			// Реальная проверка типов произойдёт через каскадную валидацию после соединения.
-			return true;
+			return acceptsTypes(targetProperty.acceptedTypes, outputTypesOf(sourceOutput?.[sourceHandle]));
 		},
 		[reactFlow],
 	);

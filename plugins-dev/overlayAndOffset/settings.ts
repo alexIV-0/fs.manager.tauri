@@ -13,10 +13,26 @@ export interface OverlayFormatSettings {
 	rotation: number;
 }
 
+/**
+ * Фон, пропорции которого не совпадают с форматом (1440×1080 при шаблоне 1920×1080):
+ *   stretch — фон как есть, координаты шаблона переносятся на него;
+ *   crop    — фон обрезается по центру до пропорций формата: кадр заполнен целиком,
+ *             лишнее уходит за края (у более широкого фона — бока, у более узкого — верх и низ).
+ */
+export type BgFit = 'stretch' | 'crop';
+
 export interface OverlaySettings {
 	landscape: OverlayFormatSettings;
 	portrait: OverlayFormatSettings;
 	square: OverlayFormatSettings;
+	/** Нет — `stretch` (как у 0.1). */
+	bgFit?: BgFit;
+	/**
+	 * При `stretch` и других пропорциях фона: слой не искажается — один масштаб на обе оси,
+	 * положение по привязке к краю или центру (как «Копировать во все форматы»). Нет — false:
+	 * ширина и высота тянутся отдельно, как у 0.1. При `crop` пропорции слоя сохраняются всегда.
+	 */
+	keepFgAspect?: boolean;
 	/** Ручные файлы превью 0.1 сохраняем при upgrade, хотя переносимое окно их не выбирает. */
 	fgFilePath?: string;
 	bgFilePath?: string;
@@ -38,11 +54,14 @@ function centered(bgWidth: number, bgHeight: number): OverlayFormatSettings {
 	};
 }
 
+/** Умолчание НОВОЙ ноды: пропорции слоя сохраняются. Старые настройки без ключей — как у 0.1. */
 export function defaultOverlaySettings(): OverlaySettings {
 	return {
 		landscape: centered(1920, 1080),
 		portrait: centered(1080, 1920),
 		square: centered(1080, 1080),
+		bgFit: 'stretch',
+		keepFgAspect: true,
 	};
 }
 
@@ -80,6 +99,9 @@ export function normalizeOverlaySettings(raw: unknown): OverlaySettings {
 		landscape: normalizeFormat(obj.landscape, defaults.landscape),
 		portrait: normalizeFormat(obj.portrait, defaults.portrait),
 		square: normalizeFormat(obj.square, defaults.square),
+		// Нет ключей (0.1, ранние 0.2, пустые) — поведение 0.1: результат старых графов не меняется.
+		bgFit: obj.bgFit === 'crop' ? 'crop' : 'stretch',
+		keepFgAspect: obj.keepFgAspect === true,
 	};
 	if (typeof obj.fgFilePath === 'string') out.fgFilePath = obj.fgFilePath;
 	if (typeof obj.bgFilePath === 'string') out.bgFilePath = obj.bgFilePath;
@@ -89,7 +111,11 @@ export function normalizeOverlaySettings(raw: unknown): OverlaySettings {
 
 const round2 = (value: number): number => parseFloat(value.toFixed(2));
 
-function placeOnAxis(pos: number, size: number, srcFrame: number, dstFrame: number, newSize: number, k: number): number {
+/**
+ * Положение слоя на оси другого кадра при едином масштабе `k`: центр слоя в левой (верхней)
+ * трети — привязка к началу, в правой (нижней) — к концу, иначе — к центру кадра.
+ */
+export function placeOnAxis(pos: number, size: number, srcFrame: number, dstFrame: number, newSize: number, k: number): number {
 	const center = (pos + size / 2) / srcFrame;
 	if (center < 1 / 3) return pos * k;
 	if (center > 2 / 3) return dstFrame - (srcFrame - pos - size) * k - newSize;

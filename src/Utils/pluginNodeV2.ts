@@ -506,10 +506,13 @@ export function uiNodeFromDescription(desc: NodeDescription, opts: { colorType?:
 	for (const group of desc.customInputs ?? []) properties.push(customProperty(group));
 
 	const output = desc.outputs[0];
-	let outputConfig: { sourceProperty: string; typeFromProperty?: string } | undefined;
+	let outputConfig: { sourceProperty: string; typeFromProperty?: string; typeFallback?: string } | undefined;
 	if (output) {
 		const typeFrom = typeof output.typeFrom === 'string' ? { field: output.typeFrom } : output.typeFrom;
-		const dynamicSource = typeFrom ? properties.find((p) => p.id === typeFrom.field) : undefined;
+		// Метки (`tags`, «Виды файлов» у mergeToArray) задают только ТИП выхода: хендл выхода
+		// остаётся на обычном источнике (входе) — его id у уже соединённых нод не меняется.
+		const tagsTypeFrom = !!typeFrom && !typeFrom.by && !typeFrom.map && desc.fields.find((f) => f.id === typeFrom.field)?.kind === 'tags';
+		const dynamicSource = typeFrom && !tagsTypeFrom ? properties.find((p) => p.id === typeFrom.field) : undefined;
 		const source = dynamicSource ?? pickOutputSource(properties, output.type);
 		if (source) {
 			if (dynamicSource && typeFrom?.by === 'extension') {
@@ -537,6 +540,12 @@ export function uiNodeFromDescription(desc: NodeDescription, opts: { colorType?:
 				if (!fromInput) source.outputType = programOutputType(output.type);
 			}
 			outputConfig ??= { sourceProperty: source.id };
+			// Метки: выход несёт все выбранные типы (первый — основной), ничего не выбрано —
+			// объявленный тип выхода («любой файл» → `files`).
+			if (tagsTypeFrom && typeFrom) {
+				outputConfig.typeFromProperty = typeFrom.field;
+				outputConfig.typeFallback = programOutputType(output.type);
+			}
 		}
 	}
 

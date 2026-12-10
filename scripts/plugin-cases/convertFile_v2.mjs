@@ -123,7 +123,12 @@ export default async function convertFileV2Case(t) {
 		expectEqual(`${where}: convert FrameSpec = render graph`, [portSpec.inputs, portSpec.filterGraph, portSpec.time, portSpec.maxDim], [[{ port: 'convertSettings', seek: 2.5 }], graph.buildPreviewFilterString(resolved, 'video'), 2.5, null]);
 		expectEqual(`${where}: ручной файл — кадр по path тем же графом`, [manualSpec.inputs, manualSpec.filterGraph], [[{ path: '/gd/Main/Proj/IN/clip.mov', seek: 2.5 }], graph.buildPreviewFilterString(resolved, 'video')]);
 		expectEqual(`${where}: оригинал для Compare и кадр без источника`, [model.convertOriginalFrameSpec(mediaHelpers.pathTarget('/m.mov'), 2.5), model.convertFrameSpec(base, 'video', info, 2.5, null).inputs], [{ inputs: [{ path: '/m.mov', seek: 2.5 }], filterGraph: '', complex: false, time: 2.5, maxDim: null }, []]);
-		expectEqual(`${where}: convert cellStates`, model.convertLegacyCellStates({ 0: 'ready', 1: 'loading', 2: 'error', 3: 'idle' }), { 0: 'cached', 1: 'approx', 2: 'approx' });
+		// Полоса кэша — общий таймлайн kit/plugin/preview: ячейки очереди без перевода, idle — голая дорожка.
+		const timelineModel = await loadTs('kit/plugin/preview/timelineModel.ts', 'convert-timeline-model');
+		expectEqual(`${where}: render-bar сливает ячейки очереди`, timelineModel.mergePreviewCells({ 0: 'ready', 1: 'ready', 2: 'loading', 3: 'error', 4: 'idle' }, 10, 10), [
+			{ start: 0, end: 2, state: 'ready' }, { start: 2, end: 3, state: 'loading' }, { start: 3, end: 4, state: 'error' },
+		]);
+		expectEqual(`${where}: время и линейка таймлайна`, [timelineModel.formatPreviewTime(75.9), timelineModel.formatPreviewTime(NaN), timelineModel.previewRuler(10, 550).labels, timelineModel.previewRuler(0, 550).minor], ['1:15', '0:00', [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], []]);
 
 		// Вид превью: вписывание и перенос вида совпадают с useViewportTransform 0.1 до знака.
 		{

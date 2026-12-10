@@ -17,7 +17,7 @@ export default function NodeView() {
 	const { nodes, edges, onNodesChange, onEdgesChange, onNodeDragStop, onBeforeDelete, onInit } = useFlowActions();
 	const { onDragOver, onDrop } = useDragAndDrop();
 	const { validateConnection, onConnect } = useConnection();
-	const { open, modalPos, addNodeToCanvas, close } = useQuickAdd();
+	const { open, modalPos, mode, connectTypes, addNodeToCanvas, close, openFromContextMenu, onConnectEnd } = useQuickAdd();
 
 	// Ctrl+C / Ctrl+V для нод (с учётом вставки внутрь Loop).
 	useCopyPaste();
@@ -56,6 +56,10 @@ export default function NodeView() {
 				deleteKeyCode={'Delete'}
 				onConnect={onConnect}
 				isValidConnection={validateConnection}
+				// Правая кнопка по пустому холсту — меню всех нод по группам (как Tab).
+				onPaneContextMenu={openFromContextMenu}
+				// Связь с выхода, отпущенная в пустоту, — то же меню, только подходящие ноды.
+				onConnectEnd={onConnectEnd}
 				onInit={onInit}
 				onlyRenderVisibleElements
 				proOptions={{ hideAttribution: true }}
@@ -71,7 +75,7 @@ export default function NodeView() {
 				<FlowBackground />
 				<FlowIssuesPanel />
 			</ReactFlow>
-			<QuickAddModal open={open} position={modalPos} onClose={close} onAddNode={addNodeToCanvas} />
+			<QuickAddModal open={open} position={modalPos} mode={mode} connectTypes={connectTypes} onClose={close} onAddNode={addNodeToCanvas} />
 			{/* Одна на весь редактор: отказы вставки говорят через неё, а не в консоль. */}
 			<NodeWarningDialog />
 		</>

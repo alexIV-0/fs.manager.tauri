@@ -1,6 +1,6 @@
 // Превью ноды v2 во вкладке «Нода»: описание → `uiNodeFromDescription` (как на холсте) → те же
 // части NODE_WIN, что рисует превью вкладки полей v1 (NodeShell, NodeHeader, GenericProperty,
-// Comment, OutputHandle, NodeResize). Стили холста — только внутри обёртки (previewStyles.ts).
+// Comment, OutputHandle, NodeResize). Стили холста — только внутри обёртки (NODE_WIN/utils/flowPreviewStyles.ts).
 //
 // Превью живое: элементы управления работают на ЛОКАЛЬНЫХ значениях (состояние React Flow
 // превью). В node.ts они не попадают и сбрасываются при новой загрузке плагина или кнопкой.
@@ -14,7 +14,7 @@ import { ReactFlow, ReactFlowProvider, applyNodeChanges, useNodesData, type Node
 import { AlertCircle, RotateCcw, Settings2 } from 'lucide-react';
 import { Button } from '@kit/ui/button';
 import { cn } from '@kit/ui/cn';
-import type { NodeDescription } from '@kit/plugin/contract';
+import { localText, type NodeDescription } from '@kit/plugin/contract';
 import { fieldVisible, type FieldLike } from '@kit/plugin/fields';
 import { useNodeContext } from '@/NODE_WIN/hooks/useNodeContext';
 import { NodeContextProvider } from '@/NODE_WIN/hooks/useNodeContext';
@@ -24,7 +24,7 @@ import type { Property } from '@/NODE_WIN/definitions/types';
 import { loadPluginManifest } from '@/PluginAPI/loader';
 import { uiNodeFromDescription, type V2UINode } from '@/Utils/pluginNodeV2';
 import { sameJson } from './model';
-import { PREVIEW_SCOPE_CLASS, ensurePreviewStyles } from './previewStyles';
+import { PREVIEW_SCOPE_CLASS, ensurePreviewStyles } from '@/NODE_WIN/utils/flowPreviewStyles';
 
 const PREVIEW_NODE_ID = 'builder-v2-preview';
 
@@ -165,7 +165,7 @@ function PreviewNodeInner(props: NodeProps) {
 const PreviewNode = memo(PreviewNodeInner);
 const PREVIEW_NODE_TYPES = { builderV2Node: PreviewNode };
 
-function toFlowNode(ui: V2UINode, width?: number): Node {
+function toFlowNode(ui: V2UINode, desc: NodeDescription, width?: number): Node {
 	return {
 		id: PREVIEW_NODE_ID,
 		type: 'builderV2Node',
@@ -176,6 +176,14 @@ function toFlowNode(ui: V2UINode, width?: number): Node {
 			...ui.data,
 			isUnique: true, // без кнопки удаления в шапке
 			isValid: true, // цвет шапки и выхода — как у готовой ноды
+			// Версия в шапке, как на холсте; справка — из правимого описания, а не из сборки.
+			pluginId: desc.id,
+			pluginVersion: desc.line,
+			pluginInfo: {
+				title: localText(desc.title, 'en'),
+				description: localText(desc.description, 'ru'),
+				note: 'Номер версии — поле version на вкладке plugin.json.',
+			},
 		},
 		selected: false,
 		draggable: false,
@@ -220,8 +228,8 @@ class PreviewBoundary extends Component<{ resetKey: unknown; children: ReactNode
 	}
 }
 
-function PreviewCanvas({ ui, resetToken, onValues }: { ui: V2UINode; resetToken: number; onValues: (values: PreviewValues) => void }) {
-	const [nodes, setNodes] = useState<Node[]>(() => [toFlowNode(ui)]);
+function PreviewCanvas({ ui, desc, resetToken, onValues }: { ui: V2UINode; desc: NodeDescription; resetToken: number; onValues: (values: PreviewValues) => void }) {
+	const [nodes, setNodes] = useState<Node[]>(() => [toFlowNode(ui, desc)]);
 	const nodesRef = useRef(nodes);
 	nodesRef.current = nodes;
 	const builtRef = useRef(ui);
@@ -235,8 +243,10 @@ function PreviewCanvas({ ui, resetToken, onValues }: { ui: V2UINode; resetToken:
 		const oldBuilt = builtRef.current;
 		resetRef.current = resetToken;
 		builtRef.current = ui;
-		const fresh = toFlowNode(ui, old?.width);
+		const fresh = toFlowNode(ui, desc, old?.width);
 		setNodes([reset ? fresh : carryValues(fresh, old, oldBuilt)]);
+		// ui пересобирается из desc — вместе с ним меняется и desc.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [ui, resetToken]);
 
 	// Значения — наверх: по ним список строк помечает скрытые условием.
@@ -310,7 +320,7 @@ export function NodePreviewV2({
 					{built.ui ? (
 						<PreviewContext.Provider value={ctx}>
 							<ReactFlowProvider>
-								<PreviewCanvas ui={built.ui} resetToken={resetToken} onValues={onValues} />
+								<PreviewCanvas ui={built.ui} desc={desc} resetToken={resetToken} onValues={onValues} />
 							</ReactFlowProvider>
 						</PreviewContext.Provider>
 					) : (

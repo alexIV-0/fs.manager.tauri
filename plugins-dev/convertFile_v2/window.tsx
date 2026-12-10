@@ -55,7 +55,7 @@ export default function ConvertWindow({ value, onChange, inputs, host, lang }: P
 			<Button variant='ghost' size='sm' onClick={() => update({ ...defaultConvertSettings(), filePath: settings.filePath })}>{t('Сбросить настройки', 'Reset settings')}</Button>
 		</div>
 		<div className='flex min-h-0 flex-1 flex-col lg:flex-row'>
-			<div className='flex min-h-[280px] min-w-0 flex-1 flex-col p-4'><ConvertPreview settings={settings} mode={mode} inputs={inputs} host={host} onChange={update} source={source} lang={lang} /></div>
+			<div className='flex min-h-[280px] min-w-0 flex-1 flex-col'><ConvertPreview settings={settings} mode={mode} inputs={inputs} host={host} onChange={update} source={source} lang={lang} /></div>
 			<aside className='w-full shrink-0 overflow-y-auto border-t border-border p-4 lg:w-[380px] lg:border-l lg:border-t-0'><ConvertPanel settings={settings} mode={mode} onChange={update} host={host} fileKinds={fileKinds} filePath={source.path ?? source.name} onSelectFile={() => { void selectFile(); }} /></aside>
 		</div>
 	</div>;

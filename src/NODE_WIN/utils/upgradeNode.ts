@@ -18,6 +18,7 @@
 import type { Edge, Node } from '@xyflow/react';
 import { isDynamicProperty, type CustomNodeData, type Property } from '../definitions/types';
 import { linkCopy, repeatCopyTypes, repeatPortOf } from './repeatCopy';
+import { acceptsTypes } from './selectedTypeOf';
 
 /** Хендлы Loop-ноды — не свойства (тот же набор, что в `hooks/useConnection.tsx`). */
 const LOOP_HANDLES: ReadonlySet<string> = new Set(['loopInput', 'inputInLoop', 'outputInLoop', 'loopResult']);
@@ -259,7 +260,7 @@ export function transferEdges(
 	old: FlowNode,
 	next: FlowNode,
 	edges: readonly Edge[],
-	sourceTypeOf: (edge: Edge) => string | undefined = () => undefined,
+	sourceTypeOf: (edge: Edge) => string | readonly string[] | undefined = () => undefined,
 ): { edges: Edge[]; dropped: DroppedEdge[] } {
 	const id = old.id;
 	const nextProps = new Map((next.data.properties ?? []).map((p) => [p.id, p]));
@@ -285,10 +286,12 @@ export function transferEdges(
 					dropped.push({ edge, reason: 'noInput' });
 					continue;
 				}
-				const sourceType = sourceTypeOf(edge);
-				const accepted = prop.acceptedTypes;
-				if (sourceType && accepted && !accepted.includes('all') && !accepted.includes(sourceType)) {
-					dropped.push({ edge, reason: 'type', sourceType });
+				// Выход нескольких типов (mergeToArray: video + audio) — вход должен принимать каждый.
+				const raw = sourceTypeOf(edge);
+				const sourceTypes = (Array.isArray(raw) ? raw : raw ? [raw] : []) as string[];
+				if (!acceptsTypes(prop.acceptedTypes, sourceTypes)) {
+					const missing = sourceTypes.filter((t) => !prop.acceptedTypes?.includes(t));
+					dropped.push({ edge, reason: 'type', sourceType: missing.join(', ') });
 					continue;
 				}
 			}

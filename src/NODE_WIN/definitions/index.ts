@@ -45,6 +45,8 @@ export function buildNodeDefinitions(pluginNodes: CollectedUINode[] = []) {
 			pluginId: uiNode.pluginId,
 			pluginVersion: uiNode.pluginVersion,
 			pluginName: uiNode.pluginName,
+			// Исходное описание — для справки по клику на версию в шапке (NodePluginInfo).
+			pluginDescription: uiNode.pluginDescription,
 		};
 	});
 

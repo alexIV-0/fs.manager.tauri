@@ -105,7 +105,9 @@ export type NodePort = {
 	repeat?: boolean;
 	/**
 	 * Вычисляемый тип выхода (только машина): имя выбора/группы `customInputs`, либо
-	 * `{ field, by: 'extension' }` для пути, либо `{ field, map }` для галочки.
+	 * `{ field, by: 'extension' }` для пути, либо `{ field, map }` для галочки. Имя поля
+	 * меток (`tags`) — выход несёт все выбранные типы; так можно и с `site` (сайт оставляет
+	 * объявленный тип).
 	 */
 	typeFrom?: OutputTypeFrom;
 	/**

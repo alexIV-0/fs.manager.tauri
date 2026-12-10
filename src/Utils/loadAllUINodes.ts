@@ -14,7 +14,7 @@
 
 import { loadFromLocalStorage } from './loadSaveToLS';
 import type { PluginUINode } from '@/types/global';
-import type { NodeDescription } from '../../kit/plugin/contract';
+import { localText, type NodeDescription } from '../../kit/plugin/contract';
 import { PLUGIN_API_V2, uiNodeFromDescription } from './pluginNodeV2';
 
 export interface CollectedUINode extends PluginUINode {
@@ -22,6 +22,8 @@ export interface CollectedUINode extends PluginUINode {
 	pluginExists: boolean;
 	pluginName: string;
 	pluginVersion: string;
+	/** Исходное описание ноды из плагина (v2 — `node.json`, ru); у v1 — нет, там `data.comment`. */
+	pluginDescription?: string;
 }
 
 // Сырой ответ из Rust: snake_case + type вместо node_type (#[serde(rename)])
@@ -37,6 +39,8 @@ interface RustUINode {
 	plugin_name?: string;
 	ui_type?: string | null;
 	data: any;
+	/** Описание ноды v2 (заполняет fromV2). */
+	description?: string;
 }
 
 interface PluginsDataStorage {
@@ -91,7 +95,7 @@ function fromV2(node: RustUINode): RustUINode | null {
 			cost: node.data?.cost,
 			costUnit: node.data?.costUnit,
 		});
-		return { ...node, type: ui.type, width: ui.width, height: ui.height, data: ui.data };
+		return { ...node, type: ui.type, width: ui.width, height: ui.height, data: ui.data, description: localText(desc.description, 'ru') };
 	} catch (e) {
 		console.warn(`[loadAllUINodes] node.json плагина ${node.plugin_id}@${node.plugin_version} не разобран — нода пропущена:`, e);
 		return null;
@@ -128,6 +132,7 @@ export async function loadAllUINodes(): Promise<CollectedUINode[]> {
 			pluginVersion,
 			pluginPath: node.plugin_path,
 			pluginName,
+			...(node.description ? { pluginDescription: node.description } : {}),
 			uiType: node.ui_type ?? null,
 			data: {
 				...node.data,

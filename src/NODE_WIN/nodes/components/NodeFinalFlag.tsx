@@ -62,8 +62,10 @@ function NodeFinalFlag({ textColor }: NodeFinalFlagProps) {
 	return (
 		<Tooltip>
 			<TooltipTrigger asChild>
-				{/* span — чтобы Tooltip работал и на disabled-кнопке */}
-				<span style={{ marginLeft: 'auto', display: 'flex' }}>
+				{/* span — чтобы Tooltip работал и на disabled-кнопке. Без своего margin-left: auto —
+				    к правому краю шапку прижимает блок запуска (NodeHeader), иначе свободное место
+				    делилось пополам и «▶ версия» висели посередине. */}
+				<span style={{ display: 'flex' }}>
 					<Button
 						variant='ghost'
 						size='icon'

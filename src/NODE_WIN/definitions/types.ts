@@ -20,6 +20,11 @@ export interface OutputConfig {
 	 * что-то выбрано — выход этого типа, если пусто — тип как обычно (по sourceProperty).
 	 */
 	typeFromProperty?: string;
+	/**
+	 * Тип выхода, когда в `typeFromProperty` ничего не выбрано (метки «Виды файлов» у
+	 * mergeToArray пусты — «всё подряд» → `files`). Без него — тип как обычно.
+	 */
+	typeFallback?: string;
 }
 
 export interface Handler {
