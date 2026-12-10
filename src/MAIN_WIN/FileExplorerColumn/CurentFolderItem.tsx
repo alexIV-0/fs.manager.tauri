@@ -61,6 +61,8 @@ export function CurentFolderItem({
 		initialValue: name,
 		// Запрещённые для файловых систем знаки — по смыслу (`19:30` → `19.30`), kit/utils/safeFileName.ts.
 		sanitize: (value, final) => safeFileName(value, { final }),
+		// Выделено имя целиком, стрелки — на край выделения.
+		select: 'all',
 		onSave: async (newName) => {
 			const parentDir = dirname(path);
 			const newPath = joinPath(parentDir, newName);

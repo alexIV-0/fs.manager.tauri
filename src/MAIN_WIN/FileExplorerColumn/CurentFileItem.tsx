@@ -61,6 +61,8 @@ export function CurrentFileItem({
 		initialValue: name,
 		// Запрещённые для файловых систем знаки — по смыслу (`19:30` → `19.30`), kit/utils/safeFileName.ts.
 		sanitize: (value, final) => safeFileName(value, { final }),
+		// Выделено имя до расширения, стрелки — на край выделения.
+		select: 'name',
 		onSave: async (newName) => {
 			const parentPath = dirname(path);
 			const newPath = joinPath(parentPath, newName);
@@ -231,7 +233,6 @@ export function CurrentFileItem({
 								inputProps.onKeyDown(e);
 								e.stopPropagation();
 							}}
-							onFocus={(e) => e.target.select()}
 							className='h-7 min-w-0 flex-1 px-1 py-0 text-base md:text-base'
 						/>
 					) : (

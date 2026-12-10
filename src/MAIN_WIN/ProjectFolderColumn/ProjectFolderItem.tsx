@@ -138,6 +138,8 @@ export const ProjectFolderItem = memo(function ProjectFolderItem({
 		// Локальная папка проекта — без запрещённых знаков (`19:30` → `19.30`, kit/utils/safeFileName.ts).
 		// У облачного проекта это имя на сайте, а папку зеркала из него строит Rust (storage/layout.rs).
 		sanitize: (value, final) => (isOnlineRef.current ? value : safeFileName(value, { final })),
+		// Выделено имя целиком, стрелки — на край выделения.
+		select: 'all',
 		onSave: async (newName) => {
 			const { mainFolderArr, updateParameters } = mainFolders_stor.getState();
 			const { activeMainFolder } = setActiveFolders_store.getState();
@@ -480,7 +482,6 @@ export const ProjectFolderItem = memo(function ProjectFolderItem({
 							inputProps.onKeyDown(e);
 							e.stopPropagation();
 						}}
-						onFocus={(e) => e.target.select()}
 						className='h-7 min-w-0 flex-1 px-0 py-0 text-base md:text-base'
 					/>
 				) : (
