@@ -26,7 +26,10 @@ const knownEncoders = new Set([
 	...manifest.required.encoders,
 	...manifest.optional.encoders,
 ]);
-const knownFilters = new Set(manifest.required.filters);
+const knownFilters = new Set([
+	...manifest.required.filters,
+	...(manifest.optional.filters ?? []),
+]);
 
 // Стоп-лист: токены `x=` внутри фильтр-строк, которые НЕ являются именами фильтров
 // (это параметры фильтров и опции). Расширяй по мере шума.

@@ -33,8 +33,16 @@
       "libx265", "libvpx-vp9", "libsvtav1", "prores_ks", "dnxhd",
       "libopus", "libmp3lame", "flac", "pcm_s16le"
     ],
-    "filters": ["rubberband"],
+    "filters": [
+      "vflip", "transpose", "gblur", "unsharp", "cas",
+      "hqdn3d", "nlmeans", "fftdnoiz", "atadenoise", "deband", "deblock", "chromanr",
+      "yadif", "bwdif", "minterpolate",
+      "hue", "curves", "colorchannelmixer", "colorbalance", "lut3d", "vignette",
+      "loudnorm", "volume", "highpass", "lowpass", "equalizer",
+      "acompressor", "alimiter", "agate", "afftdn", "speechnorm", "dynaudnorm",
+      "rubberband"
+    ],
     "build_flags": { "rubberband": "--enable-librubberband" },
-    "where": "convertFile_v2/convertFileV2.ts VIDEO_CODEC_MAP / AUDIO_CODEC_MAP; rubberband — независимое изменение темпа/питча аудио (audio convert), нужен билд с librubberband (BtbN gpl обычно содержит, martin-riedl проверить)"
+    "where": "convertFile_v2/convertFileV2.ts VIDEO_CODEC_MAP / AUDIO_CODEC_MAP; фильтры — convertFile_v2/graph.ts (видео/картинка/аудио фильтры палитры: поворот, резкость, шумодав, цвет, громкость, эквалайзер); rubberband — независимое изменение темпа/питча аудио (audio convert), нужен билд с librubberband (BtbN gpl обычно содержит, martin-riedl проверить)"
   }
 }
