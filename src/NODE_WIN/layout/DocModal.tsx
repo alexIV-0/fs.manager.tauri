@@ -20,6 +20,7 @@ import '@/NODE_WIN/nodes/index.css';
 import SidebarAccordion from './SidebarAccordion';
 import MyDivider from '@/components/myDivider';
 import { inlineLayout } from '@/Utils/pluginNodeV2';
+import { TooltipBody } from '@/NODE_WIN/nodes/properties/CustomTooltip';
 import { PREVIEW_SCOPE_CLASS, ensurePreviewStyles } from '@/NODE_WIN/utils/flowPreviewStyles';
 
 /** Detect if a string contains HTML tags */
@@ -631,6 +632,8 @@ function DocModal({ open, onClose }: DocModalProps) {
 	const selectedNode = useMemo(() => (selectedType ? (nodes.find((n) => n.type === selectedType) ?? null) : null), [selectedType, nodes]);
 
 	const selectedData = selectedNode?.data as CustomNodeData | undefined;
+	// Описание плагина v2 (`description` в node.ts); у старых плагинов его нет — там описание в комментарии.
+	const pluginDescription = ((selectedNode as { pluginDescription?: string } | null)?.pluginDescription ?? '').trim();
 	const nodeColor = selectedData ? ((colorTypes[selectedData.colorType] as string) ?? (colorTypes.default as string)) : null;
 	const nodeTc = nodeColor ? complimentColor(nodeColor) : '#fff';
 
@@ -700,7 +703,7 @@ function DocModal({ open, onClose }: DocModalProps) {
 						<>
 							{/* Node info header */}
 							<div className='shrink-0 border-b border-border px-5 py-3'>
-								<div className={cn('flex flex-row items-center gap-3', selectedData!.comment ? 'mb-1' : 'mb-0')}>
+								<div className={cn('flex flex-row items-center gap-3', pluginDescription || selectedData!.comment ? 'mb-1' : 'mb-0')}>
 									{/* Цвет группы — из словаря (colorTypes_store) */}
 									<div className='rounded px-3 py-[3.2px]' style={{ backgroundColor: nodeColor ?? 'transparent' }}>
 										<span className='text-base font-bold leading-[1.3]' style={{ color: nodeTc }}>
@@ -715,6 +718,14 @@ function DocModal({ open, onClose }: DocModalProps) {
 										{selectedData!.colorType}
 									</Badge>
 								</div>
+								{/* Описание плагина v2 (поле description) — общее описание ноды, сверху. У старых
+								    плагинов его нет: описание вшито в комментарий ниже. Отрисовка — как во
+								    всплывающем окне версии в шапке ноды (TooltipBody: markdown и старый HTML). */}
+								{pluginDescription && (
+									<div className='mt-1 text-sm leading-normal text-ws-3'>
+										<TooltipBody tooltip={pluginDescription} />
+									</div>
+								)}
 								{selectedData!.comment && (
 									<div
 										className='mt-1 text-sm leading-normal text-ws-3 [&_em]:italic [&_ol]:my-1 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:mb-1 [&_strong]:font-bold [&_ul]:my-1 [&_ul]:list-disc [&_ul]:pl-5'

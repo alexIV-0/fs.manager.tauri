@@ -37,6 +37,7 @@ import { ProjectStatsModal } from './ProjectStatsModal';
 import { ProjectDescriptionModal } from '@/components/ProjectDescriptionModal';
 import { humanSize } from '@/Utils/format';
 import { tauriAPI } from '@/Utils/tauri-api';
+import { safeFileName } from '@kit/utils/safeFileName';
 
 export const ProjectFolderItem = memo(function ProjectFolderItem({
 	name,
@@ -134,6 +135,9 @@ export const ProjectFolderItem = memo(function ProjectFolderItem({
 
 	const { isEditing, startEditing, inputProps } = useEditableField({
 		initialValue: cloudInfo?.name ?? name,
+		// Локальная папка проекта — без запрещённых знаков (`19:30` → `19.30`, kit/utils/safeFileName.ts).
+		// У облачного проекта это имя на сайте, а папку зеркала из него строит Rust (storage/layout.rs).
+		sanitize: (value, final) => (isOnlineRef.current ? value : safeFileName(value, { final })),
 		onSave: async (newName) => {
 			const { mainFolderArr, updateParameters } = mainFolders_stor.getState();
 			const { activeMainFolder } = setActiveFolders_store.getState();
