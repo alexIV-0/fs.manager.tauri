@@ -928,6 +928,31 @@ pub fn program_paths_set(
     Ok(paths)
 }
 
+/// Пути к программам прямо с диска (add-machine-passport).
+///
+/// Паспорт машины собирается независимо от того, звал ли уже фронт `program_paths_get`,
+/// а до этого `AppSettingsState` держит умолчания — читать их значило бы не видеть путь,
+/// вписанный человеком.
+pub(crate) fn program_paths_load(app: &tauri::AppHandle) -> Value {
+    match program_paths_path(app) {
+        Ok(path) => read_json(&path, default_program_paths()),
+        Err(_) => default_program_paths(),
+    }
+}
+
+/// Записать пути к программам (паспорт вписывает найденную программу в пустую настройку).
+/// Состояние обновляется тем же значением, что и в `program_paths_set`.
+pub(crate) fn program_paths_store(app: &tauri::AppHandle, paths: &Value) -> Result<(), String> {
+    let path = program_paths_path(app)?;
+    write_json(&path, paths)?;
+    if let Some(state) = app.try_state::<Mutex<AppSettingsState>>() {
+        if let Ok(mut st) = state.lock() {
+            st.program_paths = paths.clone();
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod json_io_tests {
     use super::{read_json, write_json};

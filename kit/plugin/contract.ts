@@ -20,6 +20,39 @@ export type PluginPlatform = 'mac' | 'win' | 'linux';
 /** Подпись: строка (одна на всех) или ru/en. */
 export type LocalText = string | { ru: string; en?: string };
 
+// ── Метки машины (add-machine-passport) ─────────────────────────────────────
+
+/**
+ * Что есть на машине — метки её паспорта. Ставит программа при запуске; сайт отдаёт задачу
+ * только машине, у которой есть все метки, нужные плагинам задачи.
+ */
+export const MACHINE_LABELS = ['ffmpeg', 'ae', 'moho', 'whisper', 'stream'] as const;
+export type MachineLabel = (typeof MACHINE_LABELS)[number];
+
+/**
+ * Плагин уже говорит, с чем работает, своим `colorType`: эти группы требуют внешнюю программу.
+ * Чего `colorType` не говорит (модели whisper у ноды `ai`), — в `PluginManifestV2.needs`.
+ */
+export const COLOR_TYPE_LABEL: Readonly<Record<string, MachineLabel>> = {
+	afterEffect: 'ae',
+	moho: 'moho',
+	ffmpeg: 'ffmpeg',
+	ffprobe: 'ffmpeg',
+};
+
+export function isMachineLabel(value: unknown): value is MachineLabel {
+	return typeof value === 'string' && (MACHINE_LABELS as readonly string[]).includes(value);
+}
+
+/** Метки, нужные плагину: по `colorType` плюс `needs`, без повторов и без чужих меток. */
+export function pluginLabels(colorType: string | null | undefined, needs?: readonly unknown[] | null): MachineLabel[] {
+	const out = new Set<MachineLabel>();
+	const byColor = colorType ? COLOR_TYPE_LABEL[colorType] : undefined;
+	if (byColor) out.add(byColor);
+	for (const label of needs ?? []) if (isMachineLabel(label)) out.add(label);
+	return MACHINE_LABELS.filter((label) => out.has(label));
+}
+
 // ── Состав сборки ───────────────────────────────────────────────────────────
 
 /**
@@ -31,6 +64,11 @@ export type LocalText = string | { ru: string; en?: string };
  *   graph.js    — сборщик команды ffmpeg                       (необязательный)
  *   window.js   — export default окно настроек (React)          (необязательный)
  *   window.css  — стили окна внутри `.ffw-window`                  (необязательный)
+ *   layer.js    — export default LayerModule — слой сцены           (необязательный)
+ *
+ * Плагин — нода (`node.json` + `run.js`), слой (`layer.js`) или и то и другое
+ * (openspec/changes/add-chart-plugin): слой рисует кадр по времени и работает и на сайте
+ * (предпросмотр, ролик в браузере, редактор стрима), и в программе (скрытое окно эфира).
  */
 export const PLUGIN_FILES = {
 	manifest: 'plugin.json',
@@ -40,6 +78,7 @@ export const PLUGIN_FILES = {
 	graph: 'graph.js',
 	window: 'window.js',
 	windowCss: 'window.css',
+	layer: 'layer.js',
 } as const;
 
 export type PluginManifestV2 = {
@@ -59,8 +98,8 @@ export type PluginManifestV2 = {
 	/** Группа ноды (ffmpeg, helpers, ai…) — цвет шапки из общих словарей. */
 	colorType?: string;
 	description?: string;
-	/** Есть ли необязательные файлы сборки. */
-	files: { upgrade?: boolean; graph?: boolean; window?: boolean; windowCss?: boolean };
+	/** Есть ли необязательные файлы сборки. Без `node.json` и `run.js`, но с `layer` — плагин-слой. */
+	files: { upgrade?: boolean; graph?: boolean; window?: boolean; windowCss?: boolean; layer?: boolean };
 	/** Окно настроек: размер по умолчанию. */
 	window?: { width: number; height: number };
 	/** Стоимость запуска на машине (как в v1): число строкой и единица (`run`, `fromSite`…). Сайт не читает. */
@@ -68,6 +107,8 @@ export type PluginManifestV2 = {
 	costUnit?: string;
 	/** Пул ресурсов машины, в котором идёт нода (как в v1). Сайт не читает. */
 	resourcePool?: string;
+	/** Метки машины сверх тех, что следуют из `colorType` (`COLOR_TYPE_LABEL`): `["whisper"]` у транскрибации. */
+	needs?: MachineLabel[];
 };
 
 // ── Описание ноды ───────────────────────────────────────────────────────────
@@ -336,6 +377,66 @@ export type MediaInfo = {
 };
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
+
+// ── Слой сцены (`layer.js`, add-chart-plugin) ───────────────────────────────
+
+/** Ссылка на файл для слоя — идентичность, не URL (как в задачах конвейера). */
+export type LayerFileRef =
+	| { kind: 'library-card'; cardId: string; field: string }
+	| { kind: 'project-file'; projectId: string; fileId: string };
+
+/** Ответ сети хозяина — то немногое, что нужно слою. */
+export type LayerFetchResponse = { ok: boolean; status: number; text(): Promise<string> };
+
+/** Что даёт слою хозяин. */
+export type LayerEnv = {
+	/** `site` — браузер (инструмент, редактор стрима); `machine` — скрытое окно программы. */
+	host: 'site' | 'machine';
+	/** Сеть хозяина: у программы — без CORS (через Rust), у сайта — fetch браузера или прокси сайта. */
+	fetch: (url: string, init?: { method?: string; headers?: Record<string, string> }) => Promise<LayerFetchResponse>;
+	/** Живое соединение; нет — слой работает опросом. */
+	openSocket?: (url: string) => WebSocket;
+	/** Живой режим: хозяин рисует «сейчас». Нет — хозяин сам задаёт `t` (ролик). */
+	live: boolean;
+	/** Адрес файла по ссылке (картинка фона и т. п.). */
+	fileUrl?: (ref: LayerFileRef) => Promise<string>;
+	log: (level: LogLevel, text: string) => void;
+	signal: AbortSignal;
+};
+
+/** Кадр, который просит нарисовать хозяин. */
+export type LayerFrame = {
+	/** Секунды от начала ролика (или от начала эфира в живом режиме). */
+	t: number;
+	/** Время на стене, мс (живой режим). */
+	now: number;
+	/** Размер прямоугольника слоя в пикселях холста. */
+	width: number;
+	height: number;
+	/** Плотность пикселей: холст уже увеличен хозяином. */
+	pixelRatio: number;
+};
+
+/** Двумерный контекст холста: обычный или внеэкранный. */
+export type LayerContext2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+
+/** Экземпляр слоя. */
+export type LayerInstance = {
+	/** Нарисовать кадр. Для одного и того же `t` и тех же данных — один и тот же кадр. */
+	draw: (ctx: LayerContext2D, frame: LayerFrame) => void;
+	/** Длительность содержимого, с (ролик за интервал). */
+	duration?: number;
+	/** Новые настройки без пересоздания (стиль поменяли в эфире, «Применить»). Нет — хозяин пересоздаёт слой. */
+	update?: (props: Record<string, unknown>) => Promise<void> | void;
+	dispose?: () => void;
+};
+
+/** `export default` файла `layer.js`. Именованные экспорты сверх него — дело плагина. */
+export type LayerModule = {
+	/** Тип слоя — совпадает с id плагина. */
+	type: string;
+	create: (props: Record<string, unknown>, env: LayerEnv) => Promise<LayerInstance>;
+};
 
 /**
  * Запрос к внешнему сервису через хозяина (openspec/changes/add-plugin-service-calls).

@@ -3,11 +3,14 @@
 //
 // Исходник plugins-dev/<id>/:
 //   plugin.json  id, name, version (линия), apiVersion: 2,
-//                [colorType, description, platforms, minApp, window, copyAssets (только machine)]
+//                [colorType, description, platforms, minApp, window, copyAssets (только machine),
+//                 needs — метки машины сверх colorType (MACHINE_LABELS договора)]
 //   node.ts      export default defineNode({...}); [export function upgrade(params, fromLine)]
 //   run.ts       export default defineRun<typeof node>(async ({ inputs, params }, ctx) => …)
 //   graph.ts     необязательно — сборщик команды ffmpeg
 //   window.tsx   необязательно — React-окно настроек на kit/ui
+//   layer.ts     необязательно — слой сцены (export default { type, create }); плагин без
+//                node.ts/run.ts, но с layer.ts — плагин-слой (add-chart-plugin)
 //
 // Сборка distr-plugins/<id>@<линия>/ (состав — kit/plugin/contract.ts, PLUGIN_FILES):
 //   plugin.json  PluginManifestV2 с files
@@ -440,9 +443,19 @@ export async function buildPluginV2({ root, pluginDir, manifest, buildNumber, ou
 		run: path.join(pluginDir, 'run.ts'),
 		graph: path.join(pluginDir, 'graph.ts'),
 		window: path.join(pluginDir, 'window.tsx'),
+		layer: path.join(pluginDir, 'layer.ts'),
 	};
-	if (!(await exists(src.node))) errors.push('нет node.ts');
-	if (!(await exists(src.run))) errors.push('нет run.ts');
+	// Плагин — нода (node.ts + run.ts), слой (layer.ts) или и то и другое (add-chart-plugin).
+	const hasNodeSrc = (await exists(src.node)) || (await exists(src.run));
+	const hasLayerSrc = await exists(src.layer);
+	if (hasNodeSrc) {
+		if (!(await exists(src.node))) errors.push('нет node.ts — у ноды нужны node.ts и run.ts');
+		if (!(await exists(src.run))) errors.push('нет run.ts — у ноды нужны node.ts и run.ts');
+	} else if (!hasLayerSrc) {
+		errors.push('нет ни ноды (node.ts + run.ts), ни слоя (layer.ts)');
+	} else if ((await exists(src.graph)) || (await exists(src.window))) {
+		errors.push('graph.ts и window.tsx — части ноды: у плагина-слоя без node.ts и run.ts их быть не должно');
+	}
 	if (errors.length) throw new BuildError(errors.join('\n'));
 
 	const line = manifest.version;
@@ -455,20 +468,31 @@ export async function buildPluginV2({ root, pluginDir, manifest, buildNumber, ou
 
 	try {
 		// ── node.ts → node.json (+ node.js) ─────────────────────────────────────
-		const { node: raw, hasUpgrade } = await evalNodeSource(ctx, src.node);
-		if (raw.id !== undefined && raw.id !== manifest.id) throw new BuildError(`node.ts: id «${raw.id}» ≠ id plugin.json «${manifest.id}»`);
-		if (raw.line !== undefined && raw.line !== line) throw new BuildError(`node.ts: линия «${raw.line}» ≠ version plugin.json «${line}»`);
-		const node = orderNode({
-			...raw,
-			id: manifest.id,
-			line,
-			colorType: raw.colorType ?? manifest.colorType,
-			platforms: raw.platforms ?? manifest.platforms,
-		});
-		if (manifest.hosts !== undefined && JSON.stringify([...manifest.hosts].sort()) !== JSON.stringify([...(node.hosts ?? [])].sort())) {
-			throw new BuildError(`hosts в plugin.json (${manifest.hosts}) и в node.ts (${node.hosts}) расходятся — достаточно указать в node.ts`);
+		// У плагина-слоя ноды нет: хозяева, платформы и цвет — из plugin.json, хозяева по
+		// умолчанию — оба (слой рисует и на сайте, и в программе).
+		let node = null;
+		let hasUpgrade = false;
+		if (hasNodeSrc) {
+			const evaluated = await evalNodeSource(ctx, src.node);
+			const raw = evaluated.node;
+			hasUpgrade = evaluated.hasUpgrade;
+			if (raw.id !== undefined && raw.id !== manifest.id) throw new BuildError(`node.ts: id «${raw.id}» ≠ id plugin.json «${manifest.id}»`);
+			if (raw.line !== undefined && raw.line !== line) throw new BuildError(`node.ts: линия «${raw.line}» ≠ version plugin.json «${line}»`);
+			node = orderNode({
+				...raw,
+				id: manifest.id,
+				line,
+				colorType: raw.colorType ?? manifest.colorType,
+				platforms: raw.platforms ?? manifest.platforms,
+			});
+			if (manifest.hosts !== undefined && JSON.stringify([...manifest.hosts].sort()) !== JSON.stringify([...(node.hosts ?? [])].sort())) {
+				throw new BuildError(`hosts в plugin.json (${manifest.hosts}) и в node.ts (${node.hosts}) расходятся — достаточно указать в node.ts`);
+			}
 		}
-		const assets = normalizeCopyAssets(manifest.copyAssets, node.hosts ?? []);
+		const hosts = node ? node.hosts ?? [] : manifest.hosts ?? ['machine', 'site'];
+		const platforms = node ? node.platforms : manifest.platforms;
+		const colorType = node ? node.colorType : manifest.colorType;
+		const assets = normalizeCopyAssets(manifest.copyAssets, hosts);
 
 		const files = {};
 		if (hasUpgrade) {
@@ -482,14 +506,26 @@ export async function buildPluginV2({ root, pluginDir, manifest, buildNumber, ou
 		// ── run.ts → run.js ─────────────────────────────────────────────────────
 		// Карта исходников — внутри файла (как у v1): protocol plugin:// .map не отдаёт.
 		// В выпуске её нет: пути в ней зависят от места сборки (releaseCodeOptions).
-		await bundle(ctx, { entryPoints: [src.run], outfile: path.join(stage, PLUGIN_FILES.run), sourcemap: devSourcemap(ctx) });
-		const runCode = await fs.readFile(path.join(stage, PLUGIN_FILES.run), 'utf8');
-		if (!hasDefaultExport(runCode)) throw new BuildError('run.ts: нет export default — нужен export default defineRun(...)');
-		// Второй экспорт `poll` (add-plugin-service-calls) — только функция: хозяин зовёт его
-		// опросом долгой работы. Проверяем загрузкой собранного run.js (импортов в нём нет).
-		if (/\bpoll\b/.test(runCode)) {
-			const runMod = await import(`${pathToFileURL(path.join(stage, PLUGIN_FILES.run)).href}?check=${Date.now()}`);
-			if ('poll' in runMod && typeof runMod.poll !== 'function') throw new BuildError('run.ts: export poll — только функция (definePoll(...))');
+		if (node) {
+			await bundle(ctx, { entryPoints: [src.run], outfile: path.join(stage, PLUGIN_FILES.run), sourcemap: devSourcemap(ctx) });
+			const runCode = await fs.readFile(path.join(stage, PLUGIN_FILES.run), 'utf8');
+			if (!hasDefaultExport(runCode)) throw new BuildError('run.ts: нет export default — нужен export default defineRun(...)');
+			// Второй экспорт `poll` (add-plugin-service-calls) — только функция: хозяин зовёт его
+			// опросом долгой работы. Проверяем загрузкой собранного run.js (импортов в нём нет).
+			if (/\bpoll\b/.test(runCode)) {
+				const runMod = await import(`${pathToFileURL(path.join(stage, PLUGIN_FILES.run)).href}?check=${Date.now()}`);
+				if ('poll' in runMod && typeof runMod.poll !== 'function') throw new BuildError('run.ts: export poll — только функция (definePoll(...))');
+			}
+		}
+
+		// ── layer.ts → layer.js ─────────────────────────────────────────────────
+		// Слой сцены (add-chart-plugin): один ESM без импортов — его грузят и браузер сайта,
+		// и скрытое окно программы. React слою не нужен.
+		if (hasLayerSrc) {
+			await bundle(ctx, { entryPoints: [src.layer], outfile: path.join(stage, PLUGIN_FILES.layer), sourcemap: devSourcemap(ctx) });
+			const layerCode = await fs.readFile(path.join(stage, PLUGIN_FILES.layer), 'utf8');
+			if (!hasDefaultExport(layerCode)) throw new BuildError('layer.ts: нет export default — нужен модуль слоя { type, create }');
+			files.layer = true;
 		}
 
 		// ── graph.ts → graph.js ─────────────────────────────────────────────────
@@ -519,7 +555,7 @@ export async function buildPluginV2({ root, pluginDir, manifest, buildNumber, ou
 			files.windowCss = true;
 		}
 
-		for (const f of [PLUGIN_FILES.run, PLUGIN_FILES.upgrade, PLUGIN_FILES.graph, PLUGIN_FILES.window]) {
+		for (const f of [PLUGIN_FILES.run, PLUGIN_FILES.upgrade, PLUGIN_FILES.graph, PLUGIN_FILES.window, PLUGIN_FILES.layer]) {
 			const p = path.join(stage, f);
 			if (!(await exists(p))) continue;
 			const imports = findImports(await fs.readFile(p, 'utf8'));
@@ -536,24 +572,26 @@ export async function buildPluginV2({ root, pluginDir, manifest, buildNumber, ou
 			version: line,
 			...(buildNumber === undefined ? {} : { build: buildNumber }),
 			apiVersion: 2,
-			hosts: node.hosts,
-			...(node.platforms ? { platforms: node.platforms } : {}),
+			hosts,
+			...(platforms ? { platforms } : {}),
 			minApp: manifest.minApp ?? DEFAULT_MIN_APP,
-			...(node.colorType ? { colorType: node.colorType } : {}),
+			...(colorType ? { colorType } : {}),
 			...(manifest.description ? { description: manifest.description } : {}),
 			files,
 			...(manifest.window ? { window: manifest.window } : {}),
+			// Метки машины сверх colorType (add-machine-passport); проверка — validateManifestV2.
+			...(manifest.needs !== undefined ? { needs: manifest.needs } : {}),
 		};
 		for (const k of MACHINE_MANIFEST_EXTRAS) if (manifest[k] !== undefined) built[k] = manifest[k];
 
-		const report = validateNodeDescription(node, built);
+		const report = node ? validateNodeDescription(node, built) : { errors: [], warnings: [] };
 		const manifestErrors = validateManifestV2(built);
 		const allErrors = [...manifestErrors, ...report.errors.map((e) => `node.json: ${e}`)];
 		if (allErrors.length) throw new BuildError(allErrors.join('\n'));
 		// Предупреждения — в stderr: stdout выпускного CLI остаётся машинным JSON-отчётом.
 		for (const w of report.warnings) console.error(`   ⚠️  ${w}`);
 
-		await fs.writeFile(path.join(stage, PLUGIN_FILES.node), JSON.stringify(node, null, '\t') + '\n');
+		if (node) await fs.writeFile(path.join(stage, PLUGIN_FILES.node), JSON.stringify(node, null, '\t') + '\n');
 		await fs.writeFile(path.join(stage, PLUGIN_FILES.manifest), JSON.stringify(built, null, '\t') + '\n');
 		// Ресурсы живут в той же stage: outDir подменяется одним rename только после
 		// успешного копирования всех файлов и каталогов.

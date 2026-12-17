@@ -414,6 +414,19 @@ impl StorageApi {
         Ok(r.vault_revision)
     }
 
+    /// Паспорт машины (add-machine-passport): метки, версии программ, железо, итог
+    /// проверки стрима — без путей. Сайт по меткам решает, какие задачи нам давать.
+    pub async fn queue_passport(
+        &self,
+        machine: &MachineRef<'_>,
+        passport: serde_json::Value,
+    ) -> StorageResult<()> {
+        let _: serde_json::Value = self
+            .queue_call("passport", machine, json!({ "passport": passport }))
+            .await?;
+        Ok(())
+    }
+
     /// Взять следующую задачу. `None` — очередь пуста, это норма.
     pub async fn queue_claim(&self, machine: &MachineRef<'_>) -> StorageResult<Option<QueueTask>> {
         let r: QueueClaimResponse = self.queue_call("claim", machine, json!({})).await?;

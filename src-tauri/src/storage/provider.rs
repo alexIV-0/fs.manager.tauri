@@ -104,6 +104,14 @@ impl Provider {
         dispatch!(self, queue_ping(machine))
     }
 
+    pub async fn queue_passport(
+        &self,
+        machine: &MachineRef<'_>,
+        passport: serde_json::Value,
+    ) -> StorageResult<()> {
+        dispatch!(self, queue_passport(machine, passport))
+    }
+
     // ─── Пресеты библиотеки (add-preset-library) ─────────────────────────────
 
     pub async fn presets(&self, op: &PresetsOp) -> StorageResult<PresetHttp> {

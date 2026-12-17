@@ -174,6 +174,15 @@ impl MockApi {
         Ok(0)
     }
 
+    /// Паспорт демо-режим молча принимает: машин у него нет.
+    pub async fn queue_passport(
+        &self,
+        _machine: &super::client::MachineRef<'_>,
+        _passport: serde_json::Value,
+    ) -> StorageResult<()> {
+        Ok(())
+    }
+
     /// Сейфа в демо-режиме нет: все запрошенные сервисы недоступны.
     ///
     /// Не пустой ответ, а именно `unavailable` — пустой означал бы «спросили ни о

@@ -14,6 +14,7 @@ pub mod http_commands;
 pub mod hwaccel_commands;
 pub mod icon_commands;
 pub mod log_archive;
+pub mod passport_commands;
 pub mod plugin_catalog;
 pub mod plugin_catalog_sync;
 pub mod plugin_commands;

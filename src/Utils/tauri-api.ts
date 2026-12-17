@@ -13,6 +13,7 @@ import { UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { installGlobalPolyfills } from '@/PluginAPI/globals';
 import { commands, unwrap } from '@/Utils/specta';
+import type { Passport } from '@/bindings';
 
 // Слушаем события только текущего webview-окна. `listen()` из `@tauri-apps/api/event`
 // по умолчанию использует target { kind: 'Any' } и принимает события emit_to(),
@@ -388,6 +389,20 @@ export const tauriAPI = {
 		const wrapper = () => callback();
 		tauriOn('storage-projects-changed', wrapper);
 		return () => tauriOff('storage-projects-changed', wrapper);
+	},
+
+	/// Паспорт машины поменялся (add-machine-passport): программы, железо, проверка стрима.
+	onMachinePassportChanged: (callback: (passport: Passport) => void) => {
+		const wrapper = (_event: TauriEventArg, data: Passport) => callback(data);
+		tauriOn('machine-passport-changed', wrapper);
+		return () => tauriOff('machine-passport-changed', wrapper);
+	},
+
+	/// Паспорт вписал найденную программу (AE, Moho) в пустой путь — сторы путей перечитать.
+	onProgramPathsChanged: (callback: () => void) => {
+		const wrapper = () => callback();
+		tauriOn('program-paths-changed', wrapper);
+		return () => tauriOff('program-paths-changed', wrapper);
 	},
 
 	/// Ревизия ОБЩИХ СЛОВАРЕЙ на сервере изменилась (типы файлов/нод/данных, маски).

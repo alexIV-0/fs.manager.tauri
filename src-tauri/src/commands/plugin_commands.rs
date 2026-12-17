@@ -21,6 +21,8 @@ pub const SUPPORTED_API_VERSIONS: &[i32] = &[1, 2];
 /// Файлы сборки v2 (`PLUGIN_FILES` договора).
 pub const V2_RUN_FILE: &str = "run.js";
 pub const V2_NODE_FILE: &str = "node.json";
+/// Слой сцены сборки v2 (add-chart-plugin).
+pub const V2_LAYER_FILE: &str = "layer.js";
 
 /// Необязательные файлы сборки v2 (`files` в plugin.json).
 #[derive(Debug, Serialize, Deserialize, Clone, Default, specta::Type)]
@@ -33,6 +35,9 @@ pub struct PluginFilesV2 {
     pub window: Option<bool>,
     #[serde(rename = "windowCss", default, skip_serializing_if = "Option::is_none")]
     pub window_css: Option<bool>,
+    /// Слой сцены `layer.js` (add-chart-plugin): плагин-слой рисует кадр по времени.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer: Option<bool>,
 }
 
 /// Манифест плагина. Один тип на оба формата: у v2 (`PluginManifestV2` договора) нет
@@ -405,6 +410,24 @@ fn normalize_manifest(manifest: &mut PluginManifest) {
     }
 }
 
+/// Плагин-слой (add-chart-plugin): у сборки v2 есть `layer.js` (`files.layer`), но нет
+/// `node.json`. Это не нода обработки: точка входа — `layer.js`, UI ноды нет, тип `layer`.
+/// Грузить его будет плагин «Сцена» (add-stream-runner); здесь — только не ломаться и не
+/// показывать его нодой. Решается по папке: в манифесте ноду не отличить от её отсутствия.
+pub(crate) fn apply_layer_only(manifest: &mut PluginManifest, has_node_file: bool) {
+    let has_layer = manifest
+        .files
+        .as_ref()
+        .and_then(|f| f.layer)
+        .unwrap_or(false);
+    if manifest.api_version < 2 || !has_layer || has_node_file {
+        return;
+    }
+    manifest.main = V2_LAYER_FILE.to_string();
+    manifest.ui = None;
+    manifest.plugin_type = vec!["layer".to_string()];
+}
+
 fn load_plugin_internal(
     state: &mut PluginManagerState,
     plugin_path: &PathBuf,
@@ -418,7 +441,8 @@ fn load_plugin_internal(
     }
 
     let manifest_str = fs::read_to_string(&manifest_path).map_err(|e| e.to_string())?;
-    let manifest = parse_manifest(&manifest_str, api_versions)?;
+    let mut manifest = parse_manifest(&manifest_str, api_versions)?;
+    apply_layer_only(&mut manifest, plugin_path.join(V2_NODE_FILE).exists());
 
     if manifest.main.is_empty() {
         return Err(format!(
@@ -1692,7 +1716,33 @@ mod archive_tests {
 
 #[cfg(test)]
 mod manifest_tests {
-    use super::{check_manifest, normalize_manifest, PluginManifest, SUPPORTED_API_VERSIONS};
+    use super::{apply_layer_only, check_manifest, normalize_manifest, PluginManifest, SUPPORTED_API_VERSIONS};
+
+    /// Плагин-слой (add-chart-plugin): `layer.js` без `node.json` — не нода.
+    const LAYER: &str = r#"{
+        "id": "chart", "name": "Chart", "version": "0.1", "apiVersion": 2,
+        "hosts": ["machine", "site"], "files": { "layer": true }
+    }"#;
+
+    #[test]
+    fn слой_без_ноды_не_нода() {
+        let mut m = разобрать(LAYER);
+        assert!(check_manifest(&m, SUPPORTED_API_VERSIONS, "mac").is_ok());
+        normalize_manifest(&mut m);
+        apply_layer_only(&mut m, false);
+        assert_eq!(m.main, "layer.js");
+        assert!(m.ui.is_none(), "у слоя нет UI ноды");
+        assert_eq!(m.plugin_type, vec!["layer".to_string()]);
+    }
+
+    #[test]
+    fn нода_со_слоем_остаётся_нодой() {
+        let mut m = разобрать(LAYER);
+        normalize_manifest(&mut m);
+        apply_layer_only(&mut m, true);
+        assert_eq!(m.main, "run.js");
+        assert!(m.plugin_type.contains(&"nodeui".to_string()));
+    }
 
     fn разобрать(json: &str) -> PluginManifest {
         serde_json::from_str(json).expect("plugin.json разбирается")

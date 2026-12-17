@@ -1,0 +1,396 @@
+{
+	"_about": "Записано 2026-12-17 (curl, публичные GET без ключей) для случая scripts/plugin-cases/chart.mjs. Свечи — BTC 1h с 2026-12-01T00:00Z, как есть. Списки инструментов урезаны до 2–3 записей и нужных полей; binance.exchangeInfo BREAK-запись и bybit PreLaunch-запись — ручные. Мосбиржа (ISS) с машины владельца не ответила (корпоративный VPN): её ответы — ручные, по документированной форме ISS (columns + data, iss.meta=off).",
+	"binance": {
+		"klines": [
+			[
+				1796083200000,
+				"59612.77000000",
+				"59674.84000000",
+				"59297.13000000",
+				"59529.63000000",
+				"704.51703000",
+				1796086799999,
+				"41899000.37196310",
+				151775,
+				"309.94262000",
+				"18433900.42030710",
+				"0"
+			],
+			[
+				1796086800000,
+				"59529.62000000",
+				"59549.61000000",
+				"59266.66000000",
+				"59397.46000000",
+				"692.00455000",
+				1796090399999,
+				"41128650.66787670",
+				173661,
+				"443.14518000",
+				"26343011.06984940",
+				"0"
+			],
+			[
+				1796090400000,
+				"59397.47000000",
+				"60529.99000000",
+				"59353.24000000",
+				"60229.07000000",
+				"2663.68693000",
+				1796093999999,
+				"160047219.90493930",
+				336303,
+				"1809.80063000",
+				"108674583.61662010",
+				"0"
+			]
+		],
+		"error400": {
+			"code": -1121,
+			"msg": "Invalid symbol."
+		},
+		"exchangeInfo": {
+			"timezone": "UTC",
+			"symbols": [
+				{
+					"symbol": "BTCUSDT",
+					"status": "TRADING",
+					"baseAsset": "BTC",
+					"quoteAsset": "USDT",
+					"isSpotTradingAllowed": true,
+					"permissions": []
+				},
+				{
+					"symbol": "ETHBTC",
+					"status": "TRADING",
+					"baseAsset": "ETH",
+					"quoteAsset": "BTC",
+					"isSpotTradingAllowed": true,
+					"permissions": []
+				},
+				{
+					"symbol": "LUNAUST",
+					"status": "BREAK",
+					"baseAsset": "LUNA",
+					"quoteAsset": "UST",
+					"isSpotTradingAllowed": true,
+					"permissions": []
+				}
+			]
+		}
+	},
+	"coinbase": {
+		"candles": [
+			[
+				1796090400,
+				59270.5,
+				60473.98,
+				59316.1,
+				60154.46,
+				1216.35591145
+			],
+			[
+				1796086800,
+				59188.94,
+				59467.17,
+				59454.9,
+				59316.1,
+				235.63455935
+			],
+			[
+				1796083200,
+				59218.25,
+				59600.62,
+				59539.81,
+				59454.9,
+				478.25089333
+			]
+		],
+		"error404": {
+			"message": "NotFound"
+		},
+		"products": [
+			{
+				"id": "BTC-USD",
+				"base_currency": "BTC",
+				"quote_currency": "USD",
+				"display_name": "BTC-USD",
+				"status": "online",
+				"trading_disabled": false
+			},
+			{
+				"id": "ETH-EUR",
+				"base_currency": "ETH",
+				"quote_currency": "EUR",
+				"display_name": "ETH-EUR",
+				"status": "online",
+				"trading_disabled": false
+			},
+			{
+				"id": "CGLD-GBP",
+				"base_currency": "CGLD",
+				"quote_currency": "GBP",
+				"display_name": "CGLD-GBP",
+				"status": "delisted",
+				"trading_disabled": true
+			}
+		]
+	},
+	"bybit": {
+		"kline": {
+			"retCode": 0,
+			"retMsg": "OK",
+			"result": {
+				"category": "spot",
+				"symbol": "BTCUSDT",
+				"list": [
+					[
+						"1796090400000",
+						"59396.6",
+						"60538.4",
+						"59355.3",
+						"60230",
+						"1183.20355",
+						"71210032.80437198"
+					],
+					[
+						"1796086800000",
+						"59527.7",
+						"59546.5",
+						"59264.2",
+						"59396.6",
+						"542.626726",
+						"32239134.42906279"
+					],
+					[
+						"1796083200000",
+						"59613.1",
+						"59675",
+						"59300",
+						"59527.7",
+						"671.393461",
+						"39929844.87626449"
+					]
+				]
+			},
+			"retExtInfo": {},
+			"time": 1797513968261
+		},
+		"error": {
+			"retCode": 10001,
+			"retMsg": "Not supported symbols",
+			"result": {},
+			"retExtInfo": {},
+			"time": 1797513969647
+		},
+		"instruments": {
+			"retCode": 0,
+			"retMsg": "OK",
+			"result": {
+				"category": "spot",
+				"list": [
+					{
+						"symbol": "BTCUSDT",
+						"baseCoin": "BTC",
+						"quoteCoin": "USDT",
+						"status": "Trading"
+					},
+					{
+						"symbol": "ETHUSDT",
+						"baseCoin": "ETH",
+						"quoteCoin": "USDT",
+						"status": "Trading"
+					},
+					{
+						"symbol": "NEWUSDT",
+						"baseCoin": "NEW",
+						"quoteCoin": "USDT",
+						"status": "PreLaunch"
+					}
+				]
+			},
+			"retExtInfo": {},
+			"time": 1797513968261
+		}
+	},
+	"okx": {
+		"candles": {
+			"code": "0",
+			"data": [
+				[
+					"1796090400000",
+					"59392.8",
+					"60527",
+					"59345.7",
+					"60226.6",
+					"940.76155747",
+					"56625541.394084636",
+					"56625541.394084636",
+					"1"
+				],
+				[
+					"1796086800000",
+					"59524.6",
+					"59545.8",
+					"59268.9",
+					"59392.8",
+					"324.32734583",
+					"19263941.086252705",
+					"19263941.086252705",
+					"1"
+				],
+				[
+					"1796083200000",
+					"59616",
+					"59674.1",
+					"59298.8",
+					"59528.5",
+					"234.85444796",
+					"13966193.265229402",
+					"13966193.265229402",
+					"1"
+				]
+			],
+			"msg": ""
+		},
+		"error": {
+			"code": "51001",
+			"data": [],
+			"msg": "Instrument ID, Instrument ID code, or Spread ID doesn't exist."
+		},
+		"instruments": {
+			"code": "0",
+			"msg": "",
+			"data": [
+				{
+					"instId": "BTC-USDT",
+					"instType": "SPOT",
+					"baseCcy": "BTC",
+					"quoteCcy": "USDT",
+					"state": "live"
+				},
+				{
+					"instId": "ETH-USDT",
+					"instType": "SPOT",
+					"baseCcy": "ETH",
+					"quoteCcy": "USDT",
+					"state": "live"
+				},
+				{
+					"instId": "USDT-BRL1",
+					"instType": "SPOT",
+					"baseCcy": "USDT",
+					"quoteCcy": "BRL1",
+					"state": "preopen"
+				}
+			]
+		}
+	},
+	"moex": {
+		"securitiesTQBR": {
+			"securities": {
+				"columns": [
+					"SECID",
+					"BOARDID",
+					"SHORTNAME",
+					"PREVPRICE",
+					"LOTSIZE",
+					"STATUS",
+					"SECNAME"
+				],
+				"data": [
+					[
+						"SBER",
+						"TQBR",
+						"Сбербанк",
+						300.5,
+						10,
+						"A",
+						"Сбербанк России ПАО ао"
+					],
+					[
+						"GAZP",
+						"TQBR",
+						"ГАЗПРОМ ао",
+						130.1,
+						10,
+						"A",
+						"\"Газпром\" (ПАО) ао"
+					],
+					[
+						"OLDX",
+						"TQBR",
+						"Старая",
+						null,
+						1,
+						"N",
+						"Не торгуется"
+					]
+				]
+			}
+		},
+		"securitiesSNDX": {
+			"securities": {
+				"columns": [
+					"SECID",
+					"BOARDID",
+					"NAME",
+					"DECIMALS",
+					"SHORTNAME"
+				],
+				"data": [
+					[
+						"IMOEX",
+						"SNDX",
+						"Индекс МосБиржи",
+						2,
+						"Индекс МосБиржи"
+					],
+					[
+						"RTSI",
+						"SNDX",
+						"Индекс РТС",
+						2,
+						"Индекс РТС"
+					]
+				]
+			}
+		},
+		"candles": {
+			"candles": {
+				"columns": [
+					"open",
+					"close",
+					"high",
+					"low",
+					"value",
+					"volume",
+					"begin",
+					"end"
+				],
+				"data": [
+					[
+						300.1,
+						301.5,
+						302,
+						299.8,
+						123456789.5,
+						410000,
+						"2026-12-01 10:00:00",
+						"2026-12-01 10:59:59"
+					],
+					[
+						301.5,
+						300.9,
+						301.9,
+						300.2,
+						98765432.1,
+						328000,
+						"2026-12-01 11:00:00",
+						"2026-12-01 11:59:59"
+					]
+				]
+			}
+		}
+	}
+}

@@ -6,6 +6,7 @@ import { FolderOpen } from 'lucide-react';
 import { CustomUserSettings } from '../CustomUserSettings';
 import { LocalOnlyNote, SettingsSyncRow } from '../SettingsSyncRow';
 import { FfmpegDownloadSection, WhisperModelsSection, TgServerSection, FontsSection } from './DepsDownloadPanel';
+import { MachinePassportSection } from '@/MAIN_WIN/passport/MachinePassportSection';
 
 export default function TabPaths() {
 	const pathPattern = pathPattern_store();
@@ -36,6 +37,7 @@ export default function TabPaths() {
 	return (
 		<>
 			<SettingsSyncRow />
+			<MachinePassportSection />
 			<CustomUserSettings title={pathText} store={pathPattern} options={[...filePathNamePattern]} />
 			<LocalOnlyNote why='пути к ffmpeg / After Effects у каждой машины свои' />
 			<CustomUserSettings

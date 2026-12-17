@@ -1,3 +1,5 @@
+import { COLOR_TYPE_LABEL } from '@kit/plugin/contract';
+
 // Общие типы настроек — используются и в main, и в renderer.
 
 export interface ProcessingSettings {
@@ -152,14 +154,12 @@ export const COLORTYPE_TO_POOL: Record<string, string> = {
 // Куда падают ноды без явного пула и с неизвестным colorType — безопасный (НЕ безлимитный) пул.
 export const FALLBACK_POOL = 'helpers';
 
-// Типы, требующие исполняемый файл (путь в programPaths.json).
-// Показываем статус в UI ресурсных пулов.
-export const COLOR_TYPE_REQUIRES_EXECUTABLE: Record<string, string> = {
-	afterEffect: 'afterEffect',
-	moho: 'moho',
-	ffmpeg: 'ffmpeg',
-	ffprobe: 'ffprobe',
-};
+// Типы, требующие исполняемый файл (путь в programPaths.json; ключ пути = colorType).
+// Показываем статус в UI ресурсных пулов. Какие это типы — решает договор плагина
+// (`COLOR_TYPE_LABEL`, add-machine-passport): та же таблица даёт метки паспорта машины.
+export const COLOR_TYPE_REQUIRES_EXECUTABLE: Record<string, string> = Object.fromEntries(
+	Object.keys(COLOR_TYPE_LABEL).map((colorType) => [colorType, colorType]),
+);
 
 // Системные типы — всегда присутствуют после rescan, ffplay исключён.
 export const COLOR_TYPE_SYSTEM: string[] = ['afterEffect', 'moho', 'ffmpeg', 'ffprobe', 'ai', 'helpers', 'main', 'posting'];

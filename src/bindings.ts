@@ -1037,17 +1037,17 @@ async depsWhisperModelsDir() : Promise<Result<string, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async depsListWhisperModels() : Promise<Result<WhisperModel[], string>> {
+async depsListWhisperModels(dir: string | null) : Promise<Result<WhisperModel[], string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("deps_list_whisper_models") };
+    return { status: "ok", data: await TAURI_INVOKE("deps_list_whisper_models", { dir }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
 },
-async depsDownloadWhisperModel(filename: string) : Promise<Result<string, string>> {
+async depsDownloadWhisperModel(filename: string, dir: string | null) : Promise<Result<string, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("deps_download_whisper_model", { filename }) };
+    return { status: "ok", data: await TAURI_INVOKE("deps_download_whisper_model", { filename, dir }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1059,9 +1059,9 @@ async depsDownloadWhisperModel(filename: string) : Promise<Result<string, string
  * папку руками. Заодно подчищаем `.part` того же имени: недокачанный огрызок
  * места занимает столько же, а в списке не виден вовсе.
  */
-async depsDeleteWhisperModel(filename: string) : Promise<Result<null, string>> {
+async depsDeleteWhisperModel(filename: string, dir: string | null) : Promise<Result<null, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("deps_delete_whisper_model", { filename }) };
+    return { status: "ok", data: await TAURI_INVOKE("deps_delete_whisper_model", { filename, dir }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -2841,6 +2841,35 @@ async ffmpegHwProbe(force: boolean | null) : Promise<Result<HwCaps, string>> {
 }
 },
 /**
+ * Текущий паспорт; `None` — ещё не собран (MAIN_WIN зовёт `refresh` после загрузки).
+ */
+async machinePassportGet() : Promise<Passport | null> {
+    return await TAURI_INVOKE("machine_passport_get");
+},
+/**
+ * Найти программы и модели заново, собрать железо. Проверку стрима не гоняет —
+ * её итог берётся из кеша, а нужна ли новая, говорит `streamNeeded`.
+ */
+async machinePassportRefresh(input: RefreshInput) : Promise<Result<Passport, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("machine_passport_refresh", { input }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Проверка стрима. Без `force` — только если нужна. Зовёт MAIN_WIN в простое.
+ */
+async machinePassportStreamCheck(force: boolean | null) : Promise<Result<Passport, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("machine_passport_stream_check", { force }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Расширенная версия read_media_preview: для видео запускает ffmpeg и возвращает кадр.
  * Если ffmpeg не найден — возвращает пустую строку.
  */
@@ -3177,6 +3206,32 @@ temp_script_path?: string | null }
  * установщика или никакой (только ручные/0.3/dev).
  */
 export type ActiveSetSource = "current" | "starter" | "none"
+/**
+ * Что нашлось по одной программе (или по моделям whisper).
+ */
+export type AppInfo = { 
+/**
+ * Метка ставится: найдено, версия не ниже порога, проверка прошла.
+ */
+ok: boolean; version: string | null; 
+/**
+ * Почему метки нет — для окна и для сайта.
+ */
+reason: string | null; 
+/**
+ * Путь на этой машине. Только для окна настроек — на сайт не уходит.
+ */
+path: string | null; 
+/**
+ * Откуда путь: `settings` — вписан человеком, `autofilled` — найден и вписан
+ * паспортом, `system` — найден системным поиском (ffmpeg). Только окно.
+ */
+source: string | null; 
+/**
+ * Модели whisper: сколько файлов в папке.
+ */
+models: number | null }
+export type Apps = { ae: AppInfo | null; moho: AppInfo | null; ffmpeg: AppInfo | null; whisper: AppInfo | null }
 export type ArchiveDay = { date: string; items: number; bytes: number }
 /**
  * Одна строка листинга по ФАЙЛОВОМУ пути — то, чем колонки рисуют зеркало.
@@ -3511,6 +3566,19 @@ export type FolderAggregate =
 "error"
 export type FolderBadge = { aggregate: FolderAggregate; files: number; bytes: number; localFiles: number; localBytes: number }
 export type FontInfo = { name: string; path: string; loadable: boolean }
+export type Hardware = { 
+/**
+ * `mac` | `win` | `linux` — как `PluginPlatform`.
+ */
+os: string; osVersion: string | null; cpu: string | null; 
+/**
+ * Физические ядра (если не узнать — логические).
+ */
+cores: number | null; ramGb: number | null; gpu: string | null; 
+/**
+ * Свободно на диске с рабочей папкой (или домашней).
+ */
+diskFreeGb: number | null }
 export type HttpDownloadArgs = { url: string; dest: string; headers?: ([string, string])[] | null; 
 /**
  * ID ноды — если передан, прогресс скачивания шлётся как processing-event
@@ -3644,6 +3712,23 @@ reason: string }
  * сайт неизвестный ключ игнорирует, старая программа его не шлёт.
  */
 export type OutFileByNode = { nodeId: string; path: string }
+export type Passport = { schema: number; labels: string[]; apps: Apps; hardware: Hardware; 
+/**
+ * Итог проверки стрима; `None` — ещё не проверяли.
+ */
+stream: StreamCheck | null; 
+/**
+ * Версия программы.
+ */
+app: string; scannedAt: string; 
+/**
+ * Проверку стрима надо (пере)провести: итога нет или сменился ключ кеша.
+ */
+streamNeeded: boolean; 
+/**
+ * Проверка стрима идёт прямо сейчас.
+ */
+streamRunning: boolean }
 /**
  * Ответ на «что это за путь» БЕЗ скачивания.
  * 
@@ -3768,7 +3853,11 @@ pluginsRevision: string | null; builds: PluginBuildStatus[] }
 /**
  * Необязательные файлы сборки v2 (`files` в plugin.json).
  */
-export type PluginFilesV2 = { upgrade?: boolean | null; graph?: boolean | null; window?: boolean | null; windowCss?: boolean | null }
+export type PluginFilesV2 = { upgrade?: boolean | null; graph?: boolean | null; window?: boolean | null; windowCss?: boolean | null; 
+/**
+ * Слой сцены `layer.js` (add-chart-plugin): плагин-слой рисует кадр по времени.
+ */
+layer?: boolean | null }
 export type PluginInfo = { id: string; version: string; name: string; description: string; type: string[]; hasUI: boolean; path: string; manifest: PluginManifest; uiType: string | null; cost: string; costUnit: string }
 /**
  * Манифест плагина. Один тип на оба формата: у v2 (`PluginManifestV2` договора) нет
@@ -3982,6 +4071,18 @@ pluginSet?: number | null; attempts?: number; maxAttempts?: number;
  * До какого момента задача числится за этой машиной.
  */
 leaseExpiresAt?: string | null }
+/**
+ * Аргументы `refresh`: то, что знает только фронт (localStorage MAIN_WIN).
+ */
+export type RefreshInput = { 
+/**
+ * Папка моделей whisper из «Путей» (`folderPath.whisper[0]`).
+ */
+whisperDir: string | null; 
+/**
+ * Локальная рабочая папка — по ней считается свободное место.
+ */
+workDir: string | null }
 /**
  * Клиент — верхний уровень иерархии. Живёт только в Postgres:
  * в раскладке ключей R2 его нет, поэтому переименование бесплатно.
@@ -4216,6 +4317,11 @@ watching: boolean;
  */
 pendingUploads: number }
 export type StorageSyncReport = { pages: number; upserted: number; deleted: number; skipped: number; rebootstrapped: boolean; cursor: number }
+export type StreamCheck = { ok: boolean; 
+/**
+ * Во сколько раз кодирование быстрее реального времени.
+ */
+speed: number | null; encoder: string | null; checkedAt: string | null; reason: string | null }
 /**
  * Прямой ребёнок папки с ГЛУБОКИМИ итогами по своему поддереву.
  */

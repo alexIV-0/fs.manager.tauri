@@ -48,7 +48,9 @@ export default async function elementFromArrayCase(t) {
 		expectEqual(`${where}: вход по ссылке`, [input?.ref, input?.list, input?.type], [true, true, 'file']);
 		expectEqual(`${where}: текст — поле со связью и именем файла`, [text?.kind, text?.input, text?.fromFile], ['text', true, 'name']);
 		expectEqual(`${where}: число перед «Случайными»`, [count?.inlineBefore, count?.showIf, count?.min, count?.max, count?.default], ['ddm', { param: 'ddm', in: ['Random'] }, 1, 100, 1]);
-		expectEqual(`${where}: режимы`, ddm?.options.map((o) => o.value), ['All', 'First', 'Last', 'Except First', 'Except Last', 'Random', 'Shuffle']);
+		expectEqual(`${where}: режимы`, ddm?.options.map((o) => o.value), ['All', 'First', 'Last', 'Except First', 'Except Last', 'Random', 'Shuffle', 'Index']);
+		const index = v3.node.fields.find((f) => f.id === 'index');
+		expectEqual(`${where}: номер «Конкретного» — со связью, с 0, в строке «Что взять»`, [index?.kind, index?.input, index?.min, index?.default, index?.format, index?.inlineBefore, index?.showIf], ['number', true, 0, 0, 'integer', 'ddm', { param: 'ddm', in: ['Index'] }]);
 		expectEqual(`${where}: подпись по числу`, ddm?.options.find((o) => o.value === 'Random')?.countLabel, { one: { ru: 'Случайный', en: 'Random' }, many: { ru: 'Случайных', en: 'Random' } });
 		expectEqual(`${where}: нет прежних «nameText» и входа «textInFName»`, [v3.node.fields.some((f) => f.id === 'nameText'), v3.node.inputs.map((p) => p.id)], [false, ['inputFile']]);
 	}
@@ -228,6 +230,27 @@ export default async function elementFromArrayCase(t) {
 		expectEqual(`${where}: машина — файлы не читаются`, [got.error, got.output?.length, got.calls.getInfo, got.calls.ffmpeg], [null, 2, [], []]);
 	}
 
+	// ── «Конкретный»: номер с 0, связью от «Числа» (add-number-pick-plugins) ─────────
+	{
+		const files = ['/m/bg0.png', '/m/bg1.png', '/m/bg2.png', '/m/bg3.png', '/m/bg4.png'];
+		const pick = (index, imported = {}) =>
+			harness.machineRun(t, { node: v3.node, run: v3.run, execObj: { fileType: '', textInFName: '', excludeText: false, ddm: 'Index', index, import: { inputFile: files, ...imported } } });
+		expectEqual(`${where}: «Конкретный» 0 — первый`, (await pick(0)).output, ['/m/bg0.png']);
+		expectEqual(`${where}: «Конкретный» 4 — последний`, (await pick(4)).output, ['/m/bg4.png']);
+		expectEqual(`${where}: «Конкретный» — связь «3» перекрывает поле`, (await pick(0, { index: ['3'] })).output, ['/m/bg3.png']);
+		expectEqual(`${where}: «Конкретный» — связь «abc»`, (await pick(0, { index: ['abc'] })).error, '[elementFromArray] Номер должен быть целым числом от 0');
+		expectEqual(`${where}: «Конкретный» — за концом`, (await pick(5)).error, '[elementFromArray] Номер 5, а в списке 5 (номера с 0 по 4)');
+		expectEqual(`${where}: «Конкретный» — после фильтра по виду`, (await harness.machineRun(t, { node: v3.node, run: v3.run, execObj: { fileType: 'video', ddm: 'Index', index: 1, import: { inputFile: list } } })).output, ['/m/Promo_final.MOV']);
+		const number = await harness.loadV2(t, 'numberValue', '0.1');
+		if (!number) fail(where, 'нет сборки numberValue@0.1 — цепочка «Число» → «Конкретный» не проверена');
+		else {
+			const n = await harness.machineRun(t, { node: number.node, run: number.run, execObj: { mode: 'fixed', value: 2, import: { set: files } } });
+			expectEqual(`${where}: «Число» 2 → «Конкретный» → третий`, [n.output, (await pick(0, { index: n.output })).output], [['2'], ['/m/bg2.png']]);
+		}
+		const { ctx } = await harness.siteCtx(t, { label: (p) => (p === '/s/b.png' ? 'Город' : null) });
+		expectEqual(`${where}: сайт — «Конкретный» тем же путём-ссылкой`, await v3.run({ inputs: { inputFile: ['/s/a.png', '/s/b.png'] }, params: { fileType: '', textInFName: '', excludeText: false, ddm: 'Index', index: 1 } }, ctx), { files: ['/s/b.png'] });
+	}
+
 	// ── NODE_WIN: переходник и кнопка «Обновить» ─────────────────────────────────
 	{
 		const adapter = await loadTs('src/Utils/pluginNodeV2.ts', `${ID}-pluginNodeV2`);
@@ -242,6 +265,7 @@ export default async function elementFromArrayCase(t) {
 			'excludeText:checkbox',
 			'ddm:ddm',
 			'count:slider',
+			'index:slider',
 		]);
 		const accepted = props.textInFName.acceptedTypes ?? [];
 		expectEqual(`${where}: NODE_WIN — поле текста принимает текст и файлы`, [props.textInFName.isInput, ['string', 'video', 'audio', 'image', 'files'].every((x) => accepted.includes(x))], [true, true]);
@@ -255,7 +279,8 @@ export default async function elementFromArrayCase(t) {
 		expectEqual(`${where}: NODE_WIN — подпись «Random» по числу`, props.ddm.controlProps.optionCountLabels, { Random: { one: 'Random', many: 'Random' } });
 		const layout = adapter.inlineLayout(ui3.data.properties);
 		expectEqual(`${where}: NODE_WIN — раскладка строк`, [layout.rows.map((p) => p.id), [...layout.inlineOf].map(([k, v]) => [k, v.map((p) => p.id)])], [
-			['inputFile', 'fileType', 'textInFName', 'excludeText', 'ddm'],
+			// Номер со связью — своей строкой: в программе у поля в строке выбора нет ручки.
+			['inputFile', 'fileType', 'textInFName', 'excludeText', 'ddm', 'index'],
 			[['ddm', ['count']]],
 		]);
 		const ru = { one: 'Случайный', many: 'Случайных' };

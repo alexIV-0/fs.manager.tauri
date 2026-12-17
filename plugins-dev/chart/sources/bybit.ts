@@ -1,0 +1,107 @@
+// Bybit, спот (проверено 2026-12-17: без ключа, CORS открыт).
+//   инструменты — /v5/market/instruments-info?category=spot (status Trading; курсор страниц —
+//     nextPageCursor, у спота обычно пуст);
+//   история — /v5/market/kline: до 1000 свечей, НОВЫЕ ПЕРВЫМИ, из `[start, end]` — самые поздние,
+//     поэтому окно ровно 1000 интервалов; ошибки — retCode ≠ 0 при ответе 200;
+//   поток — wss://stream.bybit.com/v5/public/spot, тема kline.<код>.<символ>, пинг раз в 20 с.
+
+import { ChartSourceError, candleOf, errorDetail, getJson } from '../net';
+import type { Candle, ChartInstrumentInfo } from '../types';
+import { CRYPTO_GROUPS, codeOf, isRecord, needSpotGroup, parseJson, sortInstruments, windowOf } from './common';
+import type { ChartSource } from './types';
+
+const REF = { id: 'bybit', title: 'Bybit' };
+const API = 'https://api.bybit.com/v5';
+const WS = 'wss://stream.bybit.com/v5/public/spot';
+const PER_PAGE = 1000;
+
+const CODES: Readonly<Record<string, string>> = {
+	'1m': '1',
+	'3m': '3',
+	'5m': '5',
+	'15m': '15',
+	'30m': '30',
+	'1h': '60',
+	'2h': '120',
+	'4h': '240',
+	'6h': '360',
+	'12h': '720',
+	'1d': 'D',
+	'1w': 'W',
+	'1M': 'M',
+};
+
+/** `result` ответа; retCode ≠ 0 — ошибка источника с его текстом. */
+function resultOf(body: unknown, what: string): Record<string, unknown> {
+	if (!isRecord(body)) throw new ChartSourceError(REF, `непонятный ответ на ${what}`);
+	if (body.retCode !== 0) throw new ChartSourceError(REF, errorDetail(body) || `ошибка ${String(body.retCode)}`);
+	if (!isRecord(body.result)) throw new ChartSourceError(REF, `непонятный ответ на ${what}`);
+	return body.result;
+}
+
+function parseRows(rows: unknown): Candle[] {
+	const out: Candle[] = [];
+	if (!Array.isArray(rows)) return out;
+	for (const row of rows) {
+		// [start, open, high, low, close, volume, turnover]
+		if (Array.isArray(row)) {
+			const c = candleOf(row[0], row[1], row[2], row[3], row[4], row[5]);
+			if (c) out.push(c);
+		}
+	}
+	return out;
+}
+
+export const bybit: ChartSource = {
+	...REF,
+	intervals: Object.keys(CODES),
+	pageDelayMs: 0,
+	roundTheClock: true,
+	pollMs: 5_000,
+	groups: async () => CRYPTO_GROUPS,
+	async instruments(group, env) {
+		needSpotGroup(REF, group);
+		const out: ChartInstrumentInfo[] = [];
+		let cursor = '';
+		for (let pageNo = 0; pageNo < 20; pageNo++) {
+			const url = `${API}/market/instruments-info?category=spot${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
+			const result = resultOf(await getJson(REF, url, env), 'список инструментов');
+			const list = Array.isArray(result.list) ? result.list : [];
+			for (const s of list) {
+				if (isRecord(s) && s.status === 'Trading' && typeof s.symbol === 'string') {
+					out.push({ symbol: s.symbol, title: `${String(s.baseCoin ?? '')} / ${String(s.quoteCoin ?? '')}` });
+				}
+			}
+			cursor = typeof result.nextPageCursor === 'string' ? result.nextPageCursor : '';
+			if (!cursor) break;
+		}
+		return sortInstruments(out);
+	},
+	firstCursor: (from) => from,
+	async page(req, env) {
+		const code = codeOf(REF, CODES, req.interval);
+		const w = windowOf(req, PER_PAGE);
+		const url = `${API}/market/kline?category=spot&symbol=${encodeURIComponent(req.symbol)}&interval=${code}&start=${w.start}&end=${w.endExclusive - 1}&limit=${PER_PAGE}`;
+		const result = resultOf(await getJson(REF, url, env), 'запрос свечей');
+		return { candles: parseRows(result.list), next: w.next };
+	},
+	stream(symbol, interval) {
+		const topic = `kline.${codeOf(REF, CODES, interval)}.${symbol}`;
+		return {
+			url: WS,
+			subscribe: [JSON.stringify({ op: 'subscribe', args: [topic] })],
+			ping: { everyMs: 20_000, message: JSON.stringify({ op: 'ping' }) },
+			parse(data) {
+				const msg = parseJson(data);
+				if (!isRecord(msg) || msg.topic !== topic || !Array.isArray(msg.data)) return null;
+				const candles: Candle[] = [];
+				for (const k of msg.data) {
+					if (!isRecord(k)) continue;
+					const c = candleOf(k.start, k.open, k.high, k.low, k.close, k.volume);
+					if (c) candles.push(c);
+				}
+				return candles.length ? { mode: 'replace', candles } : null;
+			},
+		};
+	},
+};

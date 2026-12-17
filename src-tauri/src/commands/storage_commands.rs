@@ -175,6 +175,8 @@ pub async fn storage_connect(
     // интерфейс, а скачанное префетчем остаётся «только в облаке».
     state.set_app(app.clone());
     remember_mode(&app, false);
+    // Сайт мог смениться (другой адрес или токен) — паспорт машины отправить заново.
+    crate::passport::mark_undelivered();
     crate::storage::daemon::start(app.clone());
     Ok(StorageStatus {
         configured: true,

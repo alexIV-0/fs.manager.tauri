@@ -359,7 +359,7 @@ fn cache_key(ffmpeg: &Path, version: &str) -> String {
     format!("{}|{}", ffmpeg.to_string_lossy(), version)
 }
 
-fn probe_blocking(
+pub(crate) fn probe_blocking(
     app: &tauri::AppHandle,
     ffmpeg_path: &str,
     force: bool,

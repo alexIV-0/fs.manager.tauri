@@ -13,7 +13,8 @@
 //      наоборот); пусто — фильтра нет. Связь в поле разбирает хозяин: файл — его имя без
 //      расширения, текст — как есть;
 //   3. из оставшихся — все, первый, последний, кроме первого или последнего, «count» случайных
-//      без повторов, все вперемешку.
+//      без повторов, все вперемешку, «Конкретный» — один с номером «index» (с 0). Номер за
+//      концом списка или не целое ≥ 0 — ошибка (add-number-pick-plugins).
 // Отличия от 0.2:
 //   - вход «inputFile» по ссылке: на сайте файлы списка не скачиваются, выбранные уходят дальше
 //     теми же элементами (с подписью и связью с библиотекой); в программе — как и было, пути;
@@ -59,6 +60,12 @@ function countOf(value: unknown): number {
 	const n = Math.round(Number(value));
 	if (!Number.isFinite(n)) return COUNT_MIN;
 	return Math.min(COUNT_MAX, Math.max(COUNT_MIN, n));
+}
+
+/** Номер «Конкретного»: целое ≥ 0 числом или строкой (связь на машине приходит строкой, если не число). */
+function indexOf(value: unknown): number | undefined {
+	const n = typeof value === 'number' ? value : typeof value === 'string' && value.trim() !== '' ? Number(value.trim()) : NaN;
+	return Number.isInteger(n) && n >= 0 ? n : undefined;
 }
 
 /** Перемешать копию (Фишер — Йетс): каждый файл — не больше одного раза. */
@@ -117,11 +124,18 @@ export default defineRun<typeof node>(async ({ inputs, params }, ctx) => {
 		case 'Shuffle':
 			finalFile = shuffle(filtered);
 			break;
+		case 'Index': {
+			const index = indexOf(params.index);
+			if (index === undefined) throw new Error('[elementFromArray] Номер должен быть целым числом от 0');
+			if (index >= filtered.length) throw new Error(`[elementFromArray] Номер ${index}, а в списке ${filtered.length} (номера с 0 по ${Math.max(0, filtered.length - 1)})`);
+			finalFile = [filtered[index]];
+			break;
+		}
 		default:
 			finalFile = filtered.slice();
 	}
 
-	ctx.progress(mode === 'Random' ? `${mode} ${count}` : mode);
+	ctx.progress(mode === 'Random' ? `${mode} ${count}` : mode === 'Index' ? `${mode} ${indexOf(params.index) ?? ''}` : mode);
 	ctx.log('info', `Filter: type=${fileType || '—'}, text=${words.length ? words.join(' | ') : '—'}${exclude ? ' (except)' : ''}, ${mode}${mode === 'Random' ? ` ${count}` : ''}`);
 	ctx.log('info', `Result:\n${finalFile.join('\n')}`);
 	return { files: finalFile };

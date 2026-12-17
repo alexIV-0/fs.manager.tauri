@@ -17,13 +17,16 @@ export const PLUGIN_FILES = {
 	graph: 'graph.js',
 	window: 'window.js',
 	windowCss: 'window.css',
+	layer: 'layer.js',
 };
 
-/** Необязательные файлы сборки — ключи `files` в plugin.json. */
-export const OPTIONAL_FILES = ['upgrade', 'graph', 'window', 'windowCss'];
+/** Необязательные файлы сборки — ключи `files` в plugin.json. `layer` — плагин-слой (add-chart-plugin). */
+export const OPTIONAL_FILES = ['upgrade', 'graph', 'window', 'windowCss', 'layer'];
 
 export const HOSTS = ['machine', 'site'];
 export const PLATFORMS = ['mac', 'win', 'linux'];
+/** Как MACHINE_LABELS в contract.ts: метки паспорта машины (add-machine-passport). */
+export const MACHINE_LABELS = ['ffmpeg', 'ae', 'moho', 'whisper', 'stream'];
 export const PORT_TYPES = ['image', 'video', 'audio', 'text', 'json', 'file', 'path', 'timecode', 'title', 'folder', 'all'];
 export const FIELD_KINDS = ['text', 'textarea', 'number', 'slider', 'select', 'segmented', 'checkbox', 'color', 'font', 'tags', 'timecode', 'range', 'saveTo', 'path', 'window'];
 export const CUSTOM_INPUT_KINDS = ['link', 'text', 'number', 'range', 'checkbox', 'timecode', 'timeRange', 'jsonPath'];
@@ -38,7 +41,7 @@ export const MACHINE_MANIFEST_EXTRAS = ['cost', 'costUnit', 'resourcePool'];
 /** minApp по умолчанию (add-plugin-catalog, решение 4): сборщик пишет его явно. */
 export const DEFAULT_MIN_APP = '0.4.0';
 
-const MANIFEST_KEYS = ['id', 'name', 'version', 'build', 'hash', 'apiVersion', 'hosts', 'platforms', 'minApp', 'colorType', 'description', 'files', 'window'];
+const MANIFEST_KEYS = ['id', 'name', 'version', 'build', 'hash', 'apiVersion', 'hosts', 'platforms', 'minApp', 'colorType', 'description', 'files', 'window', 'needs'];
 const NODE_KEYS = ['id', 'line', 'title', 'description', 'colorType', 'isFinal', 'hosts', 'platforms', 'inputs', 'outputs', 'fields', 'customInputs'];
 const PORT_KEYS = ['id', 'type', 'label', 'required', 'list', 'repeat', 'typeFrom', 'ref'];
 const CUSTOM_INPUT_KEYS = ['id', 'label', 'hint', 'kinds', 'defaultType', 'sourceField'];
@@ -454,6 +457,8 @@ export function validateManifestV2(m) {
 	if (m.apiVersion !== API_VERSION) errors.push(`plugin.json: apiVersion ${m.apiVersion}, ждём ${API_VERSION}`);
 	if (!Array.isArray(m.hosts) || m.hosts.length === 0 || !m.hosts.every((h) => HOSTS.includes(h))) errors.push(`plugin.json: hosts — непустой список из ${HOSTS.join('|')}`);
 	if (m.platforms !== undefined && (!Array.isArray(m.platforms) || m.platforms.length === 0 || !m.platforms.every((p) => PLATFORMS.includes(p)))) errors.push(`plugin.json: platforms из ${PLATFORMS.join('|')}`);
+	// needs — только то, чего не говорит colorType (COLOR_TYPE_LABEL договора): модели whisper у ноды `ai`.
+	if (m.needs !== undefined && (!Array.isArray(m.needs) || m.needs.length === 0 || !m.needs.every((l) => MACHINE_LABELS.includes(l)))) errors.push(`plugin.json: needs — непустой список меток из ${MACHINE_LABELS.join('|')}`);
 	for (const k of ['minApp', 'colorType', 'description', 'hash']) if (m[k] !== undefined && typeof m[k] !== 'string') errors.push(`plugin.json: «${k}» — строка`);
 	// version — линия и у выпущенной сборки; номер назначенной каталогом сборки — build.
 	if (m.build !== undefined && (!Number.isSafeInteger(m.build) || m.build < 1)) errors.push('plugin.json: build — положительное целое');

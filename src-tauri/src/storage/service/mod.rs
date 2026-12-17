@@ -994,6 +994,19 @@ impl StorageService {
             .map_err(|e| e.to_string())
     }
 
+    /// Отправить паспорт машины. Ошибка — с видом: демон повторяет только сетевые.
+    pub async fn queue_passport(
+        &self,
+        passport: serde_json::Value,
+    ) -> Result<(), super::types::StorageError> {
+        let p = self
+            .require_provider()
+            .map_err(super::types::StorageError::NotConfigured)?;
+        let (uuid, hostname) = self.machine();
+        p.queue_passport(&super::client::MachineRef { uuid, hostname }, passport)
+            .await
+    }
+
     // ─── Пресеты библиотеки (add-preset-library) ─────────────────────────────
 
     /// Операция API пресетов от имени токена программы. Токен остаётся здесь: окно получает

@@ -188,10 +188,18 @@ export function WhisperModelsSection() {
 	const whisperEntry = folderEntries.find((e) => e.name === 'whisper');
 	const connectedDir = whisperEntry?.path?.[0] ?? '';
 
-	const refreshList = () => commands.depsListWhisperModels().then((r) => setModels(unwrap(r))).catch(() => {});
+	// Модели живут в подключённой папке (её можно держать на другом диске); не подключена —
+	// в папке программы, и после первой скачанной модели она подключается сама.
+	const targetDir = connectedDir.trim() || null;
+	const refreshList = () => commands.depsListWhisperModels(targetDir).then((r) => setModels(unwrap(r))).catch(() => {});
 
+	// Сменили подключённую папку — список «скачано/нет» уже про другую папку.
 	useEffect(() => {
 		refreshList();
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [targetDir]);
+
+	useEffect(() => {
 		commands.depsWhisperModelsDir().then((r) => setDir(unwrap(r))).catch(() => {});
 		// Один слушатель на все модели: прогресс роутится по payload.id (= filename).
 		const un = listen<DepsProgress>('deps-progress', (e) => {
@@ -205,7 +213,7 @@ export function WhisperModelsSection() {
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, []);
 
-	const isConnected = !!dir && connectedDir === dir;
+	const isConnected = !!connectedDir.trim();
 
 	const handleConnect = () => {
 		if (dir) connectPath(folderPath_store, 'whisper', dir);
@@ -222,11 +230,10 @@ export function WhisperModelsSection() {
 		try {
 			// unwrap ОБЯЗАТЕЛЕН: команды specta при ошибке Rust не бросают, а возвращают
 			// { status:"error" } — без unwrap ошибка проглатывалась и модель «молча» не качалась.
-			unwrap(await commands.depsDownloadWhisperModel(m.filename));
-			// Папку подключаем только при УСПЕШНОМ скачивании (первой же модели достаточно).
-			if (dir && folderPath_store.getState().patternStore.find((e) => e.name === 'whisper')?.path?.[0] !== dir) {
-				connectPath(folderPath_store, 'whisper', dir);
-			}
+			unwrap(await commands.depsDownloadWhisperModel(m.filename, targetDir));
+			// Качали в папку программы (своей не было) — подключаем её, но только при УСПЕШНОМ
+			// скачивании. Подключённую папку не трогаем: модель уже легла в неё.
+			if (!targetDir && dir) connectPath(folderPath_store, 'whisper', dir);
 			await refreshList();
 		} catch (e) {
 			setErrorByFile((er) => ({ ...er, [m.filename]: e instanceof Error ? e.message : String(e) }));
@@ -253,7 +260,7 @@ export function WhisperModelsSection() {
 			return n;
 		});
 		try {
-			unwrap(await commands.depsDeleteWhisperModel(m.filename));
+			unwrap(await commands.depsDeleteWhisperModel(m.filename, targetDir));
 			await refreshList();
 		} catch (e) {
 			setErrorByFile((er) => ({ ...er, [m.filename]: e instanceof Error ? e.message : String(e) }));
@@ -282,7 +289,7 @@ export function WhisperModelsSection() {
 	return (
 		<div className='px-2 pb-2'>
 			<div className='mb-2 flex flex-wrap items-center gap-2'>
-				<span className='text-xs text-ws-3'>Папка моделей: {dir || '…'}</span>
+				<span className='text-xs text-ws-3'>Папка моделей: {connectedDir.trim() || dir || '…'}</span>
 				{dir && !isConnected && (
 					<Button variant='ghost' size='sm' onClick={handleConnect} className={LINK_BUTTON}>
 						<FolderInput />

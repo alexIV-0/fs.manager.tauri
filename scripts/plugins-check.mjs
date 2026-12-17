@@ -26,6 +26,7 @@ import {
 	HOSTS,
 	OPTIONAL_FILES,
 	PLATFORMS,
+	MACHINE_LABELS,
 	PLUGIN_FILES,
 	PORT_TYPES,
 	findImports,
@@ -127,6 +128,77 @@ function windowCssErrors(css) {
 	return [...new Set(errors)];
 }
 
+/**
+ * Поддельный 2D-контекст: записывает вызовы методов и присваивания свойств. Холста в Node
+ * нет, а проверить, что слой рисует и рисует одинаково для одного `t`, этого хватает.
+ */
+function recordingContext() {
+	const calls = [];
+	const state = {};
+	const target = {
+		canvas: { width: 1920, height: 1080 },
+		measureText: (text) => ({ width: String(text).length * 7, actualBoundingBoxAscent: 9, actualBoundingBoxDescent: 3 }),
+		createLinearGradient: (...args) => { calls.push(['createLinearGradient', ...args]); return { addColorStop: (...a) => calls.push(['addColorStop', ...a]) }; },
+		createRadialGradient: (...args) => { calls.push(['createRadialGradient', ...args]); return { addColorStop: (...a) => calls.push(['addColorStop', ...a]) }; },
+		getLineDash: () => [],
+	};
+	const ctx = new Proxy(target, {
+		get(t, key) {
+			if (key in t) return t[key];
+			if (key in state) return state[key];
+			return (...args) => { calls.push([String(key), ...args.map((a) => (typeof a === 'number' ? Math.round(a * 1000) / 1000 : a))]); };
+		},
+		set(_t, key, value) {
+			state[key] = value;
+			calls.push(['=' + String(key), value]);
+			return true;
+		},
+	});
+	return { ctx, calls };
+}
+
+/** Окружение слоя без сети: проверка не ходит в интернет. */
+function offlineLayerEnv() {
+	return {
+		host: 'site',
+		live: false,
+		fetch: async () => ({ ok: false, status: 0, text: async () => '' }),
+		log: () => {},
+		signal: new AbortController().signal,
+	};
+}
+
+async function checkLayerBuild(where, file, manifest) {
+	const at = `${where}/${PLUGIN_FILES.layer}`;
+	const code = await fs.readFile(file, 'utf8');
+	const imports = findImports(code);
+	if (imports.length) return fail(at, `импорты в сборке: ${imports.join(', ')}`);
+	ok();
+	let mod;
+	try {
+		mod = await import(pathToFileURL(file).href + `?check=${Date.now()}`);
+	} catch (e) {
+		return fail(at, `не импортируется: ${e.message}`);
+	}
+	const layer = mod.default;
+	if (!layer || typeof layer.create !== 'function' || typeof layer.type !== 'string') return fail(at, 'export default — не модуль слоя { type, create }');
+	if (layer.type !== manifest.id) fail(at, `type «${layer.type}» ≠ id «${manifest.id}»`);
+	// Пустые настройки и сеть без ответа: слой обязан создаться и нарисовать кадр, не падая.
+	try {
+		const instance = await layer.create({}, offlineLayerEnv());
+		const frame = { t: 1.5, now: 0, width: 1920, height: 1080, pixelRatio: 1 };
+		const a = recordingContext();
+		const b = recordingContext();
+		instance.draw(a.ctx, frame);
+		instance.draw(b.ctx, frame);
+		if (JSON.stringify(a.calls) !== JSON.stringify(b.calls)) fail(at, 'один и тот же t рисуется по-разному — кадр должен зависеть только от времени и данных');
+		else ok();
+		instance.dispose?.();
+	} catch (e) {
+		fail(at, `create/draw с пустыми настройками упал: ${e.message}`);
+	}
+}
+
 try {
 	// ── 1. Зеркало договора ────────────────────────────────────────────────────
 	{
@@ -143,6 +215,7 @@ try {
 		const contract = await loadTs('kit/plugin/contract.ts', 'contract');
 		expectEqual(`${where}: PLUGIN_API_VERSION`, contract.PLUGIN_API_VERSION, API_VERSION);
 		expectEqual(`${where}: PLUGIN_FILES`, contract.PLUGIN_FILES, PLUGIN_FILES);
+		expectEqual(`${where}: MACHINE_LABELS`, [...contract.MACHINE_LABELS], MACHINE_LABELS);
 	}
 
 	const adapter = await loadTs('src/Utils/pluginNodeV2.ts', 'pluginNodeV2');
@@ -169,7 +242,9 @@ try {
 
 		// files ↔ файлы; copyAssets — разрешённые дополнительные вершины каталога.
 		const present = new Set(await fs.readdir(dir));
-		const expected = new Set([PLUGIN_FILES.manifest, PLUGIN_FILES.node, PLUGIN_FILES.run]);
+		// Плагин-слой (add-chart-plugin): `layer.js` без `node.json`/`run.js`.
+		const layerOnly = manifest.files?.layer === true && !present.has(PLUGIN_FILES.node) && !present.has(PLUGIN_FILES.run);
+		const expected = new Set(layerOnly ? [PLUGIN_FILES.manifest] : [PLUGIN_FILES.manifest, PLUGIN_FILES.node, PLUGIN_FILES.run]);
 		let declaredAssets = [];
 		const sourceDir = path.join(root, 'plugins-dev', manifest.id);
 		const sourceManifest = path.join(sourceDir, 'plugin.json');
@@ -192,15 +267,20 @@ try {
 
 		// node.json
 		let node = null;
-		try {
-			node = JSON.parse(await fs.readFile(path.join(dir, PLUGIN_FILES.node), 'utf8'));
-			const report = validateNodeDescription(node, manifest);
-			for (const e of report.errors) fail(`${where}/node.json`, e);
-			for (const w of report.warnings) notes.push(`${where}/node.json: ${w}`);
-			if (!report.errors.length) ok();
-		} catch (e) {
-			fail(`${where}/node.json`, `не читается: ${e.message}`);
+		if (!layerOnly) {
+			try {
+				node = JSON.parse(await fs.readFile(path.join(dir, PLUGIN_FILES.node), 'utf8'));
+				const report = validateNodeDescription(node, manifest);
+				for (const e of report.errors) fail(`${where}/node.json`, e);
+				for (const w of report.warnings) notes.push(`${where}/node.json: ${w}`);
+				if (!report.errors.length) ok();
+			} catch (e) {
+				fail(`${where}/node.json`, `не читается: ${e.message}`);
+			}
 		}
+
+		// layer.js — без импортов, модуль слоя на месте, кадр детерминирован.
+		if (present.has(PLUGIN_FILES.layer)) await checkLayerBuild(where, path.join(dir, PLUGIN_FILES.layer), manifest);
 
 		// run.js, node.js, graph.js — без импортов; экспорты на месте
 		for (const [key, file] of [['run', PLUGIN_FILES.run], ['upgrade', PLUGIN_FILES.upgrade], ['graph', PLUGIN_FILES.graph]]) {
@@ -670,6 +750,63 @@ try {
 		if (symlinkError.includes('symlink')) ok();
 		else fail('самопроверка copyAssets', `symlink не отклонён: ${symlinkError || 'сборка прошла'}`);
 		expectEqual('самопроверка copyAssets: старая сборка цела после отказа', await fs.readFile(path.join(oldOut, 'run.js'), 'utf8'), 'old-build\n');
+
+		// ── Плагин-слой (add-chart-plugin): только layer.ts, правило состава, детерминизм ──
+		const layerSource = (body) => `export default { type: 'layerFixture', async create() { return { draw(ctx, f) { ${body} } }; } };\n`;
+		const makeLayer = async (dir, files) => {
+			await fs.mkdir(dir, { recursive: true });
+			for (const [name, text] of Object.entries(files)) await fs.writeFile(path.join(dir, name), text);
+			return { id: 'layerFixture', name: 'Layer fixture', version: '0.1', apiVersion: 2 };
+		};
+		{
+			const layerRoot = path.join(tmp, 'layer-only-root');
+			const layerDir = path.join(tmp, 'layer-only-plugin');
+			const m = await makeLayer(layerDir, { 'layer.ts': layerSource('ctx.fillRect(0, 0, f.width * (f.t / 10), f.height);') });
+			const built = await buildPluginV2({ root: layerRoot, pluginDir: layerDir, manifest: m });
+			const out = new Set(await fs.readdir(built.outDir));
+			expectEqual('самопроверка слоя: только слой — есть layer.js', out.has('layer.js'), true);
+			expectEqual('самопроверка слоя: только слой — нет node.json и run.js', out.has('node.json') || out.has('run.js'), false);
+			const bm = JSON.parse(await fs.readFile(path.join(built.outDir, 'plugin.json'), 'utf8'));
+			expectEqual('самопроверка слоя: files.layer', bm.files?.layer, true);
+			expectEqual('самопроверка слоя: хозяева по умолчанию — оба', [...bm.hosts].sort(), ['machine', 'site']);
+			for (const e of validateManifestV2(bm)) fail('самопроверка слоя: plugin.json', e);
+			const errorsBefore = errors.length;
+			await checkLayerBuild('самопроверка слоя', path.join(built.outDir, 'layer.js'), bm);
+			expectEqual('самопроверка слоя: детерминированный слой проходит проверку', errors.length, errorsBefore);
+			// Хеш зависит от layer.js.
+			await fs.writeFile(path.join(layerDir, 'layer.ts'), layerSource('ctx.fillRect(1, 0, f.width * (f.t / 10), f.height);'));
+			const rebuilt = await buildPluginV2({ root: layerRoot, pluginDir: layerDir, manifest: m });
+			if (rebuilt.hash !== built.hash) ok();
+			else fail('самопроверка слоя', 'хеш сборки не изменился после правки layer.ts');
+		}
+		{
+			const randomRoot = path.join(tmp, 'layer-random-root');
+			const randomDir = path.join(tmp, 'layer-random-plugin');
+			const m = await makeLayer(randomDir, { 'layer.ts': layerSource('ctx.fillRect(Math.random(), 0, 1, 1);') });
+			const built = await buildPluginV2({ root: randomRoot, pluginDir: randomDir, manifest: m });
+			const before = errors.length;
+			await checkLayerBuild('самопроверка слоя (случайный)', path.join(built.outDir, 'layer.js'), JSON.parse(await fs.readFile(path.join(built.outDir, 'plugin.json'), 'utf8')));
+			if (errors.length > before) {
+				errors.length = before; // ожидаемая ошибка — проверка её поймала
+				ok();
+			} else fail('самопроверка слоя', 'слой с Math.random() прошёл проверку детерминизма');
+		}
+		for (const [label, files, needle] of [
+			['ни ноды, ни слоя', { 'README.md': 'x' }, 'ни ноды'],
+			['node.ts без run.ts', { 'node.ts': "export default { hosts: ['machine'], title: 'x', inputs: [], outputs: [], fields: [] };\n" }, 'нет run.ts'],
+			['window.tsx у слоя', { 'layer.ts': layerSource(''), 'window.tsx': 'export default function W() { return null; }\n' }, 'части ноды'],
+		]) {
+			const dir = path.join(tmp, `layer-bad-${label.replace(/[^a-z]/gi, '')}-${Math.random().toString(36).slice(2, 7)}`);
+			const m = await makeLayer(dir, files);
+			let message = '';
+			try {
+				await buildPluginV2({ root: path.join(dir, '..', path.basename(dir) + '-root'), pluginDir: dir, manifest: m });
+			} catch (e) {
+				message = e instanceof Error ? e.message : String(e);
+			}
+			if (message.includes(needle)) ok();
+			else fail(`самопроверка слоя: ${label}`, `ждали ошибку «${needle}», получили: ${message || 'сборка прошла'}`);
+		}
 	}
 
 	// ── 3. kit: условия показа и имя файла ─────────────────────────────────────

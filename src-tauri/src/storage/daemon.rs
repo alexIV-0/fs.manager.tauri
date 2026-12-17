@@ -192,6 +192,22 @@ pub fn start(app: tauri::AppHandle) {
                     }
                     Err(e) => eprintln!("[storage] ping очереди: {e}"),
                 }
+                // Паспорт машины (add-machine-passport) — на том же такте: при
+                // подключении, при изменении и повтором после сбоя сети. Отказ сайта
+                // (старый сайт не знает действие) повтором не лечится — запоминаем
+                // этот вид паспорта как отправленный, следующая попытка — при изменении.
+                if let Some((payload, text)) = crate::passport::pending_site_payload() {
+                    match svc.queue_passport(payload).await {
+                        Ok(()) => crate::passport::mark_delivered(text),
+                        Err(crate::storage::types::StorageError::Network(e)) => {
+                            eprintln!("[storage] паспорт машины (повторим): {e}")
+                        }
+                        Err(e) => {
+                            eprintln!("[storage] паспорт машины: сайт не принял — {e}");
+                            crate::passport::mark_delivered(text);
+                        }
+                    }
+                }
                 // Недошедшие работы плагинов повторяем тем же отчётом: сайт дедуплицирует
                 // по taskId/runId и номеру работы, а файл секретов не содержит.
                 if let Err(e) =

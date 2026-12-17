@@ -2,6 +2,7 @@
 
 mod commands;
 mod machine;
+mod passport;
 mod redact;
 mod storage;
 
@@ -11,7 +12,7 @@ use commands::settings_commands::AppSettingsState;
 use commands::{
     account_commands::*, ae_commands::*, deps_commands::*, diag_log::*, dialog_commands::*,
     docs_commands::*, exec_commands::*, ffmpeg_commands::*, fs_commands::*, http_commands::*,
-    hwaccel_commands::*, log_archive::*, plugin_commands::*, preset_commands::*,
+    hwaccel_commands::*, log_archive::*, passport_commands::*, plugin_commands::*, preset_commands::*,
     preview_commands::*, processing_commands::*, settings_commands::*, storage_commands::*,
     tg_commands::*, vault_commands::*, vk_auth_commands::*, watch_commands::*, window_commands::*,
     window_state::*, youtube_auth_commands::*, youtube_upload_commands::*,
@@ -321,6 +322,10 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         ffmpeg_exec_with_progress,
         // Проба аппаратного ускорения: что умеет ИМЕННО ЭТА машина (не сборка).
         ffmpeg_hw_probe,
+        // Паспорт машины (add-machine-passport): что стоит на машине и что она тянет.
+        machine_passport_get,
+        machine_passport_refresh,
+        machine_passport_stream_check,
         read_media_preview_with_ffmpeg,
         http_fetch,
         http_upload,

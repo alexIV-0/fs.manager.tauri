@@ -7,5 +7,6 @@
 	"copyAssets": ["whisper"],
 	"cost": "0",
 	"costUnit": "run",
-	"resourcePool": "local"
+	"resourcePool": "local",
+	"needs": ["whisper"]
 }

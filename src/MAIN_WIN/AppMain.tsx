@@ -8,6 +8,7 @@ import { usePosting_store } from '@/Store/Processing/usePosting_store';
 import { startWorker, stopWorkerNow, stopWorkerSoft } from '@/PROCESSING/remoteWorker/runner';
 import { useWorkerAvailable } from '@/PROCESSING/remoteWorker/useWorkerAvailable';
 import { useWorker_store } from '@/Store/Processing/useWorker_store';
+import { startMachinePassport } from './passport/machinePassport';
 import { commands } from '@/Utils/specta';
 import { setActiveFolders_store } from '@/Store/MainWin/activeFolder_store';
 import { isScanningStore } from '@/Store/MainWin/isScaning_store';
@@ -254,6 +255,13 @@ export default function AppMain() {
 		typeOfFile_store.getState();
 		typeOfNodes_store.getState();
 	}, []);
+
+	// Паспорт машины (add-machine-passport): что стоит на машине и тянет ли она стрим.
+	// После загрузки плагинов — не соперничать со стартом; проверка стрима — только в простое.
+	useEffect(() => {
+		if (!pluginsLoaded) return;
+		return startMachinePassport();
+	}, [pluginsLoaded]);
 
 	// 🔥 пока плагины не загрузились, не рендерим интерфейс
 	if (!pluginsLoaded) {

@@ -7,7 +7,7 @@ use std::sync::Mutex;
 // ==================== PATH RESOLUTION ====================
 
 /// Ищет бинарник в стандартных местах и PATH (системный фолбэк).
-fn find_binary(name: &str) -> String {
+pub(crate) fn find_binary(name: &str) -> String {
     #[cfg(target_os = "macos")]
     let candidates = vec![
         format!("/usr/local/bin/{}", name),
@@ -48,26 +48,29 @@ fn find_binary(name: &str) -> String {
     name.to_string()
 }
 
+/// Первый непустой путь программы `name` в `programPaths.json` (формат — список
+/// `{ name, path: [...] }`). `None` — путь не задан.
+pub(crate) fn program_path_from(paths: &serde_json::Value, name: &str) -> Option<String> {
+    paths
+        .as_array()?
+        .iter()
+        .find(|entry| entry.get("name").and_then(|v| v.as_str()) == Some(name))?
+        .get("path")?
+        .as_array()?
+        .first()?
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
 /// Возвращает путь к программе: сначала из настроек пользователя, затем системный поиск.
 pub(crate) fn resolve_program_path(
     name: &str,
     state: &tauri::State<Mutex<AppSettingsState>>,
 ) -> String {
     if let Ok(guard) = state.lock() {
-        if let Some(arr) = guard.program_paths.as_array() {
-            for entry in arr {
-                if entry.get("name").and_then(|v| v.as_str()) == Some(name) {
-                    if let Some(paths) = entry.get("path").and_then(|v| v.as_array()) {
-                        if let Some(first) = paths.first() {
-                            if let Some(s) = first.as_str() {
-                                if !s.is_empty() {
-                                    return s.to_string();
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+        if let Some(found) = program_path_from(&guard.program_paths, name) {
+            return found;
         }
     }
     find_binary(name)

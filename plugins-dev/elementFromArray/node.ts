@@ -10,7 +10,10 @@
 //        вход с тем же id, а чипы — поле «nameText»: upgrade склеивает чипы в строку, связь
 //        старого графа переходит на поле (тот же id);
 //   «Что взять» — режимы 0.2 плюс «Все, перемешать», у «Случайные» — число перед выбором
-//        («[ 3 ] [Случайных ▾]», поле «count» с `inlineBefore`).
+//        («[ 3 ] [Случайных ▾]», поле «count» с `inlineBefore`);
+//   «Конкретный» (add-number-pick-plugins, решение владельца 2026-12-17) — элемент с номером
+//        «index» (с 0, как в массиве); у номера вход: номер может прийти от «Числа» (numberValue).
+//        Новый вариант и поле не меняют прежние настройки — линия та же.
 
 import type { RunParams } from '../../kit/plugin/contract';
 import { defineNode } from '../../kit/plugin/define';
@@ -24,10 +27,12 @@ const MODES: readonly (readonly [string, string, string])[] = [
 	['Except Last', 'Все, кроме последнего', 'All but last'],
 	['Random', 'Случайные', 'Random'],
 	['Shuffle', 'Все, перемешать', 'All, shuffled'],
+	['Index', 'Конкретный', 'Specific'],
 ];
 
 const DEFAULT_MODE = 'All';
 const RANDOM = 'Random';
+const INDEX = 'Index';
 
 /** Сколько случайных — как `count` у «Отбора»: целое 1…100 (те же границы — в run.ts). */
 const COUNT_MIN = 1;
@@ -84,8 +89,8 @@ export default defineNode({
 			kind: 'select',
 			label: { ru: 'Что взять', en: 'What to take' },
 			hint: {
-				ru: 'Что отдать из файлов, оставшихся после фильтров по виду и тексту. «Случайные» — без повторов, число — перед выбором.',
-				en: 'What to give from the files left after the filters. Random — without repeats, the number is before the choice.',
+				ru: 'Что отдать из файлов, оставшихся после фильтров по виду и тексту. «Случайные» — без повторов, число — перед выбором. «Конкретный» — файл с этим номером, считая с 0; номер может прийти связью, например от «Числа».',
+				en: 'What to give from the files left after the filters. Random — without repeats, the number is before the choice. Specific — the file with this number, counting from 0; the number can come by a link, e.g. from “Number”.',
 			},
 			default: DEFAULT_MODE,
 			options: MODES.map(([value, ru, en]) =>
@@ -106,6 +111,23 @@ export default defineNode({
 			format: 'integer',
 			showIf: { param: 'ddm', in: [RANDOM] },
 			inlineBefore: 'ddm',
+		},
+		// Номер «Конкретного» — в той же строке, со связью: «[ 0 ] [Конкретный ▾]».
+		{
+			id: 'index',
+			kind: 'number',
+			label: { ru: 'Номер', en: 'Number' },
+			hint: {
+				ru: 'Какой файл взять, считая с 0 (первый — 0). Сюда подключается «Число». Номер за концом списка — нода остановится с ошибкой.',
+				en: 'Which file to take, counting from 0 (the first is 0). Connect “Number” here. A number past the end of the list stops the node with an error.',
+			},
+			default: 0,
+			min: 0,
+			step: 1,
+			format: 'integer',
+			showIf: { param: 'ddm', in: [INDEX] },
+			inlineBefore: 'ddm',
+			input: true,
 		},
 	],
 });

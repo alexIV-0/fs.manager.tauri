@@ -203,7 +203,8 @@ export const PluginSortableListItem: React.FC<SortableListItemProps> = ({
 								variant='outline'
 								className={cn('h-[1.125rem] px-1.5 py-0 text-[0.65rem] font-normal text-ws-2', !plugin.enabled && 'opacity-60')}
 							>
-								{t}
+								{/* Плагин-слой (add-chart-plugin): не нода, рисует слой сцены. */}
+								{t === 'layer' ? 'слой' : t}
 							</Badge>
 						))}
 					</div>

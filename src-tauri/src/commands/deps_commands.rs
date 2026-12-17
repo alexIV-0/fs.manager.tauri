@@ -116,6 +116,21 @@ fn models_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// Куда смотреть и качать модели: подключённая папка «whisper» из «Путей» (например, на
+/// другом диске — модели весят гигабайты), а если её нет — папка программы. Подключённой
+/// папки может ещё не быть на диске: человек выбрал пустую — заводим.
+fn target_models_dir(app: &tauri::AppHandle, dir: Option<String>) -> Result<PathBuf, String> {
+    match dir.map(|d| d.trim().to_string()).filter(|d| !d.is_empty()) {
+        Some(d) => {
+            let path = PathBuf::from(d);
+            std::fs::create_dir_all(&path)
+                .map_err(|e| format!("папка моделей {}: {}", path.display(), e))?;
+            Ok(path)
+        }
+        None => models_dir(app),
+    }
+}
+
 /// Папка шрифтов приложения: `app_data/fonts`.
 ///
 /// Заводится сама на любой машине — это и есть ответ на «на второй машине нужного
@@ -950,8 +965,11 @@ pub fn deps_whisper_models_dir(app: tauri::AppHandle) -> Result<String, String> 
 
 #[tauri::command]
 #[specta::specta]
-pub fn deps_list_whisper_models(app: tauri::AppHandle) -> Result<Vec<WhisperModel>, String> {
-    let dir = models_dir(&app)?;
+pub fn deps_list_whisper_models(
+    app: tauri::AppHandle,
+    dir: Option<String>,
+) -> Result<Vec<WhisperModel>, String> {
+    let dir = target_models_dir(&app, dir)?;
     let existing: HashSet<String> = std::fs::read_dir(&dir)
         .map(|rd| {
             rd.filter_map(|e| e.ok())
@@ -983,10 +1001,11 @@ pub fn deps_list_whisper_models(app: tauri::AppHandle) -> Result<Vec<WhisperMode
 pub async fn deps_download_whisper_model(
     app: tauri::AppHandle,
     filename: String,
+    dir: Option<String>,
 ) -> Result<String, String> {
     check_model_filename(&filename)?;
 
-    let dir = models_dir(&app)?;
+    let dir = target_models_dir(&app, dir)?;
     let dest = dir.join(&filename);
     // Качаем во временный .part, затем атомарно переименовываем — чтобы прерванная
     // загрузка не выглядела как готовая модель.
@@ -1033,10 +1052,14 @@ pub async fn deps_download_whisper_model(
 /// места занимает столько же, а в списке не виден вовсе.
 #[tauri::command]
 #[specta::specta]
-pub fn deps_delete_whisper_model(app: tauri::AppHandle, filename: String) -> Result<(), String> {
+pub fn deps_delete_whisper_model(
+    app: tauri::AppHandle,
+    filename: String,
+    dir: Option<String>,
+) -> Result<(), String> {
     check_model_filename(&filename)?;
 
-    let dir = models_dir(&app)?;
+    let dir = target_models_dir(&app, dir)?;
     let path = dir.join(&filename);
     if path.exists() {
         std::fs::remove_file(&path).map_err(|e| format!("удаление {}: {}", filename, e))?;
