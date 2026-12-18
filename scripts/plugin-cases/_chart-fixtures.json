@@ -1,5 +1,5 @@
 {
-	"_about": "Записано 2026-12-17 (curl, публичные GET без ключей) для случая scripts/plugin-cases/chart.mjs. Свечи — BTC 1h с 2026-12-01T00:00Z, как есть. Списки инструментов урезаны до 2–3 записей и нужных полей; binance.exchangeInfo BREAK-запись и bybit PreLaunch-запись — ручные. Мосбиржа (ISS) с машины владельца не ответила (корпоративный VPN): её ответы — ручные, по документированной форме ISS (columns + data, iss.meta=off).",
+	"_about": "Записано 2026-12-17 (curl, публичные GET без ключей) для случая scripts/plugin-cases/chart.mjs. Свечи — BTC 1h с 2026-12-01T00:00Z, как есть. Списки инструментов урезаны до 2–3 записей и нужных полей; binance.exchangeInfo BREAK-запись и bybit PreLaunch-запись — ручные. Мосбиржа (ISS) с машины владельца не ответила (корпоративный VPN): её ответы — ручные, по документированной форме ISS (columns + data, iss.meta=off). 2026-12-17 (доработка): шаги цены — tickSize/priceFilter.tickSize/tickSz/quote_increment по живым ответам бирж (BTCUSDT 0.01, ETHBTC 0.00001, SHIBUSDT 0.00000001, Bybit BTCUSDT 0.1 и ETHUSDT 0.01, OKX BTC-USDT 0.1 и ETH-USDT 0.01, Coinbase 0.01); у Мосбиржи DECIMALS и MINSTEP — ручные (ISS снова не ответила). 2026-12-17 (вторая проверка): moex.securitiesCETS — живой ответ ISS (CETS, securities, iss.only=securities), урезанный до 29 строк и нужных колонок: курсы TOD/TOM, свопы, _SPT, _TMS, _STS, фьючерс _FWD/_LTV, металлы, SECID старого вида.",
 	"binance": {
 		"klines": [
 			[
@@ -58,7 +58,15 @@
 					"baseAsset": "BTC",
 					"quoteAsset": "USDT",
 					"isSpotTradingAllowed": true,
-					"permissions": []
+					"permissions": [],
+					"filters": [
+						{
+							"filterType": "PRICE_FILTER",
+							"minPrice": "0.01000000",
+							"maxPrice": "1000000.00000000",
+							"tickSize": "0.01000000"
+						}
+					]
 				},
 				{
 					"symbol": "ETHBTC",
@@ -66,7 +74,31 @@
 					"baseAsset": "ETH",
 					"quoteAsset": "BTC",
 					"isSpotTradingAllowed": true,
-					"permissions": []
+					"permissions": [],
+					"filters": [
+						{
+							"filterType": "PRICE_FILTER",
+							"minPrice": "0.00001000",
+							"maxPrice": "922327.00000000",
+							"tickSize": "0.00001000"
+						}
+					]
+				},
+				{
+					"symbol": "SHIBUSDT",
+					"status": "TRADING",
+					"baseAsset": "SHIB",
+					"quoteAsset": "USDT",
+					"isSpotTradingAllowed": true,
+					"permissions": [],
+					"filters": [
+						{
+							"filterType": "PRICE_FILTER",
+							"minPrice": "0.00000001",
+							"maxPrice": "1.00000000",
+							"tickSize": "0.00000001"
+						}
+					]
 				},
 				{
 					"symbol": "LUNAUST",
@@ -74,7 +106,15 @@
 					"baseAsset": "LUNA",
 					"quoteAsset": "UST",
 					"isSpotTradingAllowed": true,
-					"permissions": []
+					"permissions": [],
+					"filters": [
+						{
+							"filterType": "PRICE_FILTER",
+							"minPrice": "0.00000100",
+							"maxPrice": "1000000.00000000",
+							"tickSize": "0.00000100"
+						}
+					]
 				}
 			]
 		}
@@ -116,7 +156,8 @@
 				"quote_currency": "USD",
 				"display_name": "BTC-USD",
 				"status": "online",
-				"trading_disabled": false
+				"trading_disabled": false,
+				"quote_increment": "0.01"
 			},
 			{
 				"id": "ETH-EUR",
@@ -124,7 +165,8 @@
 				"quote_currency": "EUR",
 				"display_name": "ETH-EUR",
 				"status": "online",
-				"trading_disabled": false
+				"trading_disabled": false,
+				"quote_increment": "0.01"
 			},
 			{
 				"id": "CGLD-GBP",
@@ -132,7 +174,8 @@
 				"quote_currency": "GBP",
 				"display_name": "CGLD-GBP",
 				"status": "delisted",
-				"trading_disabled": true
+				"trading_disabled": true,
+				"quote_increment": "0.01"
 			}
 		]
 	},
@@ -193,19 +236,28 @@
 						"symbol": "BTCUSDT",
 						"baseCoin": "BTC",
 						"quoteCoin": "USDT",
-						"status": "Trading"
+						"status": "Trading",
+						"priceFilter": {
+							"tickSize": "0.1"
+						}
 					},
 					{
 						"symbol": "ETHUSDT",
 						"baseCoin": "ETH",
 						"quoteCoin": "USDT",
-						"status": "Trading"
+						"status": "Trading",
+						"priceFilter": {
+							"tickSize": "0.01"
+						}
 					},
 					{
 						"symbol": "NEWUSDT",
 						"baseCoin": "NEW",
 						"quoteCoin": "USDT",
-						"status": "PreLaunch"
+						"status": "PreLaunch",
+						"priceFilter": {
+							"tickSize": "0.0001"
+						}
 					}
 				]
 			},
@@ -267,21 +319,24 @@
 					"instType": "SPOT",
 					"baseCcy": "BTC",
 					"quoteCcy": "USDT",
-					"state": "live"
+					"state": "live",
+					"tickSz": "0.1"
 				},
 				{
 					"instId": "ETH-USDT",
 					"instType": "SPOT",
 					"baseCcy": "ETH",
 					"quoteCcy": "USDT",
-					"state": "live"
+					"state": "live",
+					"tickSz": "0.01"
 				},
 				{
 					"instId": "USDT-BRL1",
 					"instType": "SPOT",
 					"baseCcy": "USDT",
 					"quoteCcy": "BRL1",
-					"state": "preopen"
+					"state": "preopen",
+					"tickSz": "0.001"
 				}
 			]
 		}
@@ -294,9 +349,11 @@
 					"BOARDID",
 					"SHORTNAME",
 					"PREVPRICE",
+					"DECIMALS",
 					"LOTSIZE",
 					"STATUS",
-					"SECNAME"
+					"SECNAME",
+					"MINSTEP"
 				],
 				"data": [
 					[
@@ -304,27 +361,33 @@
 						"TQBR",
 						"Сбербанк",
 						300.5,
+						2,
 						10,
 						"A",
-						"Сбербанк России ПАО ао"
+						"Сбербанк России ПАО ао",
+						0.01
 					],
 					[
 						"GAZP",
 						"TQBR",
 						"ГАЗПРОМ ао",
 						130.1,
+						2,
 						10,
 						"A",
-						"\"Газпром\" (ПАО) ао"
+						"\"Газпром\" (ПАО) ао",
+						0.01
 					],
 					[
 						"OLDX",
 						"TQBR",
 						"Старая",
 						null,
+						null,
 						1,
 						"N",
-						"Не торгуется"
+						"Не торгуется",
+						null
 					]
 				]
 			}
@@ -388,6 +451,312 @@
 						328000,
 						"2026-12-01 11:00:00",
 						"2026-12-01 11:59:59"
+					]
+				]
+			}
+		},
+		"securitiesCETS": {
+			"securities": {
+				"columns": [
+					"SECID",
+					"BOARDID",
+					"SHORTNAME",
+					"DECIMALS",
+					"MINSTEP",
+					"SECNAME",
+					"STATUS",
+					"LATNAME"
+				],
+				"data": [
+					[
+						"CNY000000TOD",
+						"CETS",
+						"CNYRUB_TOD",
+						5,
+						0.0005,
+						"CNY/RUB_TOD - CNY/РУБ",
+						"A",
+						"CNY/RUB_TOD - CNY/RUB"
+					],
+					[
+						"CNYRUB_FWD",
+						"CETS",
+						"CNYRUB_LTV",
+						5,
+						0.00001,
+						"CNYRUB_LTV - CNY/РУБ",
+						"A",
+						"CNY/RUB_LTV - CNY/RUB"
+					],
+					[
+						"CNYRUB_TOM",
+						"CETS",
+						"CNYRUB_TOM",
+						5,
+						0.0005,
+						"CNY/RUB_TOM - CNY/РУБ",
+						"A",
+						"CNY/RUB_TOM - CNY/RUB"
+					],
+					[
+						"CNYRUB_TOM1D",
+						"CETS",
+						"CNY_TOMSPT",
+						5,
+						0.00001,
+						"CNY_TOMSPT СВОП CNY/РУБ",
+						"A",
+						"TOM_1D SWAP CNY/RUB"
+					],
+					[
+						"CNYRUB_TOM3M",
+						"CETS",
+						"CNY_TOM3M",
+						5,
+						0.00001,
+						"TOM_3M СВОП CNY/РУБ",
+						"A",
+						"TOM_3M SWAP CNY/RUB"
+					],
+					[
+						"EUR000TODTOM",
+						"CETS",
+						"EUR_TODTOM",
+						4,
+						0.0001,
+						"EUR_TODTOM - СВОП EUR/РУБ",
+						"A",
+						"EUR_TODTOM - SWAP EUR/RUB"
+					],
+					[
+						"EURUSD000TOM",
+						"CETS",
+						"EURUSD_TOM",
+						6,
+						0.00005,
+						"EUR/USD_TOM - EUR/USD",
+						"A",
+						"EUR/USD_TOM - EUR/USD"
+					],
+					[
+						"EURUSDTODTOM",
+						"CETS",
+						"EURUSDTDTM",
+						6,
+						0.000001,
+						"EUR/USD_TODTOM - СВОП EUR/USD",
+						"A",
+						"EUR/USD_TODTOM - SWAP EUR/USD"
+					],
+					[
+						"EUR_RUB__TOM",
+						"CETS",
+						"EURRUB_TOM",
+						4,
+						0.0025,
+						"EURRUB_TOM - EUR/РУБ",
+						"A",
+						"EURRUB_TOM - EUR/RUB"
+					],
+					[
+						"GLDRUBTODTOM",
+						"CETS",
+						"GLD_TODTOM",
+						4,
+						0.01,
+						"GLD_TODTOM - СВОП GLD/РУБ",
+						"A",
+						"GLD_TODTOM - SWAP GLD/RUB"
+					],
+					[
+						"GLDRUB_TOD",
+						"CETS",
+						"GLDRUB_TOD",
+						4,
+						0.01,
+						"GLD/RUB_TOD - GLD/РУБ",
+						"A",
+						"GLDRUB_TOD - GLD/RUB"
+					],
+					[
+						"GLDRUB_TOM",
+						"CETS",
+						"GLDRUB_TOM",
+						4,
+						0.5,
+						"GLD/RUB_TOM - GLD/РУБ",
+						"A",
+						"GLDRUB_TOM - GLD/RUB"
+					],
+					[
+						"JPYRUBTODTOM",
+						"CETS",
+						"JPY_TODTOM",
+						4,
+						0.0001,
+						"JPY/RUB_TODTOM - СВОП JPY/РУБ",
+						"A",
+						"JPY/RUB_TODTOM - SWAP JPY/RUB"
+					],
+					[
+						"JPYRUB_SPT",
+						"CETS",
+						"JPYRUB_SPT",
+						4,
+						0.0001,
+						"JPY/RUB_SPT - JPY/РУБ",
+						"A",
+						"JPY/RUB_SPT - JPY/RUB"
+					],
+					[
+						"JPYRUB_TMS",
+						"CETS",
+						"JPYRUB_TMS",
+						4,
+						0.0001,
+						"JPY/RUB_TMS - JPY/РУБ",
+						"A",
+						"JPY/RUB_TMS - JPY/RUB"
+					],
+					[
+						"JPYRUB_TOD",
+						"CETS",
+						"JPYRUB_TOD",
+						4,
+						0.0001,
+						"JPY/RUB_TOD - JPY/РУБ",
+						"A",
+						"JPY/RUB_TOD - JPY/RUB"
+					],
+					[
+						"JPYRUB_TOM",
+						"CETS",
+						"JPYRUB_TOM",
+						4,
+						0.0001,
+						"JPY/RUB_TOM - JPY/РУБ",
+						"A",
+						"JPY/RUB_TOM - JPY/RUB"
+					],
+					[
+						"JPYRUB_TOM1D",
+						"CETS",
+						"JPY_TOMSPT",
+						4,
+						0.0001,
+						"JPY_TOMSPT - СВОП JPY/РУБ",
+						"A",
+						"JPY_TOMSPT - SWAP JPY/RUB"
+					],
+					[
+						"KZTRUB_TOM",
+						"CETS",
+						"KZTRUB_TOM",
+						4,
+						0.0025,
+						"KZT/RUB_TOM - KZT/РУБ",
+						"A",
+						"KZT/RUB_TOM - KZT/RUB"
+					],
+					[
+						"TRYRUB_TOM",
+						"CETS",
+						"TRYRUB_TOM",
+						6,
+						0.001,
+						"TRY/RUB_TOM - TRY/РУБ",
+						"A",
+						"TRY/RUB_TOM - TRY/RUB"
+					],
+					[
+						"UAH000000TOM",
+						"CETS",
+						"UAHRUB_TOD",
+						4,
+						0.0025,
+						"UAHRUB_TOD - UAH/РУБ",
+						"A",
+						"UAHRUB_TOM - UAH/RUB"
+					],
+					[
+						"USD000000TOD",
+						"CETS",
+						"USDRUB_TOD",
+						4,
+						0.0025,
+						"USDRUB_TOD - USD/РУБ",
+						"A",
+						"USDRUB_TOD - USD/RUB"
+					],
+					[
+						"USD000TODTOM",
+						"CETS",
+						"USD_TODTOM",
+						4,
+						0.0001,
+						"USD_TODTOM - СВОП USD/РУБ",
+						"A",
+						"USD_TODTOM - SWAP USD/RUB"
+					],
+					[
+						"USD000UTSTOM",
+						"CETS",
+						"USDRUB_TOM",
+						4,
+						0.0025,
+						"USDRUB_TOM - USD/РУБ",
+						"A",
+						"USDRUB_TOM - USD/RUB"
+					],
+					[
+						"USDRUBTMSSTS",
+						"CETS",
+						"USD_TMSSTS",
+						4,
+						0.0001,
+						"USD/RUB_TMSSTS - СВОП USD/РУБ",
+						"A",
+						"USD_TMSSTS"
+					],
+					[
+						"USDRUB_SPT",
+						"CETS",
+						"USDRUB_SPT",
+						4,
+						0.0025,
+						"USDRUB_SPT - USD/РУБ",
+						"A",
+						"USDRUB_SPT - USD/RUB"
+					],
+					[
+						"USDRUB_STS",
+						"CETS",
+						"USDRUB_STS",
+						4,
+						0.0025,
+						"USD/RUB_STS - USD/РУБ",
+						"A",
+						"USDRUB_STS"
+					],
+					[
+						"USDRUB_TMS",
+						"CETS",
+						"USDRUB_TMS",
+						4,
+						0.0025,
+						"USDRUB_TMS - USD/РУБ",
+						"A",
+						"USDRUB_TMS - USD/RUB"
+					],
+					[
+						"USDRUB_TOM1W",
+						"CETS",
+						"USD_TOM1W",
+						4,
+						0.0001,
+						"TOM_1W СВОП USD/РУБ",
+						"A",
+						"TOM_1W SWAP USD/RUB"
 					]
 				]
 			}

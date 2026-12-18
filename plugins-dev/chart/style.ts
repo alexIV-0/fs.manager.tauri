@@ -55,6 +55,7 @@ export type ChartStyle = {
 	titleColor: string;
 	titlePrice: boolean;
 	showSource: boolean;
+	captionText: string;
 	sourceSize: number;
 	sourceColor: string;
 };
@@ -104,6 +105,7 @@ const D: ChartStyle = {
 	titleColor: '#d1d4dc',
 	titlePrice: true,
 	showSource: true,
+	captionText: '{source} · {name} · {interval} · {delay}',
 	sourceSize: 12,
 	sourceColor: '#787b86',
 };
@@ -266,7 +268,17 @@ const GROUPS: Group[] = [
 		title: L('Заголовок', 'Title'),
 		fields: [
 			{ id: 'showTitle', kind: 'checkbox', label: L('Заголовок', 'Title'), default: D.showTitle },
-			{ id: 'titleText', kind: 'text', label: L('Текст (пусто — инструмент)', 'Text (empty — instrument)'), default: D.titleText, showIf: when('showTitle', true) },
+			{
+				id: 'titleText',
+				kind: 'text',
+				label: L('Текст (пусто — название инструмента)', 'Text (empty — instrument name)'),
+				hint: L(
+					'Можно с переменными: {name} — название, {symbol} — код, {source} — источник, {interval} — интервал, {delay} — задержка',
+					'Variables allowed: {name} — name, {symbol} — code, {source} — source, {interval} — interval, {delay} — delay',
+				),
+				default: D.titleText,
+				showIf: when('showTitle', true),
+			},
 			{ id: 'titleSize', kind: 'slider', label: L('Размер заголовка', 'Title size'), default: D.titleSize, min: 10, max: 96, step: 1, showIf: when('showTitle', true) },
 			{ id: 'titleColor', kind: 'color', label: L('Цвет заголовка', 'Title color'), default: D.titleColor, showIf: when('showTitle', true) },
 			{ id: 'titlePrice', kind: 'checkbox', label: L('Цена и изменение', 'Price and change'), default: D.titlePrice, showIf: when('showTitle', true) },
@@ -276,7 +288,18 @@ const GROUPS: Group[] = [
 		id: 'source',
 		title: L('Подпись источника', 'Source caption'),
 		fields: [
-			{ id: 'showSource', kind: 'checkbox', label: L('Подпись источника', 'Source caption'), hint: L('Например, «Binance · BTCUSDT · 1h»', 'E.g. “Binance · BTCUSDT · 1h”'), default: D.showSource },
+			{ id: 'showSource', kind: 'checkbox', label: L('Подпись источника', 'Source caption'), hint: L('Например, «Binance · BTC / USDT · 1h»', 'E.g. “Binance · BTC / USDT · 1h”'), default: D.showSource },
+			{
+				id: 'captionText',
+				kind: 'text',
+				label: L('Текст подписи', 'Caption text'),
+				hint: L(
+					'Переменные: {source} — источник, {name} — название, {symbol} — код, {interval} — интервал, {delay} — задержка данных. Пустая переменная пропадает вместе с разделителем; пустой текст — как по умолчанию',
+					'Variables: {source}, {name}, {symbol}, {interval}, {delay} (data delay). An empty variable disappears with its separator; empty text — the default',
+				),
+				default: D.captionText,
+				showIf: when('showSource', true),
+			},
 			{ id: 'sourceSize', kind: 'slider', label: L('Размер подписи', 'Caption size'), default: D.sourceSize, min: 8, max: 48, step: 1, showIf: when('showSource', true) },
 			{ id: 'sourceColor', kind: 'color', label: L('Цвет подписи', 'Caption color'), default: D.sourceColor, showIf: when('showSource', true) },
 		],
@@ -350,6 +373,9 @@ export function readStyle(values: unknown): ChartStyle {
 
 /** Стиль по умолчанию. */
 export const defaultStyle: Record<string, FieldValue> = normalizeStyle({});
+
+/** Подпись источника по умолчанию — когда текст подписи пуст. */
+export const DEFAULT_CAPTION = D.captionText;
 
 const preset = (id: string, title: LocalText, over: Partial<ChartStyle>) => ({ id, title, style: normalizeStyle({ ...defaultStyle, ...over }) });
 

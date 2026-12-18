@@ -2,7 +2,7 @@
 // списка инструментов.
 
 import { intervalMs } from '../intervals';
-import { ChartSourceError, type SourceRef } from '../net';
+import { ChartSourceError, type SourceRef, num } from '../net';
 import type { ChartGroup, ChartInstrumentInfo } from '../types';
 import type { PageRequest } from './types';
 
@@ -50,4 +50,34 @@ export function parseJson(data: string): unknown {
 
 export function isRecord(v: unknown): v is Record<string, unknown> {
 	return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
+/** Шаг цены из ответа источника («0.01000000» → 0.01); не число или не больше нуля — нет шага. */
+export function tickOf(v: unknown): number | undefined {
+	const n = num(v);
+	return Number.isFinite(n) && n > 0 ? n : undefined;
+}
+
+/** Инструмент с шагом цены, если он есть. */
+export function withTick(symbol: string, title: string, tick: number | undefined): ChartInstrumentInfo {
+	return tick === undefined ? { symbol, title } : { symbol, title, tick };
+}
+
+/**
+ * Валюты котировки, по которым слитный код (Binance, Bybit: `BTCUSDT`) делится на пару без сети.
+ * Длинные — первыми: `FDUSD` раньше `USD`.
+ */
+const QUOTES = ['FDUSD', 'USDT', 'USDC', 'USDE', 'TUSD', 'BUSD', 'USD', 'EUR', 'TRY', 'BRL', 'JPY', 'GBP', 'AUD', 'RUB', 'UAH', 'PLN', 'RON', 'ARS', 'ZAR', 'MXN', 'IDR', 'COP', 'CZK', 'DAI', 'BTC', 'ETH', 'BNB', 'SOL', 'XRP', 'DOGE', 'TRX'];
+
+/** «BTCUSDT» → «BTC / USDT»; не делится — код как есть. */
+export function joinedPairName(symbol: string): string {
+	const s = symbol.toUpperCase();
+	for (const q of QUOTES) if (s.length > q.length && s.endsWith(q)) return `${s.slice(0, -q.length)} / ${q}`;
+	return symbol;
+}
+
+/** «BTC-USDT» → «BTC / USDT» (Coinbase, OKX); не делится — код как есть. */
+export function dashedPairName(symbol: string): string {
+	const parts = symbol.split('-');
+	return parts.length === 2 && parts[0] && parts[1] ? `${parts[0]} / ${parts[1]}` : symbol;
 }

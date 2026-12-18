@@ -1,7 +1,8 @@
 // chart 0.1 (openspec/changes/add-chart-plugin): плагин «График» — только слой `layer.js`.
 //
 // Всё без сети: ответы источников — записанные (`_chart-fixtures.json`, Мосбиржа — ручные по форме
-// ISS) или поддельные серверы, которые ведут себя как API источника (страницы, порядок, границы).
+// ISS, список CETS — живой) или поддельные серверы, которые ведут себя как API источника (страницы,
+// порядок, границы).
 //   4.2/4.3 разбор: свечи и инструменты каждого источника; склейка страниц без дыр и повторов
 //           (пустые окна, перекрытие страниц, «новые первыми»); ошибка называет источник;
 //   4.4     потолок 20 000 — до загрузки (круглосуточные) и по ходу (Мосбиржа); пауза между
@@ -11,7 +12,14 @@
 //   5.3     ролик: t = 15 из 30 — половина периода; один t дважды и кадры в обратном порядке — те же
 //           вызовы;
 //   5.4     живой режим на поддельном потоке: последняя свеча обновляется, новая появляется;
-//           update со стилем не открывает второе соединение и не перезапрашивает историю.
+//           update со стилем не открывает второе соединение и не перезапрашивает историю;
+//   7       доработки после проверки владельцем (2026-12-17): интервалы как у бирж; сделки двигают
+//           формирующуюся свечу, kline главная (Binance — сборный поток, Bybit — publicTrade);
+//           5s–30s из 1s (история и поток); плавная шкала живого графика по frame.now, ролик от
+//           now не зависит; шаг цены инструмента (tick) → знаки цены и шкалы; человеческие
+//           названия и шаблоны заголовка и подписи;
+//   8       вторая проверка владельцем (2026-12-17): «Валюта» Мосбиржи — только курс TOD/TOM (без
+//           свопов, T+2, фьючерсов и металлов), названия пар («Японская иена / рубль»).
 
 import fs from 'fs/promises';
 import path from 'path';
@@ -256,6 +264,12 @@ export default async function chartCase(t) {
 	expectEqual(`${where}: интервалы — общие обозначения`, chart.sources.every((s) => s.intervals.length && s.intervals.every((i) => chart.INTERVALS.includes(i))), true);
 	expectEqual(`${where}: интервалы Coinbase`, chart.sources.find((s) => s.id === 'coinbase').intervals, ['1m', '5m', '15m', '1h', '6h', '1d']);
 	expectEqual(`${where}: интервалы Мосбиржи`, chart.sources.find((s) => s.id === 'moex').intervals, ['1m', '1h', '1d', '1w', '1M']);
+	// 7: интервалы как у бирж — общий список и что каждый источник умеет на самом деле.
+	expectEqual(`${where}: общие обозначения`, chart.INTERVALS, ['1s', '5s', '10s', '15s', '30s', '1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '6h', '8h', '12h', '1d', '3d', '1w', '1M']);
+	expectEqual(`${where}: интервалы Binance (5s–30s — из 1s)`, chart.sources.find((s) => s.id === 'binance').intervals, chart.INTERVALS);
+	expectEqual(`${where}: интервалы Bybit`, chart.sources.find((s) => s.id === 'bybit').intervals, ['1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '6h', '12h', '1d', '1w', '1M']);
+	expectEqual(`${where}: интервалы OKX`, chart.sources.find((s) => s.id === 'okx').intervals, ['1s', '1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '6h', '12h', '1d', '3d', '1w', '1M']);
+	expectEqual(`${where}: MAX_BASE_CANDLES`, chart.MAX_BASE_CANDLES, 100000);
 	expectEqual(`${where}: MAX_CANDLES`, chart.MAX_CANDLES, 20000);
 	{
 		const { env, calls } = makeEnv(() => null);
@@ -272,7 +286,18 @@ export default async function chartCase(t) {
 			SNDX: fx.moex.securitiesSNDX,
 			TQOB: { securities: { columns: ['SECID', 'BOARDID', 'SHORTNAME', 'STATUS'], data: [['SU26238RMFS4', 'TQOB', 'ОФЗ 26238', 'A']] } },
 			TQCB: { securities: { columns: ['SECID', 'BOARDID', 'SHORTNAME', 'STATUS'], data: [['RU000A0JX0J2', 'TQCB', 'Корп. 1', 'A'], ['SU26238RMFS4', 'TQCB', 'ОФЗ 26238', 'A']] } },
-			CETS: { securities: { columns: ['SECID', 'BOARDID', 'SHORTNAME'], data: [['USD000UTSTOM', 'CETS', 'USDRUB_TOM'], ['GLDRUB_TOM', 'CETS', 'GLDRUB_TOM'], ['CNYRUB_TOM', 'CETS', 'CNYRUB_TOM']] } },
+			// 8: живой список CETS (урезанный) + ручные: валюта не из списка и «курс» со свопом в названии.
+			CETS: {
+				securities: {
+					columns: fx.moex.securitiesCETS.securities.columns,
+					data: [
+						...fx.moex.securitiesCETS.securities.data,
+						['XXXRUB_TOM', 'CETS', 'XXXRUB_TOM', null, null, 'XXX/RUB_TOM - XXX/РУБ', 'A', 'XXX/RUB_TOM - XXX/RUB'],
+						['ZZZRUB_TOM', 'CETS', 'ZZZRUB_TOM', 4, 0.0001, 'ZZZ_TOM - СВОП ZZZ/РУБ', 'A', null],
+						['QQQRUB_TOM', 'CETS', 'QQQRUB_TOM', 4, 0.0001, 'QQQ/RUB_TOM', 'N', null],
+					],
+				},
+			},
 		};
 		const { env, calls } = makeEnv((url) => {
 			if (url.startsWith('https://api.binance.com/api/v3/exchangeInfo?')) return json(fx.binance.exchangeInfo);
@@ -283,38 +308,68 @@ export default async function chartCase(t) {
 			if (m && moexBoards[m[1]]) return json(moexBoards[m[1]]);
 			return null;
 		});
-		expectEqual(`${where}: инструменты Binance (TRADING)`, await chart.listInstruments('binance', 'spot', env), [
-			{ symbol: 'BTCUSDT', title: 'BTC / USDT' },
-			{ symbol: 'ETHBTC', title: 'ETH / BTC' },
+		// 7: шаг цены — из фильтра PRICE_FILTER (BTCUSDT — 2 знака, SHIBUSDT — 8).
+		expectEqual(`${where}: инструменты Binance (TRADING) с шагом цены`, await chart.listInstruments('binance', 'spot', env), [
+			{ symbol: 'BTCUSDT', title: 'BTC / USDT', tick: 0.01 },
+			{ symbol: 'ETHBTC', title: 'ETH / BTC', tick: 0.00001 },
+			{ symbol: 'SHIBUSDT', title: 'SHIB / USDT', tick: 0.00000001 },
 		]);
 		expectEqual(`${where}: запрос Binance — спот и TRADING`, calls.at(-1), 'https://api.binance.com/api/v3/exchangeInfo?permissions=SPOT&symbolStatus=TRADING&showPermissionSets=false');
-		expectEqual(`${where}: инструменты Coinbase (online)`, await chart.listInstruments('coinbase', 'spot', env), [
-			{ symbol: 'BTC-USD', title: 'BTC / USD' },
-			{ symbol: 'ETH-EUR', title: 'ETH / EUR' },
+		expectEqual(`${where}: инструменты Coinbase (online), шаг — quote_increment`, await chart.listInstruments('coinbase', 'spot', env), [
+			{ symbol: 'BTC-USD', title: 'BTC / USD', tick: 0.01 },
+			{ symbol: 'ETH-EUR', title: 'ETH / EUR', tick: 0.01 },
 		]);
-		expectEqual(`${where}: инструменты Bybit (Trading)`, await chart.listInstruments('bybit', 'spot', env), [
-			{ symbol: 'BTCUSDT', title: 'BTC / USDT' },
-			{ symbol: 'ETHUSDT', title: 'ETH / USDT' },
+		expectEqual(`${where}: инструменты Bybit (Trading), шаг — priceFilter.tickSize`, await chart.listInstruments('bybit', 'spot', env), [
+			{ symbol: 'BTCUSDT', title: 'BTC / USDT', tick: 0.1 },
+			{ symbol: 'ETHUSDT', title: 'ETH / USDT', tick: 0.01 },
 		]);
-		expectEqual(`${where}: инструменты OKX (live)`, await chart.listInstruments('okx', 'spot', env), [
-			{ symbol: 'BTC-USDT', title: 'BTC / USDT' },
-			{ symbol: 'ETH-USDT', title: 'ETH / USDT' },
+		expectEqual(`${where}: инструменты OKX (live), шаг — tickSz`, await chart.listInstruments('okx', 'spot', env), [
+			{ symbol: 'BTC-USDT', title: 'BTC / USDT', tick: 0.1 },
+			{ symbol: 'ETH-USDT', title: 'ETH / USDT', tick: 0.01 },
 		]);
-		expectEqual(`${where}: акции Мосбиржи (STATUS N — прочь)`, await chart.listInstruments('moex', 'shares', env), [
-			{ symbol: 'GAZP', title: 'ГАЗПРОМ ао' },
-			{ symbol: 'SBER', title: 'Сбербанк' },
+		expectEqual(`${where}: акции Мосбиржи (STATUS N — прочь), шаг — DECIMALS`, await chart.listInstruments('moex', 'shares', env), [
+			{ symbol: 'GAZP', title: 'ГАЗПРОМ ао', tick: 0.01 },
+			{ symbol: 'SBER', title: 'Сбербанк', tick: 0.01 },
 		]);
 		expectEqual(`${where}: индексы Мосбиржи`, await chart.listInstruments('moex', 'index', env), [
-			{ symbol: 'IMOEX', title: 'Индекс МосБиржи' },
-			{ symbol: 'RTSI', title: 'Индекс РТС' },
+			{ symbol: 'IMOEX', title: 'Индекс МосБиржи', tick: 0.01 },
+			{ symbol: 'RTSI', title: 'Индекс РТС', tick: 0.01 },
 		]);
 		expectEqual(`${where}: облигации и ОФЗ — два режима, без повторов`, await chart.listInstruments('moex', 'bonds', env), [
 			{ symbol: 'RU000A0JX0J2', title: 'Корп. 1' },
 			{ symbol: 'SU26238RMFS4', title: 'ОФЗ 26238' },
 		]);
-		expectEqual(`${where}: валюта без металлов`, (await chart.listInstruments('moex', 'currency', env)).map((x) => x.symbol), ['CNYRUB_TOM', 'USD000UTSTOM']);
+		// 7–8: коды валют CETS людям непонятны — названия пар; шаг — DECIMALS, нет — MINSTEP, нет и его — без шага.
+		// Только курс TOD/TOM: свопы (JPY_TODTOM, …TOMSPT, …TOM1W, TDTM, TMSSTS), T+2 (_SPT), _TMS, _STS,
+		// фьючерс (_FWD/_LTV), металлы и STATUS N — прочь; к рублю — первыми, TOM раньше TOD.
+		const currency = await chart.listInstruments('moex', 'currency', env);
+		expectEqual(`${where}: валюта — только курс TOD/TOM, человеческие названия`, currency, [
+			{ symbol: 'USD000UTSTOM', title: 'Доллар США / рубль', tick: 0.0001 },
+			{ symbol: 'USD000000TOD', title: 'Доллар США / рубль (сегодня)', tick: 0.0001 },
+			{ symbol: 'EUR_RUB__TOM', title: 'Евро / рубль', tick: 0.0001 },
+			{ symbol: 'KZTRUB_TOM', title: 'Казахстанский тенге / рубль', tick: 0.0001 },
+			{ symbol: 'CNYRUB_TOM', title: 'Китайский юань / рубль', tick: 0.00001 },
+			{ symbol: 'CNY000000TOD', title: 'Китайский юань / рубль (сегодня)', tick: 0.00001 },
+			{ symbol: 'TRYRUB_TOM', title: 'Турецкая лира / рубль', tick: 0.000001 },
+			{ symbol: 'UAH000000TOM', title: 'Украинская гривна / рубль (сегодня)', tick: 0.0001 },
+			{ symbol: 'JPYRUB_TOM', title: 'Японская иена / рубль', tick: 0.0001 },
+			{ symbol: 'JPYRUB_TOD', title: 'Японская иена / рубль (сегодня)', tick: 0.0001 },
+			{ symbol: 'XXXRUB_TOM', title: 'XXX / рубль' },
+			{ symbol: 'EURUSD000TOM', title: 'Евро / доллар США', tick: 0.000001 },
+		]);
+		expectEqual(
+			`${where}: валюта — свопов нет`,
+			currency.filter((x) => /TODTOM|TOMSPT|TOM\d|TDTM|TMSP|STS|_SPT|_TMS|_FWD|_LTV/.test(x.symbol) || /СВОП|SWAP/i.test(x.title)),
+			[],
+		);
+		expectEqual(`${where}: валюта — без металлов`, currency.some((x) => /^(GLD|SLV|PLD|PLT)/.test(x.symbol)), false);
 		const before = calls.length;
-		expectEqual(`${where}: металлы — список без сети`, (await chart.listInstruments('moex', 'metals', env)).map((x) => x.symbol), ['GLDRUB_TOM', 'SLVRUB_TOM']);
+		expectEqual(`${where}: металлы — список без сети`, await chart.listInstruments('moex', 'metals', env), [
+			{ symbol: 'GLDRUB_TOM', title: 'Золото / рубль' },
+			{ symbol: 'SLVRUB_TOM', title: 'Серебро / рубль' },
+			{ symbol: 'PLDRUB_TOM', title: 'Палладий / рубль' },
+			{ symbol: 'PLTRUB_TOM', title: 'Платина / рубль' },
+		]);
 		expectEqual(`${where}: металлы не ходят в сеть`, calls.length, before);
 		expectEqual(`${where}: чужая группа`, (await errorOf(chart.listInstruments('okx', 'futures', env)))?.message, 'OKX: нет группы «futures»');
 	}
@@ -524,7 +579,7 @@ export default async function chartCase(t) {
 		// Ролик без свечей хозяина — свечи грузит сам слой; ошибка источника — отказ create.
 		const loaded = makeEnv(servers.bybit(week));
 		const self = await layer.create({ instrument: { source: 'bybit', group: 'spot', symbol: 'BTCUSDT', interval: '1h' }, mode: 'interval', from: F, to: F + 100 * HOUR, duration: 10 }, loaded.env);
-		expectEqual(`${where}: ролик грузит свечи сам`, [loaded.calls.length, texts(drawCalls(self, 10)).includes('Bybit · BTCUSDT · 1h')], [1, true]);
+		expectEqual(`${where}: ролик грузит свечи сам`, [loaded.calls.length, texts(drawCalls(self, 10)).includes('Bybit · BTC / USDT · 1h')], [1, true]);
 		const refused = await errorOf(layer.create({ instrument: { source: 'okx', group: 'spot', symbol: 'BTC-USDT', interval: '1h' }, mode: 'interval', from: F, to: F + HOUR }, makeEnv(() => json('', 0)).env));
 		expectEqual(`${where}: ролик без связи — отказ с названием источника`, refused?.message, 'OKX: нет связи');
 	}
@@ -553,9 +608,9 @@ export default async function chartCase(t) {
 		}
 		const defaults = drawCalls(await layer.create(base, env), 30);
 		const t = texts(defaults);
-		expectEqual(`${where}: подпись источника по умолчанию`, t.includes('Binance · BTCUSDT · 1h'), true);
+		expectEqual(`${where}: подпись источника по умолчанию`, t.includes('Binance · BTC / USDT · 1h'), true);
 		// Последняя 1098,5 (около пяти значащих цифр), изменение от первой открытой 1000 — +9,85 %.
-		expectEqual(`${where}: заголовок — инструмент, цена и изменение`, [t.includes('BTCUSDT'), t.includes('1 098,5'), t.includes('+9,85 %')], [true, true, true]);
+		expectEqual(`${where}: заголовок — название инструмента, цена и изменение`, [t.includes('BTC / USDT'), t.includes('BTCUSDT'), t.includes('1 098,5'), t.includes('+9,85 %')], [true, false, true, true]);
 		expectEqual(`${where}: подписи времени по поясу стиля (UTC+3)`, t.includes('04:00') || t.includes('05:00') || t.includes('06:00'), true);
 		const moex = drawCalls(await layer.create({ ...base, instrument: { source: 'moex', group: 'shares', symbol: 'SBER', interval: '1h' } }, env), 30);
 		expectEqual(`${where}: подпись Мосбиржи с задержкой`, texts(moex).includes('Мосбиржа · SBER · 1h · задержка 15 мин'), true);
@@ -604,20 +659,20 @@ export default async function chartCase(t) {
 			const streams = {
 				binance: {
 					symbol: 'BTCUSDT',
-					url: 'wss://stream.binance.com:9443/ws/btcusdt@kline_1h',
+					url: 'wss://stream.binance.com:9443/stream?streams=btcusdt@kline_1h/btcusdt@aggTrade',
 					subscribe: [],
-					msg: (t, c) => ({ e: 'kline', s: 'BTCUSDT', k: { t, o: '1000', h: String(c + 1), l: '999', c: String(c), v: '5', x: false } }),
+					msg: (t, c) => ({ stream: 'btcusdt@kline_1h', data: { e: 'kline', E: t + 1000, s: 'BTCUSDT', k: { t, T: t + HOUR - 1, s: 'BTCUSDT', i: '1h', L: 10, o: '1000', h: String(c + 1), l: '999', c: String(c), v: '5', x: false } } }),
 				},
 				bybit: {
 					symbol: 'BTCUSDT',
 					url: 'wss://stream.bybit.com/v5/public/spot',
-					subscribe: ['{"op":"subscribe","args":["kline.60.BTCUSDT"]}'],
+					subscribe: ['{"op":"subscribe","args":["kline.60.BTCUSDT","publicTrade.BTCUSDT"]}'],
 					ping: [20000, '{"op":"ping"}'],
 					msg: (t, c) => ({ topic: 'kline.60.BTCUSDT', type: 'snapshot', data: [{ start: t, end: t + HOUR - 1, interval: '60', open: '1000', close: String(c), high: String(c + 1), low: '999', volume: '5', turnover: '0', confirm: false }] }),
 				},
 				okx: {
 					symbol: 'BTC-USDT',
-					url: 'wss://ws.okx.com:8443/ws/v5/business',
+					url: 'wss://ws.okx.com:443/ws/v5/business',
 					subscribe: ['{"op":"subscribe","args":[{"channel":"candle1H","instId":"BTC-USDT"}]}'],
 					ping: [25000, 'ping'],
 					msg: (t, c) => ({ arg: { channel: 'candle1H', instId: 'BTC-USDT' }, data: [[String(t), '1000', String(c + 1), '999', String(c), '5', '0', '0', '0']] }),
@@ -683,7 +738,7 @@ export default async function chartCase(t) {
 				first.onopen();
 				const fetched = net.calls.length;
 				await inst.update({ instrument: { source: 'binance', group: 'spot', symbol: 'ETHUSDT', interval: '1h' } });
-				expectEqual(`${where}: смена инструмента — новое соединение и история`, [first.closed, sockets.list.length, sockets.list[1].url, net.calls.length > fetched, params(net.calls.at(-1)).get('symbol')], [true, 2, 'wss://stream.binance.com:9443/ws/ethusdt@kline_1h', true, 'ETHUSDT']);
+				expectEqual(`${where}: смена инструмента — новое соединение и история`, [first.closed, sockets.list.length, sockets.list[1].url, net.calls.length > fetched, params(net.calls.at(-1)).get('symbol')], [true, 2, 'wss://stream.binance.com:9443/stream?streams=ethusdt@kline_1h/ethusdt@aggTrade', true, 'ETHUSDT']);
 				const ws = sockets.list[1];
 				ws.onopen();
 				ws.onclose();
@@ -719,5 +774,311 @@ export default async function chartCase(t) {
 		} finally {
 			timers.restore();
 		}
+	}
+
+	// ── 7. Доработки после проверки (2026-12-17) ───────────────────────────────────────────────
+	const S = 1000;
+	const lineOnly = { kind: 'line', showGrid: false, showVolume: false, showLastPrice: false, showPriceAxis: false, showTimeAxis: false, titlePrice: true, lang: 'ru' };
+	const pick = (c) => (c ? { t: c.t, o: c.o, h: c.h, l: c.l, c: c.c, v: Math.round(c.v * 1e9) / 1e9 } : null);
+
+	// 7.3 Секунды из 1s: выравнивание по кратным интервала, o/h/l/c/v, без дыр и повторов, потолок.
+	{
+		const start = Date.UTC(2026, 11, 3, 10, 0, 0);
+		// 1500 секунд; торгов не было в каждую 17-ю секунду и 20 секунд подряд (400–419).
+		const secs = market(start, 1500, S, (i) => i % 17 === 3 || (i >= 400 && i < 420));
+		for (const n of [5, 10, 15, 30]) {
+			const interval = `${n}s`;
+			const ms = n * S;
+			const from = start + 7 * S + 300;
+			const to = start + 1400 * S + 500;
+			const { env, calls } = makeEnv(servers.binance(secs, S));
+			const progress = [];
+			const got = await chart.loadCandles({ source: 'binance', group: 'spot', symbol: 'BTCUSDT', interval }, from, to, env, (x) => progress.push(x));
+			// Ожидание считаем сами: свеча = все 1s-свечи своего отрезка, отрезки, открытые в [from, to).
+			const buckets = new Map();
+			for (const c of secs) {
+				const b = Math.floor(c.t / ms) * ms;
+				if (b < from || b >= to) continue;
+				const x = buckets.get(b);
+				if (!x) buckets.set(b, { t: b, o: c.o, h: c.h, l: c.l, c: c.c, v: c.v });
+				else Object.assign(x, { h: Math.max(x.h, c.h), l: Math.min(x.l, c.l), c: c.c, v: x.v + c.v });
+			}
+			const want = [...buckets.values()];
+			const label = `${where}: ${interval} из 1s`;
+			expectEqual(`${label} — свечи = свёртка 1s`, got, want);
+			expectEqual(`${label} — выровнены по ${n} с от эпохи, по возрастанию без повторов`, got.every((c, i) => c.t % ms === 0 && (i === 0 || c.t > got[i - 1].t)), true);
+			expectEqual(`${label} — запросы 1s от первой целой свечи до конца последней`, [calls.every((u) => params(u).get('interval') === '1s'), +params(calls[0]).get('startTime'), +params(calls.at(-1)).get('endTime')], [true, Math.ceil(from / ms) * ms, Math.ceil(to / ms) * ms - 1]);
+			expectEqual(`${label} — прогресс в итоговых свечах`, progress.at(-1) <= Math.ceil((to - from) / ms) + 1, true);
+		}
+		const five = await chart.loadCandles({ source: 'binance', group: 'spot', symbol: 'BTCUSDT', interval: '5s' }, start, start + 500 * S, makeEnv(servers.binance(secs, S)).env);
+		expectEqual(`${where}: 5s — отрезок без сделок пропущен, не выдуман`, [five.some((c) => c.t === start + 405 * S), five.some((c) => c.t === start + 400 * S), five.length], [false, false, 96]);
+		// Потолок: итоговых свечей не больше min(20 000, 100 000 · 1 с / интервал), до загрузки.
+		const capOf = async (interval, hours) => {
+			const { env, calls } = makeEnv(() => json([]));
+			const e = await errorOf(chart.loadCandles({ source: 'binance', group: 'spot', symbol: 'BTCUSDT', interval }, start, start + hours * HOUR, env));
+			return e ? [e.code, e.limit, e.count, calls.length] : ['ok', calls.length];
+		};
+		expectEqual(`${where}: потолок 5s`, await capOf('5s', 30), ['too-many-candles', 20000, 21600, 0]);
+		expectEqual(`${where}: потолок 10s`, await capOf('10s', 30), ['too-many-candles', 10000, 10800, 0]);
+		expectEqual(`${where}: потолок 15s`, await capOf('15s', 28), ['too-many-candles', 6666, 6720, 0]);
+		expectEqual(`${where}: потолок 30s`, await capOf('30s', 48), ['too-many-candles', 3333, 5760, 0]);
+		expectEqual(`${where}: 30s за 27 часов — можно (98 страниц 1s)`, await capOf('30s', 27), ['ok', 98]);
+		expectEqual(`${where}: у Bybit секунд нет`, (await errorOf(chart.loadCandles({ source: 'bybit', group: 'spot', symbol: 'BTCUSDT', interval: '5s' }, start, start + HOUR, makeEnv(() => null).env)))?.message, 'Bybit: интервал «5s» не поддерживается');
+	}
+
+	{
+		const timers = fakeTimers();
+		try {
+			const now = Date.now();
+			const T2 = Math.floor(now / HOUR) * HOUR;
+			const recent = market(T2 - 2 * HOUR, 3, HOUR);
+			const inst1h = (source, symbol) => ({ source, group: 'spot', symbol, interval: '1h' });
+
+			// 7.1 Binance: сборный поток, сделки двигают свечу, kline главная.
+			{
+				const sockets = fakeSockets();
+				const net = makeEnv(servers.binance(recent, HOUR), { live: true, openSocket: sockets.open });
+				const feed = await chart.openLiveFeed(inst1h('binance', 'BTCUSDT'), net.env);
+				const ws = sockets.list[0];
+				ws.onopen();
+				const send = (stream, data) => ws.onmessage({ data: JSON.stringify({ stream, data }) });
+				const kline = (t, [o, h, l, c, v], L, E, extra = {}) => send('btcusdt@kline_1h', { e: 'kline', E, s: 'BTCUSDT', k: { t, T: t + HOUR - 1, s: 'BTCUSDT', i: '1h', f: 1, L, o: String(o), c: String(c), h: String(h), l: String(l), v: String(v), x: false, ...extra } });
+				const agg = (T, p, q, id) => send('btcusdt@aggTrade', { e: 'aggTrade', E: T + 1, s: 'BTCUSDT', a: id, p: String(p), q: String(q), f: id, l: id, T, m: false, M: true });
+				const at = (t) => pick(feed.candles.find((c) => c.t === t));
+				expectEqual(`${where}: Binance — сборный поток kline + aggTrade`, sockets.list[0].url, 'wss://stream.binance.com:9443/stream?streams=btcusdt@kline_1h/btcusdt@aggTrade');
+				kline(T2, [1000, 1010, 990, 1005, 50], 100, T2 + 10 * MIN);
+				expectEqual(`${where}: Binance — kline заменяет свечу`, at(T2), { t: T2, o: 1000, h: 1010, l: 990, c: 1005, v: 50 });
+				agg(T2 + 11 * MIN, 1020, 2, 101);
+				expectEqual(`${where}: сделка — закрытие, максимум, объём`, at(T2), { t: T2, o: 1000, h: 1020, l: 990, c: 1020, v: 52 });
+				agg(T2 + 12 * MIN, 980, 1, 102);
+				expectEqual(`${where}: сделка — минимум`, at(T2), { t: T2, o: 1000, h: 1020, l: 980, c: 980, v: 53 });
+				agg(T2 + 9 * MIN, 1500, 5, 99);
+				expectEqual(`${where}: сделка, которую kline уже учла (номер ≤ L), — без двойного счёта`, at(T2), { t: T2, o: 1000, h: 1020, l: 980, c: 980, v: 53 });
+				// Kline опоздала: учла сделку 101, но не 102 — 102 переливается поверх неё.
+				kline(T2, [1000, 1015, 985, 1001, 51], 101, T2 + 11 * MIN + 30 * S);
+				expectEqual(`${where}: kline после сделок — свеча из kline плюс сделки, которых в ней нет`, at(T2), { t: T2, o: 1000, h: 1015, l: 980, c: 980, v: 52 });
+				kline(T2, [1000, 1016, 975, 990, 60], 102, T2 + 12 * MIN + 30 * S);
+				expectEqual(`${where}: kline со всеми сделками — ровно kline`, at(T2), { t: T2, o: 1000, h: 1016, l: 975, c: 990, v: 60 });
+				// Граница: сделка не раньше конца свечи открывает новую с открытием = цена.
+				agg(T2 + HOUR, 1100, 3, 200);
+				expectEqual(`${where}: сделка на границе — новая свеча`, [feed.candles.length, at(T2 + HOUR)], [4, { t: T2 + HOUR, o: 1100, h: 1100, l: 1100, c: 1100, v: 3 }]);
+				agg(T2 + HOUR + S, 1090, 1, 201);
+				agg(T2 + HOUR - S, 2000, 9, 150);
+				expectEqual(`${where}: опоздавшая сделка в закрытую свечу — пропущена`, [at(T2), at(T2 + HOUR)], [{ t: T2, o: 1000, h: 1016, l: 975, c: 990, v: 60 }, { t: T2 + HOUR, o: 1100, h: 1100, l: 1090, c: 1090, v: 4 }]);
+				kline(T2, [1000, 1016, 970, 1095, 70], 199, T2 + HOUR + 10, { x: true });
+				kline(T2 + HOUR, [1100, 1100, 1100, 1100, 3.5], 200, T2 + HOUR + 500);
+				expectEqual(`${where}: последняя kline прошлой свечи и первая kline новой`, [at(T2), at(T2 + HOUR)], [{ t: T2, o: 1000, h: 1016, l: 970, c: 1095, v: 70 }, { t: T2 + HOUR, o: 1100, h: 1100, l: 1090, c: 1090, v: 4.5 }]);
+				// Разбор: чужой символ и чужой интервал — мимо; одиночный (несборный) формат понятен.
+				const before = JSON.stringify(feed.candles);
+				send('ethusdt@aggTrade', { e: 'aggTrade', s: 'ETHUSDT', p: '1', q: '1', l: 300, T: T2 + HOUR + 2 * S });
+				send('btcusdt@kline_1m', { e: 'kline', E: 1, s: 'BTCUSDT', k: { t: T2 + HOUR, i: '1m', L: 999, o: '1', h: '1', l: '1', c: '1', v: '1' } });
+				ws.onmessage({ data: 'not json' });
+				expectEqual(`${where}: Binance — чужое мимо`, JSON.stringify(feed.candles), before);
+				ws.onmessage({ data: JSON.stringify({ e: 'aggTrade', s: 'BTCUSDT', p: '1111', q: '0.5', l: 202, T: T2 + HOUR + 3 * S }) });
+				expectEqual(`${where}: Binance — несборное сообщение тоже понятно`, at(T2 + HOUR), { t: T2 + HOUR, o: 1100, h: 1111, l: 1090, c: 1111, v: 5 });
+				feed.dispose();
+			}
+
+			// 7.1 Истории нет, свечу открыла сделка по своему выравниванию — kline источника её поправит
+			// (3d у Binance сдвинуты на сутки от эпохи, у OKX — нет).
+			{
+				const D3 = 3 * DAY;
+				const sockets = fakeSockets();
+				const feed = await chart.openLiveFeed({ source: 'binance', group: 'spot', symbol: 'BTCUSDT', interval: '3d' }, makeEnv(() => json([]), { live: true, openSocket: sockets.open }).env);
+				const ws = sockets.list[0];
+				ws.onopen();
+				const X = now;
+				const tEpoch = Math.floor(X / D3) * D3;
+				const tBin = tEpoch + DAY <= X ? tEpoch + DAY : tEpoch - 2 * DAY;
+				const send = (stream, data) => ws.onmessage({ data: JSON.stringify({ stream, data }) });
+				send('btcusdt@aggTrade', { e: 'aggTrade', s: 'BTCUSDT', p: '100', q: '1', l: 7, T: X });
+				const opened = feed.candles.map((c) => c.t);
+				send('btcusdt@kline_3d', { e: 'kline', E: X - 10, s: 'BTCUSDT', k: { t: tBin, i: '3d', L: 6, o: '90', h: '95', l: '80', c: '91', v: '40' } });
+				expectEqual(`${where}: свеча от сделки не на месте уступает kline, сделка — поверх`, [opened, feed.candles.map(pick)], [[tEpoch], [{ t: tBin, o: 90, h: 100, l: 80, c: 100, v: 41 }]]);
+				feed.dispose();
+			}
+
+			// 7.1 Bybit: publicTrade на том же соединении; kline с `timestamp` — главная.
+			{
+				const sockets = fakeSockets();
+				const net = makeEnv(servers.bybit(recent, HOUR), { live: true, openSocket: sockets.open });
+				const feed = await chart.openLiveFeed(inst1h('bybit', 'BTCUSDT'), net.env);
+				const ws = sockets.list[0];
+				ws.onopen();
+				expectEqual(`${where}: Bybit — подписка на kline и сделки одним сообщением`, ws.sent[0], '{"op":"subscribe","args":["kline.60.BTCUSDT","publicTrade.BTCUSDT"]}');
+				const at = (t) => pick(feed.candles.find((c) => c.t === t));
+				const msg = (o) => ws.onmessage({ data: JSON.stringify(o) });
+				msg({ topic: 'kline.60.BTCUSDT', type: 'snapshot', ts: T2 + 5 * MIN, data: [{ start: T2, end: T2 + HOUR - 1, interval: '60', open: '1000', close: '1001', high: '1002', low: '999', volume: '10', turnover: '0', confirm: false, timestamp: T2 + 5 * MIN }] });
+				const trade = (T, p, v, s = 'BTCUSDT') => ({ i: String(T), T, p: String(p), v: String(v), S: 'Buy', s, BT: false });
+				msg({ topic: 'publicTrade.BTCUSDT', type: 'snapshot', ts: T2 + 6 * MIN, data: [trade(T2 + 4 * MIN, 2000, 1), trade(T2 + 6 * MIN, 1003.5, 0.25), trade(T2 + 6 * MIN + 1, 998, 0.5)] });
+				expectEqual(`${where}: Bybit publicTrade — сделки после kline в свечу, до неё — мимо`, at(T2), { t: T2, o: 1000, h: 1003.5, l: 998, c: 998, v: 10.75 });
+				msg({ topic: 'publicTrade.ETHUSDT', type: 'snapshot', ts: 1, data: [trade(T2 + 7 * MIN, 5, 5, 'ETHUSDT')] });
+				msg({ topic: 'publicTrade.BTCUSDT', type: 'snapshot', ts: 1, data: [trade(T2 + HOUR + MIN, 1010, 2)] });
+				expectEqual(`${where}: Bybit — чужая тема мимо, сделка за концом свечи — новая свеча`, [at(T2).c, at(T2 + HOUR)], [998, { t: T2 + HOUR, o: 1010, h: 1010, l: 1010, c: 1010, v: 2 }]);
+				feed.dispose();
+			}
+
+			// 7.1 Coinbase — сделки ticker по-прежнему собирают свечу.
+			{
+				const sockets = fakeSockets();
+				const feed = await chart.openLiveFeed(inst1h('coinbase', 'BTC-USD'), makeEnv(servers.coinbase(recent, HOUR), { live: true, openSocket: sockets.open }).env);
+				const tick = (price, ms, size) => sockets.list[0].onmessage({ data: JSON.stringify({ type: 'ticker', product_id: 'BTC-USD', price: String(price), time: new Date(T2 + ms).toISOString(), last_size: String(size) }) });
+				const v0 = feed.candles.at(-1).v;
+				tick(5000, MIN, 2);
+				tick(500, 2 * MIN, 1);
+				tick(1001.5, 3 * MIN, 0.5);
+				expectEqual(`${where}: Coinbase — сделки в свечу`, [feed.candles.at(-1).h, feed.candles.at(-1).l, feed.candles.at(-1).c, feed.candles.at(-1).v - v0], [5000, 500, 1001.5, 3.5]);
+				tick(1200, HOUR, 1);
+				expectEqual(`${where}: Coinbase — новая свеча на границе`, pick(feed.candles.at(-1)), { t: T2 + HOUR, o: 1200, h: 1200, l: 1200, c: 1200, v: 1 });
+				feed.dispose();
+			}
+
+			// 7.3 Живые 5s у Binance: поток kline_1s + aggTrade, 1s-kline главная для своей секунды.
+			{
+				const B0 = Math.floor(now / (5 * S)) * (5 * S);
+				const secs = market(B0 - 20 * S, 22, S);
+				const sockets = fakeSockets();
+				const net = makeEnv(servers.binance(secs, S), { live: true, openSocket: sockets.open });
+				const feed = await chart.openLiveFeed({ source: 'binance', group: 'spot', symbol: 'BTCUSDT', interval: '5s' }, net.env);
+				const ws = sockets.list[0];
+				ws.onopen();
+				expectEqual(`${where}: 5s — история из 1s, поток 1s`, [params(net.calls[0]).get('interval'), ws.url], ['1s', 'wss://stream.binance.com:9443/stream?streams=btcusdt@kline_1s/btcusdt@aggTrade']);
+				const hist = pick(feed.candles.find((c) => c.t === B0));
+				const h0 = secs.slice(20);
+				expectEqual(`${where}: 5s — история свёрнута по 5 с`, [feed.candles.map((c) => c.t - B0), hist], [[-20 * S, -15 * S, -10 * S, -5 * S, 0], { t: B0, o: h0[0].o, h: Math.max(h0[0].h, h0[1].h), l: Math.min(h0[0].l, h0[1].l), c: h0[1].c, v: h0[0].v + h0[1].v }]);
+				const send = (stream, data) => ws.onmessage({ data: JSON.stringify({ stream, data }) });
+				const k1 = (s, [o, h, l, c, v], L, E) => send('btcusdt@kline_1s', { e: 'kline', E, s: 'BTCUSDT', k: { t: s, T: s + 999, s: 'BTCUSDT', i: '1s', L, o: String(o), h: String(h), l: String(l), c: String(c), v: String(v), x: false } });
+				const agg = (T, p, q, id) => send('btcusdt@aggTrade', { e: 'aggTrade', E: T, s: 'BTCUSDT', p: String(p), q: String(q), l: id, T });
+				const at = (t) => pick(feed.candles.find((c) => c.t === t));
+				k1(B0 + 2 * S, [1022, 1030, 1021, 1025, 3], 500, B0 + 2 * S + 500);
+				expectEqual(`${where}: 5s — 1s-kline в свою 5-секундную`, at(B0), { t: B0, o: hist.o, h: 1030, l: hist.l, c: 1025, v: hist.v + 3 });
+				agg(B0 + 2 * S + 700, 1031, 1, 501);
+				agg(B0 + 2 * S + 400, 1500, 7, 499);
+				expectEqual(`${where}: 5s — сделка после 1s-kline в свечу, учтённая — мимо`, at(B0), { t: B0, o: hist.o, h: 1031, l: hist.l, c: 1031, v: hist.v + 4 });
+				k1(B0 + 2 * S, [1022, 1031, 1021, 1031, 4.2], 501, B0 + 3 * S);
+				expectEqual(`${where}: 5s — новая 1s-kline той же секунды заменяет её вклад`, at(B0), { t: B0, o: hist.o, h: 1031, l: hist.l, c: 1031, v: hist.v + 4.2 });
+				agg(B0 + 5 * S + 100, 1040, 2, 600);
+				expectEqual(`${where}: 5s — сделка за концом — новая свеча, выровненная по 5 с`, at(B0 + 5 * S), { t: B0 + 5 * S, o: 1040, h: 1040, l: 1040, c: 1040, v: 2 });
+				// 1s-kline последней секунды прошлой свечи приходит после первой сделки новой — в свою свечу.
+				k1(B0 + 4 * S, [1031, 1033, 1019, 1032, 1.5], 599, B0 + 5 * S + 50);
+				expectEqual(`${where}: 5s — запоздавшая 1s-kline — в прошлую свечу`, [at(B0), at(B0 + 5 * S)], [{ t: B0, o: hist.o, h: 1033, l: Math.min(hist.l, 1019), c: 1032, v: hist.v + 5.7 }, { t: B0 + 5 * S, o: 1040, h: 1040, l: 1040, c: 1040, v: 2 }]);
+				feed.dispose();
+			}
+
+			// 7.2 Шкала живого графика: плавно по frame.now, одиночный всплеск не дёргает, сходится.
+			{
+				const open = async () => {
+					const sockets = fakeSockets();
+					const inst = await layer.create({ instrument: inst1h('binance', 'BTCUSDT'), style: lineOnly }, makeEnv(servers.binance(recent, HOUR), { live: true, openSocket: sockets.open }).env);
+					const ws = sockets.list[0];
+					ws.onopen();
+					const spike = () => ws.onmessage({ data: JSON.stringify({ stream: 'btcusdt@aggTrade', data: { e: 'aggTrade', s: 'BTCUSDT', p: '2000', q: '1', l: 9e9, T: T2 + MIN } }) });
+					return { inst, spike };
+				};
+				const ys = (calls) => calls.filter((c) => c[0] === 'moveTo' || c[0] === 'lineTo').map((c) => c[2]);
+				const at = (inst, nowMs) => drawCalls(inst, 0, { now: nowMs });
+				const N0 = 1_800_000_000_000;
+				const a = await open();
+				const y0 = ys(at(a.inst, N0));
+				expectEqual(`${where}: живая шкала — тот же now дважды — тот же кадр`, JSON.stringify(at(a.inst, N0 + 5)) === JSON.stringify(at(a.inst, N0 + 5)), true);
+				a.spike();
+				const y16 = ys(at(a.inst, N0 + 21));
+				const b = await open();
+				b.spike();
+				const ySnap = ys(at(b.inst, N0));
+				const frac = (y16[0] - y0[0]) / (ySnap[0] - y0[0]);
+				expectEqual(`${where}: живая шкала — всплеск в 200 раз шире окна за кадр (16 мс) сдвигает шкалу на малую долю`, [Math.abs(ySnap[0] - y0[0]) > 50, frac > 0 && frac < 0.15], [true, true]);
+				// Кадр за кадром (60 в секунду): без рывков и перелёта, за 3 с — ровно окно.
+				const path = [y16[0]];
+				for (let i = 1; i <= 180; i++) path.push(ys(at(a.inst, N0 + 21 + i * 16))[0]);
+				const steps = path.slice(1).map((y, i) => y - path[i]);
+				expectEqual(`${where}: живая шкала — кадр за кадром: монотонно, шаг не больше 15 % пути, сошлась`, [steps.every((d) => d >= 0), Math.max(...steps) <= 0.15 * (ySnap[0] - y0[0]), path.at(-1)], [true, true, ySnap[0]]);
+				const later = at(a.inst, N0 + 21 + 5000);
+				expectEqual(`${where}: живая шкала — сходится к окну`, JSON.stringify(later), JSON.stringify(at(b.inst, N0 + 99)));
+				expectEqual(`${where}: живая шкала — часы назад — шкала стоит`, JSON.stringify(at(a.inst, N0)), JSON.stringify(later));
+				const c = await open();
+				c.spike();
+				expectEqual(`${where}: живая шкала — хозяин без часов (now 0) — сразу окно`, JSON.stringify(drawCalls(c.inst, 0)), JSON.stringify(at(b.inst, N0 + 100)));
+				for (const x of [a, b, c]) x.inst.dispose();
+			}
+		} finally {
+			timers.restore();
+		}
+	}
+
+	// 7.2 Ролик от frame.now не зависит.
+	{
+		const inst = await layer.create({ instrument: { source: 'binance', group: 'spot', symbol: 'BTCUSDT', interval: '1h' }, mode: 'interval', candles: week, duration: 30 }, makeEnv(() => null).env);
+		expectEqual(`${where}: ролик — другой now, тот же t — тот же кадр`, JSON.stringify(drawCalls(inst, 12.5, { now: 1 })) === JSON.stringify(drawCalls(inst, 12.5, { now: 9_999_999_999_999 })), true);
+	}
+
+	// 7.4 Шаг цены инструмента → знаки цены и шкалы, как у биржи.
+	{
+		const env = makeEnv(() => null).env;
+		const hours = (price) => Array.from({ length: 100 }, (_, i) => price(i)).map((p, i) => ({ t: F + i * HOUR, ...p }));
+		const btc = hours((i) => ({ o: 87000 + i, h: 87000 + i + 1.4567, l: 87000 + i - 1, c: 87000 + i + 0.4567, v: 5 }));
+		const shib = hours((i) => ({ o: (1234 + i) * 1e-8, h: (1236 + i) * 1e-8, l: (1233 + i) * 1e-8, c: (1235 + i) * 1e-8, v: 1e9 }));
+		const view = { mode: 'interval', duration: 30, style: { showVolume: false } };
+		const draw = async (instrument, candles, style = {}) => texts(drawCalls(await layer.create({ ...view, instrument, candles, style: { ...view.style, ...style } }, env), 30));
+		const axis = (t, re) => t.filter((x) => /^[\d ,]+$/.test(x)).every((x) => re.test(x));
+		const BTC = { source: 'binance', group: 'spot', symbol: 'BTCUSDT', interval: '1h' };
+		const withTick = await draw({ ...BTC, tick: 0.01 }, btc);
+		expectEqual(`${where}: BTCUSDT с шагом 0,01 — цена и шкала с 2 знаками`, [withTick.includes('87 099,46'), axis(withTick, /^\d[\d ]*,\d{2}$/)], [true, true]);
+		const noTick = await draw(BTC, btc);
+		expectEqual(`${where}: без шага — как раньше (около пяти значащих цифр)`, [noTick.includes('87 099'), noTick.includes('87 099,46')], [true, false]);
+		const fixed = await draw({ ...BTC, tick: 0.01 }, btc, { priceDecimals: '3' });
+		expectEqual(`${where}: знаки, заданные в стиле, сильнее шага`, fixed.includes('87 099,457'), true);
+		const shibTicked = await draw({ source: 'binance', group: 'spot', symbol: 'SHIBUSDT', interval: '1h', tick: 0.00000001 }, shib);
+		expectEqual(`${where}: SHIBUSDT с шагом 0,00000001 — 8 знаков`, [shibTicked.includes('0,00001334'), axis(shibTicked, /^0,\d{8}$/)], [true, true]);
+		const shibAuto = await draw({ source: 'binance', group: 'spot', symbol: 'SHIBUSDT', interval: '1h' }, shib, { priceDecimals: 'auto' });
+		expectEqual(`${where}: SHIBUSDT без шага — шкала не из одних нулей`, shibAuto.filter((x) => /^[\d ,]+$/.test(x) && x !== '0').length > 2, true);
+		// Шаг 1 (целые) — деление 2,5 дало бы лишний знак: берётся 5.
+		const whole = hours((i) => ({ o: 100 + i * 0.1, h: 101 + i * 0.1, l: 99 + i * 0.1, c: 100.5 + i * 0.1, v: 1 }));
+		const ints = await draw({ ...BTC, tick: 1 }, whole);
+		expectEqual(`${where}: шаг 1 — деления целые`, axis(ints, /^\d[\d ]*$/), true);
+		// Название и шаг не перезагружают данные.
+		const net = makeEnv(servers.bybit(week));
+		const self = await layer.create({ instrument: { source: 'bybit', group: 'spot', symbol: 'BTCUSDT', interval: '1h' }, mode: 'interval', from: F, to: F + 100 * HOUR, duration: 10 }, net.env);
+		await self.update({ instrument: { source: 'bybit', group: 'spot', symbol: 'BTCUSDT', interval: '1h', title: 'Bitcoin', tick: 0.1 } });
+		expectEqual(`${where}: название и шаг — без перезагрузки свечей`, [net.calls.length, texts(drawCalls(self, 10)).includes('Bitcoin'), texts(drawCalls(self, 10)).includes('1 098,5')], [1, true, true]);
+	}
+
+	// 7.5 Тексты: названия людям, шаблоны заголовка и подписи.
+	{
+		const env = makeEnv(() => null).env;
+		const view = { mode: 'interval', candles: week, duration: 30 };
+		// Без осей и плашки: в кадре только заголовок (название, цена, изменение) и подпись.
+		const bare = { showPriceAxis: false, showTimeAxis: false, showLastPrice: false };
+		const shown = async (instrument, style = {}) => texts(drawCalls(await layer.create({ ...view, instrument, style: { ...bare, ...style } }, env), 30));
+		const BTC = { source: 'binance', group: 'spot', symbol: 'BTCUSDT', interval: '1h' };
+		const caption = (t) => t.find((x) => x.includes('·')) ?? null;
+		expectEqual(`${where}: без названия от хозяина — пара из кода (Binance)`, [(await shown(BTC))[0], caption(await shown(BTC))], ['BTC / USDT', 'Binance · BTC / USDT · 1h']);
+		expectEqual(`${where}: без названия — Coinbase и OKX`, [(await shown({ ...BTC, source: 'coinbase', symbol: 'BTC-USD' }))[0], (await shown({ ...BTC, source: 'okx', symbol: 'ETH-USDT' }))[0]], ['BTC / USD', 'ETH / USDT']);
+		expectEqual(`${where}: название от хозяина — вместо кода`, caption(await shown({ ...BTC, title: 'Bitcoin / TetherUS' })), 'Binance · Bitcoin / TetherUS · 1h');
+		const usd = { source: 'moex', group: 'currency', symbol: 'USD000UTSTOM', interval: '1h' };
+		expectEqual(`${where}: Мосбиржа — свои названия валют без сети`, [(await shown(usd))[0], caption(await shown(usd))], ['Доллар США / рубль', 'Мосбиржа · Доллар США / рубль · 1h · задержка 15 мин']);
+		expectEqual(`${where}: по-английски — источник, название и задержка`, caption(await shown(usd, { lang: 'en' })), 'Moscow Exchange · US dollar / ruble · 1h · delayed 15 min');
+		expectEqual(`${where}: Мосбиржа без названия и не из списка — код`, (await shown({ ...usd, group: 'shares', symbol: 'SBER' }))[0], 'SBER');
+		expectEqual(`${where}: металлы — свои названия`, (await shown({ ...usd, group: 'metals', symbol: 'GLDRUB_TOM' }))[0], 'Золото / рубль');
+		// 8: без сети — пара из SECID, в том числе старого вида; своп — не пара, остаётся кодом.
+		const moexName = async (symbol, lang = 'ru') => (await shown({ ...usd, symbol }, lang === 'en' ? { lang: 'en' } : {}))[0];
+		expectEqual(
+			`${where}: Мосбиржа — названия пар из SECID`,
+			[await moexName('JPYRUB_TOM'), await moexName('CNY000000TOD'), await moexName('EUR_RUB__TOM'), await moexName('EURUSD000TOD'), await moexName('USD000000TOD', 'en'), await moexName('JPYRUBTODTOM'), await moexName('USD_TODTOM')],
+			['Японская иена / рубль', 'Китайский юань / рубль (сегодня)', 'Евро / рубль', 'Евро / доллар США (сегодня)', 'US dollar / ruble (today)', 'JPYRUBTODTOM', 'USD_TODTOM'],
+		);
+		const cap = async (captionText, instrument = BTC) => shown(instrument, { captionText, showTitle: false });
+		expectEqual(`${where}: шаблон — свой текст`, await cap('Данные: {source}, {symbol}'), ['Данные: Binance, BTCUSDT']);
+		expectEqual(`${where}: шаблон — пустая переменная уходит с разделителем (в начале)`, await cap('{delay} · {name} | {interval}'), ['BTC / USDT | 1h']);
+		expectEqual(`${where}: шаблон — пустая переменная в середине`, await cap('{source} · {delay} · {interval}'), ['Binance · 1h']);
+		expectEqual(`${where}: шаблон — с задержкой у Мосбиржи`, await cap('{source} · {delay} · {interval}', usd), ['Мосбиржа · задержка 15 мин · 1h']);
+		expectEqual(`${where}: шаблон — чужое {слово} остаётся текстом`, await cap('{foo} {source}'), ['{foo} Binance']);
+		expectEqual(`${where}: шаблон — только пустые переменные — подписи нет`, await cap('{delay}'), []);
+		expectEqual(`${where}: шаблон — пустой текст — как по умолчанию`, await cap(''), ['Binance · BTC / USDT · 1h']);
+		expectEqual(`${where}: подпись скрыта`, (await shown(BTC, { showSource: false })).some((x) => x.includes('Binance')), false);
+		expectEqual(`${where}: заголовок — свой текст с переменными`, (await shown(BTC, { titleText: '{name} ({symbol})' }))[0], 'BTC / USDT (BTCUSDT)');
+		expectEqual(`${where}: заголовок — просто текст`, (await shown(BTC, { titleText: 'Биткоин' }))[0], 'Биткоин');
+		expectEqual(`${where}: заголовок скрыт`, (await shown(BTC, { showTitle: false })).includes('BTC / USDT'), false);
+		expectEqual(`${where}: стиль — подпись источника по умолчанию`, chart.defaultStyle.captionText, '{source} · {name} · {interval} · {delay}');
 	}
 }

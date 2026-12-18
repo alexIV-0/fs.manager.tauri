@@ -10,16 +10,22 @@
 //     ошибки — ChartSourceError (сообщение начинается с названия источника) и ChartCapError
 //     (name 'ChartCapError', code 'too-many-candles');
 //   styleFields, styleGroups, styleFileFields, defaultStyle, normalizeStyle, presets — стиль;
-//   INTERVALS — общие обозначения интервалов; timelineAt — что видно в кадре ролика.
+//   INTERVALS — общие обозначения интервалов; timelineAt — что видно в кадре ролика;
+//   MAX_BASE_CANDLES — потолок 1s-свечей для интервалов, собранных из 1s (Binance 5s–30s);
+//   openLiveFeed(инструмент, env) — живая лента свечей без рисования (`candles`, `dispose()`).
 //
 // Настройки слоя (`props`, design Р4): { instrument?, mode?: 'live' | 'interval', from?, to? (мс UTC),
-// duration? (с), candles? (свечи периода, загруженные хозяином), style? }.
+// duration? (с), candles? (свечи периода, загруженные хозяином), style? }. В `instrument` хозяин
+// передаёт и `title`, `tick` из `listInstruments` — название на графике и число знаков цены.
+//   - Заголовок и подпись — шаблоны стиля (`titleText`, `captionText`, правила — `texts.ts`).
 //   - Без настроек слой создаётся и рисует фон и «нет данных» (так его проверяет plugins:check).
 //   - Режим не задан — по `env.live`.
 //   - Ролик: свечи из `candles`, иначе `loadCandles` прямо в create; ошибка источника — отказ create.
 //     `duration` — из настроек (по умолчанию 30 с). Кадр — функция от `t` (design Р7).
 //   - Живой: история и поток (`env.openSocket`) или опрос (`env.fetch`); рисуется последнее
-//     состояние; обрыв — переподключение с паузой, без ошибки на кадре (design Р8).
+//     состояние; обрыв — переподключение с паузой, без ошибки на кадре (design Р8). Последнюю
+//     свечу двигает каждая сделка (`live.ts`); шкала цены едет к окну плавно по `frame.now`
+//     (хозяин без часов, `now` ≤ 0, — без сглаживания). Ролик от `now` не зависит.
 //   - update(props): ключи, которых нет, остаются прежними. Стиль — без перезагрузки данных и без
 //     нового соединения; инструмент, режим или период — перезагрузка.
 //   - Картинка фона (`style.bgImage` — LayerFileRef) грузится в create/update через `env.fileUrl`,
@@ -28,22 +34,25 @@
 import type { LayerContext2D, LayerEnv, LayerFrame, LayerInstance, LayerModule } from '../../kit/plugin/contract';
 import { loadCandles, needSource } from './data';
 import { intervalMs } from './intervals';
-import { LiveFeed } from './live';
-import { candleOf, sourceName, stitch } from './net';
+import { LiveFeed, type PriceRange, easeRange } from './live';
+import { candleOf, stitch } from './net';
 import { type BackgroundImage, drawChart } from './render';
 import { sourceById } from './sources';
-import { type ChartStyle, readStyle } from './style';
+import { type ChartStyle, DEFAULT_CAPTION, readStyle } from './style';
+import { fillTemplate, templateVars } from './texts';
 import { rangeOf, smoothRangeAt, timelineAt } from './timeline';
 import type { Candle, ChartInstrument, ChartMode } from './types';
 
 export type { Candle, ChartGroup, ChartInstrument, ChartInstrumentInfo, ChartMode, ChartProps, ChartSourceInfo } from './types';
 export type { ChartStyle } from './style';
 export type { TimelineView } from './timeline';
-export { MAX_CANDLES, listGroups, listInstruments, loadCandles, sources } from './data';
+export { MAX_BASE_CANDLES, MAX_CANDLES, listGroups, listInstruments, loadCandles, sources } from './data';
 export { defaultStyle, normalizeStyle, presets, styleFields, styleFileFields, styleGroups } from './style';
 export { ChartCapError, ChartSourceError } from './net';
 export { INTERVALS } from './intervals';
 export { timelineAt } from './timeline';
+export { openLiveFeed } from './live';
+export type { LiveFeed } from './live';
 
 /** Длительность ролика, если хозяин её не задал, с. */
 const DEFAULT_DURATION = 30;
@@ -68,10 +77,12 @@ function message(e: unknown): string {
 
 function readInstrument(v: unknown): ChartInstrument | null {
 	if (!isRecord(v)) return null;
-	const { source, group, symbol, interval } = v;
-	return typeof source === 'string' && typeof group === 'string' && typeof symbol === 'string' && typeof interval === 'string' && source && symbol && interval
-		? { source, group, symbol, interval }
-		: null;
+	const { source, group, symbol, interval, title, tick } = v;
+	if (!(typeof source === 'string' && typeof group === 'string' && typeof symbol === 'string' && typeof interval === 'string' && source && symbol && interval)) return null;
+	const out: ChartInstrument = { source, group, symbol, interval };
+	if (typeof title === 'string' && title.trim()) out.title = title.trim().slice(0, 200);
+	if (typeof tick === 'number' && Number.isFinite(tick) && tick > 0) out.tick = tick;
+	return out;
 }
 
 function readCandles(v: unknown): Candle[] | null {
@@ -100,9 +111,20 @@ function readProps(raw: Record<string, unknown>, env: LayerEnv): Props {
 	};
 }
 
-/** Что требует перезагрузки данных: инструмент, режим и период. */
+/** Что требует перезагрузки данных: инструмент (без названия и шага цены), режим и период. */
 function dataKeyOf(p: Props): string {
-	return JSON.stringify([p.instrument, p.mode, p.from, p.to]);
+	const i = p.instrument;
+	return JSON.stringify([i ? [i.source, i.group, i.symbol, i.interval] : null, p.mode, p.from, p.to]);
+}
+
+/** Заголовок и подпись источника по шаблонам стиля. */
+function textsOf(p: Props): { title: string; caption: string } {
+	const s = p.style;
+	const vars = templateVars(p.instrument, p.instrument ? sourceById(p.instrument.source) : undefined, s.lang);
+	return {
+		title: fillTemplate(s.titleText.trim() ? s.titleText : '{name}', vars),
+		caption: fillTemplate(s.captionText.trim() ? s.captionText : DEFAULT_CAPTION, vars),
+	};
 }
 
 /** Картинка по адресу хозяина: Image в окне, ImageBitmap во внеэкранном холсте. */
@@ -151,6 +173,10 @@ class ChartLayer {
 	private image: BackgroundImage | null = null;
 	private imageKey = '';
 	private disposed = false;
+	private texts = { title: '', caption: '' };
+	/** Живой режим: шкала, которую показали в прошлом кадре, и его `frame.now`. */
+	private shown: PriceRange | null = null;
+	private shownAt = 0;
 
 	constructor(private readonly env: LayerEnv) {
 		this.instance = {
@@ -174,6 +200,7 @@ class ChartLayer {
 		this.raw = raw;
 		this.props = next;
 		this.dataKey = key;
+		this.texts = textsOf(next);
 		this.instance.duration = next.mode === 'interval' ? next.duration : undefined;
 	}
 
@@ -183,6 +210,7 @@ class ChartLayer {
 			this.feed = null;
 			this.data = [];
 			this.rawCandles = undefined;
+			this.shown = null;
 			if (!next.instrument) return;
 			const feed = new LiveFeed(needSource(next.instrument.source), next.instrument, this.env);
 			this.feed = feed;
@@ -218,20 +246,36 @@ class ChartLayer {
 		}
 	}
 
+	/**
+	 * Шкала живого графика: к окну свечей плавно по `frame.now` (`easeRange`). Хозяин без часов
+	 * (`now` ≤ 0) — сразу окно, как раньше.
+	 */
+	private liveRange(target: PriceRange, now: number): PriceRange {
+		if (!(now > 0) || !Number.isFinite(now)) {
+			this.shown = null;
+			return target;
+		}
+		const range = easeRange(this.shown, target, this.shown ? now - this.shownAt : 0);
+		this.shown = Number.isFinite(range.min) && Number.isFinite(range.max) ? range : null;
+		this.shownAt = now;
+		return range;
+	}
+
 	private draw(ctx: LayerContext2D, frame: LayerFrame): void {
 		const p = this.props;
 		if (!p) return;
 		const s = p.style;
 		const inst = p.instrument;
-		const src = inst ? sourceById(inst.source) : undefined;
 		const en = s.lang === 'en';
 		let visible: Candle[];
 		let prevT: number | null;
-		let range: { min: number; max: number; volume: number };
+		let range: PriceRange;
 		let baseOpen: number | null;
 		let text = en ? 'no data' : 'нет данных';
 		let step: number;
 
+		// Оба режима рисуются одним `drawChart` — свеча живого графика и свеча ролика одинаковы.
+		// Различие — откуда окно и шкала: ролик — функция от `t`, живой — последнее состояние ленты.
 		if (p.mode === 'interval') {
 			const view = timelineAt(this.data, p.duration, frame.t, s.windowSize);
 			visible = view.visible;
@@ -244,19 +288,11 @@ class ChartLayer {
 			const first = Math.max(0, list.length - Math.floor(s.windowSize));
 			visible = list.slice(first);
 			prevT = first > 0 ? list[first - 1].t : null;
-			range = rangeOf(visible);
+			range = this.liveRange(rangeOf(visible), frame.now);
 			baseOpen = visible.length ? visible[0].o : null;
 			step = inst ? intervalMs(inst.interval) : stepOf(list);
 			if (this.feed?.state === 'loading') text = en ? 'loading…' : 'загрузка…';
 			else if (this.feed?.state === 'error') text = this.feed.error;
-		}
-
-		let caption = '';
-		if (inst) {
-			const title = src ? (en && typeof src.title !== 'string' ? src.title.en ?? src.title.ru : sourceName(src)) : inst.source;
-			const parts = [title, inst.symbol, inst.interval];
-			if (src?.delayMinutes) parts.push(en ? `delayed ${src.delayMinutes} min` : `задержка ${src.delayMinutes} мин`);
-			caption = parts.join(' · ');
 		}
 
 		drawChart(ctx, frame, {
@@ -265,8 +301,9 @@ class ChartLayer {
 			prevT,
 			range,
 			intervalMs: step,
-			title: inst ? inst.symbol : '',
-			caption,
+			title: this.texts.title,
+			caption: this.texts.caption,
+			tick: inst?.tick ?? null,
 			baseOpen,
 			message: text,
 			image: this.image,

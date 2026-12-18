@@ -1,14 +1,15 @@
 // Coinbase Exchange, спот (проверено 2026-12-17: без ключа, CORS открыт).
-//   инструменты — /products (status online, торговля не выключена);
+//   инструменты — /products (status online, торговля не выключена); шаг цены — `quote_increment`;
 //   история — /products/<id>/candles?granularity=<с>&start&end: до 300 свечей, НОВЫЕ ПЕРВЫМИ,
 //     строка [время в с, low, high, open, close, volume]; `end` включительно; окно = 300 интервалов;
-//   поток — wss://ws-feed.exchange.coinbase.com, канал ticker: свечей в потоке нет, сделки
-//     вливаются в свечу своего интервала (`merge`).
+//   поток — wss://ws-feed.exchange.coinbase.com, канал ticker: свечей в потоке нет, каждая сделка
+//     (price, last_size, time) двигает свечу своего интервала (`trades`).
 // Интервалы — только те, что есть у Coinbase: 1m, 5m, 15m, 1h, 6h, 1d.
 
+import { inOrder } from '../intervals';
 import { ChartSourceError, candleOf, getJson, num } from '../net';
 import type { Candle } from '../types';
-import { CRYPTO_GROUPS, codeOf, isRecord, needSpotGroup, parseJson, sortInstruments, windowOf } from './common';
+import { CRYPTO_GROUPS, codeOf, dashedPairName, isRecord, needSpotGroup, parseJson, sortInstruments, tickOf, windowOf, withTick } from './common';
 import type { ChartSource } from './types';
 
 const REF = { id: 'coinbase', title: 'Coinbase' };
@@ -37,11 +38,12 @@ function parseCandles(body: unknown): Candle[] {
 
 export const coinbase: ChartSource = {
 	...REF,
-	intervals: Object.keys(CODES),
+	intervals: inOrder((i) => i in CODES),
 	// Публичный лимит — около 10 запросов в секунду.
 	pageDelayMs: 120,
 	roundTheClock: true,
 	pollMs: 5_000,
+	nameOf: (symbol) => dashedPairName(symbol),
 	groups: async () => CRYPTO_GROUPS,
 	async instruments(group, env) {
 		needSpotGroup(REF, group);
@@ -50,7 +52,7 @@ export const coinbase: ChartSource = {
 		return sortInstruments(
 			body
 				.filter((p): p is Record<string, unknown> => isRecord(p) && p.status === 'online' && p.trading_disabled !== true && typeof p.id === 'string')
-				.map((p) => ({ symbol: String(p.id), title: `${String(p.base_currency ?? '')} / ${String(p.quote_currency ?? '')}` })),
+				.map((p) => withTick(String(p.id), `${String(p.base_currency ?? '')} / ${String(p.quote_currency ?? '')}`, tickOf(p.quote_increment))),
 		);
 	},
 	firstCursor: (from) => from,
@@ -64,19 +66,19 @@ export const coinbase: ChartSource = {
 		return { candles: parseCandles(await getJson(REF, url, env)), next: w.next };
 	},
 	stream(symbol, interval) {
-		const stepMs = Number(codeOf(REF, CODES, interval)) * 1000;
+		// Интервал потоку не нужен (свечу по сделкам собирает лента), но чужой — та же ошибка, что у истории.
+		codeOf(REF, CODES, interval);
 		return {
 			url: WS,
 			subscribe: [JSON.stringify({ type: 'subscribe', product_ids: [symbol], channels: ['ticker'] })],
 			parse(data) {
 				const msg = parseJson(data);
 				if (!isRecord(msg) || msg.type !== 'ticker' || msg.product_id !== symbol) return null;
-				const price = num(msg.price);
-				const at = typeof msg.time === 'string' ? Date.parse(msg.time) : NaN;
-				if (!Number.isFinite(price) || !Number.isFinite(at)) return null;
-				const t = Math.floor(at / stepMs) * stepMs;
-				const size = num(msg.last_size);
-				return { mode: 'merge', candles: [{ t, o: price, h: price, l: price, c: price, v: Number.isFinite(size) ? size : 0 }] };
+				const p = num(msg.price);
+				const t = typeof msg.time === 'string' ? Date.parse(msg.time) : NaN;
+				if (!Number.isFinite(p) || !(p > 0) || !Number.isFinite(t)) return null;
+				const q = num(msg.last_size);
+				return { mode: 'trades', trades: [{ t, p, q: Number.isFinite(q) ? q : 0 }] };
 			},
 		};
 	},

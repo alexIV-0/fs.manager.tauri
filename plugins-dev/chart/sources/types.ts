@@ -12,12 +12,24 @@ export type PageRequest = { group: string; symbol: string; interval: string; fro
 /** Страница: свечи (любой порядок) и курсор следующей; `null` — период собран. */
 export type Page = { candles: Candle[]; next: number | null };
 
-/** Обновление из живого потока. */
-export type StreamUpdate = {
-	/** `replace` — свечи целиком (kline); `merge` — сделка, которую вливают в свечу своего интервала. */
-	mode: 'replace' | 'merge';
-	candles: Candle[];
-};
+/**
+ * Свеча из потока (kline) и до чего она учла сделки: `lastId` — номер последней сделки (Binance,
+ * точно), иначе `asOf` — время последней сделки или события, мс. Нет ни того ни другого — свеча
+ * главная без оговорок (сделки, пришедшие раньше неё, отбрасываются).
+ */
+export type StreamCandle = Candle & { asOf?: number; lastId?: number };
+
+/** Сделка из потока: время, мс UTC; цена; количество; номер у источника, если есть. */
+export type Trade = { t: number; p: number; q: number; id?: number };
+
+/**
+ * Обновление из живого потока.
+ *   `replace` — свечи источника (kline): свеча с тем же началом заменяется целиком, сделки после
+ *     неё продолжают её. Для интервалов, собранных из 1s (5s–30s), это 1s-свечи — их вливает лента.
+ *   `trades` — сделки: двигают формирующуюся свечу (закрытие, максимум, минимум, объём), сделка
+ *     за её концом открывает новую.
+ */
+export type StreamUpdate = { mode: 'replace'; candles: StreamCandle[] } | { mode: 'trades'; trades: Trade[] };
 
 /** Живой поток через WebSocket хозяина. */
 export type StreamSpec = {
@@ -43,4 +55,11 @@ export type ChartSource = ChartSourceInfo & {
 	firstCursor: (from: number) => number;
 	page: (req: PageRequest, env: LayerEnv) => Promise<Page>;
 	stream?: (symbol: string, interval: string) => StreamSpec;
+	/**
+	 * Интервалы, которых у источника нет, но которые собираются из более мелкого: интервал → из
+	 * какого (Binance: 5s/10s/15s/30s → 1s). Свечи выровнены по кратным интервала от начала эпохи.
+	 */
+	derived?: Readonly<Record<string, string>>;
+	/** Человеческое название по коду без сети — когда хозяин не передал `instrument.title`. */
+	nameOf: (symbol: string, lang: 'ru' | 'en') => string;
 };

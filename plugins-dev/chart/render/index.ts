@@ -22,10 +22,12 @@ export type ChartModel = {
 	/** Шкала: цены и наибольший объём. */
 	range: { min: number; max: number; volume: number };
 	intervalMs: number;
-	/** Заголовок, если в стиле пусто (инструмент). */
+	/** Заголовок — уже по шаблону стиля (`texts.ts`). */
 	title: string;
-	/** Подпись источника: «Binance · BTCUSDT · 1h». */
+	/** Подпись источника — уже по шаблону: «Binance · BTC / USDT · 1h». */
 	caption: string;
+	/** Шаг цены инструмента у источника (нет — null): число знаков цены и шкалы. */
+	tick: number | null;
 	/** Цена, от которой считается изменение в заголовке. */
 	baseOpen: number | null;
 	/** Что написать, когда свечей нет. */
@@ -38,8 +40,8 @@ export function drawChart(ctx: LayerContext2D, frame: LayerFrame, m: ChartModel)
 	const last = m.visible.length ? m.visible[m.visible.length - 1] : null;
 	// save — до раскладки: она меряет текст и ставит ctx.font.
 	ctx.save();
-	const L = computeLayout(ctx, frame, s, m.range, last ? last.c : null);
-	const title = s.titleText || m.title;
+	const L = computeLayout(ctx, frame, s, m.range, last ? last.c : null, m.tick);
+	const title = m.title;
 	ctx.beginPath();
 	ctx.rect(0, 0, L.width, L.height);
 	ctx.clip();

@@ -1,22 +1,30 @@
 // Binance, спот (проверено 2026-12-17: без ключа, CORS открыт).
 //   инструменты — /api/v3/exchangeInfo (только спот и TRADING: сервер отфильтрует, мы — ещё раз);
+//     шаг цены — фильтр PRICE_FILTER, `tickSize`;
 //   история — /api/v3/klines, до 1000 свечей по возрастанию; окно = 1000 интервалов;
-//   поток — wss://stream.binance.com:9443/ws/<символ>@kline_<интервал>, свеча целиком.
-// Коды интервалов Binance совпадают с общими обозначениями.
+//   поток — одно соединение на два потока: wss://stream.binance.com:9443/stream?streams=
+//     <символ>@kline_<интервал>/<символ>@aggTrade, сообщения `{ stream, data }`. Kline приходит
+//     раз в 2 с (1s — раз в секунду) и главная: `k.L` — номер последней учтённой сделки; сделки
+//     (aggTrade: p, q, T, `l` — номер последней сделки пачки) двигают свечу между kline.
+// Коды интервалов Binance совпадают с общими обозначениями. 5s, 10s, 15s, 30s у Binance нет — их
+// собирает плагин из 1s (`derived`: история — из 1s-свечей, поток — kline_1s и сделки).
 
-import { ChartSourceError, candleOf, getJson } from '../net';
+import { inOrder } from '../intervals';
+import { ChartSourceError, candleOf, getJson, num } from '../net';
 import type { Candle } from '../types';
-import { CRYPTO_GROUPS, codeOf, isRecord, needSpotGroup, parseJson, sortInstruments, windowOf } from './common';
-import type { ChartSource } from './types';
+import { CRYPTO_GROUPS, codeOf, isRecord, joinedPairName, needSpotGroup, parseJson, sortInstruments, tickOf, windowOf, withTick } from './common';
+import type { ChartSource, StreamCandle, Trade } from './types';
 
 const REF = { id: 'binance', title: 'Binance' };
 const API = 'https://api.binance.com/api/v3';
-const WS = 'wss://stream.binance.com:9443/ws';
+const WS = 'wss://stream.binance.com:9443/stream';
 const PER_PAGE = 1000;
 
 const CODES: Readonly<Record<string, string>> = Object.fromEntries(
-	['1s', '1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '6h', '12h', '1d', '1w', '1M'].map((i) => [i, i]),
+	['1s', '1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '6h', '8h', '12h', '1d', '3d', '1w', '1M'].map((i) => [i, i]),
 );
+/** Секунды, которых у Binance нет: собираются из 1s. */
+const DERIVED: Readonly<Record<string, string>> = { '5s': '1s', '10s': '1s', '15s': '1s', '30s': '1s' };
 
 function parseKlines(body: unknown): Candle[] {
 	if (!Array.isArray(body)) throw new ChartSourceError(REF, 'непонятный ответ на запрос свечей');
@@ -29,12 +37,21 @@ function parseKlines(body: unknown): Candle[] {
 	return out;
 }
 
+/** Шаг цены символа из `filters` (PRICE_FILTER.tickSize). */
+function priceTick(filters: unknown): number | undefined {
+	if (!Array.isArray(filters)) return undefined;
+	const f = filters.find((x) => isRecord(x) && x.filterType === 'PRICE_FILTER');
+	return isRecord(f) ? tickOf(f.tickSize) : undefined;
+}
+
 export const binance: ChartSource = {
 	...REF,
-	intervals: Object.keys(CODES),
+	intervals: inOrder((i) => i in CODES || i in DERIVED),
+	derived: DERIVED,
 	pageDelayMs: 0,
 	roundTheClock: true,
 	pollMs: 5_000,
+	nameOf: (symbol) => joinedPairName(symbol),
 	groups: async () => CRYPTO_GROUPS,
 	async instruments(group, env) {
 		needSpotGroup(REF, group);
@@ -44,7 +61,7 @@ export const binance: ChartSource = {
 		return sortInstruments(
 			symbols
 				.filter((s): s is Record<string, unknown> => isRecord(s) && s.status === 'TRADING' && s.isSpotTradingAllowed !== false && typeof s.symbol === 'string')
-				.map((s) => ({ symbol: String(s.symbol), title: `${String(s.baseAsset ?? '')} / ${String(s.quoteAsset ?? '')}` })),
+				.map((s) => withTick(String(s.symbol), `${String(s.baseAsset ?? '')} / ${String(s.quoteAsset ?? '')}`, priceTick(s.filters))),
 		);
 	},
 	firstCursor: (from) => from,
@@ -55,16 +72,35 @@ export const binance: ChartSource = {
 		return { candles: parseKlines(await getJson(REF, url, env)), next: w.next };
 	},
 	stream(symbol, interval) {
-		const code = codeOf(REF, CODES, interval);
+		// 5s–30s: поток 1s, свечу своего интервала из него собирает лента.
+		const code = codeOf(REF, CODES, DERIVED[interval] ?? interval);
+		const lower = symbol.toLowerCase();
 		return {
-			url: `${WS}/${symbol.toLowerCase()}@kline_${code}`,
+			url: `${WS}?streams=${lower}@kline_${code}/${lower}@aggTrade`,
 			subscribe: [],
 			parse(data) {
 				const msg = parseJson(data);
-				if (!isRecord(msg) || msg.e !== 'kline' || !isRecord(msg.k) || msg.s !== symbol) return null;
-				const k = msg.k;
-				const c = candleOf(k.t, k.o, k.h, k.l, k.c, k.v);
-				return c ? { mode: 'replace', candles: [c] } : null;
+				// Сборный поток кладёт событие в `data`; одиночный — нет.
+				const ev = isRecord(msg) && isRecord(msg.data) ? msg.data : msg;
+				if (!isRecord(ev) || ev.s !== symbol) return null;
+				if (ev.e === 'kline' && isRecord(ev.k) && ev.k.i === code) {
+					const k = ev.k;
+					const c = candleOf(k.t, k.o, k.h, k.l, k.c, k.v);
+					if (!c) return null;
+					const candle: StreamCandle = { ...c };
+					const lastId = num(k.L);
+					const asOf = num(ev.E);
+					if (Number.isFinite(lastId)) candle.lastId = lastId;
+					if (Number.isFinite(asOf)) candle.asOf = asOf;
+					return { mode: 'replace', candles: [candle] };
+				}
+				if (ev.e === 'aggTrade') {
+					const trade: Trade = { t: num(ev.T), p: num(ev.p), q: num(ev.q) };
+					const id = num(ev.l);
+					if (Number.isFinite(id)) trade.id = id;
+					return Number.isFinite(trade.t) && Number.isFinite(trade.p) && trade.p > 0 && Number.isFinite(trade.q) ? { mode: 'trades', trades: [trade] } : null;
+				}
+				return null;
 			},
 		};
 	},

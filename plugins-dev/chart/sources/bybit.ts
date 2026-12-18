@@ -1,14 +1,17 @@
 // Bybit, спот (проверено 2026-12-17: без ключа, CORS открыт).
 //   инструменты — /v5/market/instruments-info?category=spot (status Trading; курсор страниц —
-//     nextPageCursor, у спота обычно пуст);
+//     nextPageCursor, у спота обычно пуст); шаг цены — `priceFilter.tickSize`;
 //   история — /v5/market/kline: до 1000 свечей, НОВЫЕ ПЕРВЫМИ, из `[start, end]` — самые поздние,
 //     поэтому окно ровно 1000 интервалов; ошибки — retCode ≠ 0 при ответе 200;
-//   поток — wss://stream.bybit.com/v5/public/spot, тема kline.<код>.<символ>, пинг раз в 20 с.
+//   поток — wss://stream.bybit.com/v5/public/spot, темы kline.<код>.<символ> (главная; `timestamp` —
+//     время последней учтённой сделки) и publicTrade.<символ> (сделки: data — список с p, v, T),
+//     одна подписка на обе; пинг раз в 20 с.
 
-import { ChartSourceError, candleOf, errorDetail, getJson } from '../net';
+import { inOrder } from '../intervals';
+import { ChartSourceError, candleOf, errorDetail, getJson, num } from '../net';
 import type { Candle, ChartInstrumentInfo } from '../types';
-import { CRYPTO_GROUPS, codeOf, isRecord, needSpotGroup, parseJson, sortInstruments, windowOf } from './common';
-import type { ChartSource } from './types';
+import { CRYPTO_GROUPS, codeOf, isRecord, joinedPairName, needSpotGroup, parseJson, sortInstruments, tickOf, windowOf, withTick } from './common';
+import type { ChartSource, StreamCandle, Trade } from './types';
 
 const REF = { id: 'bybit', title: 'Bybit' };
 const API = 'https://api.bybit.com/v5';
@@ -54,10 +57,11 @@ function parseRows(rows: unknown): Candle[] {
 
 export const bybit: ChartSource = {
 	...REF,
-	intervals: Object.keys(CODES),
+	intervals: inOrder((i) => i in CODES),
 	pageDelayMs: 0,
 	roundTheClock: true,
 	pollMs: 5_000,
+	nameOf: (symbol) => joinedPairName(symbol),
 	groups: async () => CRYPTO_GROUPS,
 	async instruments(group, env) {
 		needSpotGroup(REF, group);
@@ -69,7 +73,7 @@ export const bybit: ChartSource = {
 			const list = Array.isArray(result.list) ? result.list : [];
 			for (const s of list) {
 				if (isRecord(s) && s.status === 'Trading' && typeof s.symbol === 'string') {
-					out.push({ symbol: s.symbol, title: `${String(s.baseCoin ?? '')} / ${String(s.quoteCoin ?? '')}` });
+					out.push(withTick(s.symbol, `${String(s.baseCoin ?? '')} / ${String(s.quoteCoin ?? '')}`, isRecord(s.priceFilter) ? tickOf(s.priceFilter.tickSize) : undefined));
 				}
 			}
 			cursor = typeof result.nextPageCursor === 'string' ? result.nextPageCursor : '';
@@ -87,20 +91,35 @@ export const bybit: ChartSource = {
 	},
 	stream(symbol, interval) {
 		const topic = `kline.${codeOf(REF, CODES, interval)}.${symbol}`;
+		const trades = `publicTrade.${symbol}`;
 		return {
 			url: WS,
-			subscribe: [JSON.stringify({ op: 'subscribe', args: [topic] })],
+			subscribe: [JSON.stringify({ op: 'subscribe', args: [topic, trades] })],
 			ping: { everyMs: 20_000, message: JSON.stringify({ op: 'ping' }) },
 			parse(data) {
 				const msg = parseJson(data);
-				if (!isRecord(msg) || msg.topic !== topic || !Array.isArray(msg.data)) return null;
-				const candles: Candle[] = [];
-				for (const k of msg.data) {
-					if (!isRecord(k)) continue;
-					const c = candleOf(k.start, k.open, k.high, k.low, k.close, k.volume);
-					if (c) candles.push(c);
+				if (!isRecord(msg) || !Array.isArray(msg.data)) return null;
+				if (msg.topic === topic) {
+					const candles: StreamCandle[] = [];
+					for (const k of msg.data) {
+						if (!isRecord(k)) continue;
+						const c = candleOf(k.start, k.open, k.high, k.low, k.close, k.volume);
+						if (!c) continue;
+						const asOf = num(k.timestamp);
+						candles.push(Number.isFinite(asOf) ? { ...c, asOf } : c);
+					}
+					return candles.length ? { mode: 'replace', candles } : null;
 				}
-				return candles.length ? { mode: 'replace', candles } : null;
+				if (msg.topic === trades) {
+					const list: Trade[] = [];
+					for (const x of msg.data) {
+						if (!isRecord(x)) continue;
+						const trade = { t: num(x.T), p: num(x.p), q: num(x.v) };
+						if (Number.isFinite(trade.t) && Number.isFinite(trade.p) && trade.p > 0 && Number.isFinite(trade.q)) list.push(trade);
+					}
+					return list.length ? { mode: 'trades', trades: list } : null;
+				}
+				return null;
 			},
 		};
 	},

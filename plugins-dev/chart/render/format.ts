@@ -12,11 +12,17 @@ const MONTHS: Record<Lang, string[]> = {
 	en: MONTHS_DATE.en,
 };
 
-/** Сколько знаков после запятой нужно, чтобы записать шаг без потерь (не больше 10). */
+/**
+ * Сколько знаков после запятой нужно, чтобы записать шаг без потерь (не больше 10). Допуск —
+ * относительный: шаг 0,00000001 (SHIBUSDT) — 8 знаков, а не 0.
+ */
 export function decimalsOf(step: number): number {
+	const a = Math.abs(step);
+	if (!(a > 0) || !Number.isFinite(a)) return 0;
 	for (let d = 0; d <= 10; d++) {
-		const scaled = step * 10 ** d;
-		if (Math.abs(Math.round(scaled) - scaled) < 1e-7 * Math.max(1, scaled)) return d;
+		const scaled = a * 10 ** d;
+		const whole = Math.round(scaled);
+		if (whole >= 1 && Math.abs(whole - scaled) < 1e-6 * scaled) return d;
 	}
 	return 10;
 }

@@ -1,18 +1,36 @@
 // Мосбиржа (MOEX ISS), задержка 15 минут без подписки. ВНИМАНИЕ: 2026-12-17 ISS с машины владельца
 // не ответила (корпоративный VPN) — разбор написан по документированной форме ISS и проверен на
-// ручных ответах (design, Open Questions).
+// ручных ответах (design, Open Questions). Список CETS (валюта, металлы) записан вживую 2026-12-17.
 //   группы — режимы торгов: акции TQBR, облигации и ОФЗ TQOB + TQCB, валюта CETS, металлы (CETS:
-//     GLDRUB_TOM, SLVRUB_TOM), фонды и паи TQTF, индексы SNDX;
+//     золото, серебро, палладий, платина за рубль), фонды и паи TQTF, индексы SNDX;
 //   инструменты — /iss/engines/<e>/markets/<m>/boards/<b>/securities.json, ответ — columns + data;
+//     название — SHORTNAME (у валюты и металлов — пара по-человечески, см. «Валюта CETS» ниже);
+//     шаг цены — DECIMALS (знаков, как показывает биржа), нет — MINSTEP;
 //   история — …/securities/<SECID>/candles.json?interval&from&till&start=<смещение>, по 500 строк;
 //     время в ответе — московское (UTC+3) строкой; `from`/`till` — даты по Москве;
 //   потока нет — опрос раз в 30 с.
 // У облигаций два режима, а инструмент держит только SECID, поэтому их свечи — без режима
 // (`…/markets/bonds/securities/<SECID>/candles.json`, основной режим бумаги).
+//
+// Валюта CETS (2026-12-17, вторая проверка владельцем): в режиме CETS, кроме курса, торгуются свопы
+// и особые расчёты — владелец выбрал `JPY_TODTOM` (своп «сегодня → завтра»), а это не курс. Тип
+// бумаги ISS у свопа тот же (`currency`, группа `currency_selt`), различие — только в коде и
+// названии, поэтому правило — по ним. Остаётся только курс с расчётами сегодня или завтра:
+//   SHORTNAME ровно `<БАЗА><КОТИРОВКА>_TOD` или `_TOM` (USDRUB_TOM, CNYRUB_TOD, EURUSD_TOM) и в
+//   SECNAME/LATNAME нет «СВОП»/«SWAP».
+// Отброшены: свопы (`JPY_TODTOM`, `CNY_TOMSPT`, `USD_TOM1W`…, `EURUSDTDTM`, `USD_TMSSTS`), расчёты
+// T+2 (`_SPT`), особые режимы того же курса (`_TMS`, `_STS`), поставочные фьючерсы (`_LTV`, SECID
+// `…_FWD`). Металлы (GLD, SLV, PLD, PLT) — своя группа. Название — пара из кода и список валют
+// `CURRENCIES` («Японская иена / рубль», TOD — «… (сегодня)»); валюты нет в списке — её код
+// («XXX / рубль»: код ISS всё равно понятнее, чем SECNAME «XXX/RUB_TOM - XXX/РУБ»). Без сети
+// (`nameOf`) — пара из SECID, в том числе старого вида (`USD000UTSTOM`); не делится — сам код.
+// Много пар CETS ISS отдаёт без сделок (2026-12-17 за месяц свечи были у CNY, USD, KZT, BYN, TRY,
+// AMD, KGS, UZS и металлов TOM): такие в списке остаются — список торгов, а не наш выбор.
 
+import { inOrder } from '../intervals';
 import { ChartSourceError, candleOf, getJson } from '../net';
 import type { Candle, ChartGroup, ChartInstrumentInfo } from '../types';
-import { codeOf, isRecord, sortInstruments } from './common';
+import { codeOf, isRecord, sortInstruments, tickOf, withTick } from './common';
 import type { ChartSource } from './types';
 
 const REF = { id: 'moex', title: { ru: 'Мосбиржа', en: 'Moscow Exchange' } };
@@ -20,9 +38,96 @@ const ISS = 'https://iss.moex.com/iss';
 const MSK_MS = 3 * 3_600_000;
 
 type Board = { engine: string; market: string; board: string };
-type MoexGroup = ChartGroup & { boards: Board[]; candlesBoard: boolean; fixed?: ChartInstrumentInfo[]; skip?: RegExp };
+type MoexGroup = ChartGroup & { boards: Board[]; candlesBoard: boolean; fixed?: ChartInstrumentInfo[]; spot?: boolean };
 
-const METALS = /^(GLD|SLV|PLD|PLT)RUB_/;
+type Name = { ru: string; en: string };
+
+/** Валюты CETS по-человечески. Котировка в паре — с маленькой буквы по-русски («… / рубль»). */
+const CURRENCIES: Readonly<Record<string, Name>> = {
+	RUB: { ru: 'Рубль', en: 'ruble' },
+	USD: { ru: 'Доллар США', en: 'US dollar' },
+	EUR: { ru: 'Евро', en: 'Euro' },
+	CNY: { ru: 'Китайский юань', en: 'Chinese yuan' },
+	JPY: { ru: 'Японская иена', en: 'Japanese yen' },
+	GBP: { ru: 'Фунт стерлингов', en: 'Pound sterling' },
+	CHF: { ru: 'Швейцарский франк', en: 'Swiss franc' },
+	HKD: { ru: 'Гонконгский доллар', en: 'Hong Kong dollar' },
+	TRY: { ru: 'Турецкая лира', en: 'Turkish lira' },
+	KZT: { ru: 'Казахстанский тенге', en: 'Kazakhstani tenge' },
+	BYN: { ru: 'Белорусский рубль', en: 'Belarusian ruble' },
+	AMD: { ru: 'Армянский драм', en: 'Armenian dram' },
+	AED: { ru: 'Дирхам ОАЭ', en: 'UAE dirham' },
+	AZN: { ru: 'Азербайджанский манат', en: 'Azerbaijani manat' },
+	KGS: { ru: 'Киргизский сом', en: 'Kyrgyz som' },
+	TJS: { ru: 'Таджикский сомони', en: 'Tajikistani somoni' },
+	UZS: { ru: 'Узбекский сум', en: 'Uzbekistani som' },
+	ZAR: { ru: 'Южноафриканский рэнд', en: 'South African rand' },
+	UAH: { ru: 'Украинская гривна', en: 'Ukrainian hryvnia' },
+	INR: { ru: 'Индийская рупия', en: 'Indian rupee' },
+	GLD: { ru: 'Золото', en: 'Gold' },
+	SLV: { ru: 'Серебро', en: 'Silver' },
+	PLD: { ru: 'Палладий', en: 'Palladium' },
+	PLT: { ru: 'Платина', en: 'Platinum' },
+};
+const METALS = new Set(['GLD', 'SLV', 'PLD', 'PLT']);
+
+/** Курс CETS: база, котировка и расчёты (TOD — сегодня, TOM — завтра). */
+type SpotPair = { base: string; quote: string; settle: 'TOD' | 'TOM' };
+
+/** Код SHORTNAME курса: ровно `<БАЗА><КОТИРОВКА>_TOD|_TOM`, остальное (свопы, T+2, фьючерсы) — не курс. */
+const SPOT_SHORTNAME = /^([A-Z]{3})([A-Z]{3})_(TOD|TOM)$/;
+/**
+ * SECID курса без сети (`nameOf`): у части пар SECID старого вида — `USD000UTSTOM`, `USD000000TOD`,
+ * `EUR_RUB__TOM`, `CNY000000TOD`, `EURUSD000TOD`; котировки нет — рубль.
+ */
+const SPOT_SECID = /^([A-Z]{3})_?([A-Z]{3})?[_0]*(?:UTS)?(TOD|TOM)$/;
+
+function spotOfShortName(shortName: unknown): SpotPair | null {
+	const m = typeof shortName === 'string' ? SPOT_SHORTNAME.exec(shortName) : null;
+	return m ? { base: m[1], quote: m[2], settle: m[3] as SpotPair['settle'] } : null;
+}
+
+function spotOfSecid(secid: string): SpotPair | null {
+	const m = SPOT_SECID.exec(secid);
+	// «USD_TODTOM» не курс: «котировкой» тут оказался бы TOD.
+	if (!m || m[2] === 'TOD' || m[2] === 'TOM') return null;
+	return { base: m[1], quote: m[2] ?? 'RUB', settle: m[3] as SpotPair['settle'] };
+}
+
+const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
+
+/** «Японская иена / рубль», TOD — «… (сегодня)»; валюты нет в списке — её код. */
+function pairName(pair: SpotPair, lang: 'ru' | 'en'): string {
+	const base = CURRENCIES[pair.base]?.[lang] ?? pair.base;
+	const quoteName = CURRENCIES[pair.quote]?.[lang];
+	const quote = quoteName ? (lang === 'ru' ? lowerFirst(quoteName) : quoteName) : pair.quote;
+	return `${base} / ${quote}${pair.settle === 'TOD' ? (lang === 'ru' ? ' (сегодня)' : ' (today)') : ''}`;
+}
+
+/** Своп по названию ISS (страховка к правилу по коду). */
+function isSwap(row: Record<string, unknown>): boolean {
+	return [row.SECNAME, row.LATNAME].some((x) => typeof x === 'string' && /СВОП|SWAP/i.test(x));
+}
+
+/** Порядок курсов: к рублю — первыми, по названию базы (валюты без названия — в конце); внутри пары TOM раньше TOD. */
+function spotOrder(a: { pair: SpotPair }, b: { pair: SpotPair }): number {
+	const rank = (p: SpotPair) => (p.quote === 'RUB' ? 0 : 2) + (CURRENCIES[p.base] && CURRENCIES[p.quote] ? 0 : 1);
+	if (rank(a.pair) !== rank(b.pair)) return rank(a.pair) - rank(b.pair);
+	// Сравнение строк без `Intl` (как числа и даты слоя): в названиях нет «Ё», порядок кодов — алфавитный.
+	const ka = pairName({ ...a.pair, settle: 'TOM' }, 'ru');
+	const kb = pairName({ ...b.pair, settle: 'TOM' }, 'ru');
+	if (ka !== kb) return ka < kb ? -1 : 1;
+	return a.pair.settle === b.pair.settle ? 0 : a.pair.settle === 'TOM' ? -1 : 1;
+}
+
+const metal = (code: string): ChartInstrumentInfo => ({ symbol: `${code}RUB_TOM`, title: pairName({ base: code, quote: 'RUB', settle: 'TOM' }, 'ru') });
+
+/** Шаг цены бумаги: DECIMALS — столько знаков показывает биржа; нет — MINSTEP. */
+function moexTick(row: Record<string, unknown>): number | undefined {
+	const d = typeof row.DECIMALS === 'number' ? row.DECIMALS : typeof row.DECIMALS === 'string' && row.DECIMALS.trim() !== '' ? Number(row.DECIMALS) : NaN;
+	if (Number.isInteger(d) && d >= 0 && d <= 10) return Number((10 ** -d).toFixed(d));
+	return tickOf(row.MINSTEP);
+}
 
 const GROUPS: MoexGroup[] = [
 	{ id: 'shares', title: { ru: 'Акции', en: 'Shares' }, boards: [{ engine: 'stock', market: 'shares', board: 'TQBR' }], candlesBoard: true },
@@ -35,16 +140,14 @@ const GROUPS: MoexGroup[] = [
 		],
 		candlesBoard: false,
 	},
-	{ id: 'currency', title: { ru: 'Валюта', en: 'Currency' }, boards: [{ engine: 'currency', market: 'selt', board: 'CETS' }], candlesBoard: true, skip: METALS },
+	{ id: 'currency', title: { ru: 'Валюта', en: 'Currency' }, boards: [{ engine: 'currency', market: 'selt', board: 'CETS' }], candlesBoard: true, spot: true },
 	{
 		id: 'metals',
 		title: { ru: 'Металлы', en: 'Metals' },
 		boards: [{ engine: 'currency', market: 'selt', board: 'CETS' }],
 		candlesBoard: true,
-		fixed: [
-			{ symbol: 'GLDRUB_TOM', title: 'Золото' },
-			{ symbol: 'SLVRUB_TOM', title: 'Серебро' },
-		],
+		// Список без сети: металлов четыре, у каждого торгуется расчёт «завтра».
+		fixed: ['GLD', 'SLV', 'PLD', 'PLT'].map(metal),
 	},
 	{ id: 'etf', title: { ru: 'Фонды и паи', en: 'Funds' }, boards: [{ engine: 'stock', market: 'shares', board: 'TQTF' }], candlesBoard: true },
 	{ id: 'index', title: { ru: 'Индексы', en: 'Indices' }, boards: [{ engine: 'stock', market: 'index', board: 'SNDX' }], candlesBoard: true },
@@ -90,23 +193,47 @@ function candlesUrl(group: MoexGroup, symbol: string): string {
 export const moex: ChartSource = {
 	...REF,
 	delayMinutes: 15,
-	intervals: Object.keys(CODES),
+	intervals: inOrder((i) => i in CODES),
 	pageDelayMs: 100,
 	roundTheClock: false,
 	pollMs: 30_000,
+	nameOf: (symbol, lang) => {
+		const pair = spotOfSecid(symbol);
+		return pair ? pairName(pair, lang) : symbol;
+	},
 	groups: async () => GROUPS.map(({ id, title }) => ({ id, title })),
 	async instruments(groupId, env) {
 		const group = groupOf(groupId);
 		if (group.fixed) return group.fixed.map((x) => ({ ...x }));
 		const out: ChartInstrumentInfo[] = [];
+		const spot: { pair: SpotPair; info: ChartInstrumentInfo }[] = [];
 		for (const b of group.boards) {
 			const url = `${ISS}/engines/${b.engine}/markets/${b.market}/boards/${b.board}/securities.json?iss.meta=off&iss.only=securities`;
 			for (const row of table(await getJson(REF, url, env), 'securities', 'список инструментов')) {
 				const symbol = typeof row.SECID === 'string' ? row.SECID : '';
-				if (!symbol || row.STATUS === 'N' || group.skip?.test(symbol)) continue;
-				const title = [row.SHORTNAME, row.SECNAME, row.NAME].find((x): x is string => typeof x === 'string' && x.trim() !== '') ?? symbol;
-				out.push({ symbol, title: title.trim() });
+				if (!symbol || row.STATUS === 'N') continue;
+				const issName = [row.SHORTNAME, row.SECNAME, row.NAME].find((x): x is string => typeof x === 'string' && x.trim() !== '')?.trim() ?? symbol;
+				if (group.spot) {
+					// Валюта CETS: только курс с расчётами сегодня или завтра (правило — в шапке файла);
+					// металлы — своя группа.
+					const pair = spotOfShortName(row.SHORTNAME) ?? spotOfShortName(symbol);
+					if (!pair || isSwap(row) || METALS.has(pair.base)) continue;
+					spot.push({ pair, info: withTick(symbol, pairName(pair, 'ru'), moexTick(row)) });
+					continue;
+				}
+				out.push(withTick(symbol, issName, moexTick(row)));
 			}
+		}
+		if (group.spot) {
+			const seen = new Set<string>();
+			return spot
+				.sort(spotOrder)
+				.filter((x) => {
+					if (seen.has(x.info.symbol)) return false;
+					seen.add(x.info.symbol);
+					return true;
+				})
+				.map((x) => x.info);
 		}
 		return sortInstruments(out);
 	},

@@ -54,6 +54,8 @@ export function computeLayout(
 	s: ChartStyle,
 	range: { min: number; max: number; volume: number },
 	lastPrice: number | null,
+	/** Шаг цены инструмента у источника (нет — null): знаков столько же, сколько у биржи. */
+	tick: number | null = null,
 ): Layout {
 	const u = frame.pixelRatio > 0 && Number.isFinite(frame.pixelRatio) ? frame.pixelRatio : 1;
 	const width = Math.max(0, frame.width);
@@ -92,10 +94,16 @@ export function computeLayout(
 	const lo = min - span * 0.08;
 	const hi = max + span * 0.08;
 	const target = Math.max(2, Math.floor(priceH / Math.max(1, fontPx * 3.5)));
-	const step = niceStep((hi - lo) / target);
+	const auto = s.priceDecimals === 'auto';
+	// Знаки «сами»: шаг цены известен — как у биржи (BTCUSDT на Binance — 2 знака, SHIBUSDT — 8)
+	// и на шкале, и в цене; не известен — шкала по шагу делений, цена — около пяти значащих цифр.
+	const tickDecimals = auto && tick !== null && tick > 0 && Number.isFinite(tick) ? decimalsOf(tick) : null;
+	let step = niceStep(Math.max((hi - lo) / target, tickDecimals === null ? 0 : (tick as number)));
+	// Деление мельче шага цены не бывает; 2,5·10ⁿ дало бы лишний знак — берём 5·10ⁿ.
+	for (let i = 0; tickDecimals !== null && i < 4 && decimalsOf(step) > tickDecimals; i++) step = niceStep(step * 1.000001);
 	const stepDecimals = decimalsOf(step);
-	const decimals = s.priceDecimals === 'auto' ? stepDecimals : Number(s.priceDecimals);
-	const lastDecimals = s.priceDecimals === 'auto' ? Math.max(stepDecimals, lastPrice === null ? 0 : significantDecimals(lastPrice)) : decimals;
+	const decimals = tickDecimals ?? (auto ? stepDecimals : Number(s.priceDecimals));
+	const lastDecimals = tickDecimals ?? (auto ? Math.max(stepDecimals, lastPrice === null ? 0 : significantDecimals(lastPrice)) : decimals);
 	const ticks: { value: number; text: string }[] = [];
 	for (let i = Math.ceil(lo / step); i <= Math.floor(hi / step) && ticks.length < 50; i++) {
 		const value = i * step;

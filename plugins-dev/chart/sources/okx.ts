@@ -1,23 +1,28 @@
 // OKX, спот (проверено 2026-12-17: без ключа, CORS открыт).
-//   инструменты — /api/v5/public/instruments?instType=SPOT (state live);
+//   инструменты — /api/v5/public/instruments?instType=SPOT (state live); шаг цены — `tickSz`;
 //   история — /api/v5/market/history-candles: до 100 свечей, НОВЫЕ ПЕРВЫМИ; `before` и `after` —
 //     границы ИСКЛЮЧИТЕЛЬНО (проверено), поэтому окно `[start, end)` = before start−1, after end;
 //     лимит — 20 запросов за 2 с; ошибки — code ≠ "0" при ответе 200;
-//   поток — wss://ws.okx.com:8443/ws/v5/business, канал candle<бар>, пинг строкой «ping» раз в 25 с.
-// Бары от 6 часов — с суффиксом `utc` (6Hutc, 1Dutc…): без него OKX режет сутки по Гонконгу (UTC+8),
-// а остальные источники — по UTC.
+//   поток — wss://ws.okx.com:443/ws/v5/business (порт 8443 OKX 2026-12-17 объявила уходящим), канал
+//     candle<бар>, пинг строкой «ping» раз в 25 с. Сделки OKX живут на другом адресе
+//     (/ws/v5/public, канал trades) — пока не подключены: последняя свеча движется по kline,
+//     примерно раз в полсекунды.
+// Бары от 6 часов — с суффиксом `utc` (6Hutc, 1Dutc, 3Dutc…): без него OKX режет сутки по Гонконгу
+// (UTC+8), а остальные источники — по UTC. 1s и 3Dutc проверены вживую 2026-12-17.
 
+import { inOrder } from '../intervals';
 import { ChartSourceError, candleOf, errorDetail, getJson } from '../net';
 import type { Candle } from '../types';
-import { CRYPTO_GROUPS, codeOf, isRecord, needSpotGroup, parseJson, sortInstruments, windowOf } from './common';
+import { CRYPTO_GROUPS, codeOf, dashedPairName, isRecord, needSpotGroup, parseJson, sortInstruments, tickOf, windowOf, withTick } from './common';
 import type { ChartSource } from './types';
 
 const REF = { id: 'okx', title: 'OKX' };
 const API = 'https://www.okx.com/api/v5';
-const WS = 'wss://ws.okx.com:8443/ws/v5/business';
+const WS = 'wss://ws.okx.com:443/ws/v5/business';
 const PER_PAGE = 100;
 
 const CODES: Readonly<Record<string, string>> = {
+	'1s': '1s',
 	'1m': '1m',
 	'3m': '3m',
 	'5m': '5m',
@@ -29,6 +34,7 @@ const CODES: Readonly<Record<string, string>> = {
 	'6h': '6Hutc',
 	'12h': '12Hutc',
 	'1d': '1Dutc',
+	'3d': '3Dutc',
 	'1w': '1Wutc',
 	'1M': '1Mutc',
 };
@@ -55,10 +61,11 @@ function parseRows(rows: unknown[]): Candle[] {
 
 export const okx: ChartSource = {
 	...REF,
-	intervals: Object.keys(CODES),
+	intervals: inOrder((i) => i in CODES),
 	pageDelayMs: 110,
 	roundTheClock: true,
 	pollMs: 5_000,
+	nameOf: (symbol) => dashedPairName(symbol),
 	groups: async () => CRYPTO_GROUPS,
 	async instruments(group, env) {
 		needSpotGroup(REF, group);
@@ -66,7 +73,7 @@ export const okx: ChartSource = {
 		return sortInstruments(
 			data
 				.filter((s): s is Record<string, unknown> => isRecord(s) && s.state === 'live' && typeof s.instId === 'string')
-				.map((s) => ({ symbol: String(s.instId), title: `${String(s.baseCcy ?? '')} / ${String(s.quoteCcy ?? '')}` })),
+				.map((s) => withTick(String(s.instId), `${String(s.baseCcy ?? '')} / ${String(s.quoteCcy ?? '')}`, tickOf(s.tickSz))),
 		);
 	},
 	firstCursor: (from) => from,
