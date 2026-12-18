@@ -23,11 +23,12 @@ export const MAX_BASE_CANDLES = 100_000;
 const MAX_PAGES = 2000;
 
 /** Справочник источников для первой ступени каскада. */
-export const sources: ChartSourceInfo[] = SOURCES.map(({ id, title, delayMinutes, intervals }) => ({
+export const sources: ChartSourceInfo[] = SOURCES.map(({ id, title, delayMinutes, intervals, roundTheClock }) => ({
 	id,
 	title,
 	...(delayMinutes ? { delayMinutes } : {}),
 	intervals: [...intervals],
+	roundTheClock,
 }));
 
 export function needSource(id: unknown): ChartSource {

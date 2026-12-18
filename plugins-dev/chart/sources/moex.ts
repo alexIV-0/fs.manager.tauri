@@ -2,10 +2,23 @@
 // не ответила (корпоративный VPN) — разбор написан по документированной форме ISS и проверен на
 // ручных ответах (design, Open Questions). Список CETS (валюта, металлы) записан вживую 2026-12-17.
 //   группы — режимы торгов: акции TQBR, облигации и ОФЗ TQOB + TQCB, валюта CETS, металлы (CETS:
-//     золото, серебро, палладий, платина за рубль), фонды и паи TQTF, индексы SNDX;
+//     золото, серебро, палладий, платина за рубль), фонды и паи — TQBR (+ TQTF про запас), индексы SNDX;
+//   фонды и акции (задача 9.8, 2026-12-18): фонды переехали в TQBR (у TMOS режим TQTF `is_traded 0`,
+//     TQTF пуст), поэтому их отличает тип бумаги — колонка SECTYPE списка (справочник ISS
+//     `securitytypes.stock_type`): фонды — 9 (открытый ПИФ), A (интервальный), B (закрытый), J (биржевой
+//     ПИФ, «… ETF»), E (ETF); остальное — акции (1 — обыкновенные, 2 — привилегированные, D — ГДР; типа
+//     нет — тоже акция). TQTF остаётся вторым источником фондов: что там торгуется — в список; не
+//     ответил — фонды только из TQBR. Свечи фондов — без режима (основной режим бумаги), как у облигаций;
 //   инструменты — /iss/engines/<e>/markets/<m>/boards/<b>/securities.json, ответ — columns + data;
 //     название — SHORTNAME (у валюты и металлов — пара по-человечески, см. «Валюта CETS» ниже);
 //     шаг цены — DECIMALS (знаков, как показывает биржа), нет — MINSTEP;
+//     только нужные колонки (`securities.columns`, `marketdata.columns`): облигации TQCB — 0,5 МБ
+//     вместо 1,9 МБ; незнакомую колонку ISS молча пропускает (проверено 2026-12-18);
+//   активность (задача 9.7) — блок marketdata в том же запросе (`iss.only=securities,marketdata`):
+//     NUMTRADES — сделок сегодня (0 — не было; у индексов колонки нет — не известно), VALTODAY_RUR,
+//     нет — VALTODAY — оборот сегодня в рублях (у валюты CETS пуст — только сделки), SYSTIME — когда
+//     снято, по Москве; данные с задержкой 15 минут. Металлам (список без сети) — один запрос
+//     marketdata CETS по четырём кодам, через кеш на 5 минут. Проверено вживую 2026-12-18;
 //   история — …/securities/<SECID>/candles.json?interval&from&till&start=<смещение>, по 500 строк;
 //     время в ответе — московское (UTC+3) строкой; `from`/`till` — даты по Москве;
 //   потока нет — опрос раз в 30 с.
@@ -27,9 +40,11 @@
 // Много пар CETS ISS отдаёт без сделок (2026-12-17 за месяц свечи были у CNY, USD, KZT, BYN, TRY,
 // AMD, KGS, UZS и металлов TOM): такие в списке остаются — список торгов, а не наш выбор.
 
+import type { LayerEnv } from '../../../kit/plugin/contract';
 import { inOrder } from '../intervals';
 import { ChartSourceError, candleOf, getJson } from '../net';
 import type { Candle, ChartGroup, ChartInstrumentInfo } from '../types';
+import { type ActivityMap, activityOf, attachActivity, cachedActivity, countOf, withActivity } from './activity';
 import { codeOf, isRecord, sortInstruments, tickOf, withTick } from './common';
 import type { ChartSource } from './types';
 
@@ -37,7 +52,20 @@ const REF = { id: 'moex', title: { ru: 'Мосбиржа', en: 'Moscow Exchange'
 const ISS = 'https://iss.moex.com/iss';
 const MSK_MS = 3 * 3_600_000;
 
-type Board = { engine: string; market: string; board: string };
+/**
+ * Режим торгов группы. `only` — какие бумаги режима брать по типу (SECTYPE): фонды или всё, кроме
+ * фондов; нет — все. `fallback` — запасной режим: не ответил — группа без него, а не ошибка.
+ */
+type Board = { engine: string; market: string; board: string; only?: 'funds' | 'shares'; fallback?: boolean };
+
+/** Типы бумаг ISS (SECTYPE), которые — фонды: паи ПИФов (9, A, B, J) и ETF (E). */
+const FUND_TYPES = new Set(['9', 'A', 'B', 'J', 'E']);
+
+function boardTakes(b: Board, row: Record<string, unknown>): boolean {
+	if (!b.only) return true;
+	const fund = typeof row.SECTYPE === 'string' && FUND_TYPES.has(row.SECTYPE.trim());
+	return b.only === 'funds' ? fund : !fund;
+}
 type MoexGroup = ChartGroup & { boards: Board[]; candlesBoard: boolean; fixed?: ChartInstrumentInfo[]; spot?: boolean };
 
 type Name = { ru: string; en: string };
@@ -130,7 +158,7 @@ function moexTick(row: Record<string, unknown>): number | undefined {
 }
 
 const GROUPS: MoexGroup[] = [
-	{ id: 'shares', title: { ru: 'Акции', en: 'Shares' }, boards: [{ engine: 'stock', market: 'shares', board: 'TQBR' }], candlesBoard: true },
+	{ id: 'shares', title: { ru: 'Акции', en: 'Shares' }, boards: [{ engine: 'stock', market: 'shares', board: 'TQBR', only: 'shares' }], candlesBoard: true },
 	{
 		id: 'bonds',
 		title: { ru: 'Облигации и ОФЗ', en: 'Bonds' },
@@ -149,7 +177,16 @@ const GROUPS: MoexGroup[] = [
 		// Список без сети: металлов четыре, у каждого торгуется расчёт «завтра».
 		fixed: ['GLD', 'SLV', 'PLD', 'PLT'].map(metal),
 	},
-	{ id: 'etf', title: { ru: 'Фонды и паи', en: 'Funds' }, boards: [{ engine: 'stock', market: 'shares', board: 'TQTF' }], candlesBoard: true },
+	{
+		id: 'etf',
+		title: { ru: 'Фонды и паи', en: 'Funds' },
+		boards: [
+			{ engine: 'stock', market: 'shares', board: 'TQBR', only: 'funds' },
+			{ engine: 'stock', market: 'shares', board: 'TQTF', fallback: true },
+		],
+		// Фонд из TQTF торгуется не в TQBR: свечи — с основного режима бумаги.
+		candlesBoard: false,
+	},
 	{ id: 'index', title: { ru: 'Индексы', en: 'Indices' }, boards: [{ engine: 'stock', market: 'index', board: 'SNDX' }], candlesBoard: true },
 ];
 
@@ -184,6 +221,37 @@ function fromMsk(text: unknown): number {
 	return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) - MSK_MS;
 }
 
+/** Колонки списка бумаг, которые читает плагин, и колонки активности. */
+const SECURITY_COLUMNS = 'SECID,SHORTNAME,SECNAME,NAME,LATNAME,STATUS,DECIMALS,MINSTEP,SECTYPE';
+const MARKET_COLUMNS = 'SECID,NUMTRADES,VALTODAY,VALTODAY_RUR,SYSTIME';
+
+function boardUrl(b: Board): string {
+	return `${ISS}/engines/${b.engine}/markets/${b.market}/boards/${b.board}/securities.json`;
+}
+
+/**
+ * Активность из блока marketdata ISS: сделки и оборот сегодня (рубли). Бумага на двух режимах —
+ * первый (как и в списке). Блока нет — ошибка (её ловит вызывающий: список без активности).
+ */
+function marketActivity(body: unknown, into: ActivityMap = new Map()): ActivityMap {
+	const now = Date.now();
+	for (const r of table(body, 'marketdata', 'активность торгов')) {
+		const symbol = typeof r.SECID === 'string' ? r.SECID : '';
+		if (!symbol || into.has(symbol)) continue;
+		const at = fromMsk(r.SYSTIME);
+		const a = activityOf(countOf(r.NUMTRADES), countOf(r.VALTODAY_RUR ?? r.VALTODAY), Number.isFinite(at) ? at : now, 'RUB');
+		if (a) into.set(symbol, a);
+	}
+	return into;
+}
+
+/** Металлы: marketdata CETS по четырём кодам одним запросом. */
+async function metalsActivity(group: MoexGroup, env: LayerEnv): Promise<ActivityMap> {
+	const codes = (group.fixed ?? []).map((x) => x.symbol).join(',');
+	const url = `${boardUrl(group.boards[0])}?iss.meta=off&iss.only=marketdata&securities=${codes}&marketdata.columns=${MARKET_COLUMNS}`;
+	return marketActivity(await getJson(REF, url, env));
+}
+
 function candlesUrl(group: MoexGroup, symbol: string): string {
 	const b = group.boards[0];
 	const where = group.candlesBoard ? `engines/${b.engine}/markets/${b.market}/boards/${b.board}` : `engines/${b.engine}/markets/${b.market}`;
@@ -204,14 +272,41 @@ export const moex: ChartSource = {
 	groups: async () => GROUPS.map(({ id, title }) => ({ id, title })),
 	async instruments(groupId, env) {
 		const group = groupOf(groupId);
-		if (group.fixed) return group.fixed.map((x) => ({ ...x }));
+		if (group.fixed) {
+			const fixed = group.fixed.map((x) => ({ ...x }));
+			return withActivity(REF, env, Promise.resolve(fixed), cachedActivity(`${REF.id}:${group.id}`, () => metalsActivity(group, env)));
+		}
 		const out: ChartInstrumentInfo[] = [];
 		const spot: { pair: SpotPair; info: ChartInstrumentInfo }[] = [];
+		// Активность — из того же ответа; не разобралась — список без неё.
+		let activity: ActivityMap | null = new Map();
 		for (const b of group.boards) {
-			const url = `${ISS}/engines/${b.engine}/markets/${b.market}/boards/${b.board}/securities.json?iss.meta=off&iss.only=securities`;
-			for (const row of table(await getJson(REF, url, env), 'securities', 'список инструментов')) {
+			const url = `${boardUrl(b)}?iss.meta=off&iss.only=securities,marketdata&securities.columns=${SECURITY_COLUMNS}&marketdata.columns=${MARKET_COLUMNS}`;
+			let body: unknown;
+			let rows: Record<string, unknown>[];
+			try {
+				body = await getJson(REF, url, env);
+				rows = table(body, 'securities', 'список инструментов');
+			} catch (e) {
+				if (!b.fallback || (e instanceof Error && e.name === 'AbortError')) throw e;
+				const title = typeof group.title === 'string' ? group.title : group.title.ru;
+				env.log('warn', `График: Мосбиржа, режим ${b.board} не ответил — «${title}» без него (${e instanceof Error ? e.message : String(e)})`);
+				continue;
+			}
+			if (activity) {
+				try {
+					marketActivity(body, activity);
+				} catch (e) {
+					// Запасной режим без marketdata не отнимает активность у основного.
+					if (!b.fallback) {
+						activity = null;
+						env.log('warn', `График: активность торгов не загрузилась — список без неё (${e instanceof Error ? e.message : String(e)})`);
+					}
+				}
+			}
+			for (const row of rows) {
 				const symbol = typeof row.SECID === 'string' ? row.SECID : '';
-				if (!symbol || row.STATUS === 'N') continue;
+				if (!symbol || row.STATUS === 'N' || !boardTakes(b, row)) continue;
 				const issName = [row.SHORTNAME, row.SECNAME, row.NAME].find((x): x is string => typeof x === 'string' && x.trim() !== '')?.trim() ?? symbol;
 				if (group.spot) {
 					// Валюта CETS: только курс с расчётами сегодня или завтра (правило — в шапке файла);
@@ -224,9 +319,10 @@ export const moex: ChartSource = {
 				out.push(withTick(symbol, issName, moexTick(row)));
 			}
 		}
+		let list: ChartInstrumentInfo[];
 		if (group.spot) {
 			const seen = new Set<string>();
-			return spot
+			list = spot
 				.sort(spotOrder)
 				.filter((x) => {
 					if (seen.has(x.info.symbol)) return false;
@@ -234,8 +330,8 @@ export const moex: ChartSource = {
 					return true;
 				})
 				.map((x) => x.info);
-		}
-		return sortInstruments(out);
+		} else list = sortInstruments(out);
+		return activity ? attachActivity(list, activity) : list;
 	},
 	// Курсор Мосбиржи — смещение строки (`start=`), период — в самом запросе.
 	firstCursor: () => 0,

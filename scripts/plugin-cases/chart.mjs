@@ -19,7 +19,24 @@
 //           now не зависит; шаг цены инструмента (tick) → знаки цены и шкалы; человеческие
 //           названия и шаблоны заголовка и подписи;
 //   8       вторая проверка владельцем (2026-12-17): «Валюта» Мосбиржи — только курс TOD/TOM (без
-//           свопов, T+2, фьючерсов и металлов), названия пар («Японская иена / рубль»).
+//           свопов, T+2, фьючерсов и металлов), названия пар («Японская иена / рубль»);
+//   9       переделка по эскизу владельца (2026-12-18): договор (LayerElement, elements, prepare —
+//           зеркало в contract.ts); elements() — прямоугольники внутри кадра, скрытые не отдаются;
+//           «Старт с» (props.lead) — 0/0.5/1, обрезка разгона, детерминизм, leadInStart; поля стиля по
+//           разделам и перевод старых стилей (utcOffset, bgImage, старые имена, доли и точки);
+//           пояс props.utcOffset; фон и передний план — непрозрачность и наложение на записывающем
+//           холсте; видео: prepare перематывает к t mod длительность до draw, живой режим — play;
+//   9.7     активность инструментов: разбор общих ответов пяти источников (записаны вживую), кеш
+//           5 минут (один запрос на группу, одновременные — один), отказ, непонятный ответ и долгий
+//           ответ — список без активности; trades 0 ≠ «не известно».
+//   9.8     «Фонды и паи» Мосбиржи: из TQBR по типу бумаги (SECTYPE 9/A/B/J/E), без них — «Акции»;
+//           TQTF — запасной (торгуется — в список, не ответил — без него); свечи фондов без режима;
+//   9.9     восковые свечи (kind `wax`): тело, пламя по верхней тени, потёки по нижней; детерминизм по
+//           t и по frame.now; дрожание меняется со временем; поля только для вида; градиенты на кадр;
+//   9.10    сообщение вместо графика — от высоты кадра, по центру, в несколько строк; `roundTheClock` у
+//           источников; `estimate: true` у оценочного оборота (Coinbase), у остальных его нет;
+//   9.11    способы показа объёма (auto, bars, area, bubbles, heat, puddles) — в полосе объёма, цветами
+//           свечей; auto по виду графика; детерминизм; старые стили без поля — столбики.
 
 import fs from 'fs/promises';
 import path from 'path';
@@ -42,6 +59,7 @@ function recorder() {
 		canvas: { width: 1280, height: 720 },
 		measureText: (text) => ({ width: String(text).length * 7 }),
 		createLinearGradient: (...a) => (calls.push(['createLinearGradient', ...a.map(r3)]), gradient()),
+		createRadialGradient: (...a) => (calls.push(['createRadialGradient', ...a.map(r3)]), gradient()),
 		getLineDash: () => [],
 	};
 	const ctx = new Proxy(target, {
@@ -304,7 +322,8 @@ export default async function chartCase(t) {
 			if (url === 'https://api.exchange.coinbase.com/products') return json(fx.coinbase.products);
 			if (url.startsWith('https://api.bybit.com/v5/market/instruments-info?category=spot')) return json(fx.bybit.instruments);
 			if (url === 'https://www.okx.com/api/v5/public/instruments?instType=SPOT') return json(fx.okx.instruments);
-			const m = /^https:\/\/iss\.moex\.com\/iss\/engines\/[a-z]+\/markets\/[a-z]+\/boards\/([A-Z]+)\/securities\.json\?iss\.meta=off&iss\.only=securities$/.exec(url);
+			// Ответ без блока marketdata (активность — в разделе 9.7): список строится и без неё.
+			const m = /^https:\/\/iss\.moex\.com\/iss\/engines\/[a-z]+\/markets\/[a-z]+\/boards\/([A-Z]+)\/securities\.json\?iss\.meta=off&iss\.only=securities,marketdata&/.exec(url);
 			if (m && moexBoards[m[1]]) return json(moexBoards[m[1]]);
 			return null;
 		});
@@ -314,7 +333,7 @@ export default async function chartCase(t) {
 			{ symbol: 'ETHBTC', title: 'ETH / BTC', tick: 0.00001 },
 			{ symbol: 'SHIBUSDT', title: 'SHIB / USDT', tick: 0.00000001 },
 		]);
-		expectEqual(`${where}: запрос Binance — спот и TRADING`, calls.at(-1), 'https://api.binance.com/api/v3/exchangeInfo?permissions=SPOT&symbolStatus=TRADING&showPermissionSets=false');
+		expectEqual(`${where}: запрос Binance — спот и TRADING`, calls.filter((u) => u.includes('/exchangeInfo')).at(-1), 'https://api.binance.com/api/v3/exchangeInfo?permissions=SPOT&symbolStatus=TRADING&showPermissionSets=false');
 		expectEqual(`${where}: инструменты Coinbase (online), шаг — quote_increment`, await chart.listInstruments('coinbase', 'spot', env), [
 			{ symbol: 'BTC-USD', title: 'BTC / USD', tick: 0.01 },
 			{ symbol: 'ETH-EUR', title: 'ETH / EUR', tick: 0.01 },
@@ -364,13 +383,13 @@ export default async function chartCase(t) {
 		);
 		expectEqual(`${where}: валюта — без металлов`, currency.some((x) => /^(GLD|SLV|PLD|PLT)/.test(x.symbol)), false);
 		const before = calls.length;
-		expectEqual(`${where}: металлы — список без сети`, await chart.listInstruments('moex', 'metals', env), [
+		expectEqual(`${where}: металлы — список без сети (активность не пришла — без неё)`, await chart.listInstruments('moex', 'metals', env), [
 			{ symbol: 'GLDRUB_TOM', title: 'Золото / рубль' },
 			{ symbol: 'SLVRUB_TOM', title: 'Серебро / рубль' },
 			{ symbol: 'PLDRUB_TOM', title: 'Палладий / рубль' },
 			{ symbol: 'PLTRUB_TOM', title: 'Платина / рубль' },
 		]);
-		expectEqual(`${where}: металлы не ходят в сеть`, calls.length, before);
+		expectEqual(`${where}: металлы — в сеть только за активностью, одним запросом`, calls.slice(before).map((u) => u.replace(/\?.*/, '')), ['https://iss.moex.com/iss/engines/currency/markets/selt/boards/CETS/securities.json']);
 		expectEqual(`${where}: чужая группа`, (await errorOf(chart.listInstruments('okx', 'futures', env)))?.message, 'OKX: нет группы «futures»');
 	}
 
@@ -526,26 +545,28 @@ export default async function chartCase(t) {
 		const ids = styleFields.map((f) => f.id);
 		expectEqual(`${where}: стиль — id без повторов`, new Set(ids).size, ids.length);
 		expectEqual(`${where}: стиль — группы покрывают все поля по разу`, styleGroups.flatMap((g) => g.fields), ids);
-		expectEqual(`${where}: стиль — группы`, styleGroups.map((g) => g.id), ['view', 'colors', 'background', 'grid', 'axes', 'labels', 'lastPrice', 'volume', 'font', 'padding', 'title', 'source']);
+		expectEqual(`${where}: стиль — группы (разделы владельца)`, styleGroups.map((g) => g.id), ['background', 'scales', 'title', 'caption', 'view']);
 		const kinds = ['color', 'font', 'slider', 'select', 'segmented', 'checkbox', 'number', 'text'];
 		expectEqual(`${where}: стиль — только виды полей нод`, styleFields.filter((f) => !kinds.includes(f.kind)).map((f) => f.id), []);
 		expectEqual(`${where}: стиль — у каждого поля умолчание`, styleFields.filter((f) => !('default' in f)).map((f) => f.id), []);
-		expectEqual(`${where}: стиль — поле файла`, styleFileFields, ['bgImage']);
+		expectEqual(`${where}: стиль — поля файлов`, styleFileFields, ['bgMedia', 'fgMedia']);
 		expectEqual(`${where}: умолчания = normalizeStyle({})`, normalizeStyle({}), defaultStyle);
 		expectEqual(`${where}: не объект — умолчания`, [normalizeStyle(null), normalizeStyle('x'), normalizeStyle([1])].every((s) => JSON.stringify(s) === JSON.stringify(defaultStyle)), true);
-		expectEqual(`${where}: подпись источника включена по умолчанию`, defaultStyle.showSource, true);
-		// Старый стиль без нового поля и с чужими ключами.
+		expectEqual(`${where}: подпись включена по умолчанию`, defaultStyle.showCaption, true);
+		expectEqual(`${where}: часового пояса в стиле нет (он в props.utcOffset)`, ['utcOffset' in defaultStyle, ids.includes('utcOffset')], [false, false]);
+		// Стиль без нового поля и с чужими ключами.
 		const old = { ...defaultStyle, upColor: '#123456', kind: 'line', foreign: 1, __proto__x: 'y' };
-		delete old.volumeOpacity;
+		delete old.volumeIntensity;
 		const n = normalizeStyle(old);
-		expectEqual(`${where}: недостающее — умолчанием`, n.volumeOpacity, defaultStyle.volumeOpacity);
+		expectEqual(`${where}: недостающее — умолчанием`, n.volumeIntensity, defaultStyle.volumeIntensity);
 		expectEqual(`${where}: своё сохранено`, [n.upColor, n.kind], ['#123456', 'line']);
 		expectEqual(`${where}: чужие ключи отброшены`, Object.keys(n), Object.keys(defaultStyle));
-		const bad = normalizeStyle({ kind: 'pie', windowSize: 5000, fontSize: '14', upColor: 'url(x)', showGrid: 'yes', fontFamily: 'Inter"; color: red', bgImage: { kind: 'library-card', cardId: 'c1', field: 'bg' } });
-		expectEqual(`${where}: негодное — умолчанием, числа — в границы`, [bad.kind, bad.windowSize, bad.fontSize, bad.upColor, bad.showGrid, bad.fontFamily], ['candles', 300, 14, defaultStyle.upColor, true, 'Inter color: red']);
-		expectEqual(`${where}: ссылка на файл фона`, bad.bgImage, { kind: 'library-card', cardId: 'c1', field: 'bg' });
-		expectEqual(`${where}: кривая ссылка — null`, normalizeStyle({ bgImage: { kind: 'url', url: 'http://x' } }).bgImage, null);
-		expectEqual(`${where}: встроенных стилей 4–6`, presets.length >= 4 && presets.length <= 6, true);
+		const bad = normalizeStyle({ kind: 'pie', windowSize: 5000, scaleSize: '14', upColor: 'url(x)', showGrid: 'yes', titleFont: 'Inter"; color: red', padTop: 90, bgMedia: { kind: 'library-card', cardId: 'c1', field: 'bg' } });
+		expectEqual(`${where}: негодное — умолчанием, числа — в границы`, [bad.kind, bad.windowSize, bad.scaleSize, bad.upColor, bad.showGrid, bad.titleFont, bad.padTop], ['candles', 300, 14, defaultStyle.upColor, true, 'Inter color: red', 40]);
+		expectEqual(`${where}: ссылка на файл фона`, bad.bgMedia, { kind: 'library-card', cardId: 'c1', field: 'bg' });
+		expectEqual(`${where}: кривая ссылка — null`, [normalizeStyle({ bgMedia: { kind: 'url', url: 'http://x' } }).bgMedia, normalizeStyle({ fgMedia: 'http://x' }).fgMedia], [null, null]);
+		// 4–6 по задаче 5.1 и «Восковые свечи» (9.9).
+		expectEqual(`${where}: встроенных стилей 4–7`, presets.length >= 4 && presets.length <= 7, true);
 		expectEqual(`${where}: встроенные — с названием и полным стилем`, presets.every((p) => p.id && p.title?.ru && JSON.stringify(normalizeStyle(p.style)) === JSON.stringify(p.style)), true);
 		expectEqual(`${where}: встроенные — разные`, new Set(presets.map((p) => JSON.stringify(p.style))).size, presets.length);
 	}
@@ -614,8 +635,8 @@ export default async function chartCase(t) {
 		expectEqual(`${where}: подписи времени по поясу стиля (UTC+3)`, t.includes('04:00') || t.includes('05:00') || t.includes('06:00'), true);
 		const moex = drawCalls(await layer.create({ ...base, instrument: { source: 'moex', group: 'shares', symbol: 'SBER', interval: '1h' } }, env), 30);
 		expectEqual(`${where}: подпись Мосбиржи с задержкой`, texts(moex).includes('Мосбиржа · SBER · 1h · задержка 15 мин'), true);
-		const noCaption = drawCalls(await layer.create({ ...base, style: { showSource: false } }, env), 30);
-		expectEqual(`${where}: подпись источника выключается`, texts(noCaption).some((x) => x.includes('·')), false);
+		const noCaption = drawCalls(await layer.create({ ...base, style: { showCaption: false } }, env), 30);
+		expectEqual(`${where}: подпись выключается`, texts(noCaption).some((x) => x.includes('·')), false);
 		const gradient = drawCalls(await layer.create({ ...base, style: { bgKind: 'gradient', bgAngle: 90 } }, env), 30);
 		expectEqual(`${where}: фон-градиент`, gradient.find((c) => c[0] === 'createLinearGradient'), ['createLinearGradient', 0, 360, 1280, 360]);
 
@@ -633,14 +654,14 @@ export default async function chartCase(t) {
 		try {
 			const ref = { kind: 'library-card', cardId: 'card-1', field: 'background' };
 			const imgEnv = makeEnv(() => null, { fileUrl: async (r) => (asked.push(r), 'blob:bg') }).env;
-			const inst = await layer.create({ ...base, style: { bgKind: 'image', bgImage: ref, bgImageFit: 'cover', bgDim: 0.5 } }, imgEnv);
+			const inst = await layer.create({ ...base, style: { bgMedia: ref, bgMediaFit: 'cover', bgMediaOpacity: 50 } }, imgEnv);
 			const calls = drawCalls(inst, 30);
 			const img = calls.find((c) => c[0] === 'drawImage');
 			expectEqual(`${where}: фон-картинка`, [asked, img?.[1]?.url, img?.slice(2)], [[ref], 'blob:bg', [0, 0, 1280, 720]]);
-			expectEqual(`${where}: фон-картинка с затемнением`, calls.some((c) => c[0] === '=globalAlpha' && c[1] === 0.5), true);
-			await inst.update({ style: { bgKind: 'image', bgImage: ref, kind: 'line' } });
+			expectEqual(`${where}: фон-картинка — поверх основного фона, с непрозрачностью`, [calls.findIndex((c) => c[0] === 'fillRect') < calls.indexOf(img), calls.some((c) => c[0] === '=globalAlpha' && c[1] === 0.5)], [true, true]);
+			await inst.update({ style: { bgMedia: ref, kind: 'line' } });
 			expectEqual(`${where}: та же картинка не грузится заново`, asked.length, 1);
-			const noFiles = await layer.create({ ...base, style: { bgKind: 'image', bgImage: ref } }, makeEnv(() => null).env);
+			const noFiles = await layer.create({ ...base, style: { bgMedia: ref } }, makeEnv(() => null).env);
 			expectEqual(`${where}: хозяин без файлов — фон без картинки`, drawCalls(noFiles, 30).some((c) => c[0] === 'drawImage'), false);
 		} finally {
 			globalThis.Image = SavedImage;
@@ -651,7 +672,7 @@ export default async function chartCase(t) {
 	{
 		const timers = fakeTimers();
 		try {
-			const lineOnly = { kind: 'line', showGrid: false, showVolume: false, showLastPrice: false, showPriceAxis: false, showTimeAxis: false, titlePrice: true, lang: 'ru' };
+			const lineOnly = { kind: 'line', showGrid: false, showVolume: false, showLastPrice: false, showPriceScale: false, showTimeScale: false, titleShowPrice: true, lang: 'ru' };
 			const lineTos = (inst) => drawCalls(inst, 0).filter((c) => c[0] === 'lineTo').length;
 			const now = Date.now();
 			const T2 = Math.floor(now / HOUR) * HOUR;
@@ -717,7 +738,7 @@ export default async function chartCase(t) {
 			{
 				const sockets = fakeSockets();
 				const net = makeEnv(servers.coinbase(recent, HOUR), { live: true, openSocket: sockets.open });
-				const style = { ...lineOnly, kind: 'candles', showVolume: true, titlePrice: true };
+				const style = { ...lineOnly, kind: 'candles', showVolume: true, titleShowPrice: true };
 				const inst = await layer.create({ instrument: { source: 'coinbase', group: 'spot', symbol: 'BTC-USD', interval: '1h' }, style }, net.env);
 				const ws = sockets.list[0];
 				const tick = (price, minute) => ws.onmessage({ data: JSON.stringify({ type: 'ticker', product_id: 'BTC-USD', price: String(price), time: new Date(T2 + minute * MIN).toISOString(), last_size: '2' }) });
@@ -778,7 +799,7 @@ export default async function chartCase(t) {
 
 	// ── 7. Доработки после проверки (2026-12-17) ───────────────────────────────────────────────
 	const S = 1000;
-	const lineOnly = { kind: 'line', showGrid: false, showVolume: false, showLastPrice: false, showPriceAxis: false, showTimeAxis: false, titlePrice: true, lang: 'ru' };
+	const lineOnly = { kind: 'line', showGrid: false, showVolume: false, showLastPrice: false, showPriceScale: false, showTimeScale: false, titleShowPrice: true, lang: 'ru' };
 	const pick = (c) => (c ? { t: c.t, o: c.o, h: c.h, l: c.l, c: c.c, v: Math.round(c.v * 1e9) / 1e9 } : null);
 
 	// 7.3 Секунды из 1s: выравнивание по кратным интервала, o/h/l/c/v, без дыр и повторов, потолок.
@@ -1048,7 +1069,7 @@ export default async function chartCase(t) {
 		const env = makeEnv(() => null).env;
 		const view = { mode: 'interval', candles: week, duration: 30 };
 		// Без осей и плашки: в кадре только заголовок (название, цена, изменение) и подпись.
-		const bare = { showPriceAxis: false, showTimeAxis: false, showLastPrice: false };
+		const bare = { showPriceScale: false, showTimeScale: false, showLastPrice: false };
 		const shown = async (instrument, style = {}) => texts(drawCalls(await layer.create({ ...view, instrument, style: { ...bare, ...style } }, env), 30));
 		const BTC = { source: 'binance', group: 'spot', symbol: 'BTCUSDT', interval: '1h' };
 		const caption = (t) => t.find((x) => x.includes('·')) ?? null;
@@ -1075,10 +1096,880 @@ export default async function chartCase(t) {
 		expectEqual(`${where}: шаблон — чужое {слово} остаётся текстом`, await cap('{foo} {source}'), ['{foo} Binance']);
 		expectEqual(`${where}: шаблон — только пустые переменные — подписи нет`, await cap('{delay}'), []);
 		expectEqual(`${where}: шаблон — пустой текст — как по умолчанию`, await cap(''), ['Binance · BTC / USDT · 1h']);
-		expectEqual(`${where}: подпись скрыта`, (await shown(BTC, { showSource: false })).some((x) => x.includes('Binance')), false);
+		expectEqual(`${where}: подпись скрыта`, (await shown(BTC, { showCaption: false })).some((x) => x.includes('Binance')), false);
 		expectEqual(`${where}: заголовок — свой текст с переменными`, (await shown(BTC, { titleText: '{name} ({symbol})' }))[0], 'BTC / USDT (BTCUSDT)');
 		expectEqual(`${where}: заголовок — просто текст`, (await shown(BTC, { titleText: 'Биткоин' }))[0], 'Биткоин');
 		expectEqual(`${where}: заголовок скрыт`, (await shown(BTC, { showTitle: false })).includes('BTC / USDT'), false);
 		expectEqual(`${where}: стиль — подпись источника по умолчанию`, chart.defaultStyle.captionText, '{source} · {name} · {interval} · {delay}');
+	}
+
+	// ── 9. Переделка по эскизу владельца (2026-12-18) ─────────────────────────────────────────
+	const base9 = { instrument: { source: 'binance', group: 'spot', symbol: 'BTCUSDT', interval: '1h' }, mode: 'interval', candles: week, duration: 30 };
+	const env9 = makeEnv(() => null).env;
+	const ids = (els) => els.map((e) => e.id);
+	const inside = (els, w = 1280, h = 720) => els.every((e) => e.w > 0 && e.h > 0 && e.x >= -1e-6 && e.y >= -1e-6 && e.x + e.w <= w + 1e-6 && e.y + e.h <= h + 1e-6);
+	const byId = (els) => Object.fromEntries(els.map((e) => [e.id, e]));
+
+	// 9.1 Договор: LayerElement, elements, prepare — в contract.ts (сайт копирует его как есть).
+	{
+		const src = await fs.readFile(path.join(root, 'kit/plugin/contract.ts'), 'utf8');
+		const lines = [
+			'export type LayerElement = { id: string; x: number; y: number; w: number; h: number };',
+			'\telements?: () => LayerElement[];',
+			'\tprepare?: (frame: LayerFrame) => Promise<void>;',
+		];
+		expectEqual(`${where}: договор — LayerElement, elements, prepare`, lines.filter((l) => !src.includes(l)), []);
+		const inst = await layer.create(base9, env9);
+		expectEqual(`${where}: экземпляр — elements и prepare`, [typeof inst.elements, typeof inst.prepare], ['function', 'function']);
+	}
+
+	// 9.2 elements(): прямоугольники последнего кадра в координатах кадра.
+	{
+		const inst = await layer.create(base9, env9);
+		expectEqual(`${where}: элементы — до первого кадра пусто`, inst.elements(), []);
+		drawCalls(inst, 30);
+		const els = inst.elements();
+		expectEqual(`${where}: элементы — все, снизу вверх`, ids(els), ['background', 'chart', 'volume', 'priceScale', 'timeScale', 'title', 'caption']);
+		expectEqual(`${where}: элементы — внутри кадра`, inside(els), true);
+		const e = byId(els);
+		expectEqual(`${where}: элементы — фон во весь кадр`, e.background, { id: 'background', x: 0, y: 0, w: 1280, h: 720 });
+		// Отступы по умолчанию — 2 % кадра: 25,6 слева, 14,4 сверху и снизу.
+		expectEqual(`${where}: элементы — заголовок сверху слева, подпись снизу`, [r3(e.title.x), r3(e.title.y), r3(e.caption.y + e.caption.h)], [25.6, 14.4, 705.6]);
+		expectEqual(
+			`${where}: элементы — график, объём, шкалы на своих местах`,
+			[e.volume.y >= e.chart.y + e.chart.h, r3(e.chart.x + e.chart.w) <= r3(e.priceScale.x), r3(e.timeScale.y) >= r3(e.volume.y + e.volume.h), r3(e.title.y + e.title.h) <= r3(e.chart.y), r3(e.caption.y) >= r3(e.timeScale.y + e.timeScale.h)],
+			[true, true, true, true, true],
+		);
+		els[0].x = 999;
+		expectEqual(`${where}: элементы — копия, не внутренности слоя`, inst.elements()[0].x, 0);
+		const hidden = await layer.create({ ...base9, style: { showVolume: false, showPriceScale: false, showTimeScale: false, showTitle: false, showCaption: false } }, env9);
+		drawCalls(hidden, 30);
+		expectEqual(`${where}: элементы — скрытые не отдаются`, ids(hidden.elements()), ['background', 'chart']);
+		const moved = await layer.create({ ...base9, style: { titleSide: 'bottom', titleAlign: 'right', captionSide: 'top', captionAlign: 'center', priceScaleSide: 'left' } }, env9);
+		drawCalls(moved, 30);
+		const m = byId(moved.elements());
+		expectEqual(
+			`${where}: элементы — заголовок снизу справа, подпись сверху по центру, шкала цены слева`,
+			[m.title.y > m.timeScale.y, r3(m.title.x + m.title.w), r3(m.caption.y + m.caption.h) <= r3(m.chart.y), r3(m.caption.x + m.caption.w / 2), m.priceScale.x < m.chart.x],
+			[true, 1254.4, true, 640, true],
+		);
+		const hiDpi = await layer.create(base9, env9);
+		drawCalls(hiDpi, 30, { pixelRatio: 2 });
+		const h = byId(hiDpi.elements());
+		expectEqual(`${where}: элементы — координаты кадра и при pixelRatio 2`, [h.background, inside(hiDpi.elements()), r3(h.title.h)], [{ id: 'background', x: 0, y: 0, w: 1280, h: 720 }, true, 66]);
+		const padded = await layer.create({ ...base9, style: { padLeft: 10, padTop: 40, padBottom: 40 } }, env9);
+		drawCalls(padded, 30);
+		expectEqual(`${where}: отступы — % кадра (10 % слева = 128), предел 40 %`, [r3(byId(padded.elements()).title.x), inside(padded.elements())], [128, true]);
+		const empty = await layer.create({}, env9);
+		drawCalls(empty, 0);
+		expectEqual(`${where}: элементы — без данных тоже есть (фон и график)`, ids(empty.elements()).slice(0, 2), ['background', 'chart']);
+	}
+
+	// 9.3 «Старт с» (props.lead): разгон до from, обрезка, детерминизм.
+	{
+		const pre = market(F - 200 * HOUR, 200, HOUR);
+		const lineStyle = { kind: 'line', showGrid: false, showVolume: false, showLastPrice: false, showPriceScale: false, showTimeScale: false, showAxisLines: false };
+		const make = (lead, candles = [...pre, ...week], extra = {}) => layer.create({ ...base9, candles, from: F, to: F + 100 * HOUR, lead, style: lineStyle, ...extra }, env9);
+		const lineTos = (inst, t) => drawCalls(inst, t).filter((c) => c[0] === 'lineTo').length;
+		const plain = await layer.create({ ...base9, style: lineStyle }, env9);
+		const lead0 = await make(0);
+		const ts = [0, 0.5, 7.5, 15, 29.9, 30];
+		expectEqual(`${where}: lead 0 — как раньше (свечи до from отрезаны)`, ts.every((x) => JSON.stringify(drawCalls(lead0, x)) === JSON.stringify(drawCalls(plain, x))), true);
+		// Пустой левый край: одна точка — линия к себе (1 lineTo); половина окна 80 — 40 свечей разгона + первая свеча периода.
+		const half = await make(0.5);
+		const full = await make(1);
+		expectEqual(`${where}: lead 0 / 0.5 / 1 — точек линии в первом кадре`, [lineTos(lead0, 0), lineTos(half, 0), lineTos(full, 0)], [1, 40, 79]);
+		const v = chart.timelineAt([...pre.slice(-40), ...week], 30, 0, 80, 40);
+		expectEqual(`${where}: lead 0.5 — окно кончается первой свечой периода (только открылась)`, [v.visible.length, v.visible[0].t, v.visible.at(-1).t, v.visible.at(-1).c, v.complete], [41, F - 40 * HOUR, F, week[0].o, 40]);
+		expectEqual(`${where}: lead — конец ролика тот же, что без разгона`, [JSON.stringify(drawCalls(half, 30)) === JSON.stringify(drawCalls(lead0, 30)), JSON.stringify(drawCalls(full, 30)) === JSON.stringify(drawCalls(lead0, 30))], [true, true]);
+		expectEqual(`${where}: lead 0.5 — середина ролика — середина периода`, chart.timelineAt([...pre.slice(-40), ...week], 30, 15, 80, 40).visible.at(-1).t, F + 50 * HOUR);
+		const few = await make(1, [...pre.slice(-10), ...week]);
+		expectEqual(`${where}: lead 1, разгона меньше окна — сколько есть`, lineTos(few, 0), 10);
+		const fwd = ts.map((x) => JSON.stringify(drawCalls(half, x)));
+		const back = [...ts].reverse().map((x) => JSON.stringify(drawCalls(half, x))).reverse();
+		expectEqual(`${where}: lead — один t дважды и обратный порядок — те же кадры`, [JSON.stringify(drawCalls(half, 3.3)) === JSON.stringify(drawCalls(half, 3.3)), fwd.every((x, i) => x === back[i])], [true, true]);
+		await half.update({ lead: 1 });
+		expectEqual(`${where}: lead — update без перезагрузки, окно пересчитано`, lineTos(half, 0), 79);
+		await half.update({ style: { ...lineStyle, windowSize: 20 } });
+		expectEqual(`${where}: lead 1 при окне 20 — 20 свечей разгона`, lineTos(half, 0), 19);
+		// Изменение в заголовке — от открытия периода, не разгона.
+		const titled = await layer.create({ ...base9, candles: [...pre, ...week], from: F, lead: 1, style: { ...lineStyle, showCaption: false } }, env9);
+		const plainTitled = await layer.create({ ...base9, style: { ...lineStyle, showCaption: false } }, env9);
+		expectEqual(`${where}: lead — изменение от открытия периода`, texts(drawCalls(titled, 30)).at(-1), texts(drawCalls(plainTitled, 30)).at(-1));
+		// leadInStart: круглосуточные — ровно и одна про запас; Мосбиржа — вдвое и выходные.
+		const W60 = { windowSize: 60 };
+		expectEqual(
+			`${where}: leadInStart`,
+			[
+				chart.leadInStart({ source: 'binance', group: 'spot', symbol: 'BTCUSDT', interval: '1h' }, F, 0.5, {}),
+				chart.leadInStart({ source: 'binance', group: 'spot', symbol: 'BTCUSDT', interval: '1h' }, F, 1, W60),
+				chart.leadInStart({ source: 'moex', group: 'shares', symbol: 'SBER', interval: '1h' }, F, 1, W60),
+				chart.leadInStart({ source: 'moex', group: 'shares', symbol: 'SBER', interval: '1d' }, F, 0.5, W60),
+				chart.leadInStart({ source: 'binance', group: 'spot', symbol: 'BTCUSDT', interval: '1M' }, F, 0.1, {}),
+				chart.leadInStart({ source: 'binance', group: 'spot', symbol: 'BTCUSDT', interval: '1h' }, F, 0, {}),
+			],
+			[F - 41 * HOUR, F - 61 * HOUR, F - 120 * HOUR - 4 * DAY, F - 60 * DAY, F - 9 * 31 * DAY, F],
+		);
+		// Слой грузит ролик сам: период и разгон — отдельными запросами.
+		const net = makeEnv(servers.bybit([...pre, ...week]));
+		const self = await layer.create({ instrument: { source: 'bybit', group: 'spot', symbol: 'BTCUSDT', interval: '1h' }, mode: 'interval', from: F, to: F + 100 * HOUR, duration: 30, lead: 0.5, style: lineStyle }, net.env);
+		expectEqual(`${where}: lead — слой сам догружает разгон`, [net.calls.length, lineTos(self, 0), +params(net.calls[1]).get('start') <= F - 40 * HOUR], [2, 40, true]);
+		const calls = net.calls.length;
+		await self.update({ style: { ...lineStyle, upColor: '#00ff00' } });
+		expectEqual(`${where}: lead — стиль без перезагрузки`, net.calls.length, calls);
+	}
+
+	// 9.4 Поля по разделам; перевод старого стиля; пояс — props.utcOffset.
+	{
+		const { normalizeStyle, defaultStyle, styleGroups, styleFields } = chart;
+		const group = (id) => styleGroups.find((g) => g.id === id).fields;
+		expectEqual(
+			`${where}: разделы — ключевые поля`,
+			[
+				['bgKind', 'bgColor', 'bgColor2', 'bgAngle', 'bgMedia', 'bgMediaOpacity', 'showGrid', 'gridColor', 'gridOpacity', 'gridStyle', 'fgMedia', 'fgBlend', 'fgOpacity', 'padTop', 'padBottom', 'padLeft', 'padRight'].every((f) => group('background').includes(f)),
+				['scaleFont', 'scaleSize', 'scaleColor', 'priceDecimals', 'showPriceScale', 'showTimeScale', 'showAxisLines', 'axisColor', 'showLastPrice', 'lastPriceLine', 'lastPriceColor'].every((f) => group('scales').includes(f)),
+				['showTitle', 'titleText', 'titleShowPrice', 'titleShowChange', 'titleFont', 'titleSize', 'titleColor', 'titleSide', 'titleAlign'].every((f) => group('title').includes(f)),
+				['showCaption', 'captionText', 'captionFont', 'captionSize', 'captionColor', 'captionSide', 'captionAlign'].every((f) => group('caption').includes(f)),
+				['kind', 'upColor', 'downColor', 'candleWidth', 'windowSize', 'showVolume', 'volumeKind', 'volumeIntensity', 'volumeHeight'].every((f) => group('view').includes(f)),
+			],
+			[true, true, true, true, true],
+		);
+		const field = (id) => styleFields.find((f) => f.id === id);
+		expectEqual(`${where}: виды графика и наложения`, [field('kind').options.map((o) => o.value), field('fgBlend').options.map((o) => o.value), field('volumeKind').options.map((o) => o.value)], [['candles', 'hollow', 'wax', 'ohlc', 'line', 'area'], ['normal', 'screen', 'multiply', 'add'], ['auto', 'bars', 'area', 'bubbles', 'heat', 'puddles']]);
+		expectEqual(`${where}: умолчания текстов`, [defaultStyle.titleText, defaultStyle.captionText], ['{name}', '{source} · {name} · {interval} · {delay}']);
+		expectEqual(`${where}: проценты 0–100, отступы 0–40`, ['bgMediaOpacity', 'fgOpacity', 'volumeIntensity', 'gridOpacity'].map((id) => [field(id).min, field(id).max]).concat([[field('padTop').min, field('padTop').max]]), [[0, 100], [0, 100], [0, 100], [0, 100], [0, 40]]);
+
+		// Старый стиль — как его сохраняла прошлая сборка (все поля).
+		const ref = { kind: 'library-card', cardId: 'c1', field: 'bg' };
+		const legacy = {
+			kind: 'ohlc', windowSize: 120, candleWidth: 0.5, lineWidth: 2, upColor: '#00ff00', downColor: '#ff0000', lineColor: '#2962ff', areaOpacity: 0.3,
+			bgKind: 'image', bgColor: '#000000', bgColor2: '#1e222d', bgAngle: 180, bgImage: ref, bgImageFit: 'contain', bgDim: 0.25,
+			showGrid: true, gridColor: '#2a2e39', gridOpacity: 0.5, showPriceAxis: false, priceAxisSide: 'left', showTimeAxis: true, axisColor: '#363a45',
+			labelColor: '#aaaaaa', lang: 'en', utcOffset: 5, priceDecimals: '2', showLastPrice: true, lastPriceLine: false, lastPriceTextColor: '#ffffff',
+			showVolume: true, volumeHeight: 0.3, volumeOpacity: 0.8, fontFamily: 'Roboto', fontSize: 14, padTop: 54, padRight: 96, padBottom: 27, padLeft: 0,
+			showTitle: true, titleText: '', titleSize: 30, titleColor: '#ffffff', titlePrice: false, showSource: false, captionText: '{name}', sourceSize: 16, sourceColor: '#888888',
+		};
+		const n = normalizeStyle(legacy);
+		const pick = (keys) => Object.fromEntries(keys.map((k) => [k, n[k]]));
+		expectEqual(
+			`${where}: старый стиль — переведён`,
+			pick(['kind', 'windowSize', 'candleWidth', 'areaOpacity', 'bgKind', 'bgColor', 'bgMedia', 'bgMediaFit', 'bgMediaOpacity', 'gridOpacity', 'showPriceScale', 'priceScaleSide', 'showTimeScale', 'scaleColor', 'lang', 'priceDecimals', 'lastPriceLine', 'volumeHeight', 'volumeIntensity', 'scaleFont', 'titleFont', 'captionFont', 'scaleSize', 'padTop', 'padRight', 'padBottom', 'padLeft', 'titleText', 'titleSize', 'titleShowPrice', 'titleShowChange', 'showCaption', 'captionText', 'captionSize', 'captionColor', 'utcOffset']),
+			{
+				kind: 'ohlc', windowSize: 120, candleWidth: 50, areaOpacity: 30, bgKind: 'color', bgColor: '#000000', bgMedia: ref, bgMediaFit: 'contain', bgMediaOpacity: 75, gridOpacity: 50,
+				showPriceScale: false, priceScaleSide: 'left', showTimeScale: true, scaleColor: '#aaaaaa', lang: 'en', priceDecimals: '2', lastPriceLine: false, volumeHeight: 30, volumeIntensity: 80,
+				scaleFont: 'Roboto', titleFont: 'Roboto', captionFont: 'Roboto', scaleSize: 14, padTop: 5, padRight: 5, padBottom: 2.5, padLeft: 0, titleText: '{name}', titleSize: 30,
+				titleShowPrice: false, titleShowChange: false, showCaption: false, captionText: '{name}', captionSize: 16, captionColor: '#888888', utcOffset: 5,
+			},
+		);
+		expectEqual(`${where}: старый стиль — только новые ключи и пояс`, Object.keys(n), [...Object.keys(defaultStyle), 'utcOffset']);
+		expectEqual(`${where}: старый стиль — повторная нормализация ничего не меняет`, normalizeStyle(n), n);
+		expectEqual(`${where}: старый стиль — картинка без вида «картинка» не рисовалась — прочь`, normalizeStyle({ ...legacy, bgKind: 'gradient' }).bgMedia, null);
+		expectEqual(`${where}: старый стиль по умолчанию — затемнение 0,4 → 60 %`, normalizeStyle({ bgKind: 'image', bgImage: ref, showSource: true }).bgMediaOpacity, 60);
+		// Пояс: props.utcOffset сильнее, иначе — пояс старого стиля, иначе UTC+3.
+		const { utcOffset: _, ...migrated } = n;
+		const old = drawCalls(await layer.create({ ...base9, style: legacy }, env9), 30);
+		const viaProp = drawCalls(await layer.create({ ...base9, style: migrated, utcOffset: 5 }, env9), 30);
+		const utc = drawCalls(await layer.create({ ...base9, style: legacy, utcOffset: 0 }, env9), 30);
+		expectEqual(`${where}: старый стиль рисуется как новый с props.utcOffset = 5`, JSON.stringify(old) === JSON.stringify(viaProp), true);
+		expectEqual(`${where}: props.utcOffset сильнее пояса стиля`, JSON.stringify(utc) === JSON.stringify(old), false);
+		// Окно 10 часовых свечей — подпись у каждой; последние 10 — с 18:00 до 03:00 UTC (4–5 дек).
+		const hours = async (props, style = {}) => texts(drawCalls(await layer.create({ ...base9, ...props, style: { windowSize: 10, ...style } }, env9), 30)).filter((x) => /^\d\d:\d\d$/.test(x));
+		const h0 = await hours({ utcOffset: 0 });
+		const h3 = await hours({});
+		const h5 = await hours({}, { ...legacy, windowSize: 10 });
+		expectEqual(
+			`${where}: пояс — props.utcOffset 0 — UTC, без него — UTC+3, старый стиль — его пояс (UTC+5)`,
+			[h0.includes('18:00'), h0.includes('06:00'), h3.includes('06:00'), h3.includes('18:00'), h5.includes('08:00'), h5.includes('06:00')],
+			[true, false, true, false, true, true],
+		);
+
+		// Новые виды отрисовки на записывающем холсте.
+		const draw9 = async (style, t = 30) => drawCalls(await layer.create({ ...base9, style }, env9), t);
+		const dashed = await draw9({ gridStyle: 'dashed' });
+		expectEqual(`${where}: сетка штрихом`, dashed.some((c) => c[0] === 'setLineDash' && JSON.stringify(c[1]) === '[6,4]'), true);
+		const noLines = await draw9({ showAxisLines: false, showGrid: false, showLastPrice: false, kind: 'candles' });
+		expectEqual(`${where}: без линий осей — ни одной линии`, noLines.some((c) => c[0] === 'stroke'), false);
+		const hollow = await draw9({ kind: 'hollow' });
+		const ups = week.slice(20).filter((c) => c.c >= c.o).length;
+		expectEqual(`${where}: полые свечи — контур у растущих`, hollow.filter((c) => c[0] === 'strokeRect').length, ups);
+		const custom = await draw9({ lastPriceColorBy: 'custom', lastPriceColor: '#123456' });
+		expectEqual(`${where}: свой цвет последней цены`, custom.some((c) => c[0] === '=fillStyle' && c[1] === '#123456'), true);
+		const noChange = texts(await draw9({ titleShowChange: false }));
+		const noPrice = texts(await draw9({ titleShowPrice: false }));
+		expectEqual(`${where}: заголовок — цена и изменение галочками`, [noChange.some((x) => x.endsWith('%')), noChange.includes('1 098,5'), noPrice.some((x) => x.endsWith('%')), noPrice.filter((x) => x === '1 098,5').length], [false, true, true, 1]);
+		const vol = await draw9({ volumeIntensity: 30 });
+		expectEqual(`${where}: насыщенность объёма — прозрачность`, vol.some((c) => c[0] === '=globalAlpha' && c[1] === 0.3), true);
+		const grad = await draw9({ bgKind: 'gradient', bgAngle: 0 });
+		expectEqual(`${where}: градиент — угол 0° — снизу вверх`, grad.find((c) => c[0] === 'createLinearGradient'), ['createLinearGradient', 640, 720, 640, 0]);
+	}
+
+	// 9.5 Картинка и видео фона и переднего плана: непрозрачность, наложение, prepare.
+	{
+		const SavedImage = globalThis.Image;
+		const savedDocument = globalThis.document;
+		globalThis.Image = class {
+			naturalWidth = 640;
+			naturalHeight = 360;
+			set src(url) {
+				this.url = url;
+				if (/fail/.test(url)) Promise.resolve().then(() => this.onerror?.());
+				else Promise.resolve().then(() => this.onload?.());
+			}
+		};
+		class FakeVideo {
+			listeners = {};
+			attrs = {};
+			readyState = 0;
+			videoWidth = 0;
+			videoHeight = 0;
+			duration = NaN;
+			paused = true;
+			seeking = false;
+			seeks = [];
+			plays = 0;
+			at = 0;
+			addEventListener(e, fn) {
+				(this.listeners[e] ??= new Set()).add(fn);
+			}
+			removeEventListener(e, fn) {
+				this.listeners[e]?.delete(fn);
+			}
+			emit(e) {
+				for (const fn of [...(this.listeners[e] ?? [])]) fn();
+			}
+			setAttribute(k, v) {
+				this.attrs[k] = v;
+			}
+			removeAttribute(k) {
+				delete this.attrs[k];
+			}
+			load() {}
+			set src(url) {
+				this.attrs.src = url;
+				Promise.resolve().then(() => {
+					Object.assign(this, { readyState: 4, videoWidth: 1920, videoHeight: 1080, duration: 4 });
+					this.emit('loadeddata');
+				});
+			}
+			get currentTime() {
+				return this.at;
+			}
+			set currentTime(v) {
+				this.seeks.push(v);
+				this.seeking = true;
+				this.readyState = 1;
+				Promise.resolve().then(() => {
+					Object.assign(this, { at: v, seeking: false, readyState: 4 });
+					this.emit('seeked');
+				});
+			}
+			play() {
+				this.paused = false;
+				this.plays++;
+				return Promise.resolve();
+			}
+			pause() {
+				this.paused = true;
+			}
+		}
+		const videos = [];
+		globalThis.document = { createElement: (tag) => (tag === 'video' ? (videos.push(new FakeVideo()), videos.at(-1)) : null) };
+		// drawImage: картинка — по адресу, видео — по времени кадра (снимок сразу после draw).
+		const snap = (calls) => calls.map((c) => (c[0] === 'drawImage' ? [c[0], c[1] instanceof FakeVideo ? `video@${c[1].currentTime}` : `image:${c[1].url}`, ...c.slice(2)] : c));
+		const files = { bg: { kind: 'library-card', cardId: 'c1', field: 'bg' }, fg: { kind: 'library-card', cardId: 'c2', field: 'fg' } };
+		const urls = { c1: 'blob:bg', c2: 'https://site.test/files/snow.webm' };
+		const fileEnv = (over = {}) => makeEnv(() => null, { fileUrl: async (r) => urls[r.cardId], ...over });
+		try {
+			// Картинки: фон с непрозрачностью, передний план с наложением — поверх всего.
+			urls.c2 = 'blob:fg.png';
+			for (const [blend, op] of [['normal', 'source-over'], ['screen', 'screen'], ['multiply', 'multiply'], ['add', 'lighter']]) {
+				const inst = await layer.create({ ...base9, style: { bgMedia: files.bg, bgMediaOpacity: 40, fgMedia: files.fg, fgBlend: blend, fgOpacity: 60 } }, fileEnv().env);
+				const calls = snap(drawCalls(inst, 30));
+				const bgAt = calls.findIndex((c) => c[0] === 'drawImage' && c[1] === 'image:blob:bg');
+				const fgAt = calls.findIndex((c) => c[0] === 'drawImage' && c[1] === 'image:blob:fg.png');
+				const lastText = calls.map((c) => c[0]).lastIndexOf('fillText');
+				expectEqual(
+					`${where}: передний план «${blend}» — ${op}, 60 %, поверх всего; фон — 40 %`,
+					[calls.slice(bgAt - 2, bgAt), calls.slice(fgAt - 2, fgAt), calls.slice(fgAt + 1, fgAt + 3), fgAt > lastText, calls.findIndex((c) => c[0] === 'fillRect') < bgAt && bgAt < calls.findIndex((c) => c[0] === 'fillText')],
+					[[['=globalAlpha', 0.4], ['=globalCompositeOperation', 'source-over']], [['=globalAlpha', 0.6], ['=globalCompositeOperation', op]], [['=globalCompositeOperation', 'source-over'], ['=globalAlpha', 1]], true, true],
+				);
+			}
+			const zero = await layer.create({ ...base9, style: { fgMedia: files.fg, fgOpacity: 0 } }, fileEnv().env);
+			expectEqual(`${where}: передний план 0 % — не рисуется`, drawCalls(zero, 30).some((c) => c[0] === 'drawImage'), false);
+
+			// Видео переднего плана в ролике: на паузе; prepare — к t mod длительность до draw.
+			urls.c2 = 'https://site.test/files/snow.webm';
+			const net = fileEnv();
+			const inst = await layer.create({ ...base9, style: { fgMedia: files.fg, fgBlend: 'screen' } }, net.env);
+			const video = videos.at(-1);
+			expectEqual(`${where}: видео — без звука, по кругу, на паузе, CORS`, [videos.length, video.muted, video.loop, video.playsInline, video.paused, video.crossOrigin], [1, true, true, true, true, 'anonymous']);
+			const render = async (t) => {
+				await inst.prepare(frameAt(t));
+				return JSON.stringify(snap(drawCalls(inst, t)));
+			};
+			const order = [0, 1.5, 4, 6.25, 9, 13.5];
+			const forward = [];
+			for (const t of order) forward.push(await render(t));
+			expectEqual(`${where}: prepare — перемотка к t mod 4 (на месте — без перемотки)`, video.seeks, [1.5, 0, 2.25, 1, 1.5]);
+			expectEqual(`${where}: draw — кадр видео того же t`, [forward[3].includes('"video@2.25"'), forward[5].includes('"video@1.5"')], [true, true]);
+			const backward = [];
+			for (const t of [...order].reverse()) backward.push(await render(t));
+			backward.reverse();
+			expectEqual(`${where}: видео — обратный порядок кадров — те же кадры`, forward.every((x, i) => x === backward[i]), true);
+			await render(13.5);
+			const seeks = video.seeks.length;
+			expectEqual(`${where}: видео — тот же t дважды — тот же кадр, без лишней перемотки`, [(await render(13.5)) === forward[5], video.seeks.length], [true, seeks]);
+			expectEqual(`${where}: видео в ролике не играет`, [video.plays, video.paused], [0, true]);
+			// Предпросмотр без prepare: draw не ждёт, видео догоняет t само.
+			drawCalls(inst, 20.5);
+			expectEqual(`${where}: draw без prepare — перемотка запущена, без ожидания`, [video.seeks.at(-1), video.seeking], [0.5, true]);
+			await settle();
+			// Живой режим: видео играет, prepare ничего не ждёт.
+			await inst.update({ mode: 'live', instrument: undefined });
+			expectEqual(`${where}: живой режим — видео играет по кругу`, [video.paused, video.plays], [false, 1]);
+			const before = video.seeks.length;
+			await inst.prepare(frameAt(3));
+			expectEqual(`${where}: живой режим — prepare без перемотки`, video.seeks.length, before);
+			inst.dispose();
+			expectEqual(`${where}: dispose — видео остановлено и отпущено`, [video.paused, 'src' in video.attrs], [true, false]);
+
+			// Адрес без расширения: картинкой не открылся — видео.
+			urls.c2 = 'blob:fail';
+			const sniff = await layer.create({ ...base9, style: { bgMedia: files.fg } }, fileEnv().env);
+			expectEqual(`${where}: без расширения — картинка не открылась, открыто видео`, [videos.length, snap(drawCalls(sniff, 0)).some((c) => c[0] === 'drawImage' && String(c[1]).startsWith('video@'))], [2, true]);
+			sniff.dispose();
+			// Хозяин без document (внеэкранный холст) — видео пропускается с предупреждением.
+			delete globalThis.document;
+			urls.c2 = 'https://site.test/files/rain.mp4';
+			const noDoc = fileEnv();
+			const bare = await layer.create({ ...base9, style: { fgMedia: files.fg } }, noDoc.env);
+			expectEqual(`${where}: без document — без видео, график рисуется`, [drawCalls(bare, 30).some((c) => c[0] === 'drawImage'), noDoc.logs.some(([lv, x]) => lv === 'warn' && x.includes('переднего плана'))], [false, true]);
+		} finally {
+			globalThis.Image = SavedImage;
+			if (savedDocument === undefined) delete globalThis.document;
+			else globalThis.document = savedDocument;
+		}
+	}
+
+	// ── 9.7 Активность инструментов: один общий запрос на группу, кеш 5 минут ───────────────────
+	{
+		const realNow = Date.now;
+		let clock = Date.UTC(2026, 11, 18, 9, 0);
+		Date.now = () => clock;
+		// Кеш живёт в модуле: каждый случай начинает после его срока.
+		const fresh = () => (clock += 6 * MIN);
+		const timers = fakeTimers();
+		try {
+			const md = (name) => fx.moex[name].marketdata;
+			const TQCB_MD = { columns: ['SECID', 'NUMTRADES', 'VALTODAY', 'VALTODAY_RUR', 'SYSTIME'], data: [['SU26238RMFS4', 1, 1000, 1000, '2026-12-18 12:00:00'], ['RU000A0JX0J2', 0, 0, 0, '2026-12-18 12:00:00']] };
+			const boards = {
+				TQBR: { securities: fx.moex.securitiesTQBR.securities, marketdata: md('marketdataTQBR') },
+				SNDX: { securities: fx.moex.securitiesSNDX.securities, marketdata: md('marketdataSNDX') },
+				TQOB: { securities: { columns: ['SECID', 'SHORTNAME', 'STATUS'], data: [['SU26238RMFS4', 'ОФЗ 26238', 'A']] }, marketdata: md('marketdataTQOB') },
+				TQCB: { securities: { columns: ['SECID', 'SHORTNAME', 'STATUS'], data: [['RU000A0JX0J2', 'Корп. 1', 'A'], ['SU26238RMFS4', 'ОФЗ 26238', 'A']] }, marketdata: TQCB_MD },
+				CETS: { securities: fx.moex.securitiesCETS.securities, marketdata: md('marketdataCETS') },
+			};
+			const over = {};
+			const route = (url) => {
+				const tickers = {
+					'https://api.binance.com/api/v3/ticker/24hr?type=MINI': ['binance', fx.binance.ticker24hMini],
+					'https://api.bybit.com/v5/market/tickers?category=spot': ['bybit', fx.bybit.tickers],
+					'https://www.okx.com/api/v5/market/tickers?instType=SPOT': ['okx', fx.okx.tickers],
+					'https://api.exchange.coinbase.com/products/stats': ['coinbase', fx.coinbase.stats],
+				};
+				if (tickers[url]) {
+					const [id, body] = tickers[url];
+					return id in over ? over[id] : json(body);
+				}
+				if (url.startsWith('https://api.binance.com/api/v3/exchangeInfo?')) return 'binanceList' in over ? over.binanceList : json(fx.binance.exchangeInfo);
+				if (url === 'https://api.exchange.coinbase.com/products') return json(fx.coinbase.products);
+				if (url.startsWith('https://api.bybit.com/v5/market/instruments-info?category=spot')) return json(fx.bybit.instruments);
+				if (url === 'https://www.okx.com/api/v5/public/instruments?instType=SPOT') return json(fx.okx.instruments);
+				const metals = /^https:\/\/iss\.moex\.com\/iss\/engines\/currency\/markets\/selt\/boards\/CETS\/securities\.json\?iss\.meta=off&iss\.only=marketdata&securities=([A-Z_,]+)&/.exec(url);
+				if (metals) return 'metals' in over ? over.metals : json({ marketdata: { ...md('marketdataCETS'), data: md('marketdataCETS').data.filter((r) => metals[1].split(',').includes(r[0])) } });
+				const m = /\/boards\/([A-Z]+)\/securities\.json\?iss\.meta=off&iss\.only=securities,marketdata&/.exec(url);
+				if (m && boards[m[1]]) return 'moexList' in over ? over.moexList(boards[m[1]]) : json(boards[m[1]]);
+				return null;
+			};
+			const net = makeEnv(route);
+			const { env, calls, logs } = net;
+			const list = (source, group = 'spot') => chart.listInstruments(source, group, env);
+			const acts = (items) => Object.fromEntries(items.map((x) => [x.symbol, x.activity ?? null]));
+			const ask = (re) => calls.filter((u) => re.test(u)).length;
+
+			// Binance: count — сделки, quoteVolume — оборот в валюте котировки, closeTime — когда; чужие пары — прочь.
+			fresh();
+			const bt = Object.fromEntries(fx.binance.ticker24hMini.map((r) => [r.symbol, r]));
+			const quoteOf = Object.fromEntries(fx.binance.exchangeInfo.symbols.map((s) => [s.symbol, s.quoteAsset]));
+			const binance = await list('binance');
+			expectEqual(
+				`${where}: активность Binance — из ticker/24hr (MINI)`,
+				acts(binance),
+				Object.fromEntries(['BTCUSDT', 'ETHBTC', 'SHIBUSDT'].map((s) => [s, { trades: bt[s].count, turnover: Number(bt[s].quoteVolume), currency: quoteOf[s], at: bt[s].closeTime }])),
+			);
+			expectEqual(`${where}: активность Binance — запрос один, вес 80 (MINI)`, ask(/ticker\/24hr/), 1);
+			expectEqual(`${where}: активность — остальное у инструмента как было`, binance.map(({ activity, ...rest }) => rest), [
+				{ symbol: 'BTCUSDT', title: 'BTC / USDT', tick: 0.01 },
+				{ symbol: 'ETHBTC', title: 'ETH / BTC', tick: 0.00001 },
+				{ symbol: 'SHIBUSDT', title: 'SHIB / USDT', tick: 0.00000001 },
+			]);
+
+			// Bybit: turnover24h (котировка), без сделок, time ответа.
+			fresh();
+			const by = fx.bybit.tickers;
+			const byRow = (s) => by.result.list.find((r) => r.symbol === s);
+			expectEqual(
+				`${where}: активность Bybit — turnover24h, без числа сделок`,
+				acts(await list('bybit')),
+				Object.fromEntries(['BTCUSDT', 'ETHUSDT'].map((s) => [s, { turnover: Number(byRow(s).turnover24h), currency: 'USDT', at: by.time }])),
+			);
+			// OKX: volCcy24h (котировка), ts.
+			fresh();
+			const okRow = (s) => fx.okx.tickers.data.find((r) => r.instId === s);
+			expectEqual(
+				`${where}: активность OKX — volCcy24h, без числа сделок`,
+				acts(await list('okx')),
+				Object.fromEntries(['BTC-USDT', 'ETH-USDT'].map((s) => [s, { turnover: Number(okRow(s).volCcy24h), currency: 'USDT', at: Number(okRow(s).ts) }])),
+			);
+			// Coinbase: /products/stats — объём в базовой валюте × типичная цена (оценка), время — ответа.
+			fresh();
+			const cbTurnover = (s) => {
+				const d = fx.coinbase.stats[s].stats_24hour;
+				return Number(d.volume) * ((Number(d.high) + Number(d.low) + Number(d.last)) / 3);
+			};
+			expectEqual(
+				`${where}: активность Coinbase — оценка оборота из /products/stats`,
+				acts(await list('coinbase')),
+				{ 'BTC-USD': { turnover: cbTurnover('BTC-USD'), currency: 'USD', estimate: true, at: clock }, 'ETH-EUR': { turnover: cbTurnover('ETH-EUR'), currency: 'EUR', estimate: true, at: clock } },
+			);
+
+			// Мосбиржа: marketdata в том же запросе, что и список; NUMTRADES 0 ≠ «не известно».
+			const mskAt = (text) => Date.parse(text.replace(' ', 'T') + '+03:00');
+			const mxRow = (name, secid) => {
+				const b = md(name);
+				const r = b.data.find((x) => x[0] === secid);
+				return r ? Object.fromEntries(b.columns.map((c, i) => [c, r[i]])) : null;
+			};
+			const before = calls.length;
+			const shares = await list('moex', 'shares');
+			const gazp = mxRow('marketdataTQBR', 'GAZP');
+			const sber = mxRow('marketdataTQBR', 'SBER');
+			expectEqual(`${where}: активность Мосбиржи — акции: сделки и оборот сегодня в рублях`, acts(shares), {
+				GAZP: { trades: gazp.NUMTRADES, turnover: gazp.VALTODAY_RUR, currency: 'RUB', at: mskAt(gazp.SYSTIME) },
+				SBER: { trades: sber.NUMTRADES, turnover: sber.VALTODAY_RUR, currency: 'RUB', at: mskAt(sber.SYSTIME) },
+			});
+			expectEqual(`${where}: активность Мосбиржи — тот же запрос, что список, с нужными колонками`, calls.slice(before), [
+				'https://iss.moex.com/iss/engines/stock/markets/shares/boards/TQBR/securities.json?iss.meta=off&iss.only=securities,marketdata&securities.columns=SECID,SHORTNAME,SECNAME,NAME,LATNAME,STATUS,DECIMALS,MINSTEP,SECTYPE&marketdata.columns=SECID,NUMTRADES,VALTODAY,VALTODAY_RUR,SYSTIME',
+			]);
+			const imoex = mxRow('marketdataSNDX', 'IMOEX');
+			expectEqual(`${where}: индексы — оборот без числа сделок; без marketdata — без активности`, acts(await list('moex', 'index')), { IMOEX: { turnover: imoex.VALTODAY, currency: 'RUB', at: mskAt(imoex.SYSTIME) }, RTSI: null });
+			const ofz = mxRow('marketdataTQOB', 'SU26238RMFS4');
+			expectEqual(`${where}: облигации — два режима, бумага двух режимов — первый (TQOB)`, acts(await list('moex', 'bonds')), {
+				'RU000A0JX0J2': { trades: 0, turnover: 0, currency: 'RUB', at: mskAt('2026-12-18 12:00:00') },
+				'SU26238RMFS4': { trades: ofz.NUMTRADES, turnover: ofz.VALTODAY_RUR, currency: 'RUB', at: mskAt(ofz.SYSTIME) },
+			});
+			const currency = acts(await list('moex', 'currency'));
+			const cny = mxRow('marketdataCETS', 'CNYRUB_TOM');
+			expectEqual(
+				`${where}: валюта — только сделки (оборота ISS не даёт); 0 сделок ≠ «не известно»`,
+				[currency.CNYRUB_TOM, currency.JPYRUB_TOM, 'trades' in currency.JPYRUB_TOM, currency.EUR_RUB__TOM, currency.XXXRUB_TOM],
+				[{ trades: cny.NUMTRADES, at: mskAt(cny.SYSTIME) }, { trades: 0, at: mskAt(mxRow('marketdataCETS', 'JPYRUB_TOM').SYSTIME) }, true, null, null],
+			);
+			fresh();
+			const metalCalls = calls.length;
+			const metals = acts(await list('moex', 'metals'));
+			expectEqual(
+				`${where}: металлы — одним запросом marketdata по четырём кодам`,
+				[Object.keys(metals), metals.GLDRUB_TOM.trades, metals.PLTRUB_TOM.trades, calls.slice(metalCalls).length, /securities=GLDRUB_TOM,SLVRUB_TOM,PLDRUB_TOM,PLTRUB_TOM&/.test(calls.at(-1))],
+				[['GLDRUB_TOM', 'SLVRUB_TOM', 'PLDRUB_TOM', 'PLTRUB_TOM'], mxRow('marketdataCETS', 'GLDRUB_TOM').NUMTRADES, mxRow('marketdataCETS', 'PLTRUB_TOM').NUMTRADES, 1, true],
+			);
+			await list('moex', 'metals');
+			expectEqual(`${where}: металлы — повторно из кеша`, calls.length, metalCalls + 1);
+
+			// Кеш: повтор в пределах 5 минут — без нового общего запроса; одновременные — один запрос; после — снова.
+			fresh();
+			const t0 = ask(/ticker\/24hr/);
+			await list('binance');
+			clock += 4 * MIN;
+			const again = await list('binance');
+			expectEqual(`${where}: кеш — через 4 минуты тот же ответ без запроса`, [ask(/ticker\/24hr/) - t0, ask(/exchangeInfo/) > 0, acts(again).BTCUSDT.trades], [1, true, bt.BTCUSDT.count]);
+			clock += 2 * MIN;
+			await list('binance');
+			expectEqual(`${where}: кеш — через 6 минут — новый запрос`, ask(/ticker\/24hr/) - t0, 2);
+			fresh();
+			await Promise.all([list('binance'), list('binance'), list('binance')]);
+			expectEqual(`${where}: кеш — три раскрытия сразу — один запрос`, ask(/ticker\/24hr/) - t0, 3);
+			expectEqual(`${where}: кеш — у групп разных источников свой`, [ask(/market\/tickers\?category=spot/), ask(/market\/tickers\?instType=SPOT/), ask(/products\/stats/)], [1, 1, 1]);
+
+			// Неудача активности — список без неё, с предупреждением; неудача не кешируется.
+			const failCases = [
+				['ответ 500', json({ msg: 'boom' }, 500)],
+				['нет связи', new Error('offline')],
+				['непонятный ответ', json({ nope: true })],
+			];
+			for (const [label, answer] of failCases) {
+				fresh();
+				over.binance = answer;
+				const logged = logs.length;
+				const items = await list('binance');
+				expectEqual(`${where}: активность — ${label}: список тот же, без активности`, [items.map((x) => x.symbol), items.some((x) => 'activity' in x)], [['BTCUSDT', 'ETHBTC', 'SHIBUSDT'], false]);
+				expectEqual(`${where}: активность — ${label}: предупреждение`, logs.slice(logged).map(([lv, x]) => [lv, x.startsWith('График: активность торгов не загрузилась — список без неё (Binance')]), [['warn', true]]);
+				delete over.binance;
+				const t = ask(/ticker\/24hr/);
+				expectEqual(`${where}: активность — ${label}: не в кеше, следующее раскрытие спрашивает снова`, [acts(await list('binance')).BTCUSDT?.trades, ask(/ticker\/24hr/) - t], [bt.BTCUSDT.count, 1]);
+			}
+			for (const [source, label] of [['bybit', 'Bybit'], ['okx', 'OKX'], ['coinbase', 'Coinbase']]) {
+				fresh();
+				over[source] = json({ message: 'boom' }, 503);
+				expectEqual(`${where}: активность ${label} не пришла — список без неё`, (await list(source)).some((x) => 'activity' in x), false);
+				delete over[source];
+			}
+			fresh();
+			over.metals = json('', 0);
+			expectEqual(`${where}: металлы — без связи — список без активности`, (await list('moex', 'metals')).map((x) => [x.symbol, 'activity' in x]), [['GLDRUB_TOM', false], ['SLVRUB_TOM', false], ['PLDRUB_TOM', false], ['PLTRUB_TOM', false]]);
+			delete over.metals;
+			over.moexList = (b) => json({ securities: b.securities, marketdata: { columns: 'кривой' } });
+			const logged = logs.length;
+			const noMd = await list('moex', 'shares');
+			expectEqual(`${where}: Мосбиржа — marketdata не разобрать — список без активности`, [noMd.map((x) => x.symbol), noMd.some((x) => 'activity' in x), logs.length - logged], [['GAZP', 'SBER'], false, 1]);
+			delete over.moexList;
+			// Ошибка самого списка — по-прежнему ошибка; активность её не прячет.
+			fresh();
+			over.binanceList = json({ msg: 'down' }, 500);
+			expectEqual(`${where}: ошибка списка — ошибка, как раньше`, (await errorOf(list('binance')))?.message, 'Binance: сбой на стороне источника (500) — down');
+			delete over.binanceList;
+
+			// Активность дольше 3 с после списка — список без неё; ответ потом ляжет в кеш.
+			fresh();
+			let release;
+			over.binance = new Promise((r) => (release = r));
+			const logged2 = logs.length;
+			const slow = list('binance');
+			await settle();
+			expectEqual(`${where}: долгая активность — ждём 3 с после списка`, timers.pending().map((x) => x.ms), [3000]);
+			await timers.fire(3000);
+			const slowItems = await slow;
+			expectEqual(`${where}: долгая активность — список без неё`, [slowItems.length, slowItems.some((x) => 'activity' in x), logs.slice(logged2).map((x) => x[1])], [3, false, ['График: активность торгов (Binance) не пришла за 3 с — список без неё']]);
+			release(json(fx.binance.ticker24hMini));
+			await settle();
+			const t1 = ask(/ticker\/24hr/);
+			expectEqual(`${where}: долгая активность — дошла и в кеше`, [acts(await list('binance')).BTCUSDT?.trades, ask(/ticker\/24hr/) - t1, timers.pending().length], [bt.BTCUSDT.count, 0, 0]);
+			delete over.binance;
+		} finally {
+			timers.restore();
+			Date.now = realNow;
+		}
+	}
+
+
+	// ── 9.8 «Фонды и паи» Мосбиржи: TQBR по типу бумаги, TQTF про запас ─────────────────────────
+	{
+		const tqbr = fx.moex.securitiesTQBRTypes;
+		const md = (secid) => {
+			const b = tqbr.marketdata;
+			const r = b.data.find((x) => x[0] === secid);
+			return Object.fromEntries(b.columns.map((c, i) => [c, r[i]]));
+		};
+		let tqtf = () => json(fx.moex.securitiesTQTF);
+		const net = makeEnv((url) => {
+			const m = /\/engines\/stock\/markets\/shares\/boards\/(TQBR|TQTF)\/securities\.json\?iss\.meta=off&iss\.only=securities,marketdata&securities\.columns=[A-Z_,]*SECTYPE[A-Z_,]*&/.exec(url);
+			if (m?.[1] === 'TQBR') return json(tqbr);
+			if (m?.[1] === 'TQTF') return tqtf();
+			if (/\/candles\.json\?/.test(url)) return json({ candles: { columns: ['open', 'close', 'high', 'low', 'value', 'volume', 'begin', 'end'], data: [] } });
+			return null;
+		});
+		const { env, calls, logs } = net;
+		const symbols = (list) => list.map((x) => x.symbol);
+		const shares = await chart.listInstruments('moex', 'shares', env);
+		expectEqual(`${where}: «Акции» — акции, привилегированные и ГДР, без фондов`, symbols(shares), ['OKEY', 'SBER', 'SBERP']);
+		const before = calls.length;
+		const funds = await chart.listInstruments('moex', 'etf', env);
+		expectEqual(`${where}: «Фонды и паи» — из TQBR по типу: БПИФ (J), ОПИФ (9), ЗПИФ (B), ИПИФ (A)`, symbols(funds), ['LQDT', 'RU000A0HGNG6', 'RU000A0JRHC0', 'RU000A0ZZCD8', 'TMOS']);
+		expectEqual(`${where}: «Фонды и паи» — запросы: TQBR и запасной TQTF (пуст вживую)`, calls.slice(before).map((u) => /boards\/([A-Z]+)\//.exec(u)?.[1]), ['TQBR', 'TQTF']);
+		const tmos = funds.find((x) => x.symbol === 'TMOS');
+		const mskAt = (text) => Date.parse(text.replace(' ', 'T') + '+03:00');
+		expectEqual(`${where}: фонд — название, шаг и активность как у акций`, tmos, { symbol: 'TMOS', title: 'TMOS ETF', tick: 0.01, activity: { trades: md('TMOS').NUMTRADES, turnover: md('TMOS').VALTODAY_RUR, currency: 'RUB', at: mskAt(md('TMOS').SYSTIME) } });
+		expectEqual(`${where}: фонд без сделок сегодня — trades 0`, funds.find((x) => x.symbol === 'RU000A0ZZCD8').activity.trades, 0);
+		// TQTF снова торгует — его бумаги в списке, повтор из TQBR — один раз.
+		tqtf = () => json({ securities: { columns: ['SECID', 'SHORTNAME', 'STATUS', 'DECIMALS', 'SECTYPE'], data: [['TQTF1', 'Фонд TQTF', 'A', 2, 'J'], ['TMOS', 'TMOS ETF (TQTF)', 'A', 2, 'J'], ['OLD1', 'Старый', 'N', 2, 'J']] }, marketdata: { columns: ['SECID', 'NUMTRADES'], data: [['TQTF1', 5], ['TMOS', 1]] } });
+		const both = await chart.listInstruments('moex', 'etf', env);
+		expectEqual(`${where}: TQTF торгует — его фонды в списке, повтор — из TQBR`, [symbols(both), both.find((x) => x.symbol === 'TMOS').title, both.find((x) => x.symbol === 'TMOS').activity.trades, both.find((x) => x.symbol === 'TQTF1').activity], [['LQDT', 'RU000A0HGNG6', 'RU000A0JRHC0', 'RU000A0ZZCD8', 'TMOS', 'TQTF1'], 'TMOS ETF', md('TMOS').NUMTRADES, { trades: 5, at: both.find((x) => x.symbol === 'TQTF1').activity.at }]);
+		// TQTF не ответил — фонды из TQBR, предупреждение; TQBR не ответил — ошибка, как раньше.
+		tqtf = () => json('', 0);
+		const logged = logs.length;
+		const onlyTqbr = await chart.listInstruments('moex', 'etf', env);
+		expectEqual(`${where}: TQTF не ответил — фонды из TQBR, с предупреждением`, [symbols(onlyTqbr).length, onlyTqbr.every((x) => x.activity), logs.slice(logged).map(([lv, x]) => [lv, x.startsWith('График: Мосбиржа, режим TQTF не ответил — «Фонды и паи» без него')])], [5, true, [['warn', true]]]);
+		tqtf = () => json({ securities: { columns: ['SECID', 'SHORTNAME', 'STATUS', 'SECTYPE'], data: [] }, marketdata: { columns: 'кривой' } });
+		expectEqual(`${where}: у TQTF кривая marketdata — активность TQBR остаётся`, (await chart.listInstruments('moex', 'etf', env)).every((x) => x.activity), true);
+		const offline = makeEnv(() => json('', 0)).env;
+		expectEqual(`${where}: TQBR не ответил — ошибка, как раньше`, (await errorOf(chart.listInstruments('moex', 'etf', offline)))?.message, 'Мосбиржа: нет связи');
+		// Свечи фонда — без режима (основной режим бумаги); акции — с TQBR, как раньше.
+		const H = { group: 'etf', symbol: 'TMOS', interval: '1h', source: 'moex' };
+		await chart.loadCandles(H, F, F + HOUR, env);
+		await chart.loadCandles({ ...H, group: 'shares', symbol: 'SBER' }, F, F + HOUR, env);
+		const candleUrls = calls.filter((u) => u.includes('/candles.json?')).map((u) => u.replace(/\?.*/, ''));
+		expectEqual(`${where}: свечи фонда — без режима, акции — с TQBR`, candleUrls.slice(-2), ['https://iss.moex.com/iss/engines/stock/markets/shares/securities/TMOS/candles.json', 'https://iss.moex.com/iss/engines/stock/markets/shares/boards/TQBR/securities/SBER/candles.json']);
+	}
+
+
+	// ── 9.9 Восковые свечи ────────────────────────────────────────────────────────────────────
+	{
+		const env = makeEnv(() => null).env;
+		const W = { kind: 'wax', showVolume: false, showGrid: false, showLastPrice: false, showPriceScale: false, showTimeScale: false, showTitle: false, showCaption: false, showAxisLines: false };
+		const T0 = Date.UTC(2026, 11, 1);
+		// Растущая: верхняя тень 5, нижняя 5; падающая: верхняя 3, нижняя 8; без теней: h = c, l = o.
+		const up = { t: T0, o: 100, h: 110, l: 95, c: 105, v: 1 };
+		const down = { t: T0 + HOUR, o: 105, h: 108, l: 90, c: 98, v: 1 };
+		const bare = { t: T0 + 2 * HOUR, o: 98, h: 101, l: 98, c: 101, v: 1 };
+		const make = (candles, style = {}) => layer.create({ mode: 'interval', candles, duration: 30, style: { ...W, ...style } }, env);
+		const count = (calls, name) => calls.filter((c) => c[0] === name).length;
+		const at = async (candles, style, t = 31) => drawCalls(await make(candles, style), t);
+
+		const three = await at([up, down, bare]);
+		expectEqual(
+			`${where}: воск — тела (дно, край, лунка), два пламени (капля — 4 кривые), уголёк без верхней тени`,
+			[count(three, 'ellipse'), count(three, 'bezierCurveTo'), three.filter((c) => c[0] === '=globalCompositeOperation' && c[1] === 'lighter').length],
+			[9, 8, 2],
+		);
+		// Цвет тела — цвет свечи, смешанный с воском раз на кадр: доля воска 0 — сам цвет, 100 — почти крем.
+		const fills = (calls) => calls.filter((c) => c[0] === '=fillStyle').map((c) => c[1]);
+		const pure = fills(await at([up, down], { waxTone: 0 }));
+		expectEqual(`${where}: воск 0 — тела цвета роста и падения, пламя своего цвета`, ['rgba(38, 166, 154, 1)', 'rgba(239, 83, 80, 1)', '#ffb547'].map((col) => pure.includes(col)), [true, true, true]);
+		expectEqual(`${where}: воск 100 — тело к кремовому (85 %)`, fills(await at([up], { waxTone: 100 })).includes('rgba(212, 220, 193, 1)'), true);
+		// Именованный цвет не смешать — воск и тень кладутся поверх отдельными заливками.
+		const named = await at([up], { upColor: 'olive', waxTone: 50 });
+		const ni = named.findIndex((c) => c[0] === '=fillStyle' && c[1] === 'olive');
+		expectEqual(`${where}: именованный цвет — воск поверх с долей`, named.slice(ni, ni + 4), [['=fillStyle', 'olive'], ['fill'], ['=globalAlpha', 0.425], ['=fillStyle', '#f3e6c8']]);
+		const bareOn = await at([bare]);
+		const bareOff = await at([bare], { drips: false });
+		expectEqual(`${where}: воск без теней — ни пламени, ни ореола, ни потёков; только уголёк`, [count(bareOn, 'bezierCurveTo'), count(bareOn, 'arc'), bareOn.some((c) => c[1] === 'lighter'), JSON.stringify(bareOn) === JSON.stringify(bareOff)], [0, 1, false, true]);
+		const upOn = await at([up]);
+		const upOff = await at([up], { drips: false });
+		expectEqual(`${where}: потёки — по нижней тени, выключаются`, [count(upOff, 'arc'), count(upOn, 'arc') >= 3, count(upOn, 'arc') % 2], [1, true, 1]);
+		// Высота пламени — верхняя тень в пикселях шкалы: 5 к 3 (без дрожания).
+		const still = await at([up, down], { flicker: 0, flameGlow: 0 });
+		const flames = still.filter((c) => c[0] === 'scale').map((c) => c[2]);
+		expectEqual(`${where}: пламя — высота по верхней тени (5 : 3)`, [flames.length, Math.abs(flames[0] / flames[1] - 5 / 3) < 0.01], [2, true]);
+		const byCandle = await at([up, down], { flameColorBy: 'candle', flameColor: '#123456' });
+		expectEqual(`${where}: пламя цвета свечи`, [byCandle.some((c) => c[1] === '#123456'), ['#26a69a', '#ef5350'].map((col) => fills(byCandle).includes(col))], [false, [true, true]]);
+		const noGlow = await at([up, down], { flameGlow: 0 });
+		expectEqual(`${where}: ореол 0 — без наложения lighter`, noGlow.some((c) => c[1] === 'lighter'), false);
+
+		// Детерминизм ролика и дрожание по t.
+		const inst = await make(week);
+		const ts = [0, 3.3, 7.5, 15, 22.4, 30, 31, 32];
+		const fwd = ts.map((x) => JSON.stringify(drawCalls(inst, x)));
+		const back = [...ts].reverse().map((x) => JSON.stringify(drawCalls(inst, x))).reverse();
+		expectEqual(`${where}: воск — тот же t дважды и обратный порядок — те же кадры`, [JSON.stringify(drawCalls(inst, 12.5)) === JSON.stringify(drawCalls(inst, 12.5)), fwd.every((x, i) => x === back[i])], [true, true]);
+		const calm = await make(week, { flicker: 0 });
+		expectEqual(`${where}: дрожание — после конца периода кадр меняется только пламенем`, [fwd[6] !== fwd[7], JSON.stringify(drawCalls(calm, 31)) === JSON.stringify(drawCalls(calm, 32))], [true, true]);
+		// Градиенты — на кадр, не на свечу: 80 свечей — одна светотень, ядро и ореол.
+		const frame80 = drawCalls(inst, 30);
+		expectEqual(`${where}: воск — градиентов на кадр, а не на свечу`, [count(frame80, 'bezierCurveTo') >= 4 * 70, count(frame80, 'createLinearGradient'), count(frame80, 'createRadialGradient')], [true, 1, 2]);
+		const twoColors = drawCalls(await make(week, { flameColorBy: 'candle' }), 30);
+		expectEqual(`${where}: ореол цвета свечи — по градиенту на цвет`, count(twoColors, 'createRadialGradient'), 3);
+
+		// Живой режим: пламя по frame.now; тот же now — тот же кадр.
+		const timers = fakeTimers();
+		try {
+			const T2 = Math.floor(Date.now() / HOUR) * HOUR;
+			const recent = market(T2 - 2 * HOUR, 3, HOUR);
+			const open = async (style) => {
+				const sockets = fakeSockets();
+				return layer.create({ instrument: { source: 'binance', group: 'spot', symbol: 'BTCUSDT', interval: '1h' }, style: { ...W, ...style } }, makeEnv(servers.binance(recent, HOUR), { live: true, openSocket: sockets.open }).env);
+			};
+			const N = 1_800_000_000_000;
+			const live = await open({});
+			const frameAtNow = (i, now) => JSON.stringify(drawCalls(i, 0, { now }));
+			frameAtNow(live, N);
+			const a = frameAtNow(live, N + 5000);
+			expectEqual(`${where}: воск вживую — тот же now — тот же кадр, другой — пламя другое`, [a === frameAtNow(live, N + 5000), a !== frameAtNow(live, N + 5300)], [true, true]);
+			const calmLive = await open({ flicker: 0 });
+			frameAtNow(calmLive, N);
+			expectEqual(`${where}: воск вживую без дрожания — кадр от now не зависит`, frameAtNow(calmLive, N + 5000) === frameAtNow(calmLive, N + 5300), true);
+			live.dispose();
+			calmLive.dispose();
+		} finally {
+			timers.restore();
+		}
+
+		// Поля — только для вида «Восковые свечи», в разделе «Вид»; встроенный стиль.
+		const ids = ['waxTone', 'flameColorBy', 'flameColor', 'flameGlow', 'flicker', 'drips'];
+		const fields = chart.styleFields.filter((f) => ids.includes(f.id));
+		expectEqual(
+			`${where}: поля воска — в «Виде», только при kind = wax`,
+			[fields.map((f) => f.id), ids.every((id) => chart.styleGroups.find((g) => g.id === 'view').fields.includes(id)), fields.every((f) => JSON.stringify(f.showIf).includes('{"param":"kind","in":["wax"]}')), chart.styleFields.find((f) => f.id === 'kind').options.some((o) => o.value === 'wax')],
+			[ids, true, true, true],
+		);
+		const wax = chart.presets.find((p) => p.id === 'wax');
+		expectEqual(`${where}: встроенный стиль «Восковые свечи»`, [wax?.title.ru, wax?.style.kind, wax?.style.bgKind], ['Восковые свечи', 'wax', 'gradient']);
+	}
+
+
+	// ── 9.10 Сообщение вместо графика, окно активности, оценка оборота ─────────────────────────
+	{
+		const env = makeEnv(() => null).env;
+		const fontPx = (calls, text) => {
+			const i = calls.findIndex((c) => c[0] === 'fillText' && c[1] === text);
+			const font = calls.slice(0, i).filter((c) => c[0] === '=font').at(-1)?.[1] ?? '';
+			return Number(/([\d.]+)px/.exec(font)?.[1]);
+		};
+		const empty = await layer.create({}, env);
+		const small = drawCalls(empty, 0);
+		// Область графика целиком — цена и объём.
+		const priceEl = empty.elements().find((e) => e.id === 'chart');
+		const volEl = empty.elements().find((e) => e.id === 'volume');
+		const plot = { x: priceEl.x, y: priceEl.y, w: priceEl.w, h: volEl.y + volEl.h - priceEl.y };
+		const big = drawCalls(empty, 0, { width: 1920, height: 1080 });
+		expectEqual(`${where}: сообщение — 3,5 % высоты кадра (720 → 25,2; 1080 → 37,8)`, [fontPx(small, 'нет данных'), fontPx(big, 'нет данных')], [25.2, 37.8]);
+		const tiny = drawCalls(empty, 0, { width: 320, height: 180 });
+		expectEqual(`${where}: сообщение — не меньше подписей шкал ×1,4`, fontPx(tiny, 'нет данных'), 16.8);
+		const msg = small.find((c) => c[0] === 'fillText' && c[1] === 'нет данных');
+		expectEqual(`${where}: сообщение — по центру области графика (цена и объём)`, [msg[2], msg[3]], [r3(plot.x + plot.w / 2), r3(plot.y + plot.h / 2)]);
+		// Длинное — по словам в несколько строк (не шире 80 % области), строки по центру; больше 4 — «…».
+		const long = 'Мосбиржа: нет связи (ответ не пришёл за 30 секунд, проверьте сеть и попробуйте ещё раз позже, когда биржа снова начнёт отвечать на запросы)';
+		const errEnv = makeEnv(() => json('', 0), { live: true }).env;
+		const timers = fakeTimers();
+		try {
+			const dark = await layer.create({ instrument: { source: 'moex', group: 'shares', symbol: 'SBER', interval: '1h' }, mode: 'live' }, errEnv);
+			const errLines = texts(drawCalls(dark, 0));
+			expectEqual(`${where}: ошибка источника — крупно, одной строкой, если влезает`, [errLines.includes('Мосбиржа: нет связи'), fontPx(drawCalls(dark, 0), 'Мосбиржа: нет связи')], [true, 25.2]);
+			dark.dispose();
+		} finally {
+			timers.restore();
+		}
+		const narrow = drawCalls(empty, 0, { width: 400, height: 720 });
+		expectEqual(`${where}: короткое сообщение в узком кадре — не дробится`, texts(narrow), ['нет данных']);
+		// Перенос: тот же кадр с длинным текстом ошибки (ролик без связи отказывает в create — берём живой слой).
+		const errNet = makeEnv(() => json({ message: long }, 500), { live: true });
+		const timers2 = fakeTimers();
+		try {
+			const inst = await layer.create({ instrument: { source: 'okx', group: 'spot', symbol: 'BTC-USDT', interval: '1h' }, mode: 'live' }, errNet.env);
+			const calls = drawCalls(inst, 0, { width: 800, height: 720 });
+			const lines = calls.filter((c) => c[0] === 'fillText' && c[1] !== 'нет данных' && !/^\d/.test(c[1]) && c[1] !== 'BTC / USDT' && !c[1].includes('·'));
+			const widthOk = lines.every((c) => c[1].length * 7 <= 0.8 * 800 || !c[1].includes(' '));
+			const xs = new Set(lines.map((c) => c[2]));
+			const ys = lines.map((c) => c[3]);
+			expectEqual(
+				`${where}: длинная ошибка — несколько строк, по центру, ровный шаг, не больше 4, конец — «…»`,
+				[lines.length > 1 && lines.length <= 4, widthOk, xs.size, ys.every((y, i) => i === 0 || r3(y - ys[i - 1]) === r3(ys[1] - ys[0])), lines.map((c) => c[1]).join(' ').startsWith('OKX: сбой на стороне источника (500)'), lines.at(-1)[1].endsWith('…') || lines.map((c) => c[1]).join(' ').endsWith('запросы)')],
+				[true, true, 1, true, true, true],
+			);
+			inst.dispose();
+		} finally {
+			timers2.restore();
+		}
+
+		// Окно активности — по `roundTheClock` источника.
+		expectEqual(`${where}: источники — roundTheClock (крипта — да, Мосбиржа — нет)`, Object.fromEntries(chart.sources.map((x) => [x.id, x.roundTheClock])), { binance: true, coinbase: true, bybit: true, okx: true, moex: false });
+	}
+
+
+	// ── 9.11 Способы показа объёма ──────────────────────────────────────────────────────────────
+	{
+		const env = makeEnv(() => null).env;
+		const { normalizeStyle, defaultStyle, presets } = chart;
+		// Без шкал, подписей, сетки и последней цены — в кадре фон, ряд и объём.
+		const quiet = { showGrid: false, showLastPrice: false, showPriceScale: false, showTimeScale: false, showTitle: false, showCaption: false, showAxisLines: false, showVolume: true, volumeIntensity: 60 };
+		const make = (style) => layer.create({ mode: 'interval', candles: week, duration: 30, style: { ...quiet, ...style } }, env);
+		const count = (calls, name) => calls.filter((c) => c[0] === name).length;
+		// Вызовы объёма — между clip полосы объёма и её restore.
+		const volumeCalls = (calls, band) => {
+			const i = calls.findIndex((c, k) => c[0] === 'rect' && r3(c[1]) === r3(band.x) && r3(c[2]) === r3(band.y) && calls[k + 1]?.[0] === 'clip');
+			if (i < 0) return null;
+			let depth = 0;
+			for (let k = i - 2; k < calls.length; k++) {
+				if (calls[k][0] === 'save') depth++;
+				if (calls[k][0] === 'restore' && --depth === 0) return calls.slice(i + 2, k);
+			}
+			return null;
+		};
+		const frameOf = async (style, t = 30) => {
+			const inst = await make(style);
+			const calls = drawCalls(inst, t);
+			const band = inst.elements().find((e) => e.id === 'volume');
+			return { inst, calls, band, vol: volumeCalls(calls, band) };
+		};
+		const n = 80;
+		const ups = week.slice(20).filter((c) => c.c >= c.o).length;
+
+		const bars = await frameOf({ kind: 'candles', volumeKind: 'bars' });
+		expectEqual(`${where}: объём «столбики» — столбик на свечу, в полосе`, [count(bars.vol, 'fillRect'), bars.vol.filter((c) => c[0] === 'fillRect').every((c) => c[2] >= r3(bars.band.y) - 0.001 && r3(c[2] + c[4]) <= r3(bars.band.y + bars.band.h) + 0.001)], [n, true]);
+		const area = await frameOf({ kind: 'candles', volumeKind: 'area' });
+		expectEqual(
+			`${where}: объём «волна» — гладкая кривая (заливка и линия), градиент цветов свечей на кадр`,
+			[count(area.vol, 'bezierCurveTo'), count(area.vol, 'createLinearGradient'), count(area.vol, 'addColorStop'), area.vol.filter((c) => c[0] === 'addColorStop' && c[2] === '#26a69a').length, count(area.vol, 'fill'), count(area.vol, 'stroke')],
+			[2 * (n - 1), 1, n, ups, 1, 1],
+		);
+		const yMax = r3(area.band.y + area.band.h);
+		expectEqual(`${where}: волна не уходит ниже дна полосы`, area.vol.filter((c) => c[0] === 'bezierCurveTo').every((c) => c[2] <= yMax + 0.001 && c[4] <= yMax + 0.001 && c[6] <= yMax + 0.001), true);
+		const bubbles = await frameOf({ kind: 'candles', volumeKind: 'bubbles' });
+		const radii = bubbles.vol.filter((c) => c[0] === 'arc').map((c) => c[3]);
+		expectEqual(
+			`${where}: объём «пузыри» — круг на свечу, площадь ∝ объёму, по цвету — заливка и край`,
+			[radii.length, count(bubbles.vol, 'fill'), count(bubbles.vol, 'stroke'), r3(Math.max(...radii)) <= r3(bubbles.band.h / 2)],
+			[n, 2, 2, true],
+		);
+		// Объёмы week — 10…16: площадь круга ∝ объёму → (r / rMax)² = v / vMax.
+		const vis = week.slice(20);
+		const vMax = Math.max(...vis.map((c) => c.v));
+		const rMax = Math.max(...radii);
+		const order = [...vis.filter((c) => c.c >= c.o), ...vis.filter((c) => c.c < c.o)];
+		expectEqual(`${where}: пузыри — радиус ∝ √объёма`, order.every((c, k) => Math.abs((radii[k] / rMax) ** 2 - c.v / vMax) < 0.01), true);
+		const heat = await frameOf({ kind: 'candles', volumeKind: 'heat' });
+		const cells = heat.vol.filter((c) => c[0] === 'fillRect');
+		const alphas = heat.vol.filter((c) => c[0] === '=globalAlpha' && c[1] !== 1).map((c) => c[1]);
+		expectEqual(
+			`${where}: объём «тепловая полоса» — клетка на свечу внизу полосы, яркость ∝ объёму`,
+			[cells.length, cells.every((c) => r3(c[2] + c[4]) === r3(heat.band.y + heat.band.h) && c[4] < heat.band.h), Math.max(...alphas), alphas.every((a) => a > 0 && a <= 0.6)],
+			[n, true, 0.6, true],
+		);
+		const puddles = await frameOf({ kind: 'candles', volumeKind: 'puddles' });
+		expectEqual(
+			`${where}: объём «лужицы» — неровный край (20 кривых), блик одним градиентом на кадр`,
+			[count(puddles.vol, 'quadraticCurveTo'), count(puddles.vol, 'createRadialGradient'), count(puddles.vol, 'arc'), puddles.vol.some((c) => c[0] === '=fillStyle' && /^rgba\(/.test(c[1]))],
+			[20 * n, 1, n, true],
+		);
+		const p2 = await frameOf({ kind: 'candles', volumeKind: 'puddles', waxTone: 0 });
+		expectEqual(`${where}: лужицы — цвет тела восковой свечи (воск 0 — цвета свечей)`, ['rgba(38, 166, 154, 1)', 'rgba(239, 83, 80, 1)'].map((col) => p2.vol.some((c) => c[0] === '=fillStyle' && c[1] === col)), [true, true]);
+
+		// auto: по виду графика.
+		const same = (a, b) => JSON.stringify(a.vol) === JSON.stringify(b.vol);
+		const autoWax = await frameOf({ kind: 'wax', volumeKind: 'auto' });
+		const autoLine = await frameOf({ kind: 'line', volumeKind: 'auto' });
+		const autoArea = await frameOf({ kind: 'area', volumeKind: 'auto' });
+		const autoBars = await frameOf({ kind: 'ohlc', volumeKind: 'auto' });
+		const wantWax = await frameOf({ kind: 'wax', volumeKind: 'puddles' });
+		const wantLine = await frameOf({ kind: 'line', volumeKind: 'area' });
+		const wantArea = await frameOf({ kind: 'area', volumeKind: 'area' });
+		const wantBars = await frameOf({ kind: 'ohlc', volumeKind: 'bars' });
+		expectEqual(`${where}: объём «сами» — воск → лужицы, линия и область → волна, остальное → столбики`, [same(autoWax, wantWax), same(autoLine, wantLine), same(autoArea, wantArea), same(autoBars, wantBars)], [true, true, true, true]);
+
+		// Полоса объёма — та же при любом способе; кадр повторяется.
+		const kinds = ['bars', 'area', 'bubbles', 'heat', 'puddles'];
+		const frames = [];
+		for (const volumeKind of kinds) frames.push(await frameOf({ kind: 'candles', volumeKind }));
+		expectEqual(`${where}: объём — элемент «volume» один и тот же у всех способов`, frames.every((f) => JSON.stringify(f.band) === JSON.stringify(frames[0].band)), true);
+		const ts = [0, 7.5, 15, 22.4, 30];
+		const repeatable = [];
+		for (const f of frames) {
+			const fwd = ts.map((x) => JSON.stringify(drawCalls(f.inst, x)));
+			const back = [...ts].reverse().map((x) => JSON.stringify(drawCalls(f.inst, x))).reverse();
+			repeatable.push(fwd.every((x, i) => x === back[i]) && JSON.stringify(drawCalls(f.inst, 12.5)) === JSON.stringify(drawCalls(f.inst, 12.5)));
+		}
+		expectEqual(`${where}: объём — один t дважды и обратный порядок — те же кадры (все способы)`, repeatable, kinds.map(() => true));
+		const zero = await frameOf({ kind: 'candles', volumeKind: 'bubbles', volumeIntensity: 0 });
+		expectEqual(`${where}: насыщенность 0 — объём не рисуется`, zero.vol, null);
+
+		// Перевод: умолчание — «сами»; сохранённый стиль без поля — столбики; встроенные — «сами».
+		expectEqual(
+			`${where}: volumeKind — новый «сами», старый без поля — столбики, заданный — как есть`,
+			[defaultStyle.volumeKind, normalizeStyle({}).volumeKind, normalizeStyle({ kind: 'line', upColor: '#00ff00' }).volumeKind, normalizeStyle({ showPriceAxis: true, bgImage: null }).volumeKind, normalizeStyle({ volumeKind: 'heat' }).volumeKind, normalizeStyle({ volumeKind: 'pie' }).volumeKind],
+			['auto', 'auto', 'bars', 'bars', 'heat', 'auto'],
+		);
+		expectEqual(`${where}: встроенные стили — объём «сами» (воск → лужицы)`, presets.map((p) => p.style.volumeKind), presets.map(() => 'auto'));
+		const oldFrame = drawCalls(await layer.create({ mode: 'interval', candles: week, duration: 30, style: { kind: 'line', showVolume: true } }, env), 30);
+		const barsFrame = drawCalls(await layer.create({ mode: 'interval', candles: week, duration: 30, style: { kind: 'line', showVolume: true, volumeKind: 'bars' } }, env), 30);
+		expectEqual(`${where}: старый стиль линии без поля — столбики, как раньше`, JSON.stringify(oldFrame) === JSON.stringify(barsFrame), true);
 	}
 }

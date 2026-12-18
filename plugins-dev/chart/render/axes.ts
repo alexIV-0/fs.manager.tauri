@@ -1,5 +1,6 @@
-// Сетка, оси и их подписи. Подписи времени ставятся на свечи, где начинается новый круглый
+// Сетка, шкалы и их подписи. Подписи времени ставятся на свечи, где начинается новый круглый
 // отрезок времени (час, сутки, месяц…): при сдвиге окна они едут вместе со свечами, а не прыгают.
+// Пояс подписей — `utcOffset` слоя (`props.utcOffset`, запасной — старый стиль), не компьютера.
 
 import type { LayerContext2D } from '../../../kit/plugin/contract';
 import type { ChartStyle } from '../style';
@@ -16,14 +17,16 @@ const STEPS = [1_000, 5_000, 10_000, 15_000, 30_000, MIN, 2 * MIN, 5 * MIN, 10 *
 
 export type TimeLabel = { x: number; text: string };
 
-/** Подписи шкалы времени для видимого окна; `prevT` — время свечи перед окном (нет — null). */
-export function timeLabels(ctx: LayerContext2D, s: ChartStyle, L: Layout, visible: readonly Candle[], prevT: number | null, intervalMs: number): TimeLabel[] {
+/**
+ * Подписи шкалы времени для видимого окна; `prevT` — время свечи перед окном (нет — null), `off` —
+ * пояс подписей, часы от UTC.
+ */
+export function timeLabels(ctx: LayerContext2D, s: ChartStyle, L: Layout, visible: readonly Candle[], prevT: number | null, intervalMs: number, off: number): TimeLabel[] {
 	if (!visible.length || !(intervalMs > 0) || !(L.slotW > 0)) return [];
-	ctx.font = L.font(L.fontPx);
+	ctx.font = L.font(s.scaleFont, L.fontPx);
 	const sample = intervalMs < MIN ? '00:00:00' : intervalMs < DAY ? '00:00' : '00 ммм';
 	const need = Math.ceil((ctx.measureText(sample).width * 1.6) / L.slotW) * intervalMs;
 	const step = STEPS.find((d) => d >= need && d >= intervalMs) ?? STEPS[STEPS.length - 1];
-	const off = s.utcOffset;
 	const bucket = (t: number) => {
 		if (step < MONTH) return Math.floor((t + off * HOUR) / step);
 		const p = partsOf(t, off);
@@ -57,12 +60,21 @@ export function timeLabels(ctx: LayerContext2D, s: ChartStyle, L: Layout, visibl
 /** Чёткая линия в 1 пиксель — на середине пикселя. */
 const crisp = (v: number, w: number) => (Math.round(w) % 2 ? Math.round(v - 0.5) + 0.5 : Math.round(v));
 
+/** Штрих линий сетки по стилю (в пикселях холста). */
+function gridDash(s: ChartStyle, w: number): number[] {
+	if (s.gridStyle === 'dashed') return [6 * w, 4 * w];
+	if (s.gridStyle === 'dotted') return [w, 3 * w];
+	return [];
+}
+
 export function drawGrid(ctx: LayerContext2D, s: ChartStyle, L: Layout, labels: readonly TimeLabel[]): void {
 	if (!s.showGrid || s.gridOpacity <= 0) return;
 	const w = Math.max(1, Math.round(L.u));
-	ctx.globalAlpha = s.gridOpacity;
+	const dash = gridDash(s, w);
+	ctx.globalAlpha = Math.min(1, s.gridOpacity / 100);
 	ctx.strokeStyle = s.gridColor;
 	ctx.lineWidth = w;
+	if (dash.length) ctx.setLineDash(dash);
 	ctx.beginPath();
 	for (const tick of L.ticks) {
 		const y = crisp(L.y(tick.value), w);
@@ -76,30 +88,33 @@ export function drawGrid(ctx: LayerContext2D, s: ChartStyle, L: Layout, labels: 
 		ctx.lineTo(x, L.plot.y + L.plot.h);
 	}
 	ctx.stroke();
+	if (dash.length) ctx.setLineDash([]);
 	ctx.globalAlpha = 1;
 }
 
 export function drawAxes(ctx: LayerContext2D, s: ChartStyle, L: Layout, labels: readonly TimeLabel[], skipNear: { y: number; h: number } | null): void {
-	const w = Math.max(1, Math.round(L.u));
-	ctx.strokeStyle = s.axisColor;
-	ctx.lineWidth = w;
-	ctx.beginPath();
-	if (L.priceAxis) {
-		const x = crisp(s.priceAxisSide === 'left' ? L.plot.x : L.plot.x + L.plot.w, w);
-		ctx.moveTo(x, L.plot.y);
-		ctx.lineTo(x, L.plot.y + L.plot.h);
+	if (s.showAxisLines && (L.priceAxis || L.timeAxis)) {
+		const w = Math.max(1, Math.round(L.u));
+		ctx.strokeStyle = s.axisColor;
+		ctx.lineWidth = w;
+		ctx.beginPath();
+		if (L.priceAxis) {
+			const x = crisp(s.priceScaleSide === 'left' ? L.plot.x : L.plot.x + L.plot.w, w);
+			ctx.moveTo(x, L.plot.y);
+			ctx.lineTo(x, L.plot.y + L.plot.h);
+		}
+		if (L.timeAxis) {
+			const y = crisp(L.plot.y + L.plot.h, w);
+			ctx.moveTo(L.plot.x, y);
+			ctx.lineTo(L.plot.x + L.plot.w, y);
+		}
+		ctx.stroke();
 	}
-	if (L.timeAxis) {
-		const y = crisp(L.plot.y + L.plot.h, w);
-		ctx.moveTo(L.plot.x, y);
-		ctx.lineTo(L.plot.x + L.plot.w, y);
-	}
-	ctx.stroke();
 
-	ctx.font = L.font(L.fontPx);
-	ctx.fillStyle = s.labelColor;
+	ctx.font = L.font(s.scaleFont, L.fontPx);
+	ctx.fillStyle = s.scaleColor;
 	if (L.priceAxis) {
-		const left = s.priceAxisSide === 'left';
+		const left = s.priceScaleSide === 'left';
 		ctx.textAlign = left ? 'right' : 'left';
 		ctx.textBaseline = 'middle';
 		const x = left ? L.plot.x - L.fontPx * 0.7 : L.plot.x + L.plot.w + L.fontPx * 0.7;

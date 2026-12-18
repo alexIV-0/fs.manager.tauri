@@ -1,6 +1,9 @@
 // Binance, спот (проверено 2026-12-17: без ключа, CORS открыт).
 //   инструменты — /api/v3/exchangeInfo (только спот и TRADING: сервер отфильтрует, мы — ещё раз);
 //     шаг цены — фильтр PRICE_FILTER, `tickSize`;
+//   активность — /api/v3/ticker/24hr?type=MINI (все пары одним запросом, вес 80 из 6000 в минуту,
+//     около 1 МБ; FULL вдвое тяжелее): `count` — сделок за 24 ч, `quoteVolume` — оборот в валюте
+//     котировки, `closeTime` — когда снято; проверено вживую 2026-12-18;
 //   история — /api/v3/klines, до 1000 свечей по возрастанию; окно = 1000 интервалов;
 //   поток — одно соединение на два потока: wss://stream.binance.com:9443/stream?streams=
 //     <символ>@kline_<интервал>/<символ>@aggTrade, сообщения `{ stream, data }`. Kline приходит
@@ -9,9 +12,11 @@
 // Коды интервалов Binance совпадают с общими обозначениями. 5s, 10s, 15s, 30s у Binance нет — их
 // собирает плагин из 1s (`derived`: история — из 1s-свечей, поток — kline_1s и сделки).
 
+import type { LayerEnv } from '../../../kit/plugin/contract';
 import { inOrder } from '../intervals';
 import { ChartSourceError, candleOf, getJson, num } from '../net';
-import type { Candle } from '../types';
+import type { Candle, ChartInstrumentInfo } from '../types';
+import { type ActivityMap, activityOf, cachedActivity, countOf, timeOf, withActivity } from './activity';
 import { CRYPTO_GROUPS, codeOf, isRecord, joinedPairName, needSpotGroup, parseJson, sortInstruments, tickOf, windowOf, withTick } from './common';
 import type { ChartSource, StreamCandle, Trade } from './types';
 
@@ -37,6 +42,20 @@ function parseKlines(body: unknown): Candle[] {
 	return out;
 }
 
+/** Активность всех пар за 24 ч (один запрос). */
+async function activity(env: LayerEnv): Promise<ActivityMap> {
+	const body = await getJson(REF, `${API}/ticker/24hr?type=MINI`, env);
+	if (!Array.isArray(body)) throw new ChartSourceError(REF, 'непонятный ответ на активность торгов');
+	const now = Date.now();
+	const map: ActivityMap = new Map();
+	for (const r of body) {
+		if (!isRecord(r) || typeof r.symbol !== 'string') continue;
+		const a = activityOf(countOf(r.count), countOf(r.quoteVolume), timeOf(r.closeTime, now));
+		if (a) map.set(r.symbol, a);
+	}
+	return map;
+}
+
 /** Шаг цены символа из `filters` (PRICE_FILTER.tickSize). */
 function priceTick(filters: unknown): number | undefined {
 	if (!Array.isArray(filters)) return undefined;
@@ -55,14 +74,21 @@ export const binance: ChartSource = {
 	groups: async () => CRYPTO_GROUPS,
 	async instruments(group, env) {
 		needSpotGroup(REF, group);
-		const body = await getJson(REF, `${API}/exchangeInfo?permissions=SPOT&symbolStatus=TRADING&showPermissionSets=false`, env);
-		const symbols = isRecord(body) && Array.isArray(body.symbols) ? body.symbols : null;
-		if (!symbols) throw new ChartSourceError(REF, 'непонятный ответ на список инструментов');
-		return sortInstruments(
-			symbols
-				.filter((s): s is Record<string, unknown> => isRecord(s) && s.status === 'TRADING' && s.isSpotTradingAllowed !== false && typeof s.symbol === 'string')
-				.map((s) => withTick(String(s.symbol), `${String(s.baseAsset ?? '')} / ${String(s.quoteAsset ?? '')}`, priceTick(s.filters))),
-		);
+		const quotes = new Map<string, string>();
+		const list = (async (): Promise<ChartInstrumentInfo[]> => {
+			const body = await getJson(REF, `${API}/exchangeInfo?permissions=SPOT&symbolStatus=TRADING&showPermissionSets=false`, env);
+			const symbols = isRecord(body) && Array.isArray(body.symbols) ? body.symbols : null;
+			if (!symbols) throw new ChartSourceError(REF, 'непонятный ответ на список инструментов');
+			return sortInstruments(
+				symbols
+					.filter((s): s is Record<string, unknown> => isRecord(s) && s.status === 'TRADING' && s.isSpotTradingAllowed !== false && typeof s.symbol === 'string')
+					.map((s) => {
+						if (typeof s.quoteAsset === 'string' && s.quoteAsset) quotes.set(String(s.symbol), s.quoteAsset);
+						return withTick(String(s.symbol), `${String(s.baseAsset ?? '')} / ${String(s.quoteAsset ?? '')}`, priceTick(s.filters));
+					}),
+			);
+		})();
+		return withActivity(REF, env, list, cachedActivity(`${REF.id}:${group}`, () => activity(env)), (s) => quotes.get(s));
 	},
 	firstCursor: (from) => from,
 	async page(req, env) {

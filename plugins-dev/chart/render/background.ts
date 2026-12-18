@@ -1,13 +1,23 @@
-// Фон: цвет, линейный градиент под углом (как в CSS: 0° — вверх, 180° — вниз) или картинка
-// с затемнением. Картинку слой загружает заранее (create/update), здесь только рисует.
+// Фон и передний план (переделка 2026-12-18). Фон: цвет или линейный градиент под углом (как в
+// CSS: 0° — вверх, 180° — вниз), поверх — картинка или видео с непрозрачностью (основной фон
+// остаётся). Передний план — картинка или видео поверх всего графика (снег, дождь) с режимом
+// наложения и непрозрачностью. Файлы слой открывает заранее (create/update, `media.ts`), видео ролика
+// перематывает `prepare`; здесь только рисуется готовый кадр.
 
 import type { LayerContext2D } from '../../../kit/plugin/contract';
-import type { ChartStyle } from '../style';
+import type { MediaFrame } from '../media';
+import type { ChartStyle, FgBlend } from '../style';
 
-/** Загруженная картинка фона и её размер. */
-export type BackgroundImage = { source: CanvasImageSource; width: number; height: number };
+/** Режим наложения → `globalCompositeOperation`. «Сложение» — `lighter`. */
+export const BLEND_OPS: Readonly<Record<FgBlend, GlobalCompositeOperation>> = {
+	normal: 'source-over',
+	screen: 'screen',
+	multiply: 'multiply',
+	add: 'lighter',
+};
 
-export function drawBackground(ctx: LayerContext2D, s: ChartStyle, width: number, height: number, image: BackgroundImage | null): void {
+/** Основной фон: цвет или градиент. */
+export function drawBackground(ctx: LayerContext2D, s: ChartStyle, width: number, height: number): void {
 	if (s.bgKind === 'gradient') {
 		const a = (s.bgAngle * Math.PI) / 180;
 		const dx = Math.sin(a);
@@ -23,20 +33,31 @@ export function drawBackground(ctx: LayerContext2D, s: ChartStyle, width: number
 		ctx.fillStyle = s.bgColor;
 	}
 	ctx.fillRect(0, 0, width, height);
+}
 
-	if (s.bgKind !== 'image' || !image || !(image.width > 0) || !(image.height > 0)) return;
+/** Кадр файла на весь кадр графика: вписать, непрозрачность (0…1), режим наложения. */
+function drawMedia(ctx: LayerContext2D, m: MediaFrame | null, fit: ChartStyle['bgMediaFit'], alpha: number, op: GlobalCompositeOperation, width: number, height: number): void {
+	if (!m || !(m.width > 0) || !(m.height > 0) || !(alpha > 0)) return;
 	let w = width;
 	let h = height;
-	if (s.bgImageFit !== 'stretch') {
-		const k = s.bgImageFit === 'cover' ? Math.max(width / image.width, height / image.height) : Math.min(width / image.width, height / image.height);
-		w = image.width * k;
-		h = image.height * k;
+	if (fit !== 'stretch') {
+		const k = fit === 'cover' ? Math.max(width / m.width, height / m.height) : Math.min(width / m.width, height / m.height);
+		w = m.width * k;
+		h = m.height * k;
 	}
-	ctx.drawImage(image.source, (width - w) / 2, (height - h) / 2, w, h);
-	if (s.bgDim > 0) {
-		ctx.globalAlpha = s.bgDim;
-		ctx.fillStyle = '#000000';
-		ctx.fillRect(0, 0, width, height);
-		ctx.globalAlpha = 1;
-	}
+	ctx.globalAlpha = Math.min(1, alpha);
+	ctx.globalCompositeOperation = op;
+	ctx.drawImage(m.source, (width - w) / 2, (height - h) / 2, w, h);
+	ctx.globalCompositeOperation = 'source-over';
+	ctx.globalAlpha = 1;
+}
+
+/** Картинка или видео поверх основного фона. */
+export function drawBackgroundMedia(ctx: LayerContext2D, s: ChartStyle, width: number, height: number, m: MediaFrame | null): void {
+	drawMedia(ctx, m, s.bgMediaFit, s.bgMediaOpacity / 100, 'source-over', width, height);
+}
+
+/** Передний план поверх всего: заполняет кадр, режим наложения и непрозрачность — из стиля. */
+export function drawForeground(ctx: LayerContext2D, s: ChartStyle, width: number, height: number, m: MediaFrame | null): void {
+	drawMedia(ctx, m, 'cover', s.fgOpacity / 100, BLEND_OPS[s.fgBlend] ?? 'source-over', width, height);
 }

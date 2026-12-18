@@ -1,5 +1,7 @@
 // OKX, спот (проверено 2026-12-17: без ключа, CORS открыт).
 //   инструменты — /api/v5/public/instruments?instType=SPOT (state live); шаг цены — `tickSz`;
+//   активность — /api/v5/market/tickers?instType=SPOT (все пары одним запросом): `volCcy24h` — оборот
+//     за 24 ч в валюте котировки (у спота), числа сделок нет; `ts` — когда снято (2026-12-18);
 //   история — /api/v5/market/history-candles: до 100 свечей, НОВЫЕ ПЕРВЫМИ; `before` и `after` —
 //     границы ИСКЛЮЧИТЕЛЬНО (проверено), поэтому окно `[start, end)` = before start−1, after end;
 //     лимит — 20 запросов за 2 с; ошибки — code ≠ "0" при ответе 200;
@@ -10,9 +12,11 @@
 // Бары от 6 часов — с суффиксом `utc` (6Hutc, 1Dutc, 3Dutc…): без него OKX режет сутки по Гонконгу
 // (UTC+8), а остальные источники — по UTC. 1s и 3Dutc проверены вживую 2026-12-17.
 
+import type { LayerEnv } from '../../../kit/plugin/contract';
 import { inOrder } from '../intervals';
 import { ChartSourceError, candleOf, errorDetail, getJson } from '../net';
 import type { Candle } from '../types';
+import { type ActivityMap, activityOf, cachedActivity, countOf, timeOf, withActivity } from './activity';
 import { CRYPTO_GROUPS, codeOf, dashedPairName, isRecord, needSpotGroup, parseJson, sortInstruments, tickOf, windowOf, withTick } from './common';
 import type { ChartSource } from './types';
 
@@ -47,6 +51,19 @@ function dataOf(body: unknown, what: string): unknown[] {
 	return body.data;
 }
 
+/** Оборот всех спотовых пар за 24 ч (один запрос); валюта — котировка из `instId` («BTC-USDT» → USDT). */
+async function activity(env: LayerEnv): Promise<ActivityMap> {
+	const data = dataOf(await getJson(REF, `${API}/market/tickers?instType=SPOT`, env), 'активность торгов');
+	const now = Date.now();
+	const map: ActivityMap = new Map();
+	for (const r of data) {
+		if (!isRecord(r) || typeof r.instId !== 'string' || (r.instType !== undefined && r.instType !== 'SPOT')) continue;
+		const a = activityOf(undefined, countOf(r.volCcy24h), timeOf(r.ts, now), r.instId.split('-')[1] || undefined);
+		if (a) map.set(r.instId, a);
+	}
+	return map;
+}
+
 function parseRows(rows: unknown[]): Candle[] {
 	const out: Candle[] = [];
 	for (const row of rows) {
@@ -69,12 +86,15 @@ export const okx: ChartSource = {
 	groups: async () => CRYPTO_GROUPS,
 	async instruments(group, env) {
 		needSpotGroup(REF, group);
-		const data = dataOf(await getJson(REF, `${API}/public/instruments?instType=SPOT`, env), 'список инструментов');
-		return sortInstruments(
-			data
-				.filter((s): s is Record<string, unknown> => isRecord(s) && s.state === 'live' && typeof s.instId === 'string')
-				.map((s) => withTick(String(s.instId), `${String(s.baseCcy ?? '')} / ${String(s.quoteCcy ?? '')}`, tickOf(s.tickSz))),
-		);
+		const list = (async () => {
+			const data = dataOf(await getJson(REF, `${API}/public/instruments?instType=SPOT`, env), 'список инструментов');
+			return sortInstruments(
+				data
+					.filter((s): s is Record<string, unknown> => isRecord(s) && s.state === 'live' && typeof s.instId === 'string')
+					.map((s) => withTick(String(s.instId), `${String(s.baseCcy ?? '')} / ${String(s.quoteCcy ?? '')}`, tickOf(s.tickSz))),
+			);
+		})();
+		return withActivity(REF, env, list, cachedActivity(`${REF.id}:${group}`, () => activity(env)));
 	},
 	firstCursor: (from) => from,
 	async page(req, env) {

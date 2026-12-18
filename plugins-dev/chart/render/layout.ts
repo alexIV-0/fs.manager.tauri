@@ -1,5 +1,10 @@
-// Раскладка кадра и шкалы (design Р6): где заголовок, график, объёмы, оси и подпись источника;
-// шкала цены — по видимому окну с отступом, деления — круглые числа.
+// Раскладка кадра и шкалы (design Р6): где заголовок, график, объёмы, шкалы и подпись; шкала
+// цены — по видимому окну с отступом, деления — круглые числа.
+//
+// Отступы — % кадра (сверху и снизу — от высоты, слева и справа — от ширины); размеры шрифтов —
+// в точках, на холсте умножены на `pixelRatio`. Заголовок и подпись — строки сверху или снизу:
+// сверху — заголовок, под ним подпись; снизу — подпись у края, заголовок над ней. Шкала времени —
+// сразу под графиком. Координаты — кадра (0…frame.width, 0…frame.height).
 
 import type { LayerContext2D, LayerFrame } from '../../../kit/plugin/contract';
 import type { ChartStyle } from '../style';
@@ -12,9 +17,11 @@ export type Layout = {
 	u: number;
 	width: number;
 	height: number;
+	/** Размер подписей шкал, пиксели холста. */
 	fontPx: number;
-	font: (sizePx: number, weight?: string) => string;
-	/** Строка заголовка и строка подписи источника (нет — null). */
+	/** Шрифт холста: семейство из стиля, размер в пикселях холста. */
+	font: (family: string, sizePx: number, weight?: string) => string;
+	/** Строка заголовка и строка подписи (нет — null). */
 	title: Rect | null;
 	caption: Rect | null;
 	/** График целиком (цена + объёмы) без осей. */
@@ -60,21 +67,39 @@ export function computeLayout(
 	const u = frame.pixelRatio > 0 && Number.isFinite(frame.pixelRatio) ? frame.pixelRatio : 1;
 	const width = Math.max(0, frame.width);
 	const height = Math.max(0, frame.height);
-	const fontPx = s.fontSize * u;
-	const family = s.fontFamily;
-	const font = (sizePx: number, weight?: string) => `${weight ? `${weight} ` : ''}${Math.round(sizePx * 10) / 10}px "${family}", sans-serif`;
+	const fontPx = s.scaleSize * u;
+	const font = (family: string, sizePx: number, weight?: string) => `${weight ? `${weight} ` : ''}${Math.round(sizePx * 10) / 10}px "${family}", sans-serif`;
 
-	const padT = s.padTop * u;
-	const padR = s.padRight * u;
-	const padB = s.padBottom * u;
-	const padL = s.padLeft * u;
+	const padT = (height * s.padTop) / 100;
+	const padB = (height * s.padBottom) / 100;
+	const padL = (width * s.padLeft) / 100;
+	const padR = (width * s.padRight) / 100;
+	const innerW = Math.max(0, width - padL - padR);
 	const titleH = s.showTitle ? s.titleSize * u * 1.5 : 0;
-	const capH = s.showSource ? s.sourceSize * u * 1.8 : 0;
-	const timeH = s.showTimeAxis ? fontPx * 2.2 : 0;
-	const top = padT + titleH;
-	const bottom = height - padB - capH - timeH;
-	const plotH = Math.max(0, bottom - top);
-	const volH = s.showVolume ? plotH * s.volumeHeight : 0;
+	const capH = s.showCaption ? s.captionSize * u * 1.8 : 0;
+	let top = padT;
+	let bottom = height - padB;
+	let title: Rect | null = null;
+	let caption: Rect | null = null;
+	if (s.showTitle && s.titleSide === 'top') {
+		title = { x: padL, y: top, w: innerW, h: titleH };
+		top += titleH;
+	}
+	if (s.showCaption && s.captionSide === 'top') {
+		caption = { x: padL, y: top, w: innerW, h: capH };
+		top += capH;
+	}
+	if (s.showCaption && s.captionSide !== 'top') {
+		bottom -= capH;
+		caption = { x: padL, y: bottom, w: innerW, h: capH };
+	}
+	if (s.showTitle && s.titleSide !== 'top') {
+		bottom -= titleH;
+		title = { x: padL, y: bottom, w: innerW, h: titleH };
+	}
+	const timeH = s.showTimeScale ? fontPx * 2.2 : 0;
+	const plotH = Math.max(0, bottom - timeH - top);
+	const volH = s.showVolume ? (plotH * s.volumeHeight) / 100 : 0;
 	const gap = volH > 0 ? Math.min(fontPx * 0.6, volH * 0.2) : 0;
 	const priceH = Math.max(0, plotH - volH - gap);
 
@@ -112,25 +137,23 @@ export function computeLayout(
 
 	// Ширина шкалы цены — по самой длинной подписи (и плашке последней цены).
 	let axisW = 0;
-	if (s.showPriceAxis) {
-		ctx.font = font(fontPx);
+	if (s.showPriceScale) {
+		ctx.font = font(s.scaleFont, fontPx);
 		let labelW = 0;
 		for (const t of ticks) labelW = Math.max(labelW, ctx.measureText(t.text).width);
 		if (lastPrice !== null) labelW = Math.max(labelW, ctx.measureText(formatNumber(lastPrice, lastDecimals, s.lang)).width);
 		axisW = labelW + fontPx * 1.4;
 	}
-	const left = padL + (s.showPriceAxis && s.priceAxisSide === 'left' ? axisW : 0);
-	const right = width - padR - (s.showPriceAxis && s.priceAxisSide === 'right' ? axisW : 0);
+	const left = padL + (s.showPriceScale && s.priceScaleSide === 'left' ? axisW : 0);
+	const right = width - padR - (s.showPriceScale && s.priceScaleSide === 'right' ? axisW : 0);
 	const plotW = Math.max(0, right - left);
 	const slotW = plotW / Math.max(1, s.windowSize);
 
 	const plot: Rect = { x: left, y: top, w: plotW, h: plotH };
 	const price: Rect = { x: left, y: top, w: plotW, h: priceH };
 	const volume: Rect | null = volH > 0 ? { x: left, y: top + priceH + gap, w: plotW, h: volH } : null;
-	const priceAxis: Rect | null = s.showPriceAxis ? { x: s.priceAxisSide === 'left' ? padL : right, y: top, w: axisW, h: plotH } : null;
-	const timeAxis: Rect | null = s.showTimeAxis ? { x: left, y: top + plotH, w: plotW, h: timeH } : null;
-	const title: Rect | null = s.showTitle ? { x: padL, y: padT, w: Math.max(0, width - padL - padR), h: titleH } : null;
-	const caption: Rect | null = s.showSource ? { x: padL, y: height - padB - capH, w: Math.max(0, width - padL - padR), h: capH } : null;
+	const priceAxis: Rect | null = s.showPriceScale ? { x: s.priceScaleSide === 'left' ? padL : right, y: top, w: axisW, h: plotH } : null;
+	const timeAxis: Rect | null = s.showTimeScale ? { x: left, y: top + plotH, w: plotW, h: timeH } : null;
 
 	return {
 		u,

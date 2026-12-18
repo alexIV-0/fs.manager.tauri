@@ -1,14 +1,20 @@
 // Coinbase Exchange, спот (проверено 2026-12-17: без ключа, CORS открыт).
 //   инструменты — /products (status online, торговля не выключена); шаг цены — `quote_increment`;
+//   активность — /products/stats (все пары одним запросом, без ключа, CORS открыт — проверено
+//     2026-12-18): числа сделок нет, `stats_24hour.volume` — объём за 24 ч в БАЗОВОЙ валюте; оборот
+//     в валюте котировки — ОЦЕНКА: объём × типичная цена (high + low + last) / 3, `estimate: true`;
+//     времени в ответе нет — время ответа;
 //   история — /products/<id>/candles?granularity=<с>&start&end: до 300 свечей, НОВЫЕ ПЕРВЫМИ,
 //     строка [время в с, low, high, open, close, volume]; `end` включительно; окно = 300 интервалов;
 //   поток — wss://ws-feed.exchange.coinbase.com, канал ticker: свечей в потоке нет, каждая сделка
 //     (price, last_size, time) двигает свечу своего интервала (`trades`).
 // Интервалы — только те, что есть у Coinbase: 1m, 5m, 15m, 1h, 6h, 1d.
 
+import type { LayerEnv } from '../../../kit/plugin/contract';
 import { inOrder } from '../intervals';
 import { ChartSourceError, candleOf, getJson, num } from '../net';
 import type { Candle } from '../types';
+import { type ActivityMap, activityOf, cachedActivity, countOf, withActivity } from './activity';
 import { CRYPTO_GROUPS, codeOf, dashedPairName, isRecord, needSpotGroup, parseJson, sortInstruments, tickOf, windowOf, withTick } from './common';
 import type { ChartSource } from './types';
 
@@ -22,6 +28,24 @@ const CODES: Readonly<Record<string, string>> = { '1m': '60', '5m': '300', '15m'
 
 function iso(ms: number): string {
 	return new Date(ms).toISOString();
+}
+
+/** Оценка оборота всех пар за 24 ч (один запрос; правило — в шапке файла). */
+async function activity(env: LayerEnv): Promise<ActivityMap> {
+	const body = await getJson(REF, `${API}/products/stats`, env);
+	if (!isRecord(body)) throw new ChartSourceError(REF, 'непонятный ответ на активность торгов');
+	const at = Date.now();
+	const map: ActivityMap = new Map();
+	for (const [id, row] of Object.entries(body)) {
+		const day = isRecord(row) && isRecord(row.stats_24hour) ? row.stats_24hour : null;
+		if (!day) continue;
+		const volume = countOf(day.volume);
+		const price = (num(day.high) + num(day.low) + num(day.last)) / 3;
+		const turnover = volume !== undefined && Number.isFinite(price) && price >= 0 ? volume * price : undefined;
+		const a = activityOf(undefined, turnover, at, id.split('-')[1] || undefined, true);
+		if (a) map.set(id, a);
+	}
+	return map;
 }
 
 function parseCandles(body: unknown): Candle[] {
@@ -47,13 +71,16 @@ export const coinbase: ChartSource = {
 	groups: async () => CRYPTO_GROUPS,
 	async instruments(group, env) {
 		needSpotGroup(REF, group);
-		const body = await getJson(REF, `${API}/products`, env);
-		if (!Array.isArray(body)) throw new ChartSourceError(REF, 'непонятный ответ на список инструментов');
-		return sortInstruments(
-			body
-				.filter((p): p is Record<string, unknown> => isRecord(p) && p.status === 'online' && p.trading_disabled !== true && typeof p.id === 'string')
-				.map((p) => withTick(String(p.id), `${String(p.base_currency ?? '')} / ${String(p.quote_currency ?? '')}`, tickOf(p.quote_increment))),
-		);
+		const list = (async () => {
+			const body = await getJson(REF, `${API}/products`, env);
+			if (!Array.isArray(body)) throw new ChartSourceError(REF, 'непонятный ответ на список инструментов');
+			return sortInstruments(
+				body
+					.filter((p): p is Record<string, unknown> => isRecord(p) && p.status === 'online' && p.trading_disabled !== true && typeof p.id === 'string')
+					.map((p) => withTick(String(p.id), `${String(p.base_currency ?? '')} / ${String(p.quote_currency ?? '')}`, tickOf(p.quote_increment))),
+			);
+		})();
+		return withActivity(REF, env, list, cachedActivity(`${REF.id}:${group}`, () => activity(env)));
 	},
 	firstCursor: (from) => from,
 	async page(req, env) {

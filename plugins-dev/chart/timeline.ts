@@ -1,6 +1,10 @@
 // Ролик за интервал без накопленного состояния (design Р7): всё, что видно в кадре, — функция
 // от `t`, свечей периода и ширины окна. Один и тот же `t` даёт один и тот же кадр, кадры можно
 // рисовать в любом порядке и с любой скоростью.
+//
+// «Старт с» (`props.lead`, переделка 2026-12-18): в начале списка свечей могут стоять свечи разгона —
+// до начала периода (`lead` штук). В первом кадре они уже видны, окно кончается первой свечой
+// периода (только открылась); дальше разыгрывается период, как без разгона.
 
 import type { Candle } from './types';
 
@@ -8,9 +12,9 @@ import type { Candle } from './types';
 export type TimelineView = {
 	/** Видимое окно: последние `windowSize` свечей; последняя может быть недоформированной. */
 	visible: Candle[];
-	/** Индекс первой видимой свечи в периоде. */
+	/** Индекс первой видимой свечи в списке (вместе с разгоном). */
 	first: number;
-	/** Сколько свечей периода уже закрылось. */
+	/** Сколько свечей списка уже закрылось (вместе с разгоном). */
 	complete: number;
 	/** Доля формирования текущей свечи (0…1); 0 — свеча только открылась. */
 	fraction: number;
@@ -49,15 +53,17 @@ export function formingCandle(c: Candle, fraction: number): Candle {
 }
 
 /**
- * Кадр ролика в момент `t` из `duration`: доля `p = t / duration`, `k = p · N` — свечей уже
- * видно; целая часть — закрытые свечи, дробная — доля формирования следующей. Окно — последние
- * `windowSize` свечей до `k`. Пока свечи не кончились, следующая видна хотя бы открытием.
+ * Кадр ролика в момент `t` из `duration`: доля `p = t / duration`, `k = lead + p · N` — свечей уже
+ * видно (`lead` — свечи разгона в начале списка, `N` — свечи периода после них); целая часть —
+ * закрытые свечи, дробная — доля формирования следующей. Окно — последние `windowSize` свечей до
+ * `k`. Пока свечи не кончились, следующая видна хотя бы открытием.
  */
-export function timelineAt(candles: readonly Candle[], duration: number, t: number, windowSize: number): TimelineView {
+export function timelineAt(candles: readonly Candle[], duration: number, t: number, windowSize: number, lead = 0): TimelineView {
 	const n = candles.length;
 	const progress = duration > 0 && Number.isFinite(t) ? clamp01(t / duration) : 1;
 	if (!n) return { visible: [], first: 0, complete: 0, fraction: 0, progress };
-	const k = progress * n;
+	const pre = Number.isFinite(lead) ? Math.max(0, Math.min(n, Math.floor(lead))) : 0;
+	const k = pre + progress * (n - pre);
 	const complete = Math.min(n, Math.floor(k));
 	const fraction = complete < n ? k - complete : 0;
 	const shown = complete < n ? complete + 1 : n;
@@ -84,13 +90,13 @@ export function rangeOf(visible: readonly Candle[]): { min: number; max: number;
  * Шкала ролика — среднее диапазонов окна за последние доли секунды ролика. Это функция от `t`,
  * а не накопленная анимация: шкала едет плавно, а кадр по-прежнему зависит только от `t`.
  */
-export function smoothRangeAt(candles: readonly Candle[], duration: number, t: number, windowSize: number): { min: number; max: number; volume: number } {
+export function smoothRangeAt(candles: readonly Candle[], duration: number, t: number, windowSize: number, lead = 0): { min: number; max: number; volume: number } {
 	let min = 0;
 	let max = 0;
 	let volume = 0;
 	let count = 0;
 	for (let i = 0; i < SMOOTH_SAMPLES; i++) {
-		const r = rangeOf(timelineAt(candles, duration, Math.max(0, t - i * SMOOTH_STEP), windowSize).visible);
+		const r = rangeOf(timelineAt(candles, duration, Math.max(0, t - i * SMOOTH_STEP), windowSize, lead).visible);
 		if (!Number.isFinite(r.min) || !Number.isFinite(r.max)) continue;
 		min += r.min;
 		max += r.max;
@@ -99,6 +105,6 @@ export function smoothRangeAt(candles: readonly Candle[], duration: number, t: n
 	}
 	if (!count) return { min: Infinity, max: -Infinity, volume: 0 };
 	// Окно в кадре обязано поместиться целиком: среднее только расширяется до текущего диапазона.
-	const now = rangeOf(timelineAt(candles, duration, t, windowSize).visible);
+	const now = rangeOf(timelineAt(candles, duration, t, windowSize, lead).visible);
 	return { min: Math.min(min / count, now.min), max: Math.max(max / count, now.max), volume: Math.max(volume / count, now.volume) };
 }

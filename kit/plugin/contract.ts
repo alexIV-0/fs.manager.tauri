@@ -420,6 +420,9 @@ export type LayerFrame = {
 /** Двумерный контекст холста: обычный или внеэкранный. */
 export type LayerContext2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
+/** Элемент кадра слоя — для подсветки и выбора в редакторе (add-chart-tool). Координаты кадра. */
+export type LayerElement = { id: string; x: number; y: number; w: number; h: number };
+
 /** Экземпляр слоя. */
 export type LayerInstance = {
 	/** Нарисовать кадр. Для одного и того же `t` и тех же данных — один и тот же кадр. */
@@ -428,6 +431,10 @@ export type LayerInstance = {
 	duration?: number;
 	/** Новые настройки без пересоздания (стиль поменяли в эфире, «Применить»). Нет — хозяин пересоздаёт слой. */
 	update?: (props: Record<string, unknown>) => Promise<void> | void;
+	/** Прямоугольники элементов последнего нарисованного кадра (подсветка и щелчок в редакторе). */
+	elements?: () => LayerElement[];
+	/** Подготовить кадр (перемотать видео фона и т. п.). Хозяин ждёт его перед `draw` при сборке ролика; в живом режиме не ждёт. */
+	prepare?: (frame: LayerFrame) => Promise<void>;
 	dispose?: () => void;
 };
 

@@ -1,15 +1,19 @@
 // Bybit, спот (проверено 2026-12-17: без ключа, CORS открыт).
 //   инструменты — /v5/market/instruments-info?category=spot (status Trading; курсор страниц —
 //     nextPageCursor, у спота обычно пуст); шаг цены — `priceFilter.tickSize`;
+//   активность — /v5/market/tickers?category=spot (все пары одним запросом): `turnover24h` — оборот
+//     за 24 ч в валюте котировки, числа сделок нет; `time` ответа — когда снято (2026-12-18);
 //   история — /v5/market/kline: до 1000 свечей, НОВЫЕ ПЕРВЫМИ, из `[start, end]` — самые поздние,
 //     поэтому окно ровно 1000 интервалов; ошибки — retCode ≠ 0 при ответе 200;
 //   поток — wss://stream.bybit.com/v5/public/spot, темы kline.<код>.<символ> (главная; `timestamp` —
 //     время последней учтённой сделки) и publicTrade.<символ> (сделки: data — список с p, v, T),
 //     одна подписка на обе; пинг раз в 20 с.
 
+import type { LayerEnv } from '../../../kit/plugin/contract';
 import { inOrder } from '../intervals';
 import { ChartSourceError, candleOf, errorDetail, getJson, num } from '../net';
 import type { Candle, ChartInstrumentInfo } from '../types';
+import { type ActivityMap, activityOf, cachedActivity, countOf, timeOf, withActivity } from './activity';
 import { CRYPTO_GROUPS, codeOf, isRecord, joinedPairName, needSpotGroup, parseJson, sortInstruments, tickOf, windowOf, withTick } from './common';
 import type { ChartSource, StreamCandle, Trade } from './types';
 
@@ -42,6 +46,21 @@ function resultOf(body: unknown, what: string): Record<string, unknown> {
 	return body.result;
 }
 
+/** Оборот всех пар за 24 ч (один запрос). */
+async function activity(env: LayerEnv): Promise<ActivityMap> {
+	const body = await getJson(REF, `${API}/market/tickers?category=spot`, env);
+	const result = resultOf(body, 'активность торгов');
+	if (!Array.isArray(result.list)) throw new ChartSourceError(REF, 'непонятный ответ на активность торгов');
+	const at = timeOf(isRecord(body) ? body.time : undefined, Date.now());
+	const map: ActivityMap = new Map();
+	for (const r of result.list) {
+		if (!isRecord(r) || typeof r.symbol !== 'string') continue;
+		const a = activityOf(undefined, countOf(r.turnover24h), at);
+		if (a) map.set(r.symbol, a);
+	}
+	return map;
+}
+
 function parseRows(rows: unknown): Candle[] {
 	const out: Candle[] = [];
 	if (!Array.isArray(rows)) return out;
@@ -65,21 +84,26 @@ export const bybit: ChartSource = {
 	groups: async () => CRYPTO_GROUPS,
 	async instruments(group, env) {
 		needSpotGroup(REF, group);
-		const out: ChartInstrumentInfo[] = [];
-		let cursor = '';
-		for (let pageNo = 0; pageNo < 20; pageNo++) {
-			const url = `${API}/market/instruments-info?category=spot${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
-			const result = resultOf(await getJson(REF, url, env), 'список инструментов');
-			const list = Array.isArray(result.list) ? result.list : [];
-			for (const s of list) {
-				if (isRecord(s) && s.status === 'Trading' && typeof s.symbol === 'string') {
-					out.push(withTick(s.symbol, `${String(s.baseCoin ?? '')} / ${String(s.quoteCoin ?? '')}`, isRecord(s.priceFilter) ? tickOf(s.priceFilter.tickSize) : undefined));
+		const quotes = new Map<string, string>();
+		const list = (async (): Promise<ChartInstrumentInfo[]> => {
+			const out: ChartInstrumentInfo[] = [];
+			let cursor = '';
+			for (let pageNo = 0; pageNo < 20; pageNo++) {
+				const url = `${API}/market/instruments-info?category=spot${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
+				const result = resultOf(await getJson(REF, url, env), 'список инструментов');
+				const list = Array.isArray(result.list) ? result.list : [];
+				for (const s of list) {
+					if (isRecord(s) && s.status === 'Trading' && typeof s.symbol === 'string') {
+						if (typeof s.quoteCoin === 'string' && s.quoteCoin) quotes.set(s.symbol, s.quoteCoin);
+						out.push(withTick(s.symbol, `${String(s.baseCoin ?? '')} / ${String(s.quoteCoin ?? '')}`, isRecord(s.priceFilter) ? tickOf(s.priceFilter.tickSize) : undefined));
+					}
 				}
+				cursor = typeof result.nextPageCursor === 'string' ? result.nextPageCursor : '';
+				if (!cursor) break;
 			}
-			cursor = typeof result.nextPageCursor === 'string' ? result.nextPageCursor : '';
-			if (!cursor) break;
-		}
-		return sortInstruments(out);
+			return sortInstruments(out);
+		})();
+		return withActivity(REF, env, list, cachedActivity(`${REF.id}:${group}`, () => activity(env)), (s) => quotes.get(s));
 	},
 	firstCursor: (from) => from,
 	async page(req, env) {

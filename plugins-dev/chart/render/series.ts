@@ -1,35 +1,19 @@
-// Ряды: свечи, бары OHLC, линия, область; объёмы под графиком.
+// Ряды: свечи, полые свечи, восковые свечи (`wax.ts`), бары OHLC, линия, область. Объём — `volume.ts`. Проценты стиля (ширина свечи, заливка, насыщенность объёма) — 0…100.
 
 import type { LayerContext2D } from '../../../kit/plugin/contract';
 import type { ChartStyle } from '../style';
 import type { Candle } from '../types';
+import { withAlpha } from './color';
 import type { Layout } from './layout';
-
-/** Цвет с прозрачностью для градиента области; цвет, который не разобрать, — null. */
-export function withAlpha(color: string, alpha: number): string | null {
-	const a = Math.max(0, Math.min(1, alpha));
-	const hex = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(color);
-	if (hex) {
-		let h = hex[1];
-		if (h.length <= 4) h = [...h].map((ch) => ch + ch).join('');
-		const r = parseInt(h.slice(0, 2), 16);
-		const g = parseInt(h.slice(2, 4), 16);
-		const b = parseInt(h.slice(4, 6), 16);
-		const base = h.length === 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1;
-		return `rgba(${r}, ${g}, ${b}, ${Math.round(base * a * 1000) / 1000})`;
-	}
-	const rgb = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:[\s,/]+([\d.]+%?))?\s*\)$/i.exec(color);
-	if (rgb) {
-		const base = rgb[4] === undefined ? 1 : rgb[4].endsWith('%') ? parseFloat(rgb[4]) / 100 : parseFloat(rgb[4]);
-		return `rgba(${rgb[1]}, ${rgb[2]}, ${rgb[3]}, ${Math.round(base * a * 1000) / 1000})`;
-	}
-	return null;
-}
+import { type FlickerClock, drawWax } from './wax';
 
 const isUp = (c: Candle) => c.c >= c.o;
 
+/** Ширина тела свечи (и столбика объёма), пиксели холста. */
+export const bodyWidth = (s: ChartStyle, L: Layout) => Math.max(L.u, (L.slotW * s.candleWidth) / 100);
+
 function drawCandles(ctx: LayerContext2D, s: ChartStyle, L: Layout, visible: readonly Candle[]): void {
-	const body = Math.max(L.u, L.slotW * s.candleWidth);
+	const body = bodyWidth(s, L);
 	const wick = Math.max(1, Math.round(L.u));
 	// По цвету — одним проходом, чтобы не менять заливку на каждой свече.
 	for (const up of [true, false]) {
@@ -47,8 +31,41 @@ function drawCandles(ctx: LayerContext2D, s: ChartStyle, L: Layout, visible: rea
 	}
 }
 
+/**
+ * Полые свечи: растущая — контур тела цветом роста, тень сверху и снизу тела; падающая — залитая,
+ * как обычная свеча.
+ */
+function drawHollow(ctx: LayerContext2D, s: ChartStyle, L: Layout, visible: readonly Candle[]): void {
+	const body = bodyWidth(s, L);
+	const wick = Math.max(1, Math.round(L.u));
+	const line = Math.max(1, Math.min(s.lineWidth * L.u, body / 3));
+	ctx.fillStyle = s.downColor;
+	visible.forEach((c, i) => {
+		if (isUp(c)) return;
+		const x = L.x(i);
+		const yh = L.y(c.h);
+		ctx.fillRect(x - wick / 2, yh, wick, Math.max(L.u, L.y(c.l) - yh));
+		const top = L.y(c.o);
+		ctx.fillRect(x - body / 2, top, body, Math.max(L.u, L.y(c.c) - top));
+	});
+	ctx.fillStyle = s.upColor;
+	ctx.strokeStyle = s.upColor;
+	ctx.lineWidth = line;
+	visible.forEach((c, i) => {
+		if (!isUp(c)) return;
+		const x = L.x(i);
+		const top = L.y(c.c);
+		const bottom = Math.max(top + L.u, L.y(c.o));
+		const yh = L.y(c.h);
+		const yl = L.y(c.l);
+		if (top - yh > 0) ctx.fillRect(x - wick / 2, yh, wick, top - yh);
+		if (yl - bottom > 0) ctx.fillRect(x - wick / 2, bottom, wick, yl - bottom);
+		ctx.strokeRect(x - body / 2 + line / 2, top + line / 2, Math.max(0, body - line), Math.max(0, bottom - top - line));
+	});
+}
+
 function drawBars(ctx: LayerContext2D, s: ChartStyle, L: Layout, visible: readonly Candle[]): void {
-	const half = Math.max(L.u, (L.slotW * s.candleWidth) / 2);
+	const half = Math.max(L.u, bodyWidth(s, L) / 2);
 	ctx.lineWidth = s.lineWidth * L.u;
 	ctx.lineCap = 'butt';
 	for (const up of [true, false]) {
@@ -83,7 +100,8 @@ function drawLine(ctx: LayerContext2D, s: ChartStyle, L: Layout, visible: readon
 		ctx.lineTo(L.x(visible.length - 1), bottom);
 		ctx.lineTo(L.x(0), bottom);
 		ctx.closePath();
-		const top = withAlpha(s.lineColor, s.areaOpacity);
+		const opacity = s.areaOpacity / 100;
+		const top = withAlpha(s.lineColor, opacity);
 		const fade = withAlpha(s.lineColor, 0);
 		if (top && fade) {
 			const g = ctx.createLinearGradient(0, L.price.y, 0, bottom);
@@ -92,7 +110,7 @@ function drawLine(ctx: LayerContext2D, s: ChartStyle, L: Layout, visible: readon
 			ctx.fillStyle = g;
 			ctx.fill();
 		} else {
-			ctx.globalAlpha = s.areaOpacity;
+			ctx.globalAlpha = Math.min(1, opacity);
 			ctx.fillStyle = s.lineColor;
 			ctx.fill();
 			ctx.globalAlpha = 1;
@@ -108,31 +126,17 @@ function drawLine(ctx: LayerContext2D, s: ChartStyle, L: Layout, visible: readon
 	ctx.stroke();
 }
 
-export function drawSeries(ctx: LayerContext2D, s: ChartStyle, L: Layout, visible: readonly Candle[]): void {
+/** `clock` — часы дрожания пламени восковых свечей (нет — пламя без дрожания). */
+export function drawSeries(ctx: LayerContext2D, s: ChartStyle, L: Layout, visible: readonly Candle[], clock: FlickerClock = { time: 0, formingLast: false }): void {
 	if (!visible.length) return;
 	ctx.save();
 	ctx.beginPath();
 	ctx.rect(L.price.x, L.price.y, L.price.w, L.price.h);
 	ctx.clip();
 	if (s.kind === 'candles') drawCandles(ctx, s, L, visible);
+	else if (s.kind === 'hollow') drawHollow(ctx, s, L, visible);
+	else if (s.kind === 'wax') drawWax(ctx, s, L, visible, clock);
 	else if (s.kind === 'ohlc') drawBars(ctx, s, L, visible);
 	else drawLine(ctx, s, L, visible, s.kind === 'area');
 	ctx.restore();
-}
-
-export function drawVolume(ctx: LayerContext2D, s: ChartStyle, L: Layout, visible: readonly Candle[]): void {
-	const pane = L.volume;
-	if (!pane || !visible.length) return;
-	const w = Math.max(L.u, L.slotW * Math.min(0.9, Math.max(0.3, s.candleWidth)));
-	const bottom = pane.y + pane.h;
-	ctx.globalAlpha = s.volumeOpacity;
-	for (const up of [true, false]) {
-		ctx.fillStyle = up ? s.upColor : s.downColor;
-		visible.forEach((c, i) => {
-			if (isUp(c) !== up || !(c.v > 0)) return;
-			const h = Math.min(pane.h, (c.v / L.volMax) * pane.h);
-			ctx.fillRect(L.x(i) - w / 2, bottom - h, w, h);
-		});
-	}
-	ctx.globalAlpha = 1;
 }

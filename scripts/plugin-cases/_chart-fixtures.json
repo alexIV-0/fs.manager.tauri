@@ -1,5 +1,5 @@
 {
-	"_about": "Записано 2026-12-17 (curl, публичные GET без ключей) для случая scripts/plugin-cases/chart.mjs. Свечи — BTC 1h с 2026-12-01T00:00Z, как есть. Списки инструментов урезаны до 2–3 записей и нужных полей; binance.exchangeInfo BREAK-запись и bybit PreLaunch-запись — ручные. Мосбиржа (ISS) с машины владельца не ответила (корпоративный VPN): её ответы — ручные, по документированной форме ISS (columns + data, iss.meta=off). 2026-12-17 (доработка): шаги цены — tickSize/priceFilter.tickSize/tickSz/quote_increment по живым ответам бирж (BTCUSDT 0.01, ETHBTC 0.00001, SHIBUSDT 0.00000001, Bybit BTCUSDT 0.1 и ETHUSDT 0.01, OKX BTC-USDT 0.1 и ETH-USDT 0.01, Coinbase 0.01); у Мосбиржи DECIMALS и MINSTEP — ручные (ISS снова не ответила). 2026-12-17 (вторая проверка): moex.securitiesCETS — живой ответ ISS (CETS, securities, iss.only=securities), урезанный до 29 строк и нужных колонок: курсы TOD/TOM, свопы, _SPT, _TMS, _STS, фьючерс _FWD/_LTV, металлы, SECID старого вида.",
+	"_about": "Записано 2026-12-17 (curl, публичные GET без ключей) для случая scripts/plugin-cases/chart.mjs. Свечи — BTC 1h с 2026-12-01T00:00Z, как есть. Списки инструментов урезаны до 2–3 записей и нужных полей; binance.exchangeInfo BREAK-запись и bybit PreLaunch-запись — ручные. Мосбиржа (ISS) с машины владельца не ответила (корпоративный VPN): её ответы — ручные, по документированной форме ISS (columns + data, iss.meta=off). 2026-12-17 (доработка): шаги цены — tickSize/priceFilter.tickSize/tickSz/quote_increment по живым ответам бирж (BTCUSDT 0.01, ETHBTC 0.00001, SHIBUSDT 0.00000001, Bybit BTCUSDT 0.1 и ETHUSDT 0.01, OKX BTC-USDT 0.1 и ETH-USDT 0.01, Coinbase 0.01); у Мосбиржи DECIMALS и MINSTEP — ручные (ISS снова не ответила). 2026-12-17 (вторая проверка): moex.securitiesCETS — живой ответ ISS (CETS, securities, iss.only=securities), урезанный до 29 строк и нужных колонок: курсы TOD/TOM, свопы, _SPT, _TMS, _STS, фьючерс _FWD/_LTV, металлы, SECID старого вида. Активность (2026-12-18, задача 9.7): binance.ticker24hMini (/api/v3/ticker/24hr?type=MINI), bybit.tickers (/v5/market/tickers?category=spot), okx.tickers (/api/v5/market/tickers?instType=SPOT), coinbase.stats (/products/stats) — живые ответы, урезаны до нескольких инструментов; moex.marketdata* — живые блоки marketdata ISS (колонки SECID, NUMTRADES, VALTODAY, VALTODAY_RUR, SYSTIME; у SNDX нет NUMTRADES, у CETS VALTODAY пуст, у RTSI marketdata нет). Фонды (2026-12-18, задача 9.8): moex.securitiesTQBRTypes — живой ответ ISS TQBR (securities + marketdata, колонки плагина с SECTYPE) по восьми бумагам: акции 1/2, ГДР D, фонды J/9/B/A; moex.securitiesTQTF — живой ответ TQTF (пуст: фонды торгуются в TQBR).",
 	"binance": {
 		"klines": [
 			[
@@ -117,7 +117,65 @@
 					]
 				}
 			]
-		}
+		},
+		"ticker24hMini": [
+			{
+				"symbol": "ETHBTC",
+				"openPrice": "0.03126000",
+				"highPrice": "0.03255000",
+				"lowPrice": "0.03114000",
+				"lastPrice": "0.03209000",
+				"volume": "29322.43500000",
+				"quoteVolume": "938.85229091",
+				"openTime": 1797498166975,
+				"closeTime": 1797584566975,
+				"firstId": 537376182,
+				"lastId": 537455853,
+				"count": 79672
+			},
+			{
+				"symbol": "LTCBTC",
+				"openPrice": "0.00089300",
+				"highPrice": "0.00092200",
+				"lowPrice": "0.00088200",
+				"lastPrice": "0.00090400",
+				"volume": "15238.12000000",
+				"quoteVolume": "13.79849392",
+				"openTime": 1797498166975,
+				"closeTime": 1797584566975,
+				"firstId": 107480634,
+				"lastId": 107483909,
+				"count": 3276
+			},
+			{
+				"symbol": "BTCUSDT",
+				"openPrice": "44865.81000000",
+				"highPrice": "46493.32000000",
+				"lowPrice": "44343.18000000",
+				"lastPrice": "44668.95000000",
+				"volume": "28592.34681000",
+				"quoteVolume": "1299107289.90559360",
+				"openTime": 1797498167007,
+				"closeTime": 1797584567007,
+				"firstId": 7043626475,
+				"lastId": 7048375508,
+				"count": 4749034
+			},
+			{
+				"symbol": "SHIBUSDT",
+				"openPrice": "0.00000317",
+				"highPrice": "0.00000329",
+				"lowPrice": "0.00000316",
+				"lastPrice": "0.00000318",
+				"volume": "431778229850.00",
+				"quoteVolume": "1390652.10163489",
+				"openTime": 1797498165230,
+				"closeTime": 1797584565230,
+				"firstId": 1697261204,
+				"lastId": 1697270564,
+				"count": 9361
+			}
+		]
 	},
 	"coinbase": {
 		"candles": [
@@ -177,7 +235,51 @@
 				"trading_disabled": true,
 				"quote_increment": "0.01"
 			}
-		]
+		],
+		"stats": {
+			"BTC-USD": {
+				"stats_30day": {
+					"volume": "602982.81464997",
+					"rfq_volume": "16886.279551"
+				},
+				"stats_24hour": {
+					"open": "44908.9",
+					"high": "46444.44",
+					"low": "44257.34",
+					"last": "44605.06",
+					"volume": "15038.80935936",
+					"rfq_volume": "237.422374"
+				}
+			},
+			"ETH-EUR": {
+				"stats_30day": {
+					"volume": "155137.50959429",
+					"rfq_volume": "18814.795952"
+				},
+				"stats_24hour": {
+					"open": "1313.66",
+					"high": "1405.84",
+					"low": "1312.96",
+					"last": "1337.4",
+					"volume": "4308.26461958",
+					"rfq_volume": "676.149734"
+				}
+			},
+			"SOL-USD": {
+				"stats_30day": {
+					"volume": "48873721.0233226",
+					"rfq_volume": "839766.352341"
+				},
+				"stats_24hour": {
+					"open": "56.27",
+					"high": "58.6",
+					"low": "55.03",
+					"last": "55.29",
+					"volume": "1330800.3218244",
+					"rfq_volume": "21004.045542"
+				}
+			}
+		}
 	},
 	"bybit": {
 		"kline": {
@@ -263,6 +365,62 @@
 			},
 			"retExtInfo": {},
 			"time": 1797513968261
+		},
+		"tickers": {
+			"retCode": 0,
+			"retMsg": "OK",
+			"result": {
+				"category": "spot",
+				"list": [
+					{
+						"symbol": "ETHUSDT",
+						"bid1Price": "1433.41",
+						"bid1Size": "10.72139",
+						"ask1Price": "1433.42",
+						"ask1Size": "0.29346",
+						"lastPrice": "1433.4",
+						"prevPrice24h": "1402.33",
+						"price24hPcnt": "0.0222",
+						"highPrice24h": "1508.46",
+						"lowPrice24h": "1401.58",
+						"turnover24h": "296372161.4527308",
+						"volume24h": "204221.29651",
+						"usdIndexPrice": "1431.723778"
+					},
+					{
+						"symbol": "SOLUSDT",
+						"bid1Price": "55.36",
+						"bid1Size": "153.6651",
+						"ask1Price": "55.37",
+						"ask1Size": "99.9348",
+						"lastPrice": "55.37",
+						"prevPrice24h": "56.24",
+						"price24hPcnt": "-0.0155",
+						"highPrice24h": "58.65",
+						"lowPrice24h": "55.14",
+						"turnover24h": "33198861.278597",
+						"volume24h": "582119.4492",
+						"usdIndexPrice": "55.296059"
+					},
+					{
+						"symbol": "BTCUSDT",
+						"bid1Price": "44670.2",
+						"bid1Size": "1.101313",
+						"ask1Price": "44670.3",
+						"ask1Size": "0.196645",
+						"lastPrice": "44669.8",
+						"prevPrice24h": "44842.8",
+						"price24hPcnt": "-0.0039",
+						"highPrice24h": "46494.1",
+						"lowPrice24h": "44340",
+						"turnover24h": "1001737217.59644816",
+						"volume24h": "22072.395737",
+						"usdIndexPrice": "44616.578132"
+					}
+				]
+			},
+			"retExtInfo": {},
+			"time": 1797584568888
 		}
 	},
 	"okx": {
@@ -339,6 +497,66 @@
 					"tickSz": "0.001"
 				}
 			]
+		},
+		"tickers": {
+			"code": "0",
+			"data": [
+				{
+					"instType": "SPOT",
+					"instId": "BTC-USDT",
+					"last": "44675.4",
+					"lastSz": "0.00004459",
+					"askPx": "44677.7",
+					"askSz": "0.4592328",
+					"bidPx": "44677.6",
+					"bidSz": "0.29915968",
+					"open24h": "44898.1",
+					"high24h": "46497.2",
+					"low24h": "44343.7",
+					"volCcy24h": "488569327.86168007",
+					"vol24h": "10760.45871167",
+					"ts": "1797584569673",
+					"sodUtc0": "44844.3",
+					"sodUtc8": "45532.4"
+				},
+				{
+					"instType": "SPOT",
+					"instId": "ETH-USDT",
+					"last": "1433.45",
+					"lastSz": "0.035522",
+					"askPx": "1433.57",
+					"askSz": "11.286456",
+					"bidPx": "1433.56",
+					"bidSz": "5.047525",
+					"open24h": "1403.19",
+					"high24h": "1508.4",
+					"low24h": "1401.58",
+					"volCcy24h": "250128312.88606166",
+					"vol24h": "172060.366774",
+					"ts": "1797584569671",
+					"sodUtc0": "1437.73",
+					"sodUtc8": "1466.95"
+				},
+				{
+					"instType": "SPOT",
+					"instId": "SOL-USDT",
+					"last": "55.36",
+					"lastSz": "0.322149",
+					"askPx": "55.37",
+					"askSz": "863.314574",
+					"bidPx": "55.36",
+					"bidSz": "259.652596",
+					"open24h": "56.24",
+					"high24h": "58.66",
+					"low24h": "55.14",
+					"volCcy24h": "55264106.37696943",
+					"vol24h": "971504.885456",
+					"ts": "1797584569672",
+					"sodUtc0": "56.11",
+					"sodUtc8": "57.15"
+				}
+			],
+			"msg": ""
 		}
 	},
 	"moex": {
@@ -759,6 +977,326 @@
 						"TOM_1W SWAP USD/RUB"
 					]
 				]
+			}
+		},
+		"marketdataTQBR": {
+			"marketdata": {
+				"columns": [
+					"SECID",
+					"NUMTRADES",
+					"VALTODAY",
+					"VALTODAY_RUR",
+					"SYSTIME"
+				],
+				"data": [
+					[
+						"GAZP",
+						18776,
+						1343586028,
+						1343586028,
+						"2026-12-18 12:03:03"
+					],
+					[
+						"SBER",
+						35499,
+						1425348312,
+						1425348312,
+						"2026-12-18 12:03:03"
+					]
+				]
+			}
+		},
+		"marketdataSNDX": {
+			"marketdata": {
+				"columns": [
+					"SECID",
+					"VALTODAY",
+					"SYSTIME"
+				],
+				"data": [
+					[
+						"IMOEX",
+						14272215078.0,
+						"2026-12-18 12:03:05"
+					]
+				]
+			}
+		},
+		"marketdataCETS": {
+			"marketdata": {
+				"columns": [
+					"SECID",
+					"NUMTRADES",
+					"VALTODAY",
+					"VALTODAY_RUR",
+					"SYSTIME"
+				],
+				"data": [
+					[
+						"CNYRUB_TOM",
+						19650,
+						null,
+						null,
+						"2026-12-18 12:03:06"
+					],
+					[
+						"GLDRUB_TOM",
+						3894,
+						null,
+						null,
+						"2026-12-18 12:03:06"
+					],
+					[
+						"JPYRUB_TOM",
+						0,
+						null,
+						null,
+						"2026-12-18 10:15:00"
+					],
+					[
+						"KZTRUB_TOM",
+						6,
+						null,
+						null,
+						"2026-12-18 11:53:44"
+					],
+					[
+						"PLDRUB_TOM",
+						210,
+						null,
+						null,
+						"2026-12-18 12:02:53"
+					],
+					[
+						"PLTRUB_TOM",
+						56,
+						null,
+						null,
+						"2026-12-18 12:02:14"
+					],
+					[
+						"SLVRUB_TOM",
+						886,
+						null,
+						null,
+						"2026-12-18 12:02:46"
+					],
+					[
+						"USD000UTSTOM",
+						55,
+						null,
+						null,
+						"2026-12-18 12:03:03"
+					]
+				]
+			}
+		},
+		"marketdataTQOB": {
+			"marketdata": {
+				"columns": [
+					"SECID",
+					"NUMTRADES",
+					"VALTODAY",
+					"VALTODAY_RUR",
+					"SYSTIME"
+				],
+				"data": [
+					[
+						"SU26238RMFS4",
+						4932,
+						216612102,
+						216612102,
+						"2026-12-18 12:03:07"
+					]
+				]
+			}
+		},
+		"securitiesTQBRTypes": {
+			"securities": {
+				"columns": [
+					"SECID",
+					"SHORTNAME",
+					"SECNAME",
+					"LATNAME",
+					"STATUS",
+					"DECIMALS",
+					"MINSTEP",
+					"SECTYPE"
+				],
+				"data": [
+					[
+						"LQDT",
+						"LQDT ETF",
+						"БПИФ Ликвидность УК ВИМ",
+						"LQDT ETF Money Market Fund",
+						"A",
+						4,
+						0.0001,
+						"J"
+					],
+					[
+						"OKEY",
+						"OKEY-гдр",
+						"ГДР OKEY Group S.A. ORD SHS",
+						"GDR OKEY Group ORD SHS",
+						"A",
+						2,
+						0.02,
+						"D"
+					],
+					[
+						"RU000A0HGNG6",
+						"АрсагераФА",
+						"ОПИФ Арсагера - фонд акций",
+						"OPIF Arsaguera - Stock Fund",
+						"A",
+						0,
+						2,
+						"9"
+					],
+					[
+						"RU000A0JRHC0",
+						"ПИФ АТРИУМ",
+						"ПИФ АТРИУМ УК ВЕЛЕС ТР",
+						"ATRIUM UK VELES TR",
+						"A",
+						0,
+						5,
+						"B"
+					],
+					[
+						"RU000A0ZZCD8",
+						"ИПИФМирИнв",
+						"ИПИФ Мировые инвестиции УКАтон",
+						"IPIF Mirovye invest MC Aton",
+						"A",
+						0,
+						20,
+						"A"
+					],
+					[
+						"SBER",
+						"Сбербанк",
+						"Сбербанк России ПАО ао",
+						"Sberbank",
+						"A",
+						2,
+						0.01,
+						"1"
+					],
+					[
+						"SBERP",
+						"Сбербанк-п",
+						"Сбербанк России ПАО ап",
+						"Sberbank (pref)",
+						"A",
+						2,
+						0.01,
+						"2"
+					],
+					[
+						"TMOS",
+						"TMOS ETF",
+						"БПИФ Т-КАПИТАЛ ИНДЕКС МОСБИРЖИ",
+						"TMOS ETF T-CAPITAL IMOEX RUB",
+						"A",
+						2,
+						0.01,
+						"J"
+					]
+				]
+			},
+			"marketdata": {
+				"columns": [
+					"SECID",
+					"NUMTRADES",
+					"VALTODAY",
+					"VALTODAY_RUR",
+					"SYSTIME"
+				],
+				"data": [
+					[
+						"LQDT",
+						33912,
+						946596230,
+						946596230,
+						"2026-12-18 12:12:26"
+					],
+					[
+						"OKEY",
+						19,
+						158755,
+						158755,
+						"2026-12-18 12:11:15"
+					],
+					[
+						"RU000A0HGNG6",
+						3,
+						35764,
+						35764,
+						"2026-12-18 12:12:22"
+					],
+					[
+						"RU000A0JRHC0",
+						7,
+						53565,
+						53565,
+						"2026-12-18 12:12:19"
+					],
+					[
+						"RU000A0ZZCD8",
+						0,
+						0,
+						0,
+						"2026-12-18 12:02:13"
+					],
+					[
+						"SBER",
+						36972,
+						1486466095,
+						1486466095,
+						"2026-12-18 12:12:26"
+					],
+					[
+						"SBERP",
+						6563,
+						127443049,
+						127443049,
+						"2026-12-18 12:12:23"
+					],
+					[
+						"TMOS",
+						103,
+						684293,
+						684293,
+						"2026-12-18 12:12:00"
+					]
+				]
+			}
+		},
+		"securitiesTQTF": {
+			"securities": {
+				"columns": [
+					"SECID",
+					"SHORTNAME",
+					"SECNAME",
+					"LATNAME",
+					"STATUS",
+					"DECIMALS",
+					"MINSTEP",
+					"SECTYPE"
+				],
+				"data": []
+			},
+			"marketdata": {
+				"columns": [
+					"SECID",
+					"NUMTRADES",
+					"VALTODAY",
+					"VALTODAY_RUR",
+					"SYSTIME"
+				],
+				"data": []
 			}
 		}
 	}
