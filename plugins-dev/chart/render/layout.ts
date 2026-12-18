@@ -9,6 +9,7 @@
 import type { LayerContext2D, LayerFrame } from '../../../kit/plugin/contract';
 import type { ChartStyle } from '../style';
 import { decimalsOf, formatNumber, significantDecimals } from './format';
+import { volumeKindOf } from './volume';
 
 export type Rect = { x: number; y: number; w: number; h: number };
 
@@ -99,7 +100,8 @@ export function computeLayout(
 	}
 	const timeH = s.showTimeScale ? fontPx * 2.2 : 0;
 	const plotH = Math.max(0, bottom - timeH - top);
-	const volH = s.showVolume ? (plotH * s.volumeHeight) / 100 : 0;
+	// Тепловая полоса — своя высота (`heatHeight`): полоса клеток заполняет всю полосу объёма.
+	const volH = s.showVolume ? (plotH * (volumeKindOf(s) === 'heat' ? s.heatHeight : s.volumeHeight)) / 100 : 0;
 	const gap = volH > 0 ? Math.min(fontPx * 0.6, volH * 0.2) : 0;
 	const priceH = Math.max(0, plotH - volH - gap);
 

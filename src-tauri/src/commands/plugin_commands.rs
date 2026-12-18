@@ -18,6 +18,28 @@ fn default_cost_unit() -> String {
 /// openspec/changes/add-portable-plugins). До 0.4 версия сверялась на равенство с 1.
 pub const SUPPORTED_API_VERSIONS: &[i32] = &[1, 2];
 
+/// Программа — dev-сборка (`npm run tauri:dev`, профиль cargo `dev`): тот же признак, что `is_dev`
+/// у `PluginManagerState`. Номер версии отстаёт от кода dev-сборки: две первые цифры ставит
+/// владелец, третью — только выпуск (`release.yml`), и номер приходит в рабочую ветку лишь вместе
+/// с остальным из `main`. Сверять `minApp` с этим номером нечего — в dev проверка выключена
+/// (`min_app_too_new`), в выпуске номер настоящий и проверка строгая.
+pub(crate) const DEV_BUILD: bool = cfg!(debug_assertions);
+
+/// Требует ли `minApp` программу новее, чем `app_version`. `dev` — программа dev-сборка
+/// (`DEV_BUILD`): проверка выключена, считается, что программа новее любой `minApp`, — плагин
+/// разработчика пишется под программу, которая выйдет следующим выпуском, а не под номер
+/// dev-сборки. Битый `minApp` отвергается и в dev: это ошибка плагина, а не номера программы.
+pub(crate) fn min_app_too_new(min_app: &str, app_version: &str, dev: bool) -> Result<bool, String> {
+    let required = semver::Version::parse(min_app)
+        .map_err(|e| format!("некорректный minApp {:?}: {}", min_app, e))?;
+    if dev {
+        return Ok(false);
+    }
+    let current = semver::Version::parse(app_version)
+        .map_err(|e| format!("некорректная версия программы: {}", e))?;
+    Ok(current < required)
+}
+
 /// Файлы сборки v2 (`PLUGIN_FILES` договора).
 pub const V2_RUN_FILE: &str = "run.js";
 pub const V2_NODE_FILE: &str = "node.json";
@@ -343,16 +365,17 @@ pub(crate) fn parse_manifest(
 ) -> Result<PluginManifest, String> {
     let mut manifest: PluginManifest =
         serde_json::from_str(manifest_str).map_err(|e| e.to_string())?;
-    check_manifest(&manifest, api_versions, current_platform())?;
+    check_manifest(&manifest, api_versions, current_platform(), DEV_BUILD)?;
     normalize_manifest(&mut manifest);
     Ok(manifest)
 }
 
-/// Можно ли грузить сборку на этой машине. `platform` — параметром, ради тестов.
+/// Можно ли грузить сборку на этой машине. `platform` и `dev` — параметрами, ради тестов.
 fn check_manifest(
     manifest: &PluginManifest,
     api_versions: &[i32],
     platform: &str,
+    dev: bool,
 ) -> Result<(), String> {
     if !api_versions.contains(&manifest.api_version) {
         return Err(format!(
@@ -361,11 +384,7 @@ fn check_manifest(
         ));
     }
     if let Some(min_app) = manifest.min_app.as_deref() {
-        let required = semver::Version::parse(min_app)
-            .map_err(|e| format!("некорректный minApp {:?}: {}", min_app, e))?;
-        let current = semver::Version::parse(env!("CARGO_PKG_VERSION"))
-            .map_err(|e| format!("некорректная версия программы: {}", e))?;
-        if current < required {
+        if min_app_too_new(min_app, env!("CARGO_PKG_VERSION"), dev)? {
             return Err(format!(
                 "сборка {}@{} требует программу minApp={}, установлена {} — обновите программу",
                 manifest.id,
@@ -1716,7 +1735,10 @@ mod archive_tests {
 
 #[cfg(test)]
 mod manifest_tests {
-    use super::{apply_layer_only, check_manifest, normalize_manifest, PluginManifest, SUPPORTED_API_VERSIONS};
+    use super::{
+        apply_layer_only, check_manifest, min_app_too_new, normalize_manifest, PluginManifest,
+        SUPPORTED_API_VERSIONS,
+    };
 
     /// Плагин-слой (add-chart-plugin): `layer.js` без `node.json` — не нода.
     const LAYER: &str = r#"{
@@ -1727,7 +1749,7 @@ mod manifest_tests {
     #[test]
     fn слой_без_ноды_не_нода() {
         let mut m = разобрать(LAYER);
-        assert!(check_manifest(&m, SUPPORTED_API_VERSIONS, "mac").is_ok());
+        assert!(check_manifest(&m, SUPPORTED_API_VERSIONS, "mac", false).is_ok());
         normalize_manifest(&mut m);
         apply_layer_only(&mut m, false);
         assert_eq!(m.main, "layer.js");
@@ -1762,7 +1784,7 @@ mod manifest_tests {
     #[test]
     fn v1_разбирается_как_раньше() {
         let mut m = разобрать(V1);
-        assert!(check_manifest(&m, SUPPORTED_API_VERSIONS, "mac").is_ok());
+        assert!(check_manifest(&m, SUPPORTED_API_VERSIONS, "mac", false).is_ok());
         normalize_manifest(&mut m);
         assert_eq!(m.main, "copyFile.js");
         assert_eq!(m.ui.as_ref().and_then(|v| v.as_str()), Some("ui.json"));
@@ -1772,7 +1794,7 @@ mod manifest_tests {
     #[test]
     fn v2_без_main_и_ui_получает_run_и_node() {
         let mut m = разобрать(V2);
-        assert!(check_manifest(&m, SUPPORTED_API_VERSIONS, "mac").is_ok());
+        assert!(check_manifest(&m, SUPPORTED_API_VERSIONS, "mac", false).is_ok());
         normalize_manifest(&mut m);
         assert_eq!(m.main, "run.js");
         assert_eq!(m.ui.as_ref().and_then(|v| v.as_str()), Some("node.json"));
@@ -1785,24 +1807,48 @@ mod manifest_tests {
     #[test]
     fn незнакомая_версия_формата_отвергается() {
         let m = разобрать(&V2.replace("\"apiVersion\": 2", "\"apiVersion\": 3"));
-        let e = check_manifest(&m, SUPPORTED_API_VERSIONS, "mac").unwrap_err();
+        let e = check_manifest(&m, SUPPORTED_API_VERSIONS, "mac", false).unwrap_err();
         assert!(e.contains("API version"), "{e}");
     }
 
     #[test]
     fn сборка_только_для_сайта_на_машине_не_грузится() {
         let m = разобрать(&V2.replace(r#"["machine", "site"]"#, r#"["site"]"#));
-        let e = check_manifest(&m, SUPPORTED_API_VERSIONS, "mac").unwrap_err();
+        let e = check_manifest(&m, SUPPORTED_API_VERSIONS, "mac", false).unwrap_err();
         assert!(e.contains("не на машине"), "{e}");
+    }
+
+    /// plugin.json с `minApp` новее любой программы.
+    fn с_min_app(min_app: &str) -> PluginManifest {
+        разобрать(&V2.replace(
+            r#""colorType""#,
+            &format!(r#""minApp": "{min_app}", "colorType""#),
+        ))
     }
 
     #[test]
     fn более_новая_min_app_отклоняется() {
-        let m =
-            разобрать(&V2.replace(r#""colorType""#, r#""minApp": "99.0.0", "colorType""#));
-        let e = check_manifest(&m, SUPPORTED_API_VERSIONS, "mac").unwrap_err();
+        let m = с_min_app("99.0.0");
+        let e = check_manifest(&m, SUPPORTED_API_VERSIONS, "mac", false).unwrap_err();
         assert!(e.contains("minApp=99.0.0"), "{e}");
         assert!(e.contains("обновите программу"), "{e}");
+    }
+
+    /// Номер dev-сборки отстаёт от её кода: его поднимает только выпуск. Сверять `minApp` с этим
+    /// номером нечего — сборка разработчика грузится и с `minApp` новее номера.
+    #[test]
+    fn в_dev_сборке_min_app_не_проверяется() {
+        let m = с_min_app("99.0.0");
+        assert!(check_manifest(&m, SUPPORTED_API_VERSIONS, "mac", true).is_ok());
+        assert_eq!(min_app_too_new("99.0.0", "0.4.0", true), Ok(false));
+        assert_eq!(min_app_too_new("0.4.0", "0.4.0", true), Ok(false));
+        assert_eq!(min_app_too_new("0.4.1", "0.4.0", false), Ok(true));
+        assert_eq!(min_app_too_new("0.4.0", "0.4.0", false), Ok(false));
+        assert_eq!(min_app_too_new("0.3.23", "0.4.0", false), Ok(false));
+        // Битый `minApp` — ошибка плагина, а не номера программы: отвергается и в dev.
+        let e =
+            check_manifest(&с_min_app("newest"), SUPPORTED_API_VERSIONS, "mac", true).unwrap_err();
+        assert!(e.contains("некорректный minApp"), "{e}");
     }
 
     #[test]
@@ -1811,9 +1857,9 @@ mod manifest_tests {
             r#""colorType""#,
             r#""platforms": ["mac", "win"], "colorType""#,
         ));
-        assert!(check_manifest(&m, SUPPORTED_API_VERSIONS, "mac").is_ok());
-        assert!(check_manifest(&m, SUPPORTED_API_VERSIONS, "win").is_ok());
-        let e = check_manifest(&m, SUPPORTED_API_VERSIONS, "linux").unwrap_err();
+        assert!(check_manifest(&m, SUPPORTED_API_VERSIONS, "mac", false).is_ok());
+        assert!(check_manifest(&m, SUPPORTED_API_VERSIONS, "win", false).is_ok());
+        let e = check_manifest(&m, SUPPORTED_API_VERSIONS, "linux", false).unwrap_err();
         assert!(e.contains("linux"), "{e}");
     }
 }

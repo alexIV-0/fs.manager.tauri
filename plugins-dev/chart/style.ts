@@ -19,7 +19,7 @@
 
 import type { FieldValue, LayerFileRef, LocalText, NodeField } from '../../kit/plugin/contract';
 
-export type ChartKind = 'candles' | 'hollow' | 'wax' | 'ohlc' | 'line' | 'area';
+export type ChartKind = 'candles' | 'hollow' | 'wax' | 'ohlc' | 'line' | 'area' | 'mountains' | 'comet';
 export type FgBlend = 'normal' | 'screen' | 'multiply' | 'add';
 
 /** Значения стиля с типами — то, что рисует слой. Проценты — 0…100. */
@@ -97,13 +97,41 @@ export type ChartStyle = {
 	flicker: number;
 	/** Потёки воска (нижняя тень). */
 	drips: boolean;
+	// «Горы» (9.13): цена закрытия — гребень, залитый до низа графика.
+	mountainColor: string;
+	mountainShade: string;
+	/** Линия гребня — цена: свой цвет или по движению окна; толщина, точки. */
+	ridgeLineColorBy: 'fixed' | 'trend';
+	ridgeLineColor: string;
+	ridgeLineWidth: number;
+	/** Дальних хребтов за главным: '0'–'2'. */
+	ridges: '0' | '1' | '2';
+	/** Снег на самой высокой вершине окна и подпись «макс» над ней. */
+	snow: boolean;
+	snowColor: string;
+	/** Туман внизу, %. */
+	fog: number;
+	fogColor: string;
+	climber: boolean;
+	climberColor: string;
+	/** Размер альпиниста, % обычного. */
+	climberSize: number;
+	// «Комета» (9.14).
+	cometColorBy: 'fixed' | 'trend';
+	cometColor: string;
+	/** Длина хвоста, % видимого окна. */
+	tailLength: number;
+	/** Искры за головой, %. */
+	particles: number;
 	windowSize: number;
 	showVolume: boolean;
 	/** Способ показа объёма; `auto` — по виду графика (`render/volume.ts`). */
-	volumeKind: 'auto' | 'bars' | 'area' | 'bubbles' | 'heat' | 'puddles';
+	volumeKind: 'auto' | 'bars' | 'area' | 'bubbles' | 'heat' | 'stalagmites';
 	volumeIntensity: number;
 	/** Высота объёмов, % области графика. */
 	volumeHeight: number;
+	/** Высота тепловой полосы объёма, % области графика (у неё своя: полоса низкая). */
+	heatHeight: number;
 	/** Часовой пояс старого стиля (ключ вне полей); `props.utcOffset` сильнее. */
 	utcOffset?: number;
 };
@@ -180,11 +208,29 @@ const D: Omit<ChartStyle, 'utcOffset'> = {
 	flameGlow: 60,
 	flicker: 40,
 	drips: true,
+	mountainColor: '#5b6478',
+	mountainShade: '#1c2030',
+	ridgeLineColorBy: 'fixed',
+	ridgeLineColor: '#f4f6fb',
+	ridgeLineWidth: 2.5,
+	ridges: '0',
+	snow: true,
+	snowColor: '#f4f7fb',
+	fog: 12,
+	fogColor: '#c9d3e3',
+	climber: true,
+	climberColor: '#151821',
+	climberSize: 100,
+	cometColorBy: 'fixed',
+	cometColor: '#ffd166',
+	tailLength: 100,
+	particles: 50,
 	windowSize: 80,
 	showVolume: true,
 	volumeKind: 'auto',
 	volumeIntensity: 50,
 	volumeHeight: 20,
+	heatHeight: 7,
 };
 
 const L = (ru: string, en: string): LocalText => ({ ru, en });
@@ -346,13 +392,15 @@ const GROUPS: Group[] = [
 					opt('ohlc', 'Бары OHLC', 'OHLC bars'),
 					opt('line', 'Линия', 'Line'),
 					opt('area', 'Область', 'Area'),
+					opt('mountains', 'Горы', 'Mountains'),
+					opt('comet', 'Комета', 'Comet'),
 				],
 			},
 			{ id: 'upColor', kind: 'color', label: L('Рост', 'Up'), default: D.upColor },
 			{ id: 'downColor', kind: 'color', label: L('Падение', 'Down'), default: D.downColor },
 			pct('candleWidth', L('Ширина свечи, %', 'Candle width, %'), 10, 100, { showIf: { any: [when('kind', 'candles', 'hollow', 'wax', 'ohlc'), when('showVolume', true)] } }),
 			{ id: 'lineColor', kind: 'color', label: L('Цвет линии', 'Line color'), default: D.lineColor, showIf: when('kind', 'line', 'area') },
-			{ id: 'lineWidth', kind: 'slider', label: L('Толщина линии', 'Line width'), default: D.lineWidth, min: 0.5, max: 8, step: 0.5, showIf: when('kind', 'hollow', 'ohlc', 'line', 'area') },
+			{ id: 'lineWidth', kind: 'slider', label: L('Толщина линии', 'Line width'), default: D.lineWidth, min: 0.5, max: 8, step: 0.5, showIf: when('kind', 'hollow', 'ohlc', 'line', 'area', 'comet') },
 			pct('areaOpacity', L('Заливка области, %', 'Area fill, %'), 0, 100, { showIf: when('kind', 'area') }),
 			pct('waxTone', L('Цвет воска, %', 'Wax tone, %'), 0, 100, { hint: L('0 — цвет свечи, 100 — кремовый воск', '0 — candle color, 100 — creamy wax'), showIf: when('kind', 'wax') }),
 			{
@@ -367,6 +415,45 @@ const GROUPS: Group[] = [
 			pct('flameGlow', L('Ореол пламени, %', 'Flame glow, %'), 0, 100, { showIf: when('kind', 'wax') }),
 			pct('flicker', L('Дрожание пламени, %', 'Flame flicker, %'), 0, 100, { showIf: when('kind', 'wax') }),
 			{ id: 'drips', kind: 'checkbox', label: L('Потёки воска', 'Wax drips'), hint: L('Нижняя тень — потёки до минимума', 'The lower wick as drips down to the low'), default: D.drips, showIf: when('kind', 'wax') },
+			{ id: 'mountainColor', kind: 'color', label: L('Цвет скал', 'Rock color'), default: D.mountainColor, showIf: when('kind', 'mountains') },
+			{ id: 'mountainShade', kind: 'color', label: L('Тень у подножия', 'Foot shade'), hint: L('Заливка к низу графика растворяется', 'The fill fades out toward the bottom'), default: D.mountainShade, showIf: when('kind', 'mountains') },
+			{
+				id: 'ridgeLineColorBy',
+				kind: 'segmented',
+				label: L('Цвет линии гребня', 'Ridge line color'),
+				default: D.ridgeLineColorBy,
+				options: [opt('fixed', 'Свой', 'Custom'), opt('trend', 'По движению', 'By trend')],
+				showIf: when('kind', 'mountains'),
+			},
+			{ id: 'ridgeLineColor', kind: 'color', label: L('Линия гребня', 'Ridge line'), default: D.ridgeLineColor, showIf: { all: [when('kind', 'mountains'), when('ridgeLineColorBy', 'fixed')] } },
+			{ id: 'ridgeLineWidth', kind: 'slider', label: L('Толщина линии гребня', 'Ridge line width'), default: D.ridgeLineWidth, min: 0.5, max: 8, step: 0.5, showIf: when('kind', 'mountains') },
+			{
+				id: 'ridges',
+				kind: 'segmented',
+				label: L('Дальние хребты', 'Far ridges'),
+				hint: L('Фон: светлые размытые холмы ниже гребня', 'Background: light blurred hills below the ridge'),
+				default: D.ridges,
+				options: [opt('0', 'Нет', 'None'), opt('1', 'Один', 'One'), opt('2', 'Два', 'Two')],
+				showIf: when('kind', 'mountains'),
+			},
+			{ id: 'snow', kind: 'checkbox', label: L('Снег на вершине', 'Snow on the summit'), hint: L('Снежная шапка на самой высокой вершине окна и подпись «макс» с ценой', 'A snow cap on the highest peak of the window with a “high” price label'), default: D.snow, showIf: when('kind', 'mountains') },
+			{ id: 'snowColor', kind: 'color', label: L('Цвет снега', 'Snow color'), default: D.snowColor, showIf: { all: [when('kind', 'mountains'), when('snow', true)] } },
+			pct('fog', L('Туман внизу, %', 'Fog at the bottom, %'), 0, 100, { showIf: when('kind', 'mountains') }),
+			{ id: 'fogColor', kind: 'color', label: L('Цвет тумана', 'Fog color'), default: D.fogColor, showIf: when('kind', 'mountains') },
+			{ id: 'climber', kind: 'checkbox', label: L('Альпинист', 'Climber'), hint: L('Идёт по гребню на последней цене', 'Walks the ridge at the last price'), default: D.climber, showIf: when('kind', 'mountains') },
+			{ id: 'climberColor', kind: 'color', label: L('Цвет альпиниста', 'Climber color'), default: D.climberColor, showIf: { all: [when('kind', 'mountains'), when('climber', true)] } },
+			{ id: 'climberSize', kind: 'slider', label: L('Размер альпиниста, %', 'Climber size, %'), default: D.climberSize, min: 50, max: 400, step: 5, showIf: { all: [when('kind', 'mountains'), when('climber', true)] } },
+			{
+				id: 'cometColorBy',
+				kind: 'segmented',
+				label: L('Цвет кометы', 'Comet color'),
+				default: D.cometColorBy,
+				options: [opt('fixed', 'Свой', 'Custom'), opt('trend', 'По движению', 'By trend')],
+				showIf: when('kind', 'comet'),
+			},
+			{ id: 'cometColor', kind: 'color', label: L('Комета', 'Comet'), default: D.cometColor, showIf: { all: [when('kind', 'comet'), when('cometColorBy', 'fixed')] } },
+			pct('tailLength', L('Длина хвоста, % окна', 'Tail length, % of window'), 5, 100, { showIf: when('kind', 'comet') }),
+			pct('particles', L('Искры за головой, %', 'Head particles, %'), 0, 100, { showIf: when('kind', 'comet') }),
 			{ id: 'windowSize', kind: 'slider', label: L('Свечей на экране', 'Candles on screen'), default: D.windowSize, min: 10, max: 300, step: 1 },
 			{ id: 'showVolume', kind: 'checkbox', label: L('Объём', 'Volume'), default: D.showVolume },
 			{
@@ -374,19 +461,20 @@ const GROUPS: Group[] = [
 				kind: 'select',
 				label: L('Как показать объём', 'Volume display'),
 				default: D.volumeKind,
-				hint: L('«Сами» — по виду графика: восковые свечи — лужицы, линия и область — волна, остальное — столбики', '“Auto” — by chart type: wax — puddles, line and area — wave, others — bars'),
+				hint: L('«Сами» — по виду графика: восковые свечи — сталагмиты, линия, область, горы и комета — волна, остальное — столбики', '“Auto” — by chart type: wax — stalagmites; line, area, mountains and comet — wave; others — bars'),
 				options: [
 					opt('auto', 'Сами', 'Auto'),
 					opt('bars', 'Столбики', 'Bars'),
 					opt('area', 'Волна', 'Wave'),
 					opt('bubbles', 'Пузыри', 'Bubbles'),
 					opt('heat', 'Тепловая полоса', 'Heat strip'),
-					opt('puddles', 'Лужицы воска', 'Wax puddles'),
+					opt('stalagmites', 'Восковые сталагмиты', 'Wax stalagmites'),
 				],
 				showIf: when('showVolume', true),
 			},
 			pct('volumeIntensity', L('Насыщенность объёма, %', 'Volume intensity, %'), 0, 100, { showIf: when('showVolume', true) }),
-			pct('volumeHeight', L('Высота объёма, % графика', 'Volume height, % of chart'), 5, 50, { showIf: when('showVolume', true) }),
+			pct('volumeHeight', L('Высота объёма, % графика', 'Volume height, % of chart'), 5, 50, { showIf: { all: [when('showVolume', true), { param: 'volumeKind', notIn: ['heat'] }] } }),
+			pct('heatHeight', L('Высота полосы, % графика', 'Strip height, % of chart'), 2, 30, { showIf: { all: [when('showVolume', true), when('volumeKind', 'heat')] } }),
 		],
 	},
 ];
@@ -541,11 +629,16 @@ function utcOffsetOf(v: unknown): number | null {
 export function normalizeStyle(values: unknown): Record<string, FieldValue> {
 	let input = isRecord(values) ? values : {};
 	if (LEGACY_KEYS.some((k) => k in input)) input = fromLegacy(input);
+	// Объём «лужицы воска» (9.11) владелец заменил сталагмитами (9.12).
+	if (input.volumeKind === 'puddles') input = { ...input, volumeKind: 'stalagmites' };
+	// Вид «Неон» (9.14) владелец убрал (9.15): линия цвета неона.
+	if (input.kind === 'neon') input = { ...input, kind: 'line', ...(typeof input.neonColor === 'string' ? { lineColor: input.neonColor } : {}) };
 	const out: Record<string, FieldValue> = {};
 	for (const f of styleFields) out[f.id] = valid(f, input[f.id]) ?? (f.default as FieldValue);
 	// Объём: «Сами» — умолчание нового стиля; у сохранённого стиля без поля (до 9.11 был только
-	// способ «столбики») — столбики, чтобы его вид не поменялся.
-	if (!('volumeKind' in input) && Object.keys(input).length) out.volumeKind = 'bars';
+	// способ «столбики») — столбики, чтобы его вид не поменялся. Сохранённым считается стиль хотя бы с
+	// одним своим полем: одни чужие ключи — это пустой стиль (они и так отбрасываются).
+	if (!('volumeKind' in input) && styleFields.some((f) => f.id in input)) out.volumeKind = 'bars';
 	const off = utcOffsetOf(input.utcOffset);
 	if (off !== null) out.utcOffset = off;
 	return out;
@@ -574,7 +667,8 @@ export const presets: { id: string; title: LocalText; style: Record<string, Fiel
 		upColor: '#089981',
 		downColor: '#f23645',
 	}),
-	preset('neon', L('Неон', 'Neon'), {
+	// id 'neon' — прежний (на него ссылаются сохранённые настройки), вид тот же; название — «Синтвейв» с 9.14.
+	preset('neon', L('Синтвейв', 'Synthwave'), {
 		bgKind: 'gradient',
 		bgColor: '#0f0c29',
 		bgColor2: '#302b63',
@@ -636,8 +730,9 @@ export const presets: { id: string; title: LocalText; style: Record<string, Fiel
 		lastPriceColor: '#ffb547',
 		lastPriceTextColor: '#1c130c',
 		// Объём «сами» → лужицы воска: им нужна плотность, полупрозрачные они сливаются с фоном.
+		// Объём «сами» → восковые сталагмиты.
 		volumeIntensity: 85,
-		volumeHeight: 15,
+		volumeHeight: 20,
 	}),
 	preset('broadcast', L('Эфир', 'Broadcast'), {
 		kind: 'line',
@@ -656,5 +751,46 @@ export const presets: { id: string; title: LocalText; style: Record<string, Fiel
 		padLeft: 2.5,
 		showVolume: false,
 		gridOpacity: 50,
+	}),
+	preset('mountains', L('Горы', 'Mountains'), {
+		kind: 'mountains',
+		bgKind: 'gradient',
+		bgColor: '#1b2747',
+		bgColor2: '#e8a76c',
+		bgAngle: 180,
+		mountainColor: '#5b6478',
+		mountainShade: '#2a2f45',
+		ridgeLineColor: '#fff4e6',
+		ridgeLineWidth: 2.5,
+		snowColor: '#f4f7fb',
+		fogColor: '#f1c9a5',
+		fog: 10,
+		windowSize: 120,
+		showGrid: false,
+		showAxisLines: false,
+		scaleColor: '#f3e7da',
+		titleColor: '#ffffff',
+		captionColor: '#f3e7da',
+		lastPriceColorBy: 'custom',
+		lastPriceColor: '#151821',
+		volumeIntensity: 45,
+	}),
+	preset('comet', L('Комета', 'Comet'), {
+		kind: 'comet',
+		bgKind: 'gradient',
+		bgColor: '#050816',
+		bgColor2: '#0b1030',
+		bgAngle: 160,
+		cometColor: '#ffd166',
+		lineWidth: 3,
+		showGrid: false,
+		axisColor: '#1c2450',
+		scaleColor: '#9aa4d6',
+		titleColor: '#fff3d6',
+		captionColor: '#6670a6',
+		lastPriceColorBy: 'custom',
+		lastPriceColor: '#ffd166',
+		lastPriceTextColor: '#050816',
+		volumeIntensity: 45,
 	}),
 ];

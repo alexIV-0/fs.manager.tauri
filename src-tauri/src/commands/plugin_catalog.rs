@@ -586,6 +586,7 @@ impl PluginCatalogState {
                 build,
                 super::plugin_commands::SUPPORTED_API_VERSIONS,
                 env!("CARGO_PKG_VERSION"),
+                super::plugin_commands::DEV_BUILD,
             )
             .map_err(|e| format!("{}: {}", build.key(), e))?;
         }
@@ -652,6 +653,7 @@ impl PluginCatalogState {
                 build,
                 super::plugin_commands::SUPPORTED_API_VERSIONS,
                 env!("CARGO_PKG_VERSION"),
+                super::plugin_commands::DEV_BUILD,
             )
             .map_err(|e| format!("{}: {}", build.key(), e))?;
             if self.find_verified(build)?.is_none() {
@@ -780,6 +782,7 @@ impl PluginCatalogState {
                 line,
                 super::plugin_commands::SUPPORTED_API_VERSIONS,
                 env!("CARGO_PKG_VERSION"),
+                super::plugin_commands::DEV_BUILD,
             )?;
             if let Some((path, protocol_path)) = self.find_verified(build)? {
                 return Ok(self.resolution(build, path, protocol_path, "pinned", Some(number)));
@@ -799,6 +802,7 @@ impl PluginCatalogState {
                 line,
                 super::plugin_commands::SUPPORTED_API_VERSIONS,
                 env!("CARGO_PKG_VERSION"),
+                super::plugin_commands::DEV_BUILD,
             ) {
                 Ok(build) => match self.find_verified(build)? {
                     Some((path, protocol_path)) => {
@@ -830,6 +834,7 @@ impl PluginCatalogState {
                     line,
                     super::plugin_commands::SUPPORTED_API_VERSIONS,
                     env!("CARGO_PKG_VERSION"),
+                    super::plugin_commands::DEV_BUILD,
                 ) {
                     Ok(build) => match self.find_verified(build)? {
                         Some((path, protocol_path)) => {
@@ -908,6 +913,7 @@ impl PluginCatalogState {
                 &build,
                 super::plugin_commands::SUPPORTED_API_VERSIONS,
                 env!("CARGO_PKG_VERSION"),
+                super::plugin_commands::DEV_BUILD,
             )
             .map_err(|e| format!("{}: {}", build.key(), e))
             .and_then(|()| verify_build_signature(&build, &self.trusted_keys));
@@ -1216,6 +1222,7 @@ impl PluginCatalogState {
                 build,
                 super::plugin_commands::SUPPORTED_API_VERSIONS,
                 env!("CARGO_PKG_VERSION"),
+                super::plugin_commands::DEV_BUILD,
             )
             .map_err(|e| format!("{}: {}", build.key(), e))?;
         }
@@ -1775,11 +1782,14 @@ pub fn validate_set(set: &PluginSet, keys: &[TrustedPublicKey]) -> Result<(), St
 }
 
 /// Единый фильтр v1/v2. Формат сам по себе не даёт приоритета: вызывающий получает
-/// первую совместимую запись в порядке каталога.
+/// первую совместимую запись в порядке каталога. `dev` — программа dev-сборка: `minApp`
+/// тогда не проверяется (`plugin_commands::DEV_BUILD`), `apiVersion` проверяется всегда —
+/// его программа поддерживает или нет независимо от номера версии.
 pub fn compatibility_error(
     build: &CatalogBuild,
     api_versions: &[i32],
     app_version: &str,
+    dev: bool,
 ) -> Result<(), String> {
     if !api_versions.contains(&build.api_version) {
         return Err(format!(
@@ -1787,10 +1797,7 @@ pub fn compatibility_error(
             build.api_version, api_versions
         ));
     }
-    let required = semver::Version::parse(&build.min_app)
-        .map_err(|e| format!("некорректный minApp={:?}: {}", build.min_app, e))?;
-    let current = semver::Version::parse(app_version).map_err(|e| e.to_string())?;
-    if current < required {
+    if super::plugin_commands::min_app_too_new(&build.min_app, app_version, dev)? {
         return Err(format!(
             "minApp={} новее программы {}; обновите программу",
             build.min_app, app_version
@@ -1805,6 +1812,7 @@ pub fn select_compatible_build<'a>(
     line: &str,
     api_versions: &[i32],
     app_version: &str,
+    dev: bool,
 ) -> Result<&'a CatalogBuild, String> {
     let candidates: Vec<&CatalogBuild> = builds
         .iter()
@@ -1815,7 +1823,7 @@ pub fn select_compatible_build<'a>(
     }
     let mut reasons = Vec::new();
     for build in candidates {
-        match compatibility_error(build, api_versions, app_version) {
+        match compatibility_error(build, api_versions, app_version, dev) {
             Ok(()) => return Ok(build),
             Err(e) => reasons.push(format!("{}: {}", build.key(), e)),
         }
@@ -2181,6 +2189,15 @@ mod tests {
         }
     }
 
+    /// Фильтр матрицы: линия `demo@0.1`, программа 0.4.0, apiVersion 1 и 2. `dev` — как у программы:
+    /// `false` — выпуск, проверка `minApp` строгая; `true` — dev-сборка.
+    fn выбрать_сборку<'a>(
+        builds: &'a [CatalogBuild],
+        dev: bool,
+    ) -> Result<&'a CatalogBuild, String> {
+        select_compatible_build(builds, "demo", "0.1", &[1, 2], "0.4.0", dev)
+    }
+
     // ── 2.1: чтение set.json и проверка ed25519 ──────────────────────────────
 
     #[test]
@@ -2442,15 +2459,37 @@ mod tests {
     fn набор_с_несовместимой_сборкой_не_устанавливается() {
         let (_install, _resource, mut catalog) = state("incompat");
         let err = catalog
-            .install_local(&set_path("incompatible-v1-set.json"), true)
-            .unwrap_err();
-        assert!(err.contains("minApp=99.0.0"), "{err}");
-        assert!(err.contains("обновите программу"), "{err}");
-
-        let err = catalog
             .install_local(&set_path("incompatible-v2-set.json"), true)
             .unwrap_err();
         assert!(err.contains("apiVersion=3 не поддерживается"), "{err}");
+
+        // minApp новее программы. Выпуск отказывает до скачивания — тот же подписанный набор
+        // через единый фильтр с `dev = false`. Тесты идут в профиле cargo `dev`, а он для
+        // программы — dev-сборка (`DEV_BUILD`): в ней `minApp` не проверяется, и установку
+        // этого набора останавливает следующая проверка — архив не совпадает с подписанным
+        // build.json.
+        let set = catalog
+            .read_set(&set_path("incompatible-v1-set.json"))
+            .unwrap();
+        let err = compatibility_error(
+            &set.builds[0],
+            &super::super::plugin_commands::SUPPORTED_API_VERSIONS,
+            env!("CARGO_PKG_VERSION"),
+            false,
+        )
+        .unwrap_err();
+        assert!(err.contains("minApp=99.0.0"), "{err}");
+        assert!(err.contains("обновите программу"), "{err}");
+
+        if super::super::plugin_commands::DEV_BUILD {
+            let err = catalog
+                .install_local(&set_path("incompatible-v1-set.json"), true)
+                .unwrap_err();
+            assert!(
+                err.contains("не совпадает с подписанным build.json"),
+                "{err}"
+            );
+        }
     }
 
     #[test]
@@ -2459,16 +2498,16 @@ mod tests {
         let v2 = fixture_build("demo", "0.1", 2, 2, "0.4.0");
         // Формат сам по себе не признак новизны: побеждает порядок каталога.
         let first_v1 = [v1.clone(), v2.clone()];
-        let picked = select_compatible_build(&first_v1, "demo", "0.1", &[1, 2], "0.4.0").unwrap();
+        let picked = выбрать_сборку(&first_v1, false).unwrap();
         assert_eq!(picked.build, 1, "v1 в каталоге раньше — выбран он, а не v2");
         let first_v2 = [v2, v1.clone()];
-        let picked = select_compatible_build(&first_v2, "demo", "0.1", &[1, 2], "0.4.0").unwrap();
+        let picked = выбрать_сборку(&first_v2, false).unwrap();
         assert_eq!(picked.build, 2, "v2 в каталоге раньше — выбран он");
 
         // v2 несовместим по apiVersion — выбирается совместимый v1.
         let v2_bad_api = fixture_build("demo", "0.1", 2, 3, "0.4.0");
         let bad_first = [v2_bad_api, v1];
-        let picked = select_compatible_build(&bad_first, "demo", "0.1", &[1, 2], "0.4.0").unwrap();
+        let picked = выбрать_сборку(&bad_first, false).unwrap();
         assert_eq!(
             picked.build, 1,
             "несовместимый v2 не блокирует совместимый v1"
@@ -2477,18 +2516,30 @@ mod tests {
         // Линия без единой совместимой сборки отклоняется с причиной.
         let v3 = fixture_build("demo", "0.1", 3, 3, "0.4.0");
         let all_incompatible = [v3, fixture_build("demo", "0.1", 2, 3, "0.4.0")];
-        let err = select_compatible_build(&all_incompatible, "demo", "0.1", &[1, 2], "0.4.0")
-            .unwrap_err();
+        let err = выбрать_сборку(&all_incompatible, false).unwrap_err();
         assert!(err.contains("нет совместимой сборки"), "{err}");
         assert!(err.contains("обновите программу"), "{err}");
 
+        // minApp новее программы: в выпуске линия отклоняется.
         let newer = [fixture_build("demo", "0.1", 4, 2, "99.0.0")];
-        let err = select_compatible_build(&newer, "demo", "0.1", &[1, 2], "0.4.0").unwrap_err();
+        let err = выбрать_сборку(&newer, false).unwrap_err();
         assert!(err.contains("minApp=99.0.0"), "{err}");
+
+        // В dev-сборке minApp не проверяется — та же линия выбирается. `apiVersion` проверяется
+        // и в dev: его программа поддерживает или нет независимо от номера версии.
+        assert_eq!(
+            выбрать_сборку(&newer, true).unwrap().build,
+            4,
+            "в dev-сборке minApp новее номера программы — не причина отказа"
+        );
+        assert!(выбрать_сборку(&all_incompatible, true)
+            .unwrap_err()
+            .contains("apiVersion=3"));
 
         // Отсутствующая линия — отдельная причина.
         let present = [fixture_build("demo", "0.1", 1, 1, "0.4.0")];
-        let err = select_compatible_build(&present, "demo", "0.9", &[1, 2], "0.4.0").unwrap_err();
+        let err =
+            select_compatible_build(&present, "demo", "0.9", &[1, 2], "0.4.0", false).unwrap_err();
         assert!(err.contains("линия demo@0.9 отсутствует"), "{err}");
     }
 
@@ -2738,6 +2789,40 @@ mod tests {
             "вне dev-режима папка разработчика не участвует"
         );
         assert_eq!(r.key, "fileInfo@0.2.1");
+    }
+
+    /// Номер dev-сборки программы отстаёт от её кода — его поднимает только выпуск. Плагин
+    /// разработчика с `minApp` новее этого номера (возможность программы, которая выйдет следующим
+    /// выпуском) в dev-режиме разрешается из папки разработчика; в выпуске та же папка отклоняется
+    /// с причиной «обновите программу».
+    #[test]
+    fn dev_сборка_программы_не_проверяет_min_app_папки_разработчика() {
+        let (_install, _resource, mut catalog) = state("dev-min-app");
+        let dev_root = TempDirGuard::new("dev-min-app-root");
+        let dir = dev_root.path().join("chart@0.1");
+        fs::create_dir_all(&dir).unwrap();
+        let manifest = serde_json::json!({
+            "id": "chart", "name": "Chart", "version": "0.1", "apiVersion": 2,
+            "hosts": ["machine", "site"], "files": { "layer": true }, "minApp": "99.0.0"
+        });
+        fs::write(
+            dir.join("plugin.json"),
+            serde_json::to_string_pretty(&manifest).unwrap(),
+        )
+        .unwrap();
+        fs::write(dir.join("layer.js"), "export default 1;\n").unwrap();
+
+        // Тесты идут в профиле cargo `dev` — как программа в `npm run tauri:dev`.
+        let resolved = catalog.effective_plugins(true, dev_root.path());
+        let chart = resolved.iter().find(|r| r.key == "chart@0.1");
+        if super::super::plugin_commands::DEV_BUILD {
+            assert_eq!(chart.map(|r| r.source.as_str()), Some("dev"));
+        } else {
+            assert!(
+                chart.is_none(),
+                "в выпуске папка новее программы не разрешается"
+            );
+        }
     }
 
     #[test]
@@ -3605,7 +3690,7 @@ mod tests {
         let err = both.check_requested_api(&[1]).unwrap_err();
         assert!(err.contains("apiVersion=2"), "{err}");
         let alpha = both.builds.iter().find(|b| b.id == "e2eAlpha").unwrap();
-        assert!(compatibility_error(alpha, &[1], "0.4.0")
+        assert!(compatibility_error(alpha, &[1], "0.4.0", false)
             .unwrap_err()
             .contains("apiVersion=2"));
 

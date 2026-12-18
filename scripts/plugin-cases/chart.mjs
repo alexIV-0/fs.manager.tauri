@@ -35,8 +35,15 @@
 //           t и по frame.now; дрожание меняется со временем; поля только для вида; градиенты на кадр;
 //   9.10    сообщение вместо графика — от высоты кадра, по центру, в несколько строк; `roundTheClock` у
 //           источников; `estimate: true` у оценочного оборота (Coinbase), у остальных его нет;
-//   9.11    способы показа объёма (auto, bars, area, bubbles, heat, puddles) — в полосе объёма, цветами
-//           свечей; auto по виду графика; детерминизм; старые стили без поля — столбики.
+//   9.11    способы показа объёма (auto, bars, area, bubbles, heat, stalagmites) — в полосе объёма,
+//           цветами свечей; auto по виду графика; детерминизм; старые стили без поля — столбики;
+//   9.12    восковые сталагмиты вместо лужиц (puddles → stalagmites в старых стилях);
+//   9.13–14 виды «Горы» и «Комета»: кадр на записывающем холсте, детерминизм по t и по frame.now,
+//           поля только для вида, встроенные стили, elements() те же;
+//   9.15    «Неон» убран (старый стиль → «Линия» цвета неона); горы — линия гребня поверх заливки,
+//           заливка растворяется (последний цвет градиента прозрачен), линия земли, снег и «макс» только
+//           на высшей вершине, дальние хребты по умолчанию выключены и без обводки; тепловая полоса —
+//           на всю полосу своей высоты (`heatHeight`).
 
 import fs from 'fs/promises';
 import path from 'path';
@@ -565,8 +572,8 @@ export default async function chartCase(t) {
 		expectEqual(`${where}: негодное — умолчанием, числа — в границы`, [bad.kind, bad.windowSize, bad.scaleSize, bad.upColor, bad.showGrid, bad.titleFont, bad.padTop], ['candles', 300, 14, defaultStyle.upColor, true, 'Inter color: red', 40]);
 		expectEqual(`${where}: ссылка на файл фона`, bad.bgMedia, { kind: 'library-card', cardId: 'c1', field: 'bg' });
 		expectEqual(`${where}: кривая ссылка — null`, [normalizeStyle({ bgMedia: { kind: 'url', url: 'http://x' } }).bgMedia, normalizeStyle({ fgMedia: 'http://x' }).fgMedia], [null, null]);
-		// 4–6 по задаче 5.1 и «Восковые свечи» (9.9).
-		expectEqual(`${where}: встроенных стилей 4–7`, presets.length >= 4 && presets.length <= 7, true);
+		// 4–6 по задаче 5.1, «Восковые свечи» (9.9), «Горы», «Неон», «Комета» (9.13–9.14).
+		expectEqual(`${where}: встроенных стилей 4–10`, presets.length >= 4 && presets.length <= 10, true);
 		expectEqual(`${where}: встроенные — с названием и полным стилем`, presets.every((p) => p.id && p.title?.ru && JSON.stringify(normalizeStyle(p.style)) === JSON.stringify(p.style)), true);
 		expectEqual(`${where}: встроенные — разные`, new Set(presets.map((p) => JSON.stringify(p.style))).size, presets.length);
 	}
@@ -1235,7 +1242,7 @@ export default async function chartCase(t) {
 			[true, true, true, true, true],
 		);
 		const field = (id) => styleFields.find((f) => f.id === id);
-		expectEqual(`${where}: виды графика и наложения`, [field('kind').options.map((o) => o.value), field('fgBlend').options.map((o) => o.value), field('volumeKind').options.map((o) => o.value)], [['candles', 'hollow', 'wax', 'ohlc', 'line', 'area'], ['normal', 'screen', 'multiply', 'add'], ['auto', 'bars', 'area', 'bubbles', 'heat', 'puddles']]);
+		expectEqual(`${where}: виды графика и наложения`, [field('kind').options.map((o) => o.value), field('fgBlend').options.map((o) => o.value), field('volumeKind').options.map((o) => o.value)], [['candles', 'hollow', 'wax', 'ohlc', 'line', 'area', 'mountains', 'comet'], ['normal', 'screen', 'multiply', 'add'], ['auto', 'bars', 'area', 'bubbles', 'heat', 'stalagmites']]);
 		expectEqual(`${where}: умолчания текстов`, [defaultStyle.titleText, defaultStyle.captionText], ['{name}', '{source} · {name} · {interval} · {delay}']);
 		expectEqual(`${where}: проценты 0–100, отступы 0–40`, ['bgMediaOpacity', 'fgOpacity', 'volumeIntensity', 'gridOpacity'].map((id) => [field(id).min, field(id).max]).concat([[field('padTop').min, field('padTop').max]]), [[0, 100], [0, 100], [0, 100], [0, 100], [0, 40]]);
 
@@ -1920,18 +1927,24 @@ export default async function chartCase(t) {
 		const cells = heat.vol.filter((c) => c[0] === 'fillRect');
 		const alphas = heat.vol.filter((c) => c[0] === '=globalAlpha' && c[1] !== 1).map((c) => c[1]);
 		expectEqual(
-			`${where}: объём «тепловая полоса» — клетка на свечу внизу полосы, яркость ∝ объёму`,
-			[cells.length, cells.every((c) => r3(c[2] + c[4]) === r3(heat.band.y + heat.band.h) && c[4] < heat.band.h), Math.max(...alphas), alphas.every((a) => a > 0 && a <= 0.6)],
+			`${where}: объём «тепловая полоса» — клетка на свечу на всю полосу, яркость ∝ объёму`,
+			[cells.length, cells.every((c) => r3(c[2]) === r3(heat.band.y) && r3(c[4]) === r3(heat.band.h)), Math.max(...alphas), alphas.every((a) => a > 0 && a <= 0.6)],
 			[n, true, 0.6, true],
 		);
-		const puddles = await frameOf({ kind: 'candles', volumeKind: 'puddles' });
+		// 9.12: восковые сталагмиты — колонна на свечу (вершина — эллипс, бусина — круг), светотень одним градиентом.
+		const stal = await frameOf({ kind: 'candles', volumeKind: 'stalagmites' });
+		const tops = stal.vol.filter((c) => c[0] === 'arc').map((c) => c[2]);
+		const heights = vis.map((c) => (c.v / vMax) * stal.band.h);
 		expectEqual(
-			`${where}: объём «лужицы» — неровный край (20 кривых), блик одним градиентом на кадр`,
-			[count(puddles.vol, 'quadraticCurveTo'), count(puddles.vol, 'createRadialGradient'), count(puddles.vol, 'arc'), puddles.vol.some((c) => c[0] === '=fillStyle' && /^rgba\(/.test(c[1]))],
-			[20 * n, 1, n, true],
+			`${where}: объём «сталагмиты» — колонна на свечу, вершина и бусина, кольца, градиент на кадр`,
+			[count(stal.vol, 'ellipse'), tops.length, count(stal.vol, 'createLinearGradient'), count(stal.vol, 'fillRect') >= n && count(stal.vol, 'fillRect') <= 2 * n, stal.vol.some((c) => c[0] === '=fillStyle' && /^rgba\(/.test(c[1]))],
+			[n, n, 1, true, true],
 		);
-		const p2 = await frameOf({ kind: 'candles', volumeKind: 'puddles', waxTone: 0 });
-		expectEqual(`${where}: лужицы — цвет тела восковой свечи (воск 0 — цвета свечей)`, ['rgba(38, 166, 154, 1)', 'rgba(239, 83, 80, 1)'].map((col) => p2.vol.some((c) => c[0] === '=fillStyle' && c[1] === col)), [true, true]);
+		// Высота ∝ объёму: бусина стоит у вершины — чем больше объём, тем выше (меньше y).
+		const bottomY = stal.band.y + stal.band.h;
+		expectEqual(`${where}: сталагмиты — высота ∝ объёму`, tops.every((y, k) => Math.abs(bottomY - y - heights[k]) < heights[k] * 0.2 + 2), true);
+		const s2 = await frameOf({ kind: 'candles', volumeKind: 'stalagmites', waxTone: 0 });
+		expectEqual(`${where}: сталагмиты — цвет тела восковой свечи (воск 0 — цвета свечей)`, ['rgba(38, 166, 154, 1)', 'rgba(239, 83, 80, 1)'].map((col) => s2.vol.some((c) => c[0] === '=fillStyle' && c[1] === col)), [true, true]);
 
 		// auto: по виду графика.
 		const same = (a, b) => JSON.stringify(a.vol) === JSON.stringify(b.vol);
@@ -1939,17 +1952,18 @@ export default async function chartCase(t) {
 		const autoLine = await frameOf({ kind: 'line', volumeKind: 'auto' });
 		const autoArea = await frameOf({ kind: 'area', volumeKind: 'auto' });
 		const autoBars = await frameOf({ kind: 'ohlc', volumeKind: 'auto' });
-		const wantWax = await frameOf({ kind: 'wax', volumeKind: 'puddles' });
+		const wantWax = await frameOf({ kind: 'wax', volumeKind: 'stalagmites' });
 		const wantLine = await frameOf({ kind: 'line', volumeKind: 'area' });
 		const wantArea = await frameOf({ kind: 'area', volumeKind: 'area' });
 		const wantBars = await frameOf({ kind: 'ohlc', volumeKind: 'bars' });
-		expectEqual(`${where}: объём «сами» — воск → лужицы, линия и область → волна, остальное → столбики`, [same(autoWax, wantWax), same(autoLine, wantLine), same(autoArea, wantArea), same(autoBars, wantBars)], [true, true, true, true]);
+		expectEqual(`${where}: объём «сами» — воск → сталагмиты, линия и область → волна, остальное → столбики`, [same(autoWax, wantWax), same(autoLine, wantLine), same(autoArea, wantArea), same(autoBars, wantBars)], [true, true, true, true]);
 
 		// Полоса объёма — та же при любом способе; кадр повторяется.
-		const kinds = ['bars', 'area', 'bubbles', 'heat', 'puddles'];
+		const kinds = ['bars', 'area', 'bubbles', 'heat', 'stalagmites'];
 		const frames = [];
 		for (const volumeKind of kinds) frames.push(await frameOf({ kind: 'candles', volumeKind }));
-		expectEqual(`${where}: объём — элемент «volume» один и тот же у всех способов`, frames.every((f) => JSON.stringify(f.band) === JSON.stringify(frames[0].band)), true);
+		// Полоса объёма одна и та же у всех способов, кроме тепловой: у неё своя высота (9.15, `heatHeight`).
+		expectEqual(`${where}: объём — элемент «volume» один и тот же у всех способов, кроме тепловой полосы`, frames.filter((_, k) => kinds[k] !== 'heat').every((f) => JSON.stringify(f.band) === JSON.stringify(frames[0].band)), true);
 		const ts = [0, 7.5, 15, 22.4, 30];
 		const repeatable = [];
 		for (const f of frames) {
@@ -1967,9 +1981,197 @@ export default async function chartCase(t) {
 			[defaultStyle.volumeKind, normalizeStyle({}).volumeKind, normalizeStyle({ kind: 'line', upColor: '#00ff00' }).volumeKind, normalizeStyle({ showPriceAxis: true, bgImage: null }).volumeKind, normalizeStyle({ volumeKind: 'heat' }).volumeKind, normalizeStyle({ volumeKind: 'pie' }).volumeKind],
 			['auto', 'auto', 'bars', 'bars', 'heat', 'auto'],
 		);
-		expectEqual(`${where}: встроенные стили — объём «сами» (воск → лужицы)`, presets.map((p) => p.style.volumeKind), presets.map(() => 'auto'));
+		expectEqual(`${where}: встроенные стили — объём «сами» (воск → сталагмиты)`, presets.map((p) => p.style.volumeKind), presets.map(() => 'auto'));
+		expectEqual(`${where}: старый стиль с «лужицами» — сталагмиты`, [normalizeStyle({ volumeKind: 'puddles' }).volumeKind, normalizeStyle({ showPriceAxis: true, volumeKind: 'puddles' }).volumeKind], ['stalagmites', 'stalagmites']);
 		const oldFrame = drawCalls(await layer.create({ mode: 'interval', candles: week, duration: 30, style: { kind: 'line', showVolume: true } }, env), 30);
 		const barsFrame = drawCalls(await layer.create({ mode: 'interval', candles: week, duration: 30, style: { kind: 'line', showVolume: true, volumeKind: 'bars' } }, env), 30);
 		expectEqual(`${where}: старый стиль линии без поля — столбики, как раньше`, JSON.stringify(oldFrame) === JSON.stringify(barsFrame), true);
+	}
+
+
+	// ── 9.13–9.15 Горы и комета; «Неон» убран ───────────────────────────────────────────────────
+	{
+		const env = makeEnv(() => null).env;
+		const bare = { showGrid: false, showLastPrice: false, showPriceScale: false, showTimeScale: false, showTitle: false, showCaption: false, showAxisLines: false, showVolume: false };
+		const make = (style, extra = {}) => layer.create({ mode: 'interval', candles: week, duration: 30, ...extra, style: { ...bare, ...style } }, env);
+		const count = (calls, name) => calls.filter((c) => c[0] === name).length;
+		const n = 80;
+		const repeatable = (inst) => {
+			const ts = [0, 7.5, 15, 22.4, 29.9, 30];
+			const fwd = ts.map((x) => JSON.stringify(drawCalls(inst, x)));
+			const back = [...ts].reverse().map((x) => JSON.stringify(drawCalls(inst, x))).reverse();
+			return fwd.every((x, i) => x === back[i]) && JSON.stringify(drawCalls(inst, 12.5)) === JSON.stringify(drawCalls(inst, 12.5));
+		};
+
+		// «Горы» по умолчанию: главный хребет (заливка растворяется), туман, снег на высшей вершине, линия
+		// гребня, линия земли, подпись «макс», альпинист; дальних хребтов нет.
+		const mountains = await make({ kind: 'mountains' });
+		const m = drawCalls(mountains, 30);
+		const fills = m.filter((c) => c[0] === '=fillStyle').map((c) => c[1]);
+		expectEqual(
+			`${where}: горы — хребет и туман (2 градиента), снег, альпинист, дальних хребтов по умолчанию нет`,
+			[count(m, 'createLinearGradient'), fills.includes('#f4f7fb'), count(m, 'rotate'), fills.includes('#151821'), chart.defaultStyle.ridges, m.filter((c) => c[0] === 'fill').length],
+			[2, true, 1, true, '0', 4],
+		);
+		// Заливка растворяется: камень → тень полупрозрачно у самой низкой точки → прозрачно у низа.
+		const g0 = m.findIndex((c) => c[0] === 'createLinearGradient');
+		const stops = m.slice(g0 + 1, g0 + 4).map((c) => c[2]);
+		expectEqual(`${where}: горы — под самой низкой точкой ничего непрозрачного (последний цвет — прозрачный)`, [stops[0], stops[1], stops[2]], ['#5b6478', 'rgba(28, 32, 48, 0.55)', 'rgba(28, 32, 48, 0)']);
+		// Линия гребня — цена: светлая, 2,5 точки, поверх заливки; точка на свечу.
+		const ridgeAt = m.findIndex((c, k) => c[0] === 'stroke' && m.slice(0, k).filter((x) => x[0] === '=lineWidth').at(-1)?.[1] === 2.5);
+		const crest = m.slice(0, ridgeAt).map((c, k) => [c, k]).filter(([c]) => c[0] === 'beginPath').at(-1)[1];
+		const fillAt = m.findIndex((c) => c[0] === 'fill');
+		// Гребень идёт вверх там, где закрытие растёт, и вниз — где падает (y холста растёт вниз).
+		const crestYs = [m[crest + 1][2], ...m.slice(crest, ridgeAt).filter((c) => c[0] === 'lineTo').map((c) => c[2])];
+		const closes = week.slice(20).map((c) => c.c);
+		const crestFollowsCloses = crestYs.length === closes.length && closes.slice(1).every((c, i) => Math.sign(crestYs[i + 1] - crestYs[i]) === -Math.sign(c - closes[i]));
+		expectEqual(
+			`${where}: горы — линия гребня поверх заливки, светлая, 2,5 точки, по закрытиям`,
+			[ridgeAt > fillAt, m.slice(0, ridgeAt).filter((c) => c[0] === '=strokeStyle').at(-1)?.[1], m.slice(crest, ridgeAt).filter((c) => c[0] === 'lineTo').length, crestFollowsCloses],
+			[true, '#f4f6fb', n - 1, true],
+		);
+		// Линия земли — низ области цены, тонкая.
+		const price = mountains.elements().find((e) => e.id === 'chart');
+		const ground = m.filter((c, k) => c[0] === 'moveTo' && r3(c[1]) === r3(price.x) && Math.abs(c[2] - (price.y + price.h)) < 1.5 && m[k + 1][0] === 'lineTo' && r3(m[k + 1][1]) === r3(price.x + price.w) && m[k + 1][2] === c[2]);
+		expectEqual(`${where}: горы — тонкая линия земли внизу области`, ground.length, 1);
+		// Снег и «макс» — только на самой высокой вершине (максимум закрытий окна).
+		const vis = week.slice(20);
+		const maxClose = Math.max(...vis.map((c) => c.c));
+		const label = texts(m).filter((x) => x.startsWith('макс '));
+		expectEqual(`${where}: горы — подпись «макс» с ценой вершины (знаки шкал)`, [label.length, label[0]?.replace(/\s/g, ' '), m.some((c) => c[0] === 'strokeText' && c[1] === label[0])], [1, `макс ${maxClose.toFixed(1).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, ' ')}`, true]);
+		const en = texts(drawCalls(await make({ kind: 'mountains', lang: 'en' }), 30)).filter((x) => x.startsWith('high '));
+		expectEqual(`${where}: горы — по-английски «high»`, en.length, 1);
+		const noSnow = drawCalls(await make({ kind: 'mountains', snow: false }), 30);
+		expectEqual(`${where}: горы без снега — ни шапки, ни подписи`, [noSnow.some((c) => c[0] === '=fillStyle' && c[1] === '#f4f7fb'), texts(noSnow).some((x) => x.startsWith('макс'))], [false, false]);
+		const flat = drawCalls(await make({ kind: 'mountains', ridges: '0', snow: false, fog: 0, climber: false }), 30);
+		expectEqual(`${where}: горы без снега, тумана и альпиниста — одна заливка, гребень и земля`, [count(flat, 'createLinearGradient'), count(flat, 'clip'), count(flat, 'rotate'), count(flat, 'fill'), count(flat, 'stroke')], [1, 2, 0, 1, 2]);
+		// Контур заливки: левый край, точка на свечу, правый край и низ; гребень — точка на свечу; земля — одна.
+		expectEqual(`${where}: горы — заливка и гребень по закрытиям`, count(flat, 'lineTo'), n + 3 + (n - 1) + 1);
+		// Дальние хребты — только заливки (две на хребет: мягкий край), без обводки; всегда ниже гребня.
+		const far = drawCalls(await make({ kind: 'mountains', ridges: '2', snow: false, fog: 0, climber: false }), 30);
+		expectEqual(`${where}: горы — дальние хребты: заливки без обводки`, [count(far, 'fill'), count(far, 'stroke')], [5, 2]);
+		const farFill = far.findIndex((c) => c[0] === 'fill');
+		const farTops = far.slice(0, farFill).filter((c) => c[0] === 'lineTo').slice(1, 1 + n).map((c) => c[2]);
+		const mainTops = flat.filter((c) => c[0] === 'lineTo').slice(1, 1 + n).map((c) => c[2]);
+		expectEqual(`${where}: горы — дальний хребет везде ниже гребня`, farTops.every((y, i) => y >= mainTops[i] - 3.001), true);
+		// Размер альпиниста: от ног (точка опоры не двигается), голова и флажок — пропорционально; у правого
+		// края крупный сдвигается влево по гребню и не заходит на шкалу цены.
+		const climberOf = async (size, extra = {}, t = 30) => {
+			const inst = await make({ kind: 'mountains', snow: false, climberSize: size, ...extra });
+			const calls = drawCalls(inst, t);
+			const rot = calls.findIndex((c) => c[0] === 'rotate');
+			const at = calls.slice(0, rot).filter((c) => c[0] === 'translate').at(-1);
+			const head = calls.slice(rot).find((c) => c[0] === 'arc');
+			const flagTip = calls.slice(rot).filter((c) => c[0] === 'lineTo').at(-2);
+			const restoreBefore = calls.slice(0, rot).map((c) => c[0]).lastIndexOf('restore') > calls.slice(0, rot).map((c) => c[0]).lastIndexOf('clip');
+			return { at: [at[1], at[2]], r: head[3], flagX: flagTip[1], price: inst.elements().find((e) => e.id === 'chart'), restoreBefore };
+		};
+		// t = 5: окно ещё не заполнено — последняя точка посреди области, далеко от края.
+		const c100 = await climberOf(100, {}, 5);
+		const c200 = await climberOf(200, {}, 5);
+		const edge100 = await climberOf(100, { padRight: 0, showPriceScale: true });
+		const c400 = await climberOf(400, { padRight: 0, showPriceScale: true });
+		expectEqual(
+			`${where}: альпинист 200 % — вдвое крупнее, ноги на той же точке; рисуется вне обрезки области цены`,
+			[r3(c200.r / c100.r), JSON.stringify(c200.at) === JSON.stringify(c100.at), c100.restoreBefore],
+			[2, true, true],
+		);
+		const c400price = c400.price;
+		expectEqual(
+			`${where}: альпинист 400 % у правого края — сдвинут влево, флажок не заходит на шкалу цены`,
+			[c400.at[0] < edge100.at[0], c400.at[0] + c400.flagX <= c400price.x + c400price.w + 0.001],
+			[true, true],
+		);
+		const sizeField = chart.styleFields.find((f) => f.id === 'climberSize');
+		expectEqual(`${where}: поле «Размер альпиниста» — 50–400 %, 100 по умолчанию, только у гор с альпинистом`, [sizeField.min, sizeField.max, sizeField.default, JSON.stringify(sizeField.showIf)], [50, 400, 100, JSON.stringify({ all: [{ param: 'kind', in: ['mountains'] }, { param: 'climber', in: [true] }] })]);
+		const walk = (t) => drawCalls(mountains, t).filter((c) => c[0] === 'lineTo').slice(-8);
+		expectEqual(`${where}: альпинист шагает — ноги в разных кадрах разные, кадр повторяется`, [JSON.stringify(walk(31)) !== JSON.stringify(walk(31.1)), repeatable(mountains)], [true, true]);
+
+		// «Комета»: хвост кусками (градиент на кадр), искры за головой, голова — радиальный градиент.
+		const comet = await make({ kind: 'comet' });
+		const cc = drawCalls(comet, 30);
+		expectEqual(
+			`${where}: комета — хвост 4 куска × 2 слоя, голова, 12 искр (50 %)`,
+			[count(cc, 'stroke'), count(cc, 'createLinearGradient'), count(cc, 'createRadialGradient'), count(cc, 'arc')],
+			[8, 1, 1, 13],
+		);
+		const short = drawCalls(await make({ kind: 'comet', tailLength: 10, particles: 0 }), 30);
+		expectEqual(`${where}: комета — короткий хвост (10 % окна), без искр`, [count(short, 'lineTo') < 12, count(short, 'arc')], [true, 1]);
+		const head = (t) => JSON.stringify(drawCalls(comet, t).filter((c) => c[0] === 'arc'));
+		expectEqual(`${where}: комета — искры летят со временем, кадр повторяется`, [head(31) !== head(31.2), repeatable(comet)], [true, true]);
+
+		// Живой режим: тот же now — тот же кадр; другой — другой.
+		const timers = fakeTimers();
+		try {
+			const T2 = Math.floor(Date.now() / HOUR) * HOUR;
+			const recent = market(T2 - 2 * HOUR, 3, HOUR);
+			const open = async (style) => {
+				const sockets = fakeSockets();
+				const inst = await layer.create({ instrument: { source: 'binance', group: 'spot', symbol: 'BTCUSDT', interval: '1h' }, style: { ...bare, ...style } }, makeEnv(servers.binance(recent, HOUR), { live: true, openSocket: sockets.open }).env);
+				sockets.list[0].onopen();
+				return { inst, ws: sockets.list[0] };
+			};
+			const N = 1_800_000_000_000;
+			const live = async (kind) => {
+				const { inst } = await open({ kind });
+				const f = (now) => JSON.stringify(drawCalls(inst, 0, { now }));
+				f(N);
+				const same = f(N + 5000) === f(N + 5000);
+				const moves = f(N + 5000) !== f(N + 5300);
+				inst.dispose();
+				return [same, moves];
+			};
+			expectEqual(`${where}: вживую — горы и комета: тот же now — тот же кадр, другой — движение`, [await live('mountains'), await live('comet')], [[true, true], [true, true]]);
+		} finally {
+			timers.restore();
+		}
+
+		// Поля — только для своего вида, в «Виде»; встроенные стили; элементы кадра — те же.
+		const own = {
+			mountains: ['mountainColor', 'mountainShade', 'ridgeLineColorBy', 'ridgeLineColor', 'ridgeLineWidth', 'ridges', 'snow', 'snowColor', 'fog', 'fogColor', 'climber', 'climberColor', 'climberSize'],
+			comet: ['cometColorBy', 'cometColor', 'tailLength', 'particles'],
+		};
+		const view = chart.styleGroups.find((g) => g.id === 'view').fields;
+		const fieldOk = Object.entries(own).map(([kind, ids]) => ids.every((id) => view.includes(id) && JSON.stringify(chart.styleFields.find((f) => f.id === id).showIf).includes(`{"param":"kind","in":["${kind}"]}`)));
+		expectEqual(`${where}: поля гор и кометы — в «Виде», только для своего вида`, fieldOk, [true, true]);
+		const byId = Object.fromEntries(chart.presets.map((p) => [p.id, p]));
+		expectEqual(
+			`${where}: встроенные «Горы» (без дальних хребтов, линия гребня), «Комета»; «Неона» нет; прежний «neon» — «Синтвейв» со свечами`,
+			[byId.mountains?.style.kind, byId.mountains?.title.ru, byId.mountains?.style.ridges, byId.mountains?.style.ridgeLineWidth, 'neonTube' in byId, byId.comet?.style.kind, byId.neon?.title.ru, byId.neon?.style.kind],
+			['mountains', 'Горы', '0', 2.5, false, 'comet', 'Синтвейв', 'candles'],
+		);
+		// Старый стиль с видом «Неон» — «Линия» цвета неона; чужие поля неона отброшены.
+		const fromNeon = chart.normalizeStyle({ kind: 'neon', neonColor: '#00e5ff', glow: 70, sparks: true, reflection: true, lineWidth: 3 });
+		expectEqual(
+			`${where}: «Неон» → «Линия» цвета неона; без цвета — линия по умолчанию; вида «neon» в списке нет`,
+			[fromNeon.kind, fromNeon.lineColor, fromNeon.lineWidth, ['glow', 'sparks', 'reflection', 'neonColor'].some((k) => k in fromNeon), chart.normalizeStyle({ kind: 'neon' }).lineColor, chart.styleFields.find((f) => f.id === 'kind').options.some((o) => o.value === 'neon')],
+			['line', '#00e5ff', 3, false, chart.defaultStyle.lineColor, false],
+		);
+		// Тепловая полоса — своя высота: «Высота объёма» её не меняет, «Высота полосы» — меняет.
+		const band = async (style) => {
+			const inst = await layer.create({ mode: 'interval', candles: week, duration: 30, style: { showVolume: true, volumeKind: 'heat', ...style } }, env);
+			drawCalls(inst, 30);
+			const els = inst.elements();
+			const chartEl = els.find((e) => e.id === 'chart');
+			const vol = els.find((e) => e.id === 'volume');
+			return { h: vol.h, plot: vol.y + vol.h - chartEl.y };
+		};
+		const b7 = await band({});
+		const b7tall = await band({ volumeHeight: 45 });
+		const b20 = await band({ heatHeight: 20 });
+		expectEqual(
+			`${where}: тепловая полоса — высота «Высота полосы» (7 % по умолчанию), «Высота объёма» не влияет`,
+			[chart.defaultStyle.heatHeight, Math.abs(b7.h / b7.plot - 0.07) < 0.001, b7tall.h === b7.h, Math.abs(b20.h / b20.plot - 0.2) < 0.001],
+			[7, true, true, true],
+		);
+		const hf = Object.fromEntries(chart.styleFields.map((f) => [f.id, f]));
+		expectEqual(`${where}: «Высота объёма» скрыта у тепловой полосы, «Высота полосы» — только у неё`, [JSON.stringify(hf.volumeHeight.showIf).includes('"notIn":["heat"]'), JSON.stringify(hf.heatHeight.showIf).includes('{"param":"volumeKind","in":["heat"]}')], [true, true]);
+		const elementsOf = async (kind) => {
+			const inst = await layer.create({ mode: 'interval', candles: week, duration: 30, style: { kind } }, env);
+			drawCalls(inst, 30);
+			return JSON.stringify(inst.elements());
+		};
+		const base = await elementsOf('candles');
+		expectEqual(`${where}: elements() — те же у гор и кометы`, [await elementsOf('mountains'), await elementsOf('comet')].every((x) => x === base), true);
 	}
 }

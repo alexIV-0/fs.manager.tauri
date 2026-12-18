@@ -1,10 +1,13 @@
-// Ряды: свечи, полые свечи, восковые свечи (`wax.ts`), бары OHLC, линия, область. Объём — `volume.ts`. Проценты стиля (ширина свечи, заливка, насыщенность объёма) — 0…100.
+// Ряды: свечи, полые свечи, восковые свечи (`wax.ts`), бары OHLC, линия, область, горы
+// (`mountains.ts`), комета (`glow.ts`). Объём — `volume.ts`. Проценты стиля (ширина свечи, заливка, насыщенность объёма) — 0…100.
 
 import type { LayerContext2D } from '../../../kit/plugin/contract';
 import type { ChartStyle } from '../style';
 import type { Candle } from '../types';
 import { withAlpha } from './color';
 import type { Layout } from './layout';
+import { drawComet } from './glow';
+import { drawMountainClimber, drawMountains } from './mountains';
 import { type FlickerClock, drawWax } from './wax';
 
 const isUp = (c: Candle) => c.c >= c.o;
@@ -126,8 +129,14 @@ function drawLine(ctx: LayerContext2D, s: ChartStyle, L: Layout, visible: readon
 	ctx.stroke();
 }
 
-/** `clock` — часы дрожания пламени восковых свечей (нет — пламя без дрожания). */
-export function drawSeries(ctx: LayerContext2D, s: ChartStyle, L: Layout, visible: readonly Candle[], clock: FlickerClock = { time: 0, formingLast: false }): void {
+/** `clock` — часы анимаций (пламя восковых свечей, альпинист, искры кометы; нет — без движения). */
+export function drawSeries(
+	ctx: LayerContext2D,
+	s: ChartStyle,
+	L: Layout,
+	visible: readonly Candle[],
+	clock: FlickerClock = { time: 0, formingLast: false },
+): void {
 	if (!visible.length) return;
 	ctx.save();
 	ctx.beginPath();
@@ -137,6 +146,10 @@ export function drawSeries(ctx: LayerContext2D, s: ChartStyle, L: Layout, visibl
 	else if (s.kind === 'hollow') drawHollow(ctx, s, L, visible);
 	else if (s.kind === 'wax') drawWax(ctx, s, L, visible, clock);
 	else if (s.kind === 'ohlc') drawBars(ctx, s, L, visible);
+	else if (s.kind === 'mountains') drawMountains(ctx, s, L, visible);
+	else if (s.kind === 'comet') drawComet(ctx, s, L, visible, clock);
 	else drawLine(ctx, s, L, visible, s.kind === 'area');
 	ctx.restore();
+	// Альпинист — вне обрезки области цены: крупный не срезается сверху.
+	if (s.kind === 'mountains') drawMountainClimber(ctx, s, L, visible, clock);
 }
