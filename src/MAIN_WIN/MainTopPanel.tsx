@@ -19,6 +19,7 @@ import { ProjectDescriptionModal } from '@/components/ProjectDescriptionModal';
 import { setActiveFolders_store } from '@/Store/MainWin/activeFolder_store';
 import { mainFolders_stor } from '@/Store/MainWin/mainFolders_store';
 import { joinPath } from '@/Utils/joinPath';
+import { StreamProtoDevButton } from './StreamProtoDevButton';
 
 /** Иконка-кнопка панели: без подложки, светлеет при наведении; размер иконки — 24. */
 const ICON_BTN = 'mx-2.5 h-auto w-auto rounded-full p-0 text-ws-3 hover:bg-transparent hover:text-ws-1 [&_svg]:size-6';
@@ -150,6 +151,8 @@ export function MainTopPanel() {
 						<TooltipContent className='text-xs'>Билдер плагинов (dev)</TooltipContent>
 					</Tooltip>
 				)}
+				{/* Прототип эфира (add-stream-runner, задачи 1.3–1.4) — временная, до задачи 7.2. */}
+				{isDev && <StreamProtoDevButton className={cn(ICON_BTN, 'opacity-70 hover:opacity-100 [&_svg]:size-5')} />}
 				{/*
 				<Tooltip>
 					<TooltipTrigger asChild>

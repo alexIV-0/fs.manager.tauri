@@ -66,6 +66,7 @@
 		"@tiptap/pm": "^3.30.2",
 		"@tiptap/react": "^3.30.2",
 		"@tiptap/starter-kit": "^3.30.2",
+		"@types/three": "^0.187.0",
 		"@wavesurfer/react": "^1.0.12",
 		"@xyflow/react": "^12.11.1",
 		"class-variance-authority": "^0.7.1",
@@ -89,6 +90,7 @@
 		"remark-rehype": "^11.1.2",
 		"tailwind-merge": "^2.6.2",
 		"tauri-plugin-clipboard-api": "^2.1.11",
+		"three": "^0.187.0",
 		"unified": "^11.0.5",
 		"wavesurfer.js": "^7.12.7",
 		"zustand": "^5.0.5"

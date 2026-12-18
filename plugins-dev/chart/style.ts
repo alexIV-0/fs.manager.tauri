@@ -380,6 +380,8 @@ const GROUPS: Group[] = [
 		id: 'view',
 		title: L('Вид', 'View'),
 		fields: [
+			// Первым (решение владельца 2026-12-18): главный ползунок вида не должен теряться в настройках.
+			{ id: 'windowSize', kind: 'slider', label: L('Свечей на экране', 'Candles on screen'), default: D.windowSize, min: 10, max: 300, step: 1 },
 			{
 				id: 'kind',
 				kind: 'select',
@@ -454,7 +456,6 @@ const GROUPS: Group[] = [
 			{ id: 'cometColor', kind: 'color', label: L('Комета', 'Comet'), default: D.cometColor, showIf: { all: [when('kind', 'comet'), when('cometColorBy', 'fixed')] } },
 			pct('tailLength', L('Длина хвоста, % окна', 'Tail length, % of window'), 5, 100, { showIf: when('kind', 'comet') }),
 			pct('particles', L('Искры за головой, %', 'Head particles, %'), 0, 100, { showIf: when('kind', 'comet') }),
-			{ id: 'windowSize', kind: 'slider', label: L('Свечей на экране', 'Candles on screen'), default: D.windowSize, min: 10, max: 300, step: 1 },
 			{ id: 'showVolume', kind: 'checkbox', label: L('Объём', 'Volume'), default: D.showVolume },
 			{
 				id: 'volumeKind',

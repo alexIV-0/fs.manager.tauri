@@ -26,6 +26,7 @@ pub mod process_utils;
 pub mod processing_commands;
 pub mod settings_commands;
 pub mod storage_commands;
+pub mod stream_commands;
 pub mod tg_commands;
 pub mod vault_commands;
 pub mod vk_auth_commands;

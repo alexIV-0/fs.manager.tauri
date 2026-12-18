@@ -10,18 +10,23 @@ design, Д1–Д15. Каждая новая IPC-команда регистри�
 Задачи 1.1–1.5 идут на локальный приёмник и не требуют ни ключа YouTube, ни Windows (их владелец подготовит позже).
 После «идём» в 1.5 начинаются группы 2–8; 1.6 и 1.7 делаются, когда будут ключ и машина.
 
-- [ ] 1.1 Каркас `src-tauri/src/stream/` (`mod.rs`, `window.rs`, `tick.rs`, `flv.rs`, `ffmpeg.rs`) и realm STREAM_WIN:
+- [x] 1.1 Каркас `src-tauri/src/stream/` (`mod.rs`, `window.rs`, `tick.rs`, `flv.rs`, `ffmpeg.rs`) и realm STREAM_WIN:
   `streamWin.html`, `src/mainStream.ts`, `src/STREAM_WIN/`, вход `streamWin` в `vite.config.ts`. Окно по Д4
   (`visible(false)`, `background_throttling(Disabled)`). Команды `stream_proto_start({ url, minutes, scene })`,
   `stream_proto_stop()` (временные), `stream_window_attach(channel)`, `stream_push(kind, payload_b64, meta)` в
   `commands/stream_commands.rs` + регенерация `src/bindings.ts`. Проверка: `cargo check`, `npx tsc --noEmit`, в
   `bindings.ts` есть четыре команды.
-- [ ] 1.2 Тестовая сцена в STREAM_WIN (Д15): three.js (одна установка `three` по правилу CLAUDE.md), видео 1080p
+  Сделано 2026-12-18: команд пять — `stream_window_state` добавлена сразу (Д14; `ready` / `error` / `info`), а
+  `stream_window_attach` возвращает настройки окна; плюс `proto.rs` и `power.rs` (macOS) — design «Расхождения».
+- [x] 1.2 Тестовая сцена в STREAM_WIN (Д15): three.js (одна установка `three` по правилу CLAUDE.md), видео 1080p
   текстурой со своей звуковой дорожкой (щелчок и вспышка в самом ролике), текст с часами и номером такта, тон 1 кГц
   со щелчком и вспышкой раз в 10 с; звук видео — через PCM по Д5 и поправку `<video>` по Д6. `VideoEncoder` по Д2,
   пакеты и PCM — `stream_push` (т1). Rust: такт по Д3, FLV-писатель м1, ffmpeg `-f flv -i pipe:0 -c:v copy -c:a aac
   -f flv <url>`, счётчики. Тесты `cargo test stream::`: FLV — заголовок, тег AVC из avcC, метки времени,
   флаги PCM 44,1 кГц; такт — 100 000 тактов на поддельных часах без дрейфа.
+  Сделано 2026-12-18: `cargo test stream::` — 17 тестов зелёные (+ 2 `#[ignore]` на ffmpeg программы: FLV через
+  ffmpeg, тестовый ролик); three 0.187. Скрипт замера 1.3/1.4 — `scripts/stream-proto/run.mjs`, как запускать —
+  design «Итоги прототипа». Окно вживую не запускалось — первым его проверит прогон 1.3.
 - [ ] 1.3 macOS, 10 минут на локальный приёмник `ffmpeg -listen 1 -i rtmp://127.0.0.1:1935/live/test -c copy
   proto.flv` при свёрнутом окне программы. Проверка: `ffprobe proto.flv` — H.264 1920×1080 30 к/с и AAC 44,1 кГц;
   замер доли CPU на сериализацию `stream_push`; решено т1 или т2, м1 или м2 (Д2) — записано в design, «Итоги

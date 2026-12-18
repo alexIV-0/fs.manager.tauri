@@ -1482,6 +1482,8 @@ dependencies = [
  "keyring",
  "md-5",
  "notify",
+ "objc2",
+ "objc2-foundation",
  "reqwest 0.12.28",
  "ring",
  "rusqlite",

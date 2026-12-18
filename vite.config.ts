@@ -75,6 +75,8 @@ export default defineConfig(() => {
 					nodeWin: path.resolve(__dirname, 'nodeWin.html'),
 					previewWin: path.resolve(__dirname, 'previewWin.html'),
 					logWindow: path.resolve(__dirname, 'logWindow.html'),
+					// Окно эфира STREAM_WIN (add-stream-runner): скрытое, без React.
+					streamWin: path.resolve(__dirname, 'streamWin.html'),
 					...polyfillInputs,
 				},
 				// PluginAPI потребляется ТОЛЬКО динамически из плагинов через importmap,

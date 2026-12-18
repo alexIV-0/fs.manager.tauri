@@ -3172,6 +3172,58 @@ async pluginCatalogCheckNow() : Promise<Result<PluginCatalogCheck, string>> {
 }
 },
 /**
+ * Прототип: тестовая сцена в скрытом окне → RTMP на `url`, `minutes` минут.
+ * Возвращается сразу после подготовки; эфир идёт в фоне, счётчики — в папке прогона.
+ */
+async streamProtoStart(args: StreamProtoArgs) : Promise<Result<StreamProtoStarted, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("stream_proto_start", { args }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Прототип: остановить. `false` — эфира не было.
+ */
+async streamProtoStop() : Promise<boolean> {
+    return await TAURI_INVOKE("stream_proto_stop");
+},
+/**
+ * STREAM_WIN: отдать свой `Channel` (такты, стоп) и получить настройки сцены.
+ */
+async streamWindowAttach(channel: TAURI_CHANNEL<StreamWinMsg>) : Promise<Result<StreamWindowConfig, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("stream_window_attach", { channel }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * STREAM_WIN: `ready` (сообщение — JSON подробностей), `error`, `info` (в журнал прогона).
+ */
+async streamWindowState(state: string, message: string | null) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("stream_window_state", { state, message }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * STREAM_WIN: пакет H.264 (`video`) или блок PCM s16le (`audio`) в base64 (транспорт т1,
+ * design Д2). Асинхронная — чтобы 60 вызовов в секунду не шли через главный поток.
+ */
+async streamPush(kind: string, payloadB64: string, meta: StreamPushMeta) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("stream_push", { kind, payloadB64, meta }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Вызывается init-скриптом при перехвате токена (если IPC доступен). Рассылает
  * событие в UI и закрывает окно. Внутренняя команда (не в TS-биндингах).
  */
@@ -4256,6 +4308,10 @@ export type SettingsPutResult = { conflict: boolean; document: SettingsDocument 
  */
 export type StatInfo = { size: number; mtimeMs: number; atimeMs: number; ctimeMs: number; birthtimeMs: number; isFile: boolean; isDir: boolean; isSymlink: boolean }
 /**
+ * Конец эфира для окна.
+ */
+export type StopMsg = { reason: string }
+/**
  * Одна строка списка: всё, что нужно нарисовать, одним запросом.
  * 
  * Специально не заставляем renderer звать значок на каждую строку отдельно —
@@ -4322,6 +4378,95 @@ export type StreamCheck = { ok: boolean;
  * Во сколько раз кодирование быстрее реального времени.
  */
 speed: number | null; encoder: string | null; checkedAt: string | null; reason: string | null }
+export type StreamProtoArgs = { 
+/**
+ * Куда слать: адрес площадки с ключом; пусто — локальный приёмник `DEFAULT_URL`.
+ */
+url: string; 
+/**
+ * Сколько минут идёт эфир, потом останавливается сам.
+ */
+minutes: number; 
+/**
+ * Сцена окна эфира: пока только `proto`.
+ */
+scene: string; 
+/**
+ * Папка прогона; нет — `<app_data>/stream-proto/runs/<время>`.
+ */
+outDir?: string | null; 
+/**
+ * Видеобитрейт, кбит/с (1500–9000), по умолчанию 6000.
+ */
+kbps?: number | null; 
+/**
+ * Не брать запрет сна и App Nap — проверить, нужен ли он вообще.
+ */
+noActivity?: boolean | null }
+export type StreamProtoStarted = { sessionId: string; outDir: string }
+/**
+ * Подробности пакета от окна. Поля по виду: `video` — `n`, `key`, `avccB64`; `audio` —
+ * `from`. Остальное — диагностика прототипа (мс, со стороны окна).
+ */
+export type StreamPushMeta = { n?: number | null; key?: boolean | null; 
+/**
+ * avcC (base64) — у первого пакета и при смене настроек кодировщика.
+ */
+avccB64?: string | null; 
+/**
+ * Первый сэмпл блока звука.
+ */
+from?: number | null; 
+/**
+ * Кодирование base64 этого пакета в окне.
+ */
+serMs?: number | null; 
+/**
+ * Время прошлого вызова `stream_push` туда-обратно.
+ */
+invokeMs?: number | null; 
+/**
+ * От `encode()` до выхода пакета.
+ */
+encMs?: number | null; 
+/**
+ * Отрисовка кадра сценой.
+ */
+renderMs?: number | null; 
+/**
+ * Расхождение `<video>` с временем такта (со знаком).
+ */
+videoDriftMs?: number | null; 
+/**
+ * Перемоток `<video>` с начала эфира.
+ */
+videoSeeks?: number | null; 
+/**
+ * Тактов, на которых кадр `<video>` не сдвинулся, хотя должен был.
+ */
+videoStalls?: number | null }
+/**
+ * Тестовый ролик сцены прототипа: видео 1080p со своей звуковой дорожкой и та же
+ * дорожка в PCM s16le 44,1 кГц стерео (design Д5).
+ */
+export type StreamTestVideo = { videoPath: string; pcmPath: string; 
+/**
+ * Длина дорожки в сэмплах — она же длина круга ролика.
+ */
+pcmSamples: number }
+/**
+ * Сообщения окну эфира через `Channel` (`stream_window_attach`). `Apply` и `Snapshot` —
+ * группы 6.
+ */
+export type StreamWinMsg = ({ type: "tick" } & TickMsg) | ({ type: "stop" } & StopMsg)
+/**
+ * Что получает окно эфира при подключении.
+ */
+export type StreamWindowConfig = { sessionId: string; 
+/**
+ * Сцена: пока только `proto` (тестовая сцена прототипа).
+ */
+scene: string; width: number; height: number; fps: number; videoKbps: number; keyframeSec: number; audioRate: number; audioChannels: number; testVideo: StreamTestVideo | null }
 /**
  * Прямой ребёнок папки с ГЛУБОКИМИ итогами по своему поддереву.
  */
@@ -4428,6 +4573,26 @@ syncedAt: number | null; remoteSize: number | null;
  * интерфейс говорит состоянием, а числами — только тем, что знает точно.
  */
 remoteMtime: number | null }
+/**
+ * Такт для окна эфира.
+ */
+export type TickMsg = { 
+/**
+ * Номер такта; время кадра — `n / fps`.
+ */
+n: number; 
+/**
+ * Первый ещё не запрошенный сэмпл звука (44,1 кГц).
+ */
+audioFrom: number; 
+/**
+ * Сколько сэмплов отдать: звук до конца этого такта, включая пропущенные такты.
+ */
+audioCount: number; 
+/**
+ * Сделать этот кадр опорным.
+ */
+keyFrame: boolean }
 /**
  * Строка панели передач.
  */

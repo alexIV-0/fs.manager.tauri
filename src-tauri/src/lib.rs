@@ -5,6 +5,7 @@ mod machine;
 mod passport;
 mod redact;
 mod storage;
+mod stream;
 
 use commands::db_analytics::DbState;
 use commands::plugin_commands::PluginManagerState;
@@ -14,7 +15,7 @@ use commands::{
     docs_commands::*, exec_commands::*, ffmpeg_commands::*, fs_commands::*, http_commands::*,
     hwaccel_commands::*, log_archive::*, passport_commands::*, plugin_commands::*, preset_commands::*,
     preview_commands::*, processing_commands::*, settings_commands::*, storage_commands::*,
-    tg_commands::*, vault_commands::*, vk_auth_commands::*, watch_commands::*, window_commands::*,
+    stream_commands::*, tg_commands::*, vault_commands::*, vk_auth_commands::*, watch_commands::*, window_commands::*,
     window_state::*, youtube_auth_commands::*, youtube_upload_commands::*,
 };
 use std::sync::Mutex;
@@ -359,8 +360,20 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         // Состояние каталога и «Проверить сейчас» (окно «Настройки → Plugins», 5.5).
         commands::plugin_catalog_sync::plugin_catalog_status,
         commands::plugin_catalog_sync::plugin_catalog_check_now,
+        // Эфир (add-stream-runner): окно STREAM_WIN и временный вход прототипа
+        // пути кадра (stream_proto_* удаляются задачей 7.2).
+        stream_proto_start,
+        stream_proto_stop,
+        stream_window_attach,
+        stream_window_state,
+        stream_push,
         vk_auth_capture,
     ])
+    // Пустой список событий — не ради событий: tauri-specta (rc.21) убирает служебный тип
+    // `TAURI_CHANNEL` из экспорта только внутри `.events()`. Без этого вызова первая же
+    // команда с `tauri::ipc::Channel` (stream_window_attach) даёт в bindings.ts
+    // `type TAURI_CHANNEL = null` рядом с импортом того же имени — tsc падает.
+    .events(tauri_specta::collect_events![])
 }
 
 /// Экспортирует `src/bindings.ts` из specta-билдера.
@@ -619,6 +632,11 @@ pub fn run() {
                     }
                 }
             }
+
+            // Прототип эфира: скрипт замера (scripts/stream-proto/run.mjs) запускает его
+            // через папку-«почтовый ящик» — только в dev-сборке.
+            #[cfg(debug_assertions)]
+            stream::proto::spawn_dev_inbox(app_handle.clone());
 
             // Закрытие main-окна = выход из приложения
             let app_for_exit = app_handle.clone();

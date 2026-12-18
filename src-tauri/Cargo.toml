@@ -69,6 +69,11 @@ tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread"] }
 # фичей, и общей для всех платформ фичи не существует.
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3", features = ["apple-native"] }
+# Эфир (add-stream-runner): запрет сна и App Nap — NSProcessInfo (stream/power.rs), pid
+# процесса WebContent окна эфира для замеров (stream/window.rs). Обе уже в дереве через
+# wry/tauri с теми же функциями — новых сборок не добавляют.
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSProcessInfo", "NSString", "NSObject"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
