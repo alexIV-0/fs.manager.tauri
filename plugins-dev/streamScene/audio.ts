@@ -205,3 +205,132 @@ export function mixSources(sources: readonly { data: Float32Array; gain: number 
 	for (let i = 0; i < out.length; i++) out[i] = softLimit(out[i]);
 	return out;
 }
+
+// ── Реакции (add-stream-reactions Д6, Д11) ─────────────────────────────────────────────────────────────────
+
+/** Приглушение музыки: вниз за столько секунд, назад — за столько (образец: ~0,15 с / ~0,5 с). */
+export const DUCK_DOWN_SEC = 0.15;
+export const DUCK_UP_SEC = 0.5;
+
+export type Duck = { level: number; from: number; until: number };
+export type DuckState = { gain: number; end: number };
+
+/** Цель приглушения в момент `t` (с): самая глубокая из действующих приглушений и приглушение за персонажа; нет — 1. */
+export function duckTarget(ducks: readonly Duck[], t: number, characterLevel: number | null): number {
+	let target = 1;
+	for (const d of ducks) if (t >= d.from - 1e-9 && t < d.until) target = Math.min(target, Math.min(1, Math.max(0, d.level)));
+	if (characterLevel !== null) target = Math.min(target, Math.min(1, Math.max(0, characterLevel)));
+	return target;
+}
+
+/**
+ * Коэффициенты приглушения на блок `[from, from + count)` (сэмплы): к цели не быстрее `down` (вниз) и `up` (вверх)
+ * секунд; пропущенные между блоками сэмплы огибающая проходит так, как прошла бы. Первый блок — с цели 1.
+ */
+export function duckBlock(state: DuckState | null, targetAt: (t: number) => number, from: number, count: number, rate = RATE): { gains: Float32Array; state: DuckState } {
+	const down = 1 / (DUCK_DOWN_SEC * rate);
+	const up = 1 / (DUCK_UP_SEC * rate);
+	const targetAtSample = (at: number) => targetAt(at / rate);
+	let g = state ? state.gain : 1;
+	if (state && from > state.end) {
+		const goal = targetAtSample(state.end);
+		g = g < goal ? Math.min(goal, g + (from - state.end) * up) : Math.max(goal, g - (from - state.end) * down);
+	}
+	const gains = new Float32Array(Math.max(0, count));
+	for (let i = 0; i < gains.length; i++) {
+		const goal = targetAtSample(from + i);
+		g = g < goal ? Math.min(goal, g + up) : Math.max(goal, g - down);
+		gains[i] = g;
+	}
+	return { gains, state: { gain: g, end: from + count } };
+}
+
+/** Множитель громкости по децибелам разбора (`media.gainDb`); нет — 1. */
+export const gainOfDb = (db: number | null | undefined): number => (typeof db === 'number' && Number.isFinite(db) ? 10 ** (db / 20) : 1);
+
+/** Кусок музыки: кадры файла `file` с `from`, в блок с `outFrom`; `fade` — сведение равной мощности на отрезке. */
+export type MusicPiece = { file: number; from: number; outFrom: number; count: number; fade: 'none' | 'out' | 'in' | null; theta0: number; dTheta: number; gain: number };
+
+/**
+ * Расписание фоновой музыки v2 (Д11): треки подряд (порядок — `nextTrack` с зерном от id слоя, как в v1), со сведением
+ * `crossfade` (сэмплы): следующий начинается за `crossfade` до конца предыдущего — или до начала его тихого хвоста
+ * (`tails`, сэмплы, когда `useTails`), сведение равной мощности (cos / sin). Без сведения (`crossfade` = 0) — как v1:
+ * трек целиком, стык без паузы. `gains` — множители треков (разбор `gainDb`). Строится лениво по мере времени.
+ */
+export class MusicSchedule {
+	private readonly playable: number[];
+	private readonly rand: () => number;
+	readonly tracks: number[] = [];
+	readonly starts: number[] = [0];
+	/** Конец звучания трека k (следующий начинается за `crossfade` до него, если сведение есть). */
+	readonly ends: number[] = [];
+
+	constructor(
+		readonly lengths: readonly number[],
+		readonly tails: readonly number[],
+		readonly crossfade: number,
+		readonly gains: readonly number[],
+		seed: string,
+	) {
+		this.playable = lengths.map((len, i) => (len > 0 ? i : -1)).filter((i) => i >= 0);
+		this.rand = seededRandom(seedOf(seed));
+	}
+
+	get empty(): boolean {
+		return this.playable.length === 0;
+	}
+
+	private extend(until: number): void {
+		while (!this.empty && this.starts[this.starts.length - 1] <= until) {
+			const k = this.tracks.length;
+			const prevPos = k ? this.playable.indexOf(this.tracks[k - 1]) : null;
+			const track = this.playable[nextTrack(prevPos, this.playable.length, this.rand)];
+			const start = k ? this.ends[k - 1] - this.crossfade : 0;
+			const length = this.lengths[track];
+			const tail = this.crossfade > 0 ? Math.max(0, Math.min(this.tails[track] ?? 0, length - this.crossfade)) : 0;
+			this.tracks.push(track);
+			// `starts[0]` уже стоит (начало первого трека — 0): дальше — по одному на новый трек.
+			if (k) this.starts.push(start);
+			this.ends.push(start + length - tail);
+		}
+	}
+
+	/** Первые `n` треков расписания (для проверки порядка). */
+	order(n: number): number[] {
+		while (!this.empty && this.tracks.length < n) this.extend(this.starts[this.starts.length - 1]);
+		return this.tracks.slice(0, n);
+	}
+
+	/** Куски блока `[localFrom, localFrom + count)` (время слоя в сэмплах); отрицательное время — тишина. */
+	pieces(localFrom: number, count: number): MusicPiece[] {
+		if (this.empty || count <= 0) return [];
+		this.extend(localFrom + count + this.crossfade);
+		const out: MusicPiece[] = [];
+		for (let k = 0; k < this.tracks.length; k++) {
+			const start = this.starts[k];
+			const end = k + 1 < this.tracks.length ? this.ends[k] : start + this.lengths[this.tracks[k]];
+			if (end <= localFrom || start >= localFrom + count) continue;
+			const from = Math.max(start, localFrom);
+			const to = Math.min(end, localFrom + count);
+			const track = this.tracks[k];
+			const piece: MusicPiece = { file: track, from: from - start, outFrom: from - localFrom, count: to - from, fade: null, theta0: 0, dTheta: 0, gain: this.gains[track] ?? 1 };
+			// Сведение: трек k входит (sin) на `[start, start + crossfade)`, когда до него играл k − 1; k − 1 выходит (cos).
+			if (this.crossfade > 0 && k > 0 && from < start + this.crossfade) Object.assign(piece, { fade: 'in', theta0: (from - start) / this.crossfade, dTheta: 1 / this.crossfade });
+			out.push(piece);
+			if (this.crossfade > 0 && k + 1 < this.tracks.length) {
+				const nextStart = this.starts[k + 1];
+				const f = Math.max(nextStart, localFrom);
+				const t2 = Math.min(nextStart + this.crossfade, localFrom + count, end);
+				if (t2 > f) out.push({ file: track, from: f - start, outFrom: f - localFrom, count: t2 - f, fade: 'out', theta0: (f - nextStart) / this.crossfade, dTheta: 1 / this.crossfade, gain: this.gains[track] ?? 1 });
+			}
+		}
+		return out;
+	}
+}
+
+/** Коэффициент куска на кадр `i` куска: сведение равной мощности — cos (выход) / sin (вход) от угла θ·π/2. */
+export function pieceGain(piece: MusicPiece, i: number): number {
+	const theta = Math.min(1, Math.max(0, piece.theta0 + i * piece.dTheta));
+	const k = piece.fade === 'out' ? Math.cos(theta * Math.PI / 2) : piece.fade === 'in' ? Math.sin(theta * Math.PI / 2) : 1;
+	return k * piece.gain;
+}

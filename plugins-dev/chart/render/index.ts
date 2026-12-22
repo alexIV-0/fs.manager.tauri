@@ -2,9 +2,10 @@
 // чисел — один и тот же вход даёт одни и те же вызовы холста. Состояние холста возвращается
 // как было (save/restore): у хозяина стрима рядом другие слои.
 //
-// Порядок: фон → картинка/видео фона → сетка → объём → ряд → шкалы → последняя цена → заголовок →
-// подпись → передний план. Возвращает элементы кадра (`LayerElement`, координаты кадра) — для
-// подсветки и щелчка в редакторе (add-chart-tool); скрытые стилем не возвращаются.
+// Порядок: фон → картинка/видео фона → сетка → объём → индикаторы (полосы, EMA — за свечами) → ряд → шкалы →
+// последняя цена → заголовок → подпись → передний план. Возвращает элементы кадра (`LayerElement`, координаты кадра) — для
+// подсветки и щелчка в редакторе (add-chart-tool); скрытые стилем не возвращаются. Заголовок — всегда один
+// элемент `title`: в строку — нарисованный текст, столбиком — рамка всех строк (add-chart-title-layout).
 
 import type { LayerContext2D, LayerElement, LayerFrame } from '../../../kit/plugin/contract';
 import type { MediaFrame } from '../media';
@@ -15,13 +16,14 @@ import type { Change24 } from '../market/change24';
 import { drawAxes, drawGrid, timeLabels } from './axes';
 import { drawBackground, drawBackgroundMedia, drawForeground } from './background';
 import { drawCaption, drawLastPrice, drawMessage } from './labels';
-import { drawTitleBlock } from './title';
+import { drawIndicators, type IndicatorFrame, type IndicatorHits } from './indicators';
 import { type Rect, computeLayout } from './layout';
 import { drawSeries } from './series';
+import { drawTitle } from './title';
 import { drawVolume } from './volume';
 
-/** Id элементов кадра — постоянные: хозяин сопоставляет их своим разделам. */
-export const ELEMENT_IDS = ['background', 'chart', 'volume', 'priceScale', 'timeScale', 'title', 'titleSub', 'titlePrice', 'titleChange', 'caption'] as const;
+/** Id элементов кадра — постоянные: хозяин сопоставляет их своим разделам. Заголовок — один элемент `title` (в строку и столбиком, все строки). */
+export const ELEMENT_IDS = ['background', 'bollinger', 'ema', 'chart', 'volume', 'priceScale', 'timeScale', 'title', 'caption'] as const;
 export type ChartElementId = (typeof ELEMENT_IDS)[number];
 
 export type ChartModel = {
@@ -49,6 +51,8 @@ export type ChartModel = {
 	change24: Change24 | null;
 	/** Последнее изменение цены (цвет цены «по тику»); неизвестно — `null`. */
 	tickUp: boolean | null;
+	/** Линии индикаторов по видимым слотам (`render/indicators.ts`): нет показанных — `null`. */
+	indicators?: IndicatorFrame | null;
 	/** Что написать, когда свечей нет. */
 	message: string;
 	/** Часы дрожания пламени восковых свечей: ролик — `t`, живой — `frame.now`. */
@@ -71,35 +75,43 @@ export function drawChart(ctx: LayerContext2D, frame: LayerFrame, m: ChartModel)
 	ctx.clip();
 	drawBackground(ctx, s, L.width, L.height);
 	drawBackgroundMedia(ctx, s, L.width, L.height, m.bgMedia);
-	let titleBoxes: { id: string; rect: Rect }[];
+	let titleBox: Rect | null;
 	let captionBox: Rect | null;
+	let hits: IndicatorHits = { bollinger: [], ema: [] };
+	// Заголовок: в строку или столбиком (`title.ts`); подзаголовок, изменение за 24 ч и тик — только столбику и нужны.
 	const titleInfo = { text: m.title, sub: m.subtitle, last, baseOpen: m.baseOpen, change24: m.change24, tickUp: m.tickUp };
 	if (!last) {
-		titleBoxes = drawTitleBlock(ctx, s, L, titleInfo);
+		titleBox = drawTitle(ctx, s, L, titleInfo);
 		drawMessage(ctx, s, L, m.message);
 		captionBox = drawCaption(ctx, s, L, m.caption);
 	} else {
 		const labels = timeLabels(ctx, s, L, m.visible, m.prevT, m.intervalMs, m.utcOffset);
 		drawGrid(ctx, s, L, labels);
 		drawVolume(ctx, s, L, m.visible);
+		// Индикаторы — за свечами (add-chart-3d 6.1).
+		if (m.indicators) hits = drawIndicators(ctx, s, L, m.indicators);
 		drawSeries(ctx, s, L, m.visible, m.clock);
 		const plate = s.showLastPrice ? { y: Math.min(L.price.y + L.price.h, Math.max(L.price.y, L.y(last.c))), h: L.fontPx * 1.6 } : null;
 		drawAxes(ctx, s, L, labels, plate);
 		drawLastPrice(ctx, s, L, last);
-		titleBoxes = drawTitleBlock(ctx, s, L, titleInfo);
+		titleBox = drawTitle(ctx, s, L, titleInfo);
 		captionBox = drawCaption(ctx, s, L, m.caption);
 	}
 	drawForeground(ctx, s, L.width, L.height, m.fgMedia);
 	ctx.restore();
 
-	// Снизу вверх: при щелчке хозяин берёт последний подходящий (фон — под всеми).
+	// Снизу вверх: при щелчке хозяин берёт последний подходящий (фон — под всеми). Линии индикаторов — тонкими
+	// зонами по отрезкам выше графика: точка на линии находит линию (щелчок открывает «Индикаторы»), а не график;
+	// общая рамка линии накрыла бы свечи. Заголовок и подпись — ещё выше.
+	const lines = [...hits.bollinger.map((r) => element('bollinger', r)), ...hits.ema.map((r) => element('ema', r))].filter((e): e is LayerElement => e !== null);
 	return [
 		element('background', { x: 0, y: 0, w: L.width, h: L.height }),
 		element('chart', L.price),
 		element('volume', L.volume),
 		element('priceScale', L.priceAxis),
 		element('timeScale', L.timeAxis),
-		...titleBoxes.map((t) => element(t.id as ChartElementId, t.rect)),
+		...lines,
+		element('title', titleBox),
 		element('caption', captionBox),
 	].filter((e): e is LayerElement => e !== null);
 }

@@ -65,9 +65,9 @@ export function withTick(symbol: string, title: string, tick: number | undefined
 
 /**
  * Валюты котировки, по которым слитный код (Binance, Bybit: `BTCUSDT`) делится на пару без сети.
- * Длинные — первыми: `FDUSD` раньше `USD`.
+ * Длинные — первыми: `FDUSD` раньше `USD`. Тот же список — у `{fullname}` (`names.ts`).
  */
-const QUOTES = ['FDUSD', 'USDT', 'USDC', 'USDE', 'TUSD', 'BUSD', 'USD', 'EUR', 'TRY', 'BRL', 'JPY', 'GBP', 'AUD', 'RUB', 'UAH', 'PLN', 'RON', 'ARS', 'ZAR', 'MXN', 'IDR', 'COP', 'CZK', 'DAI', 'BTC', 'ETH', 'BNB', 'SOL', 'XRP', 'DOGE', 'TRX'];
+export const QUOTES = ['FDUSD', 'USDT', 'USDC', 'USDE', 'TUSD', 'BUSD', 'USD', 'EUR', 'TRY', 'BRL', 'JPY', 'GBP', 'AUD', 'RUB', 'UAH', 'PLN', 'RON', 'ARS', 'ZAR', 'MXN', 'IDR', 'COP', 'CZK', 'DAI', 'BTC', 'ETH', 'BNB', 'SOL', 'XRP', 'DOGE', 'TRX'];
 
 /** «BTCUSDT» → «BTC / USDT»; не делится — код как есть. */
 export function joinedPairName(symbol: string): string {

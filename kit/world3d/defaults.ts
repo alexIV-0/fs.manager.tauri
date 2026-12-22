@@ -106,7 +106,8 @@ export function defaultWorld(): World3DV1 {
 			exposure: 1,
 		},
 		floor: { visible: true, grid: true, repeat: [4, 2], color: '#05070B', opacity: 1, gridColor: '#788CAA', gridOpacity: 0.22, glow: 0.32, glowUnder: 'chart' },
-		fog: { visible: true, color: '#05070B', near: 9, far: 25 },
+		// Туман 9–25; дальний план растворяется до прозрачности (владелец, 2026-12-22: «в конце график уходит в чёрное»).
+		fog: { visible: true, color: '#05070B', near: 9, far: 25, fade: 'transparent' },
 		post: {
 			bloom: { enabled: true, strength: 0.6, radius: 0.55, threshold: 0.8 },
 			msaa: 4,

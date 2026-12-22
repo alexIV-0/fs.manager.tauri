@@ -27,18 +27,35 @@
 
 ## 2. Договор: сигналы, сцена v2, разбор файлов, витрина
 
-- [ ] 2.1 `kit/plugin/contract.ts` (после `add-scene-widgets` группы 1 и `add-chart-3d` группы 2; `LayerSignals`,
+> 2026-12-22 (этап 8): 2.1 сделан — договор расширен точечными правками, копия на сайт байт в байт (`cmp`); обе
+> `tsc` программы зелёные, сайт `plugins:check` OK; `npm run typecheck` сайта красный только в
+> `components/account/tools/scene/scene-ui.tsx` (6 ошибок: нет `banner` / `character` в картах иконок и подписей
+> сайт-агента — его файл, работа идёт). 2.2 — внутри 4.2 (пример с реакциями кладётся вместе со строгим разбором
+> группы 4.2; до него сборка `0.2` обязана отказывать сцене с `reactions` / `character` / `banner` — проверено в
+> `streamScene.mjs`, 116). 2.3: `plugins:check` 8191, обе `tsc`, `cargo check` — зелёные.
+
+- [x] 2.1 `kit/plugin/contract.ts` (после `add-scene-widgets` группы 1 и `add-chart-3d` группы 2; `LayerSignals`,
   `signals`, `SignalDescriptor`, `StreamSceneV2`, `STREAM_SCENE_LINES`, `text.bind` уже есть): `StreamSceneV2.reactions`,
   слои `character` (`SceneCharacterPropsV2`, `CharacterPlayerSettings` с умолчаниями §6) и `banner` в `SceneLayerV2`,
   звуковой слой `crossfadeSec` / `useTails` / `duckForCharacter`; `SceneReactionsV1`, `SceneRuleV1`, `SceneConditionV1`,
   `SceneSignalRef`, `SceneActionV1`, `SceneTargetV1`; пределы правил в `STREAM_SCENE_LIMITS_V2`; `SceneMediaInfo` и
   `SceneMediaItem.media`; `SceneInstance.trigger`, `journal`; `SceneInit.replay` (design Д1–Д4, Д7, Д10, Д13). Копия
   сайта — сайт 2.1. Проверка: обе `tsc`.
-- [ ] 2.2 Пример сцены v2 (`scripts/plugin-cases/fixtures/stream-scene-v2.example.json` из `add-scene-widgets` 1.2, тот
+- [x] 2.2 (перенесено в 4.2 — пример с реакциями вместе со строгим разбором; см. заметку выше) Пример сцены v2 (`scripts/plugin-cases/fixtures/stream-scene-v2.example.json` из `add-scene-widgets` 1.2, тот
   же, что у сайта в `docs/stream-scene-v2.example.json`) дополнить: персонаж, баннер, музыка, 6 правил. Проверка: пример проходит разбор
   3.2 `add-stream-runner` (`streamTask.ts` — v2 принимается, пределы v2: 101 правило, 9 действий, 3 персонажа, 129 КБ —
   ошибки).
-- [ ] 2.3 Проверка группы: `npm run plugins:check`, `npx tsc --noEmit`, `npx tsc --noEmit -p plugins-dev/tsconfig.json`,
+  > 2026-12-22 (этап 9a): сделано. В обеих копиях (fixture и `docs/` сайта; `cmp` — одинаково, 17 936 байт): музыка
+  > (слой `music`, аудио), персонаж (`den`, 18 состояний шаблона, карточка `den-classic`), баннер (`banner`, по центру
+  > сверху, Anton 118 / 34, шрифт `site-font` Anton в `fonts`), `reactions`: настройки «Как в Den» (8 / 0 / 0,55 / 5 /
+  > 3,3 / 0,65 / пояс 3 / en) и 6 правил: `den-candle-close` (candleClose → звук `candle_close` 0,33), `den-big-candle-up`
+  > (bigCandle, отбор dir up → баннер «MONSTER GREEN CANDLE» / «{value} in a candle», звук, вспышка, волна, частицы,
+  > толчок 0,5, персонаж «думает»), `den-pump-up` и `den-pump-down` (pumpUp / pumpDown, пауза 60 с → «BULL RUN!» /
+  > «SELL-OFF!» / «{value} in 20 seconds», звук, эффекты с направлением, толчок 1, «думает»), `den-market-closed`
+  > (`while`, `marketOpen` равно false → персонаж `sleepy`), `den-quiet` (`while`, `scene.quietSec` ≥ 90 → `bored`).
+  > Источник правил — скрытый `chart-source`, эффекты — на видимый `chart`. Схема сайта (`parseScene`) принимает пример
+  > без правок. Разбор 3.2 `add-stream-runner` (`streamTask.ts`) ещё не написан — сверка с ним остаётся задаче 3.2.
+- [x] 2.3 Проверка группы (по 2.1; 2.2 — с группой 4.2): `npm run plugins:check`, `npx tsc --noEmit`, `npx tsc --noEmit -p plugins-dev/tsconfig.json`,
   `cargo check`.
 
 ## 3. События графика
@@ -51,6 +68,23 @@
   `signalCatalog` с подписями ru / en. Проверка: случай `chart-market.mjs` — каждое событие случается на подобранном
   отрезке ровно один раз; `seq` растёт; рывок по записанной ленте сделок Binance; слой без `draw` отдаёт те же события;
   ролик — один `t` дважды даёт те же события.
+  > 2026-12-22 (этап 9a): сделано. `market/events.ts`: чистый шаг `stepEvents(frame, params, memo, at)` — события точки
+  > сетки из памяти предыдущей (`EventMemo`: какая свеча была живой, где цена относительно окна и полосы, рывки,
+  > состояния); в ролике — внутри `foldStates` (память и кольцо до 32 — в `FoldMemo`), в живом — в шаге состояний
+  > (`layer.ts`, `liveEvents`); источник не готов (мало свечей, рынок закрыт, цены нет) — памяти нет, первая готовая
+  > точка — без событий. Данные: `candleClose {time, dir}`, `bigCandle {dir, value, points}`, `streak {dir, count}`,
+  > `trendChange {dir}`, `pumpUp` / `pumpDown {value, points, window}`, `newHigh` / `newLow {window}` (минуты),
+  > `heatOn` / `heatOff {state}`, `weatherChange {state, from}`; `value` — движение ценой со знаком (как `mv` образца),
+  > `points` — в пунктах (пункта нет — поля нет). Поля «Индикаторы»: «Пункт» (0 — шаг цены инструмента) и параметры
+  > §4 (крупная свеча 2,6 / 20 / 1,5; серия от 4 шагом 2; рывок 20 с / 0,9 / 1,5 / 15 с) — при снятых «порогах как у Den».
+  > Буфер цен: кольцо 60 с у ленты (`LiveFeed.priceAgo(ms, now)`, `priceHistoryMs`), запись на каждое обновление
+  > (Binance — сделки, OKX и Мосбиржа — обновления свечи); ролик — по пути формирования. Каталог: 15 записей `event`
+  > с полями данных (`SIGNAL_EVENT_IDS`); логические значения `newHigh` / `newLow` (add-scene-widgets) переименованы
+  > `atWindowHigh` / `atWindowLow` — id заняли события. Случай `chart-market.mjs`: 46 → 55 ((j1) чистый шаг — каждое
+  > событие ровно один раз, seq, фронты, пороги, без пункта; (j3) слой-ролик: закрытия на первой точке сетки после
+  > закрытия, крупная свеча и серия, рывок / максимум / тоннель, события состояний — в тех же точках, что `changes`;
+  > тот же `t` дважды, вразнобой, после draw и без draw — те же события; кольцо 32; (j4) живой режим по записанной
+  > ленте сделок: pumpUp один раз на 15-й секунде, движение ≈ +100 $; (j5) каталог).
 - [ ] 3.2 Проверка группы: `npm run plug:build chart`, `npm run plugins:check`, `npx tsc --noEmit`,
   `npx tsc --noEmit -p plugins-dev/tsconfig.json`, `cargo check`.
 
@@ -66,6 +100,28 @@
   выходе `while`; `apply` сбрасывает наложения изменённых слоёв; новые события — только с `seq` больше виденного
   (design Д1, Д4). Проверка: в случае — правило скрывает слой на 10 с; `while` меняет пресет и возвращает; `apply` с
   тем же слоем наложение держит; пересозданный слой не объявляет старые события.
+  > 2026-12-22 (этап 9a): сделано — 4.1–4.4 и 2.2. `plugins-dev/streamScene/reactions/`: `engine.ts` (чистый шаг
+  > `stepReactions({ reactions, state, signals, t, nowMs, shownBlocks })` → `{ state, fired, active }`; память —
+  > `EngineState`: по правилу фронт / выдержка / пауза / активность / гистерезис чисел, по слою виденный `seq`, время
+  > старта, последняя общая пауза и последний баннер), `parse.ts` (строгий разбор `reactions`, свойств персонажа и
+  > баннера; числа не строже сайта — вышедшее за пределы на границу), `text.ts` (`fillActionText`, `sceneBindOf`);
+  > `bind.ts` — `{scene.clock}` / `{scene.liveSec}` / `{scene.quietSec}`; `diff.ts` — `reactions` в ключах v2, отказ
+  > по негодным правилам, персонажу без карточки и лишним слоям. «Сцена» (`scene.ts`): источники правил и событий
+  > персонажа — в общий опрос (вызов `signals` по-прежнему один на слой за такт); шаг исполнителя до рисования;
+  > наложения (`Override`: видимость слоя / элемента, текст, пресет) с `sec`, снятием при выходе `while` и по
+  > приоритету на одну цель (`winners`); видимость элемента и эффекты — командой `instance.act` (`byEvent` →
+  > направление из данных события); пресет — `update({ style })` без пересоздания; неизвестная цель — пропуск с
+  > предупреждением раз в минуту; `apply` снимает наложения изменённых / удалённых слоёв, пересозданный слой —
+  > `resetSource`; `journal()` — записи `{ t, ruleId, data, actions }` до 2000 (часть 10.1). Слои «Персонаж» и
+  > «Баннер» — заглушки до 9b (принимаются, не рисуются). Случай `streamScene-reactions.mjs` — 34: (a) сценарии
+  > спеки и правила Д3 на поддельных сигналах, тот же ряд дважды — те же срабатывания, входная память не меняется;
+  > (b) разбор: всё, что допускает сайт, принятым как есть, пределы и негодное строение — 14 причин отказа;
+  > (c) тексты действий и подстановки сцены («03:00:00» на такте полуночи UTC при поясе 3); (d) собранная «Сцена»
+  > 0.2: плашка скрыта с такта события на 10 с (такты 2…301, затем снова), `while` меняет пресет через `update` и
+  > возвращает (create один), `apply` с тем же слоем держит наложение / изменённый снимает, пересозданный источник
+  > не объявляет старые события, эффект → `act` с направлением события, элемент через `act` (вход / выход), неизвестная
+  > цель — одно предупреждение за минуту, текст с `{scene.clock}` и действие «текст» с подстановками, опрос раз за
+  > такт. `streamScene.mjs` — 116 (пример с 14 слоями и 6 правилами принимается; отказы по негодным правилам).
 - [ ] 4.3 Действие «эффект» → `act` слоя (`dir: 'byEvent'` из данных); неизвестная цель — пропуск с предупреждением раз в
   минуту. Проверка: подставной слой получает `act` с направлением события.
 - [ ] 4.4 Встроенные подстановки сцены (design Д9; сам текст с подстановками — `add-scene-widgets` 6.3): `{scene.clock}`
@@ -82,6 +138,10 @@
   контекст в 0,1 / 1 / 3,3 / 3,6 с показа.
 - [ ] 5.2 Проверка группы: `npm run plugins:check`, `npx tsc --noEmit`, `npx tsc --noEmit -p plugins-dev/tsconfig.json`,
   `cargo check`.
+
+> Заметка (2026-12-22, `add-paper-trading`, только сведения — задачи не меняются): «20 с после слива — только срочные»
+> (поверх 5.1) и события демо-счёта как источник правил (3.1, 4.1) добавляет `add-paper-trading`; `metrics.paper`
+> идёт тем же путём, что 9.5 (`metrics.reaction`).
 
 ## 6. Звуки событий и приглушение
 

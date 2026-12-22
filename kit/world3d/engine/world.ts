@@ -12,18 +12,24 @@
 // ресурсы пересобираются; три потери за 10 минут — отказ с сообщением.
 //
 // Прозрачность (design «Прозрачность и пол»): холст с альфой, очистка — прозрачная, материалы мира —
-// с умноженной альфой (`premultipliedAlpha`), композитор (свечение, выход) альфу сохраняет. Фон
-// «Прозрачный» — туман растворяет до прозрачности (альфа), а не красит цветом тумана; пол — своей
+// с умноженной альфой (`premultipliedAlpha`), композитор (свечение, выход) альфу сохраняет. Пол — своей
 // непрозрачностью (`floor.opacity`), сетка и свечение под объектом — своей.
+//
+// Туман (design «Туман: растворять», `fog.fade`): «Растворять» (умолчание) — при любом фоне (цвет, пятно,
+// прозрачный) дальние объекты теряют непрозрачность (`FOG_FADE`: альфа × (1 − коэффициент тумана)), и сквозь
+// них виден фон хозяина или слои сцены ниже; выход композитора при этом выводит частичную альфу по цвету
+// покрытия (`output.ts`). «Цветом» — тривиальный туман three.js: дальние объекты красятся цветом тумана,
+// выход — формула `OutputPass`, вид и числа прежние.
 
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { cameraPose, dampTo, lookHeight } from '../camera-rig';
+import { fogModeOf } from '../normalize';
 import type { Vec3, World3DLightV1, World3DObjectV1, World3DV1 } from '../types';
+import { WorldOutputPass } from './output';
 import { OBJECT_TYPES, type WorldObject3d } from './registry';
 import { drawFloorTexture, glowTexture, textureCanvas } from './textures';
 
@@ -49,7 +55,9 @@ export type World3dRenderInput = {
 
 export type World3dImage = ImageBitmap | OffscreenCanvas | HTMLCanvasElement;
 
-export type World3dFrame = { ok: true; image: World3dImage; calls: number; triangles: number } | { ok: false; message: string };
+export type World3dFrame =
+	| { ok: true; image: World3dImage; calls: number; triangles: number; /** Живой режим: кадр скопирован про запас (показывается при потере контекста) — время копии, мс; копии не было — поля нет. */ copyMs?: number }
+	| { ok: false; message: string };
 
 export interface World3d {
 	/** Нарисовать кадр мира. Картинка принадлежит движку: рисовать сразу, не закрывать. */
@@ -65,6 +73,8 @@ export interface World3d {
 const FOLLOW_RATE = 1.0;
 const LOSS_WINDOW_MS = 10 * 60_000;
 const LOSS_LIMIT = 3;
+/** Живой режим: запасной кадр (на потерю контекста) обновляется не чаще раза в столько мс. */
+const COPY_EVERY_MS = 1_000;
 
 type Surface = {
 	canvas: OffscreenCanvas | HTMLCanvasElement;
@@ -130,6 +140,16 @@ export function createWorld3d(opts: { log: World3dLog }): World3d {
 	const glowMap = glowTexture();
 	const glowGeo = new THREE.PlaneGeometry(9, 9);
 	const glowMat = new THREE.MeshBasicMaterial({ map: glowMap, color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+	// Пятно — свет, а не покрытие: аддитивное смешивание three.js прибавляет и альфу (SRC_ALPHA, ONE / ONE, ONE),
+	// и пятно под живой свечью повышало бы прозрачность пола под ним — на светлом фоне выглядело тёмным. Здесь
+	// прибавляется только цвет, альфа пикселя остаётся альфой поверхностей под пятном.
+	glowMat.blending = THREE.CustomBlending;
+	glowMat.blendEquation = THREE.AddEquation;
+	glowMat.blendSrc = THREE.SrcAlphaFactor;
+	glowMat.blendDst = THREE.OneFactor;
+	glowMat.blendEquationAlpha = THREE.AddEquation;
+	glowMat.blendSrcAlpha = THREE.ZeroFactor;
+	glowMat.blendDstAlpha = THREE.OneFactor;
 	const glow = new THREE.Mesh(glowGeo, glowMat);
 	glow.rotation.x = -Math.PI / 2;
 	glow.position.y = 0.01;
@@ -140,6 +160,8 @@ export function createWorld3d(opts: { log: World3dLog }): World3d {
 	// Обработка кадра: цель композитора с MSAA, свечение, выход (тонмаппинг и sRGB).
 	let composer: EffectComposer | null = null;
 	let bloom: UnrealBloomPass | null = null;
+	/** Выход композитора: в режиме растворения выводит частичную альфу по цвету покрытия (`output.ts`). */
+	let output: WorldOutputPass | null = null;
 	let composerSamples = -1;
 	let bloomScale = 1;
 	let envTexture: THREE.Texture | null = null;
@@ -149,13 +171,31 @@ export function createWorld3d(opts: { log: World3dLog }): World3d {
 	const keys = { lights: '', floor: '', fog: '' };
 	let size = { w: 0, h: 0 };
 	let lastImage: ImageBitmap | null = null;
+	/**
+	 * Запасной кадр вне контекста WebGL — на случай потери контекста: карта из `transferToImageBitmap()` (и холст без
+	 * OffscreenCanvas) пустеет вместе с контекстом, а 2D-копия живёт. Только живой режим (`input.now`): в ролике
+	 * замороженный кадр чужого `t` был бы неверным кадром фильма — там честный отказ.
+	 */
+	let lastCopy: OffscreenCanvas | HTMLCanvasElement | null = null;
+	let copyCtx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null = null;
+	/** `input.now` последней копии, мс. */
+	let copyAt = -1;
 	let lost = false;
 	const losses: number[] = [];
 	let lastClock = 0;
 	let warnedAt = -Infinity;
 	let follow: { y: number; at: number } | null = null;
-	/** Фон прозрачный: туман гасит альфу (`FOG_FADE`). */
+	/** Туман «Растворять» (`fog.fade`, любой фон): гасит альфу (`FOG_FADE`), а не красит цветом тумана. */
 	let fogFade = false;
+	/**
+	 * Растворение включено (туман «Растворять» и виден): материалы с туманом — прозрачные, с обычным
+	 * смешиванием (умноженная альфа): сквозь полупрозрачную свечу видно пол за ней, а не фон хозяина.
+	 * Без смешивания пиксель свечи был бы «цвет × альфа» поверх чистого фона — на светлом фоне свеча
+	 * светлее затуманенного пола вокруг («светлые дыры»). Глубина пишется: свеча за свечой не просвечивает.
+	 */
+	let fading = false;
+	/** Прежняя непрозрачность материала — возвращается, когда растворение выключено. */
+	const wasTransparent = new Map<THREE.Material, boolean>();
 	const patched = new Set<THREE.Material>();
 
 	/** Материалы мира: умноженная альфа и туман по режиму фона (программа шейдера — своя на режим). */
@@ -167,13 +207,30 @@ export function createWorld3d(opts: { log: World3dLog }): World3d {
 				if (patched.has(m)) continue;
 				patched.add(m);
 				m.premultipliedAlpha = true;
-				m.onBeforeCompile = (shader) => {
+				// Правка шейдера объекта (например, билборд ореола пламени, add-chart-3d 4а.3) сохраняется: своя правка — после неё.
+				const before = m.onBeforeCompile.bind(m);
+				const keyBefore = m.customProgramCacheKey();
+				m.onBeforeCompile = (shader, renderer) => {
+					before(shader, renderer);
 					if (fogFade) shader.fragmentShader = shader.fragmentShader.replace('#include <fog_fragment>', FOG_FADE);
 				};
-				m.customProgramCacheKey = () => (fogFade ? 'w3d-fog-fade' : 'w3d');
+				m.customProgramCacheKey = () => (fogFade ? 'w3d-fog-fade' : 'w3d') + keyBefore;
 				m.needsUpdate = true;
+				// `fog` есть у материалов мешей, в базовом типе three.js его нет.
+				if ((m as { fog?: boolean }).fog) wasTransparent.set(m, m.transparent);
 			}
 		});
+		applyFading();
+	}
+
+	/** Растворение: материалы с туманом — прозрачные; выключено — прежняя непрозрачность. */
+	function applyFading() {
+		for (const [m, was] of wasTransparent) {
+			const want = fading ? true : was;
+			if (m.transparent === want) continue;
+			m.transparent = want;
+			m.needsUpdate = true;
+		}
 	}
 
 	const qualityOf = (w: World3DV1) => w.quality;
@@ -186,11 +243,25 @@ export function createWorld3d(opts: { log: World3dLog }): World3d {
 		composer.setPixelRatio(1);
 		composer.addPass(new RenderPass(scene, camera));
 		bloom = new UnrealBloomPass(new THREE.Vector2(Math.max(1, size.w), Math.max(1, size.h)), 0.6, 0.55, 0.8);
+		// Свет свечения — не покрытие: three.js складывает свечение с кадром и по цвету, и по альфе (ONE, ONE), и
+		// ореол вокруг яркой свечи получал бы альфу — считался бы покрытием: поверх прозрачного фона затемнял слой
+		// сцены ниже и подпадал под 2D-наложения слоя (`source-atop`). Здесь свечение добавляется только к цвету,
+		// альфа кадра остаётся альфой поверхностей. Для непрозрачного фона вид тот же.
+		const bloomBlend = bloom.blendMaterial;
+		bloomBlend.blending = THREE.CustomBlending;
+		bloomBlend.blendEquation = THREE.AddEquation;
+		bloomBlend.blendSrc = THREE.OneFactor;
+		bloomBlend.blendDst = THREE.OneFactor;
+		bloomBlend.blendEquationAlpha = THREE.AddEquation;
+		bloomBlend.blendSrcAlpha = THREE.ZeroFactor;
+		bloomBlend.blendDstAlpha = THREE.OneFactor;
+		bloomBlend.needsUpdate = true;
 		// Среднее и низкое качество — свечение в половину разрешения.
 		const setSize = bloom.setSize.bind(bloom);
 		bloom.setSize = (w: number, h: number) => setSize(Math.max(1, Math.round(w * bloomScale)), Math.max(1, Math.round(h * bloomScale)));
 		composer.addPass(bloom);
-		composer.addPass(new OutputPass());
+		output = new WorldOutputPass();
+		composer.addPass(output);
 		composer.setSize(Math.max(1, size.w), Math.max(1, size.h));
 		composerSamples = samples;
 	}
@@ -215,7 +286,7 @@ export function createWorld3d(opts: { log: World3dLog }): World3d {
 			if (losses.length >= LOSS_LIMIT) failed = '3D недоступен: контекст WebGL терялся трижды за 10 минут';
 			if (lastClock - warnedAt > 60_000 || warnedAt === -Infinity) {
 				warnedAt = lastClock;
-				log('warn', '3D: контекст WebGL потерян — показываю последний кадр, жду восстановления');
+				log('warn', lastCopy ? '3D: контекст WebGL потерян — показываю последний кадр, жду восстановления' : '3D: контекст WebGL потерян — жду восстановления');
 			}
 		});
 		canvas.addEventListener('webglcontextrestored', () => {
@@ -336,12 +407,18 @@ export function createWorld3d(opts: { log: World3dLog }): World3d {
 			objects.delete(id);
 		}
 
-		// Туман: прозрачный фон — растворяет до прозрачности; иначе — в цвет тумана, как у образца.
-		const fade = next.environment.background.kind === 'transparent';
+		// Туман: «Растворять» — при любом фоне гасит альфу (мир без поля — тоже); «Цветом» — в цвет тумана, как у образца.
+		const fade = fogModeOf(next.fog) === 'fade';
 		patchMaterials();
+		if (output) output.fade = fade;
 		if (fade !== fogFade) {
 			fogFade = fade;
 			for (const m of patched) m.needsUpdate = true;
+		}
+		const on = fade && next.fog.visible;
+		if (on !== fading) {
+			fading = on;
+			applyFading();
 		}
 	}
 
@@ -396,7 +473,8 @@ export function createWorld3d(opts: { log: World3dLog }): World3d {
 
 		camera.aspect = size.w > 0 && size.h > 0 ? size.w / size.h : 16 / 9;
 		const place = (fit: number) => {
-			const pose = cameraPose(cam, target, restY, input.time, { fit, lookY });
+			// «Шторм» рынка у объекта-цели — покачивание сильнее (`swayStorm`, add-chart-3d 6.2); 0 — поза прежняя.
+			const pose = cameraPose(cam, target, restY, input.time, { fit, lookY, storm: entry ? (entry.obj.swayStorm?.() ?? 0) : 0 });
 			camera.fov = pose.fov;
 			camera.position.set(...pose.position);
 			camera.lookAt(pose.look[0], pose.look[1], pose.look[2]);
@@ -443,24 +521,68 @@ export function createWorld3d(opts: { log: World3dLog }): World3d {
 		glowMat.opacity = next.floor.glow * at.amount;
 	}
 
+	/**
+	 * Запасной кадр (живой режим): 2D-копия того же размера вне контекста WebGL. Возвращает время копии, мс (для
+	 * стендов); `null` — часов нет либо 2D-контекст не создан (тогда копии нет). Копия восьмибитная с умноженной альфой:
+	 * свет свечения над прозрачными местами (цвет без альфы) в ней не сохраняется — для замороженного кадра неважно.
+	 */
+	function keepFrame(source: CanvasImageSource, w: number, h: number): number | null {
+		const t0 = typeof globalThis.performance?.now === 'function' ? globalThis.performance.now() : null;
+		if (!lastCopy || lastCopy.width !== w || lastCopy.height !== h) {
+			if (typeof OffscreenCanvas !== 'undefined') lastCopy = new OffscreenCanvas(w, h);
+			else if (typeof document !== 'undefined') {
+				lastCopy = document.createElement('canvas');
+				lastCopy.width = w;
+				lastCopy.height = h;
+			} else lastCopy = null;
+			copyCtx = (lastCopy?.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null) ?? null;
+		}
+		const ctx = copyCtx;
+		if (!lastCopy || !ctx) {
+			lastCopy = null;
+			copyCtx = null;
+			return null;
+		}
+		ctx.clearRect(0, 0, w, h);
+		ctx.drawImage(source, 0, 0);
+		return t0 === null ? null : globalThis.performance.now() - t0;
+	}
+
 	return {
 		render(input) {
 			if (disposed) return { ok: false, message: '3D: мир закрыт' };
 			if (input.now > 0) lastClock = input.now;
 			const s = ensureSurface();
 			if (failed || !s) return { ok: false, message: failed ?? '3D недоступен' };
-			if (lost) return lastImage ? { ok: true, image: lastImage, calls: 0, triangles: 0 } : { ok: false, message: '3D: контекст WebGL потерян — восстанавливается' };
+			if (lost) {
+				// Пока контекст потерян — запасная копия того же размера (старый кадр на новый размер не растягивается);
+				// копии нет (ролик, потеря до первой копии) — честный отказ.
+				const fw = Math.max(1, Math.round(input.width));
+				const fh = Math.max(1, Math.round(input.height));
+				if (lastCopy && lastCopy.width === fw && lastCopy.height === fh) return { ok: true, image: lastCopy, calls: 0, triangles: 0 };
+				return { ok: false, message: '3D: контекст WebGL потерян — восстанавливается' };
+			}
 			const w = Math.max(1, Math.round(input.width));
 			const h = Math.max(1, Math.round(input.height));
+			let changed = false;
 			if (w !== size.w || h !== size.h) {
 				size = { w, h };
 				s.renderer.setSize(w, h, false);
 				composer?.setSize(w, h);
+				changed = true;
 			}
 			if (input.world !== world) {
 				world = input.world;
 				applyWorld(world, s);
-			} else if (envDirty || composerSamples < 0) applyWorld(world, s);
+				changed = true;
+			} else if (envDirty || composerSamples < 0) {
+				applyWorld(world, s);
+				changed = true;
+			}
+			// Живой режим: запасной кадр — первый, после смены мира или размера и дальше не чаще раза в COPY_EVERY_MS.
+			const live = input.now > 0 && Number.isFinite(input.now);
+			const copy = live && (!lastCopy || lastCopy.width !== w || lastCopy.height !== h || changed || input.now < copyAt || input.now - copyAt >= COPY_EVERY_MS);
+			if (copy) copyAt = input.now;
 
 			for (const [id, entry] of objects) entry.obj.frame(input.models[id]);
 			setCamera(world, input);
@@ -474,9 +596,11 @@ export function createWorld3d(opts: { log: World3dLog }): World3d {
 				const image = s.canvas.transferToImageBitmap();
 				lastImage?.close();
 				lastImage = image;
-				return { ok: true, image, calls, triangles };
+				const copyMs = copy ? keepFrame(image, w, h) : null;
+				return { ok: true, image, calls, triangles, ...(copy && copyMs !== null ? { copyMs } : {}) };
 			}
-			return { ok: true, image: s.canvas, calls, triangles };
+			const copyMs = copy ? keepFrame(s.canvas, w, h) : null;
+			return { ok: true, image: s.canvas, calls, triangles, ...(copy && copyMs !== null ? { copyMs } : {}) };
 		},
 		project(objectId, local) {
 			if (!size.w) return null;
@@ -509,6 +633,7 @@ export function createWorld3d(opts: { log: World3dLog }): World3d {
 			disposed = true;
 			for (const entry of objects.values()) entry.obj.dispose();
 			patched.clear();
+			wasTransparent.clear();
 			objects.clear();
 			for (const child of [...lightGroup.children]) (child as THREE.Light).dispose?.();
 			floorGeo.dispose();
@@ -521,6 +646,8 @@ export function createWorld3d(opts: { log: World3dLog }): World3d {
 			composer?.dispose();
 			lastImage?.close();
 			lastImage = null;
+			lastCopy = null;
+			copyCtx = null;
 			if (surface) {
 				surface.renderer.dispose();
 				surface.renderer.forceContextLoss();

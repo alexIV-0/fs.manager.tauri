@@ -552,7 +552,8 @@ export default async function chartCase(t) {
 		const ids = styleFields.map((f) => f.id);
 		expectEqual(`${where}: стиль — id без повторов`, new Set(ids).size, ids.length);
 		expectEqual(`${where}: стиль — группы покрывают все поля по разу`, styleGroups.flatMap((g) => g.fields), ids);
-		expectEqual(`${where}: стиль — группы (разделы владельца)`, styleGroups.map((g) => g.id), ['background', 'scales', 'title', 'caption', 'view']);
+		// «Индикаторы» (add-scene-widgets 3.3, add-chart-3d 6.1) — сразу после «Вида».
+		expectEqual(`${where}: стиль — группы (разделы владельца)`, styleGroups.map((g) => g.id), ['background', 'scales', 'title', 'caption', 'view', 'indicators']);
 		const kinds = ['color', 'font', 'slider', 'select', 'segmented', 'checkbox', 'number', 'text'];
 		expectEqual(`${where}: стиль — только виды полей нод`, styleFields.filter((f) => !kinds.includes(f.kind)).map((f) => f.id), []);
 		expectEqual(`${where}: стиль — у каждого поля умолчание`, styleFields.filter((f) => !('default' in f)).map((f) => f.id), []);
@@ -2083,7 +2084,8 @@ export default async function chartCase(t) {
 			[true, true],
 		);
 		const sizeField = chart.styleFields.find((f) => f.id === 'climberSize');
-		expectEqual(`${where}: поле «Размер альпиниста» — 50–400 %, 100 по умолчанию, только у гор с альпинистом`, [sizeField.min, sizeField.max, sizeField.default, JSON.stringify(sizeField.showIf)], [50, 400, 100, JSON.stringify({ all: [{ param: 'kind', in: ['mountains'] }, { param: 'climber', in: [true] }] })]);
+		// С add-chart-3d 4а.3 «Вид графика» виден и в 3D, поэтому поля видов без объёмной версии (горы — до 4а.4) — только плоский вид (`kindFlat`).
+		expectEqual(`${where}: поле «Размер альпиниста» — 50–400 %, 100 по умолчанию, только в плоском виде у гор с альпинистом`, [sizeField.min, sizeField.max, sizeField.default, JSON.stringify(sizeField.showIf)], [50, 400, 100, JSON.stringify({ all: [{ all: [{ param: 'view', in: ['2d'] }, { param: 'kind', in: ['mountains'] }] }, { param: 'climber', in: [true] }] })]);
 		const walk = (t) => drawCalls(mountains, t).filter((c) => c[0] === 'lineTo').slice(-8);
 		expectEqual(`${where}: альпинист шагает — ноги в разных кадрах разные, кадр повторяется`, [JSON.stringify(walk(31)) !== JSON.stringify(walk(31.1)), repeatable(mountains)], [true, true]);
 

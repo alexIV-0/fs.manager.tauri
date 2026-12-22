@@ -1,0 +1,109 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>scene badge stand</title>
+<script type="module">
+// Стенд плашек (add-scene-widgets 7.4): «Сцена» 0.2 + «График» 0.2 в настоящем браузере с настоящим хозяином
+// (сеть браузера, WebSocket Binance, шрифты без файлов — запасные). Пример сцены v2 (1.2): скрытый график-источник,
+// видимый график, 8 плашек, текст с подстановками; BTCUSDT 1m вживую. Каждый кадр записывает тексты плашек и
+// тексты ярлыка цены графика (перехват fillText: контекст кадра сцены — плашки и текст, контекст слоя — график),
+// время кадра и данные источников. Числа, без картинок.
+const q = new URLSearchParams(location.search);
+const SECONDS = Number(q.get('seconds') || 120);
+// `source=chart` — плашки и текст берут данные у видимого графика (тот же слой, что рисует ярлык цены); иначе — как в примере (скрытый источник).
+const SOURCE = q.get('source') || '';
+const FPS = 30;
+const log = [];
+const note = (level, text) => log.push([level, text, Date.now()]);
+window.__stand = (async () => {
+	const example = await (await fetch('/example.json')).json();
+	if (SOURCE) for (const l of example.layers) if (l.type === 'badge') l.props.source = SOURCE; else if (l.type === 'text' && l.props.bind) l.props.bind.source = SOURCE;
+	const sceneMod = await import('/b/streamScene@0.2/scene.js');
+	const chartMod = await import('/b/chart@0.2/layer.js');
+	const enStyle = chartMod.presets.find((p) => p.style.view !== '3d' && p.style.kind === 'candles') ?? chartMod;
+	const cardId = example.layers.find((l) => l.type === 'plugin').props.style.cardId;
+	const style = chartMod.normalizeStyle({ ...(enStyle.style ?? chartMod.defaultStyle), lang: 'en', titleShowChange: true });
+	const canvas = new OffscreenCanvas(example.canvas.width, example.canvas.height);
+	const mainCtx = canvas.getContext('2d');
+	const controller = new AbortController();
+	const fetchOf = async (url, init) => {
+		const r = await fetch(url, init);
+		return { ok: r.ok, status: r.status, text: () => r.text() };
+	};
+	const host = {
+		fps: FPS,
+		audioSink: false,
+		media: async () => null,
+		audio: async () => [],
+		loadFonts: async (ref) => ({ families: [ref.family], failed: [] }),
+		fetch: fetchOf,
+		layer: (id, line) => import(`/b/${id}@${line}/layer.js`),
+		layerPart: (id, line, name) => import(`/b/${id}@${line}/${name}.part.js`),
+		layerEnv: () => ({ host: 'site', live: true, fetch: fetchOf, openSocket: (url) => new WebSocket(url), log: note, signal: controller.signal }),
+		log: note,
+	};
+	// Перехват fillText: контекст кадра сцены — плашки и текст, прочие — слои плагинов (ярлык цены графика).
+	let buffer = [];
+	let outFonts = {};
+	const record = (proto) => {
+		const orig = proto.fillText;
+		proto.fillText = function (text, x, y, maxWidth) {
+			buffer.push({ ctx: this === mainCtx ? 'scene' : 'layer', text: String(text), font: this.font, fill: this.fillStyle });
+			return orig.call(this, text, x, y, maxWidth);
+		};
+	};
+	record(CanvasRenderingContext2D.prototype);
+	record(OffscreenCanvasRenderingContext2D.prototype);
+	const t0 = performance.now();
+	const scene = await sceneMod.default({ canvas, scene: example, cards: { [cardId]: { title: 'Стиль графика', values: { style: JSON.stringify(style) } } }, host });
+	const ready = await scene.ready();
+	const readyMs = performance.now() - t0;
+	const frames = [];
+	let n = 0;
+	let last = 0;
+	const start = Date.now();
+	// Цена плашки — крупное число цифровым шрифтом (в Chrome `bold 64px`); цена ярлыка графика — последнее число слоя
+	// полужирным (600) шрифтом: `drawLastPrice` рисует после шкалы, тем же кеглем, что подписи шкалы.
+	const NUM = /^[−-]?\d[\d\s ,.]*\d$/;
+	const priceOf = (list, weight) => list.filter((t) => NUM.test(t.text) && t.font.startsWith(weight)).at(-1)?.text ?? null;
+	await new Promise((resolve) => {
+		const loop = async () => {
+			const now = Date.now();
+			if (now - last >= 1000 / FPS - 2) {
+				last = now;
+				buffer = [];
+				const a = performance.now();
+				const errors = await scene.renderFrame(n, now);
+				const ms = performance.now() - a;
+				const texts = buffer;
+				buffer = [];
+				const badge = texts.filter((t) => t.ctx === 'scene');
+				const layer = texts.filter((t) => t.ctx === 'layer');
+				if (n === 200) { outFonts = {}; for (const t of texts) (outFonts[t.ctx] ??= new Set()).add(t.font + ' :: ' + t.text); }
+				frames.push({ n, t: Math.round((n / FPS) * 1000) / 1000, wall: now - start, ms: Math.round(ms * 100) / 100, badge: badge.map((t) => t.text), tag: layer.map((t) => t.text), badgePrice: priceOf(badge, 'bold 64px'), tagPrice: priceOf(layer, '600'), errors, signals: n % 300 === 0 ? JSON.parse(JSON.stringify(scene.signals?.() ?? {})) : undefined });
+				n++;
+			}
+			// Не rAF: в Chrome без окна он не всегда идёт — такт таймером.
+			if (Date.now() - start < SECONDS * 1000) setTimeout(loop, Math.max(0, 1000 / FPS - (Date.now() - now)));
+			else resolve();
+		};
+		setTimeout(loop, 0);
+	});
+	// Пиксельная проверка, что плашки реально нарисованы: непрозрачных пикселей в рамках плашек и средняя яркость.
+	const boxes = {};
+	for (const l of example.layers) {
+		if (l.type !== 'badge' && l.type !== 'text') continue;
+		const d = canvas.getContext('2d').getImageData(Math.max(0, l.x), Math.max(0, l.y), Math.min(l.w, 1920 - l.x), Math.min(l.h, 1080 - l.y)).data;
+		// Яркие пиксели (светлее 70) — знак, что в рамке нарисован текст или графика.
+		let bright = 0;
+		let sum = 0;
+		for (let i = 0; i < d.length; i += 4) {
+			const lum = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+			if (lum > 70) { bright++; sum += lum; }
+		}
+		boxes[l.id] = { brightPct: Math.round((bright / (d.length / 4)) * 1000) / 10, lum: bright ? Math.round(sum / bright) : null };
+	}
+	scene.dispose();
+	controller.abort();
+	return { fonts: Object.fromEntries(Object.entries(outFonts).map(([k, v]) => [k, [...v]])), seconds: SECONDS, source: SOURCE || 'chart-source (как в примере)', frames: frames.length, readyMs: Math.round(readyMs), ready, framesSample: frames.filter((_, i) => i % 150 === 0), frames, boxes, log: log.filter((l) => !l[1].includes('24 ч')).slice(0, 40), logCount: log.length, gpu: (() => { const c = document.createElement('canvas'); const g = c.getContext('webgl2'); if (!g) return 'none'; const e = g.getExtension('WEBGL_debug_renderer_info'); return e ? g.getParameter(e.UNMASKED_RENDERER_WEBGL) : g.getParameter(g.RENDERER); })() };
+})().catch((e) => ({ error: String(e?.stack ?? e) }));
+</script>

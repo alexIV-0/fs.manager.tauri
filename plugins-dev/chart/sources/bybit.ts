@@ -7,7 +7,9 @@
 //     поэтому окно ровно 1000 интервалов; ошибки — retCode ≠ 0 при ответе 200;
 //   поток — wss://stream.bybit.com/v5/public/spot, темы kline.<код>.<символ> (главная; `timestamp` —
 //     время последней учтённой сделки) и publicTrade.<символ> (сделки: data — список с p, v, T),
-//     одна подписка на обе; пинг раз в 20 с.
+//     одна подписка на обе; пинг раз в 20 с;
+//   открытие 24 ч — /v5/market/tickers?category=spot&symbol=…: `prevPrice24h`, `time` ответа (форма
+//     проверена 2026-12-22; add-chart-title-layout, живой режим).
 
 import type { LayerEnv } from '../../../kit/plugin/contract';
 import { inOrder } from '../intervals';
@@ -61,6 +63,16 @@ async function activity(env: LayerEnv): Promise<ActivityMap> {
 	return map;
 }
 
+/** Цена сутки назад одной пары (`market/tickers`, `prevPrice24h`) и время ответа биржи (`time`). */
+async function ticker24h(symbol: string, env: LayerEnv): Promise<{ open24h: number; at: number } | null> {
+	const body = await getJson(REF, `${API}/market/tickers?category=spot&symbol=${encodeURIComponent(symbol)}`, env);
+	const result = resultOf(body, 'открытие 24 ч');
+	const row = Array.isArray(result.list) ? result.list.find((x) => isRecord(x) && x.symbol === symbol) : null;
+	const open24h = row ? num(row.prevPrice24h) : NaN;
+	const at = isRecord(body) ? num(body.time) : NaN;
+	return Number.isFinite(open24h) && open24h > 0 ? { open24h, at: Number.isFinite(at) ? at : 0 } : null;
+}
+
 function parseRows(rows: unknown): Candle[] {
 	const out: Candle[] = [];
 	if (!Array.isArray(rows)) return out;
@@ -81,6 +93,7 @@ export const bybit: ChartSource = {
 	roundTheClock: true,
 	pollMs: 5_000,
 	nameOf: (symbol) => joinedPairName(symbol),
+	ticker24h,
 	groups: async () => CRYPTO_GROUPS,
 	async instruments(group, env) {
 		needSpotGroup(REF, group);

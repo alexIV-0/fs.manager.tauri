@@ -1,0 +1,803 @@
+{
+  "version": 2,
+  "canvas": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30
+  },
+  "layers": [
+    {
+      "id": "chart-source",
+      "type": "plugin",
+      "name": "График-источник",
+      "x": 0,
+      "y": 0,
+      "w": 1920,
+      "h": 1080,
+      "opacity": 1,
+      "visible": false,
+      "props": {
+        "plugin": {
+          "id": "chart",
+          "line": "0.2"
+        },
+        "instrument": {
+          "source": "binance",
+          "group": "spot",
+          "symbol": "BTCUSDT",
+          "interval": "1m",
+          "title": "BTC / USDT",
+          "tick": 0.01
+        },
+        "utcOffset": 0,
+        "style": {
+          "cardId": "c3a1d7e9-2f4b-4a6c-8e0d-5b7f9a1c3e33"
+        },
+        "mode": "live"
+      }
+    },
+    {
+      "id": "chart",
+      "type": "plugin",
+      "name": "График",
+      "x": 620,
+      "y": 120,
+      "w": 1240,
+      "h": 760,
+      "opacity": 1,
+      "visible": true,
+      "props": {
+        "plugin": {
+          "id": "chart",
+          "line": "0.2"
+        },
+        "instrument": {
+          "source": "binance",
+          "group": "spot",
+          "symbol": "BTCUSDT",
+          "interval": "1m",
+          "title": "BTC / USDT",
+          "tick": 0.01
+        },
+        "utcOffset": 0,
+        "style": {
+          "cardId": "c3a1d7e9-2f4b-4a6c-8e0d-5b7f9a1c3e33"
+        },
+        "mode": "live"
+      }
+    },
+    {
+      "id": "badge-pair",
+      "type": "badge",
+      "name": "Пара",
+      "x": 60,
+      "y": 40,
+      "w": 360,
+      "h": 110,
+      "opacity": 1,
+      "visible": true,
+      "props": {
+        "kind": "pair",
+        "source": "chart-source",
+        "lang": "en",
+        "font": {
+          "ref": {
+            "kind": "site-font",
+            "family": "Inter Tight"
+          },
+          "family": "Inter Tight"
+        },
+        "colors": {
+          "text": "#EEF2F6",
+          "muted": "#7D8796",
+          "up": "#22E3A1",
+          "down": "#FF4D61",
+          "hot": "#FF6B3D",
+          "cold": "#5CC8FF",
+          "warn": "#FFC24B",
+          "panel": "#0B0F14",
+          "border": "#1F2630"
+        },
+        "panel": null,
+        "align": "left",
+        "animate": true
+      }
+    },
+    {
+      "id": "badge-price",
+      "type": "badge",
+      "name": "Цена",
+      "x": 60,
+      "y": 160,
+      "w": 420,
+      "h": 110,
+      "opacity": 1,
+      "visible": true,
+      "props": {
+        "kind": "price",
+        "source": "chart-source",
+        "lang": "en",
+        "font": {
+          "ref": {
+            "kind": "site-font",
+            "family": "Inter Tight"
+          },
+          "family": "Inter Tight"
+        },
+        "colors": {
+          "text": "#EEF2F6",
+          "muted": "#7D8796",
+          "up": "#22E3A1",
+          "down": "#FF4D61",
+          "hot": "#FF6B3D",
+          "cold": "#5CC8FF",
+          "warn": "#FFC24B",
+          "panel": "#0B0F14",
+          "border": "#1F2630"
+        },
+        "panel": null,
+        "align": "left",
+        "animate": true,
+        "numberFont": {
+          "ref": {
+            "kind": "site-font",
+            "family": "JetBrains Mono"
+          },
+          "family": "JetBrains Mono"
+        }
+      }
+    },
+    {
+      "id": "badge-change",
+      "type": "badge",
+      "name": "Изменение за 24 ч",
+      "x": 60,
+      "y": 280,
+      "w": 360,
+      "h": 70,
+      "opacity": 1,
+      "visible": true,
+      "props": {
+        "kind": "change",
+        "source": "chart-source",
+        "lang": "en",
+        "font": {
+          "ref": {
+            "kind": "site-font",
+            "family": "Inter Tight"
+          },
+          "family": "Inter Tight"
+        },
+        "colors": {
+          "text": "#EEF2F6",
+          "muted": "#7D8796",
+          "up": "#22E3A1",
+          "down": "#FF4D61",
+          "hot": "#FF6B3D",
+          "cold": "#5CC8FF",
+          "warn": "#FFC24B",
+          "panel": "#0B0F14",
+          "border": "#1F2630"
+        },
+        "panel": null,
+        "align": "left",
+        "animate": true,
+        "numberFont": {
+          "ref": {
+            "kind": "site-font",
+            "family": "JetBrains Mono"
+          },
+          "family": "JetBrains Mono"
+        }
+      }
+    },
+    {
+      "id": "badge-trend",
+      "type": "badge",
+      "name": "Тренд",
+      "x": 60,
+      "y": 360,
+      "w": 380,
+      "h": 90,
+      "opacity": 1,
+      "visible": true,
+      "props": {
+        "kind": "trend",
+        "source": "chart-source",
+        "lang": "en",
+        "font": {
+          "ref": {
+            "kind": "site-font",
+            "family": "Inter Tight"
+          },
+          "family": "Inter Tight"
+        },
+        "colors": {
+          "text": "#EEF2F6",
+          "muted": "#7D8796",
+          "up": "#22E3A1",
+          "down": "#FF4D61",
+          "hot": "#FF6B3D",
+          "cold": "#5CC8FF",
+          "warn": "#FFC24B",
+          "panel": "#0B0F14",
+          "border": "#1F2630"
+        },
+        "panel": null,
+        "align": "left",
+        "animate": true
+      }
+    },
+    {
+      "id": "badge-heat",
+      "type": "badge",
+      "name": "Накал рынка",
+      "x": 60,
+      "y": 460,
+      "w": 420,
+      "h": 120,
+      "opacity": 1,
+      "visible": true,
+      "props": {
+        "kind": "heat",
+        "source": "chart-source",
+        "lang": "en",
+        "font": {
+          "ref": {
+            "kind": "site-font",
+            "family": "Inter Tight"
+          },
+          "family": "Inter Tight"
+        },
+        "colors": {
+          "text": "#EEF2F6",
+          "muted": "#7D8796",
+          "up": "#22E3A1",
+          "down": "#FF4D61",
+          "hot": "#FF6B3D",
+          "cold": "#5CC8FF",
+          "warn": "#FFC24B",
+          "panel": "#0B0F14",
+          "border": "#1F2630"
+        },
+        "panel": null,
+        "align": "left",
+        "animate": true
+      }
+    },
+    {
+      "id": "badge-weather",
+      "type": "badge",
+      "name": "Погода",
+      "x": 60,
+      "y": 600,
+      "w": 380,
+      "h": 90,
+      "opacity": 1,
+      "visible": true,
+      "props": {
+        "kind": "weather",
+        "source": "chart-source",
+        "lang": "en",
+        "font": {
+          "ref": {
+            "kind": "site-font",
+            "family": "Inter Tight"
+          },
+          "family": "Inter Tight"
+        },
+        "colors": {
+          "text": "#EEF2F6",
+          "muted": "#7D8796",
+          "up": "#22E3A1",
+          "down": "#FF4D61",
+          "hot": "#FF6B3D",
+          "cold": "#5CC8FF",
+          "warn": "#FFC24B",
+          "panel": "#0B0F14",
+          "border": "#1F2630"
+        },
+        "panel": null,
+        "align": "left",
+        "animate": true
+      }
+    },
+    {
+      "id": "badge-live",
+      "type": "badge",
+      "name": "LIVE",
+      "x": 1560,
+      "y": 40,
+      "w": 300,
+      "h": 60,
+      "opacity": 1,
+      "visible": true,
+      "props": {
+        "kind": "live",
+        "source": "chart-source",
+        "lang": "en",
+        "font": {
+          "ref": {
+            "kind": "site-font",
+            "family": "Inter Tight"
+          },
+          "family": "Inter Tight"
+        },
+        "colors": {
+          "text": "#EEF2F6",
+          "muted": "#7D8796",
+          "up": "#22E3A1",
+          "down": "#FF4D61",
+          "hot": "#FF6B3D",
+          "cold": "#5CC8FF",
+          "warn": "#FFC24B",
+          "panel": "#0B0F14",
+          "border": "#1F2630"
+        },
+        "panel": null,
+        "align": "right",
+        "animate": true,
+        "numberFont": {
+          "ref": {
+            "kind": "site-font",
+            "family": "JetBrains Mono"
+          },
+          "family": "JetBrains Mono"
+        },
+        "utcOffset": 0
+      }
+    },
+    {
+      "id": "badge-countdown",
+      "type": "badge",
+      "name": "До закрытия свечи",
+      "x": 1540,
+      "y": 120,
+      "w": 320,
+      "h": 60,
+      "opacity": 1,
+      "visible": true,
+      "props": {
+        "kind": "countdown",
+        "source": "chart-source",
+        "lang": "en",
+        "font": {
+          "ref": {
+            "kind": "site-font",
+            "family": "Inter Tight"
+          },
+          "family": "Inter Tight"
+        },
+        "colors": {
+          "text": "#EEF2F6",
+          "muted": "#7D8796",
+          "up": "#22E3A1",
+          "down": "#FF4D61",
+          "hot": "#FF6B3D",
+          "cold": "#5CC8FF",
+          "warn": "#FFC24B",
+          "panel": "#0B0F14",
+          "border": "#1F2630"
+        },
+        "panel": null,
+        "align": "right",
+        "animate": true,
+        "numberFont": {
+          "ref": {
+            "kind": "site-font",
+            "family": "JetBrains Mono"
+          },
+          "family": "JetBrains Mono"
+        }
+      }
+    },
+    {
+      "id": "ticker-text",
+      "type": "text",
+      "name": "Строка с подстановками",
+      "x": 60,
+      "y": 740,
+      "w": 520,
+      "h": 140,
+      "opacity": 1,
+      "visible": true,
+      "props": {
+        "text": "BTC {price} · RSI {rsi}",
+        "bind": {
+          "source": "chart-source",
+          "lang": "en"
+        },
+        "font": {
+          "ref": {
+            "kind": "site-font",
+            "family": "JetBrains Mono"
+          },
+          "family": "JetBrains Mono"
+        },
+        "size": 44,
+        "color": "#EEF2F6",
+        "align": "left",
+        "outline": null,
+        "shadow": null
+      }
+    },
+    {
+      "id": "music",
+      "type": "audio",
+      "name": "Музыка",
+      "x": 0,
+      "y": 0,
+      "w": 0,
+      "h": 0,
+      "opacity": 1,
+      "visible": true,
+      "props": {
+        "src": {
+          "kind": "library-card",
+          "cardId": "music-lofi",
+          "field": "tracks"
+        },
+        "volume": 0.35,
+        "onlyWhenNoVideoAudio": false
+      }
+    },
+    {
+      "id": "den",
+      "type": "character",
+      "name": "Ведущий",
+      "x": 0,
+      "y": 520,
+      "w": 760,
+      "h": 560,
+      "opacity": 1,
+      "visible": true,
+      "props": {
+        "card": {
+          "cardId": "den-classic"
+        },
+        "states": [
+          "idle",
+          "bored",
+          "watch",
+          "sleepy",
+          "tense1",
+          "tense2",
+          "think",
+          "entry",
+          "winning",
+          "tp",
+          "sl",
+          "shock",
+          "rare",
+          "rare_seated",
+          "rare_out",
+          "away",
+          "rare_in",
+          "rare_in_big"
+        ],
+        "base": "idle",
+        "volume": 1,
+        "feather": {
+          "top": 0,
+          "bottom": 0.22
+        }
+      }
+    },
+    {
+      "id": "banner",
+      "type": "banner",
+      "name": "Баннер",
+      "x": 360,
+      "y": 60,
+      "w": 1200,
+      "h": 260,
+      "opacity": 1,
+      "visible": true,
+      "props": {
+        "font": {
+          "ref": {
+            "kind": "site-font",
+            "family": "Anton"
+          },
+          "family": "Anton"
+        },
+        "titleSize": 118,
+        "subtitleSize": 34,
+        "glow": true,
+        "uppercaseSubtitle": true,
+        "enterSec": 0.35
+      }
+    }
+  ],
+  "fonts": [
+    {
+      "kind": "site-font",
+      "family": "Inter Tight"
+    },
+    {
+      "kind": "site-font",
+      "family": "JetBrains Mono"
+    },
+    {
+      "kind": "site-font",
+      "family": "Anton"
+    }
+  ],
+  "reactions": {
+    "warmupSec": 8,
+    "globalCooldownSec": 0,
+    "sfxVolume": 0.55,
+    "banners": {
+      "max": 5,
+      "showSec": 3.3,
+      "gapSec": 0.65
+    },
+    "utcOffset": 3,
+    "lang": "en",
+    "rules": [
+      {
+        "id": "den-candle-close",
+        "name": "Den · Закрытие свечи",
+        "enabled": true,
+        "when": {
+          "layer": "chart-source",
+          "signal": "candleClose",
+          "cond": {
+            "op": "event"
+          }
+        },
+        "mode": "once",
+        "cooldownSec": 0,
+        "priority": 50,
+        "urgent": false,
+        "actions": [
+          {
+            "type": "sound",
+            "src": {
+              "kind": "library-card",
+              "cardId": "event-sounds",
+              "field": "candle_close"
+            },
+            "volume": 0.33
+          }
+        ]
+      },
+      {
+        "id": "den-big-candle-up",
+        "name": "Den · Крупная свеча ↑",
+        "enabled": true,
+        "when": {
+          "layer": "chart-source",
+          "signal": "bigCandle",
+          "cond": {
+            "op": "event",
+            "match": {
+              "dir": "up"
+            }
+          }
+        },
+        "mode": "once",
+        "cooldownSec": 0,
+        "priority": 50,
+        "urgent": false,
+        "actions": [
+          {
+            "type": "banner",
+            "title": "MONSTER GREEN CANDLE",
+            "subtitle": "{value} in a candle",
+            "color": "byDir"
+          },
+          {
+            "type": "sound",
+            "src": {
+              "kind": "library-card",
+              "cardId": "event-sounds",
+              "field": "big_candle_up"
+            },
+            "volume": 1
+          },
+          {
+            "type": "effect",
+            "layer": "chart",
+            "effect": "flash",
+            "dir": "byEvent"
+          },
+          {
+            "type": "effect",
+            "layer": "chart",
+            "effect": "shockwave",
+            "dir": "byEvent"
+          },
+          {
+            "type": "effect",
+            "layer": "chart",
+            "effect": "particles",
+            "dir": "byEvent"
+          },
+          {
+            "type": "effect",
+            "layer": "chart",
+            "effect": "cameraKick",
+            "strength": 0.5
+          },
+          {
+            "type": "character",
+            "layer": "den",
+            "state": "think"
+          }
+        ]
+      },
+      {
+        "id": "den-pump-up",
+        "name": "Den · Рывок ↑",
+        "enabled": true,
+        "when": {
+          "layer": "chart-source",
+          "signal": "pumpUp",
+          "cond": {
+            "op": "event"
+          }
+        },
+        "mode": "once",
+        "cooldownSec": 60,
+        "priority": 50,
+        "urgent": false,
+        "actions": [
+          {
+            "type": "banner",
+            "title": "BULL RUN!",
+            "subtitle": "{value} in 20 seconds",
+            "color": "byDir"
+          },
+          {
+            "type": "sound",
+            "src": {
+              "kind": "library-card",
+              "cardId": "event-sounds",
+              "field": "pump"
+            },
+            "volume": 1
+          },
+          {
+            "type": "effect",
+            "layer": "chart",
+            "effect": "flash",
+            "dir": "up"
+          },
+          {
+            "type": "effect",
+            "layer": "chart",
+            "effect": "shockwave",
+            "dir": "up"
+          },
+          {
+            "type": "effect",
+            "layer": "chart",
+            "effect": "particles",
+            "dir": "up"
+          },
+          {
+            "type": "effect",
+            "layer": "chart",
+            "effect": "cameraKick",
+            "strength": 1.0
+          },
+          {
+            "type": "character",
+            "layer": "den",
+            "state": "think"
+          }
+        ]
+      },
+      {
+        "id": "den-pump-down",
+        "name": "Den · Рывок ↓",
+        "enabled": true,
+        "when": {
+          "layer": "chart-source",
+          "signal": "pumpDown",
+          "cond": {
+            "op": "event"
+          }
+        },
+        "mode": "once",
+        "cooldownSec": 60,
+        "priority": 50,
+        "urgent": false,
+        "actions": [
+          {
+            "type": "banner",
+            "title": "SELL-OFF!",
+            "subtitle": "{value} in 20 seconds",
+            "color": "byDir"
+          },
+          {
+            "type": "sound",
+            "src": {
+              "kind": "library-card",
+              "cardId": "event-sounds",
+              "field": "dump"
+            },
+            "volume": 1
+          },
+          {
+            "type": "effect",
+            "layer": "chart",
+            "effect": "flash",
+            "dir": "down"
+          },
+          {
+            "type": "effect",
+            "layer": "chart",
+            "effect": "shockwave",
+            "dir": "down"
+          },
+          {
+            "type": "effect",
+            "layer": "chart",
+            "effect": "particles",
+            "dir": "down"
+          },
+          {
+            "type": "effect",
+            "layer": "chart",
+            "effect": "cameraKick",
+            "strength": 1.0
+          },
+          {
+            "type": "character",
+            "layer": "den",
+            "state": "think"
+          }
+        ]
+      },
+      {
+        "id": "den-market-closed",
+        "name": "Den · Рынок закрыт",
+        "enabled": true,
+        "when": {
+          "layer": "chart-source",
+          "signal": "marketOpen",
+          "cond": {
+            "op": "state",
+            "equals": "false"
+          }
+        },
+        "mode": "while",
+        "cooldownSec": 0,
+        "priority": 50,
+        "urgent": false,
+        "actions": [
+          {
+            "type": "character",
+            "layer": "den",
+            "state": "sleepy"
+          }
+        ]
+      },
+      {
+        "id": "den-quiet",
+        "name": "Den · Тишина",
+        "enabled": true,
+        "when": {
+          "scene": "quietSec",
+          "cond": {
+            "op": "gte",
+            "value": 90
+          }
+        },
+        "mode": "while",
+        "cooldownSec": 0,
+        "priority": 50,
+        "urgent": false,
+        "actions": [
+          {
+            "type": "character",
+            "layer": "den",
+            "state": "bored"
+          }
+        ]
+      }
+    ]
+  }
+}

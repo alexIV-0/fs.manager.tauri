@@ -21,8 +21,8 @@ export interface PluginManifestInfo {
 	/** 1 — старый формат (точка входа из `main`), 2 — переносимый (`run.js`, `node.json`). */
 	apiVersion: number;
 	mainFile: string;
-	/** Необязательные файлы v2; окну нужны пометки window/windowCss. */
-	files?: { upgrade?: boolean; graph?: boolean; window?: boolean; windowCss?: boolean };
+	/** Необязательные файлы v2; окну нужны пометки window/windowCss, слою — имена частей `parts`. */
+	files?: { upgrade?: boolean; graph?: boolean; window?: boolean; windowCss?: boolean; parts?: string[] };
 }
 
 const manifestCache = new Map<string, PluginManifestInfo>();
@@ -38,6 +38,9 @@ const windowModuleCache = new Map<string, Promise<ComponentType<WindowProps>>>()
 
 // Разрешения линии в сборку (use-plugin-catalog): живёт до `plugins-changed`.
 const resolutionCache = new Map<string, PluginResolution>();
+
+// Части сборки слоя (add-chart-3d Д4): `<имя>.part.js` той же сборки набора; ключ — сборка и имя.
+const partModuleCache = new Map<string, Promise<Readonly<Record<string, unknown>>>>();
 
 function pluginUrl(relPath: string): string {
 	// relPath: "<key>/<file>" — без ведущего слэша.
@@ -161,6 +164,38 @@ export async function loadPluginManifestAt(protocolPath: string, v1MainFallback 
 	return entry;
 }
 
+/** Имя части `<имя>.part.js` — только из `files.parts` манифеста ЭТОЙ сборки (иначе файл не запрашивается). */
+function partFileOf(name: string, files: PluginManifestInfo['files']): string | null {
+	return /^[a-z][a-z0-9-]{0,31}$/.test(name) && Array.isArray(files?.parts) && files.parts.includes(name) ? `${name}.part.js` : null;
+}
+
+/**
+ * Часть сборки слоя (`<имя>.part.js` из `files.parts`, add-chart-3d Д4): тяжёлый кусок, который `layer.js` грузит
+ * уже после создания слоя через `LayerEnv.loadPart` (у «Графика» линии 0.2 — 3D-движок с three.js). Хозяин
+ * окна эфира отдаёт её слою как `SceneHost.layerPart(id, line, name)` — из ТОЙ же сборки набора, что `layer.js`
+ * (то же разрешение `resolvePluginBuild`). Один модуль на сборку и имя; сбой из кеша убирается. Имени нет в
+ * `files.parts` манифеста — отказ без запроса файла. Кеш гасится вместе с остальными (`clearPluginCache`).
+ */
+export function loadPluginPartBuild(resolution: PluginResolution, name: string): Promise<Readonly<Record<string, unknown>>> {
+	const key = `${resolution.key}/${name}`;
+	const cached = partModuleCache.get(key);
+	if (cached) return cached;
+	const pending = (async () => {
+		const manifest = await loadPluginManifestAt(resolution.protocolPath);
+		const partFile = partFileOf(name, manifest.files);
+		if (!partFile) throw new Error(`${resolution.key}: в сборке нет части «${name}» (files.parts)`);
+		const baseUrl = pluginUrl(`${resolution.protocolPath}/${partFile}`);
+		const moduleUrl = `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}inst=${encodeURIComponent(`${Date.now()}-${nanoid(6)}`)}`;
+		const mod = await import(/* @vite-ignore */ moduleUrl);
+		return (mod ?? {}) as Readonly<Record<string, unknown>>;
+	})();
+	partModuleCache.set(key, pending);
+	pending.catch(() => {
+		if (partModuleCache.get(key) === pending) partModuleCache.delete(key);
+	});
+	return pending;
+}
+
 /** Описание ноды сборки v2 (`node.json`). Нужно движку обработки: поля, умолчания, условия. */
 export async function loadNodeDescription(pluginId: string, version: string): Promise<NodeDescription> {
 	return loadNodeDescriptionAt(`${pluginId}@${version}`);
@@ -250,7 +285,7 @@ function removeWindowCss(keyPrefix?: string): void {
  * после `plugins-changed` линия обязана разрешаться заново, а не из старого набора.
  */
 export function clearPluginCache(pluginId?: string, version?: string): void {
-	const caches: Map<string, unknown>[] = [manifestCache, moduleCache, nodeDescriptionCache, windowModuleCache];
+	const caches: Map<string, unknown>[] = [manifestCache, moduleCache, nodeDescriptionCache, windowModuleCache, partModuleCache];
 	if (!pluginId) {
 		for (const c of caches) c.clear();
 		resolutionCache.clear();
@@ -271,6 +306,10 @@ export function clearPluginCache(pluginId?: string, version?: string): void {
 	}
 	const key = `${pluginId}@${version}`;
 	for (const c of caches) c.delete(key);
+	// Части этой сборки: `<id>@<версия>/<имя>`.
+	for (const k of Array.from(partModuleCache.keys())) {
+		if (k.startsWith(`${key}/`)) partModuleCache.delete(k);
+	}
 	for (const k of Array.from(resolutionCache.keys())) {
 		if (k === key || k.startsWith(`${key}#`)) resolutionCache.delete(k);
 	}

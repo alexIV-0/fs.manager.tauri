@@ -1,59 +1,14 @@
-// Заголовок (текст, цена, изменение), подпись, последняя цена (линия и плашка) и сообщение вместо
-// графика («нет данных», «загрузка…», ошибка источника). Заголовок и подпись стоят в своей строке
-// (`Layout.title`/`caption`) слева, по центру или справа и возвращают прямоугольник того, что
-// нарисовали, — для `elements()`.
+// Подпись, последняя цена (линия и плашка) и сообщение вместо графика («нет данных», «загрузка…», ошибка
+// источника). Подпись стоит в своей строке (`Layout.caption`) слева, по центру или справа и возвращает
+// прямоугольник того, что нарисовала, — для `elements()`. Заголовок — `title.ts` (в строку и столбиком,
+// add-chart-title-layout); начало текста и рамка нарисованного — оттуда же.
 
 import type { LayerContext2D } from '../../../kit/plugin/contract';
 import type { ChartStyle } from '../style';
 import type { Candle } from '../types';
-import { formatChange, formatNumber } from './format';
+import { formatNumber } from './format';
 import type { Layout, Rect } from './layout';
-
-type Align = 'left' | 'center' | 'right';
-
-/** Начало текста ширины `w` в строке `row` по выравниванию. */
-function startX(row: Rect, w: number, align: Align): number {
-	if (align === 'center') return row.x + (row.w - w) / 2;
-	if (align === 'right') return row.x + row.w - w;
-	return row.x;
-}
-
-/** Нарисованное в строке: по ширине текста; пусто — вся строка (по ней тоже можно щёлкнуть). */
-function boxOf(row: Rect, x: number, w: number): Rect {
-	return w > 0 ? { x, y: row.y, w, h: row.h } : { ...row };
-}
-
-/** Заголовок: текст, цена и изменение — по галочкам стиля. Возвращает нарисованное (нет строки — null). */
-export function drawTitle(ctx: LayerContext2D, s: ChartStyle, L: Layout, text: string, last: Candle | null, baseOpen: number | null): Rect | null {
-	const row = L.title;
-	if (!row) return null;
-	const size = s.titleSize * L.u;
-	const parts: { text: string; font: string; color: string; gapAfter: number; w: number }[] = [];
-	if (text) parts.push({ text, font: L.font(s.titleFont, size, '600'), color: s.titleColor, gapAfter: size * 0.6, w: 0 });
-	if (last && s.titleShowPrice) parts.push({ text: formatNumber(last.c, L.lastDecimals, s.lang), font: L.font(s.titleFont, size * 0.8), color: s.titleColor, gapAfter: size * 0.5, w: 0 });
-	if (last && s.titleShowChange && baseOpen) {
-		const change = (last.c - baseOpen) / baseOpen;
-		parts.push({ text: formatChange(change, s.lang), font: L.font(s.titleFont, size * 0.8), color: change >= 0 ? s.upColor : s.downColor, gapAfter: 0, w: 0 });
-	}
-	let total = 0;
-	parts.forEach((p, i) => {
-		ctx.font = p.font;
-		p.w = ctx.measureText(p.text).width;
-		total += p.w + (i < parts.length - 1 ? p.gapAfter : 0);
-	});
-	const x0 = startX(row, total, s.titleAlign);
-	const y = row.y + row.h / 2;
-	ctx.textAlign = 'left';
-	ctx.textBaseline = 'middle';
-	let x = x0;
-	for (const p of parts) {
-		ctx.font = p.font;
-		ctx.fillStyle = p.color;
-		ctx.fillText(p.text, x, y);
-		x += p.w + p.gapAfter;
-	}
-	return boxOf(row, x0, total);
-}
+import { boxOf, startX } from './title';
 
 /** Подпись по шаблону. Возвращает нарисованное (нет строки — null). */
 export function drawCaption(ctx: LayerContext2D, s: ChartStyle, L: Layout, text: string): Rect | null {

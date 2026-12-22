@@ -182,7 +182,16 @@ export const worldSchema: WorldSchema = {
 			section: 'world',
 			title: L('Сцена', 'Scene'),
 			fields: [
-				check('fog.visible', L('Показывать туман', 'Show fog'), true, { hint: L('Растворяет прошлое вдали; с фоном «Прозрачный» — до прозрачности', 'Dissolves the past in the distance; with a transparent background — into transparency') }),
+				check('fog.visible', L('Показывать туман', 'Show fog'), true, { hint: L('Убирает прошлое вдали: растворяет или красит цветом тумана', 'Hides the past in the distance: dissolves it or paints it in the fog color') }),
+				{
+					id: 'fog.fade',
+					kind: 'segmented',
+					label: L('Туман', 'Fog'),
+					hint: L('«Растворять» — дальние свечи теряют непрозрачность, и сквозь них виден фон или слои сцены ниже; «Цветом» — красятся цветом тумана', '“Dissolve” — far candles lose opacity and the background or scene layers below show through; “Color” — painted in the fog color'),
+					default: 'transparent',
+					options: [opt('transparent', 'Растворять', 'Dissolve'), opt('color', 'Цветом', 'Color')],
+					showIf: when('fog.visible', true),
+				},
 				slider('fog.far', L('Туман до', 'Fog to'), 25, 1, 120, 0.5, { showIf: when('fog.visible', true) }),
 				check('post.bloom.enabled', L('Свечение (bloom)', 'Bloom'), true),
 				slider('post.bloom.strength', L('Сила свечения', 'Bloom strength'), 0.6, 0, 3, 0.05, { showIf: when('post.bloom.enabled', true) }),
@@ -202,7 +211,7 @@ export const worldSchema: WorldSchema = {
 			fine: true,
 			title: L('Туман', 'Fog'),
 			fields: [
-				colorField('fog.color', L('Цвет тумана', 'Fog color'), '#05070B', { showIf: when('fog.visible', true) }),
+				colorField('fog.color', L('Цвет тумана', 'Fog color'), '#05070B', { showIf: { all: [when('fog.visible', true), when('fog.fade', 'color')] }, hint: L('Только с туманом «Цветом»', 'Only with fog “Color”') }),
 				slider('fog.near', L('Туман от', 'Fog from'), 9, 0, 60, 0.5, { showIf: when('fog.visible', true) }),
 			],
 		},

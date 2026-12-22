@@ -2,6 +2,8 @@
 // «Биткоин · Тезер» / «Bitcoin · Tether» (заглавными — полем стиля). Источник без пар (Мосбиржа) даёт название
 // сам — оно и берётся. Незнакомый код — сам код.
 
+import { QUOTES } from './sources/common';
+
 type Lang = 'ru' | 'en';
 
 const NAMES: Readonly<Record<string, readonly [string, string]>> = {
@@ -9,7 +11,10 @@ const NAMES: Readonly<Record<string, readonly [string, string]>> = {
 	USD: ['Доллар США', 'US Dollar'],
 	EUR: ['Евро', 'Euro'],
 	RUB: ['Российский рубль', 'Russian Ruble'],
-	GBP: ['Британский фунт', 'British Pound'],
+	UAH: ['Украинская гривна', 'Ukrainian Hryvnia'],
+	BYN: ['Белорусский рубль', 'Belarusian Ruble'],
+	AMD: ['Армянский драм', 'Armenian Dram'],
+	GBP: ['Фунт стерлингов', 'Pound Sterling'],
 	JPY: ['Японская иена', 'Japanese Yen'],
 	CNY: ['Китайский юань', 'Chinese Yuan'],
 	CHF: ['Швейцарский франк', 'Swiss Franc'],
@@ -19,6 +24,9 @@ const NAMES: Readonly<Record<string, readonly [string, string]>> = {
 	KZT: ['Казахстанский тенге', 'Kazakhstani Tenge'],
 	AED: ['Дирхам ОАЭ', 'UAE Dirham'],
 	BRL: ['Бразильский реал', 'Brazilian Real'],
+	// Металлы (PAXG на Binance — золото за Tether)
+	XAU: ['Золото', 'Gold'],
+	XAG: ['Серебро', 'Silver'],
 	// Стейблкоины
 	USDT: ['Тезер', 'Tether'],
 	USDC: ['USD Coin', 'USD Coin'],
@@ -49,9 +57,6 @@ const NAMES: Readonly<Record<string, readonly [string, string]>> = {
 	ARB: ['Арбитрум', 'Arbitrum'],
 	OP: ['Оптимизм', 'Optimism'],
 };
-
-/** Котируемые коды в конце слитного символа (`BTCUSDT`), длинные — первыми. */
-const QUOTES = ['FDUSD', 'USDT', 'USDC', 'BUSD', 'TUSD', 'USD', 'EUR', 'RUB', 'TRY', 'BTC', 'ETH', 'BNB', 'GBP', 'JPY', 'BRL', 'DAI'];
 
 /** Полное название кода; незнакомый — сам код. */
 export function currencyName(code: string, lang: Lang): string {

@@ -9,12 +9,14 @@
 //     candle<бар>, пинг строкой «ping» раз в 25 с. Сделки OKX живут на другом адресе
 //     (/ws/v5/public, канал trades) — пока не подключены: последняя свеча движется по kline,
 //     примерно раз в полсекунды.
+//   открытие 24 ч — /api/v5/market/ticker?instId=…: `open24h`, `ts` (форма проверена 2026-12-22;
+//     add-chart-title-layout, живой режим).
 // Бары от 6 часов — с суффиксом `utc` (6Hutc, 1Dutc, 3Dutc…): без него OKX режет сутки по Гонконгу
 // (UTC+8), а остальные источники — по UTC. 1s и 3Dutc проверены вживую 2026-12-17.
 
 import type { LayerEnv } from '../../../kit/plugin/contract';
 import { inOrder } from '../intervals';
-import { ChartSourceError, candleOf, errorDetail, getJson } from '../net';
+import { ChartSourceError, candleOf, errorDetail, getJson, num } from '../net';
 import type { Candle } from '../types';
 import { type ActivityMap, activityOf, cachedActivity, countOf, timeOf, withActivity } from './activity';
 import { CRYPTO_GROUPS, codeOf, dashedPairName, isRecord, needSpotGroup, parseJson, sortInstruments, tickOf, windowOf, withTick } from './common';
@@ -64,6 +66,15 @@ async function activity(env: LayerEnv): Promise<ActivityMap> {
 	return map;
 }
 
+/** Цена сутки назад одной пары (`market/ticker`, `open24h`) и время ответа биржи (`ts`). */
+async function ticker24h(symbol: string, env: LayerEnv): Promise<{ open24h: number; at: number } | null> {
+	const data = dataOf(await getJson(REF, `${API}/market/ticker?instId=${encodeURIComponent(symbol)}`, env), 'открытие 24 ч');
+	const row = data.filter((x): x is Record<string, unknown> => isRecord(x)).find((x) => x.instId === symbol);
+	const open24h = row ? num(row.open24h) : NaN;
+	const at = row ? num(row.ts) : NaN;
+	return Number.isFinite(open24h) && open24h > 0 ? { open24h, at: Number.isFinite(at) ? at : 0 } : null;
+}
+
 function parseRows(rows: unknown[]): Candle[] {
 	const out: Candle[] = [];
 	for (const row of rows) {
@@ -83,6 +94,7 @@ export const okx: ChartSource = {
 	roundTheClock: true,
 	pollMs: 5_000,
 	nameOf: (symbol) => dashedPairName(symbol),
+	ticker24h,
 	groups: async () => CRYPTO_GROUPS,
 	async instruments(group, env) {
 		needSpotGroup(REF, group);

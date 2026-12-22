@@ -7,6 +7,8 @@ export type {
 	World3DBackgroundKind,
 	World3DCameraV1,
 	World3DColor,
+	World3DFogFade,
+	World3DFogV1,
 	World3DLightKind,
 	World3DLightV1,
 	World3DObjectTypeV1,

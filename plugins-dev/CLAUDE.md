@@ -52,6 +52,24 @@ npm run plug:watch          # вотчер на время работы
 | `scene.ts` — сцена эфира: `export default createScene` (`CreateScene`), только `streamScene/` | `scene.js` — один ESM без импортов, без React и следов программы, `files.scene` |
 | `<имя>.part.ts` — часть слоя, грузится по требованию (`env.loadPart('<имя>')`), образец — `chart/view3d.part.ts` (3D-движок `kit/world3d/` с three.js) | `<имя>.part.js` — один ESM без импортов, **сжатый**, без карты исходников; список — `files.parts`; только рядом с `layer.ts` (add-chart-3d Д4) |
 
+- **Данные слоя — `signals(frame)` и каталог `signalCatalog`** (с 2026-12-22, `add-scene-widgets` Д1, Д2; образец — `chart/layer.ts`,
+  `chart/signals.ts`, `chart/catalog.ts`): слой-источник отдаёт на кадр значения, состояния и время их смены (`LayerSignals`
+  в договоре), а именованный экспорт `layer.js` `signalCatalog` описывает их (подписи ru / en, формат, подписи состояний).
+  Зовёт «Сцена» — один раз за такт на источник, и у скрытого слоя; тот же кадр — те же данные, состояния считаются
+  функцией `t` (сетка `evalMs`, свёртка с памятью вперёд). Плашки и тексты сцены печатают числа и состояния по каталогу
+  (`plugins-dev/streamScene/bind.ts`).
+- **Числа и шаблоны — `kit/text/`** (`format.ts`: `formatNumber`, `formatChange`, `decimalsOf`, `significantDecimals`,
+  время и даты без `Intl`; `template.ts`: `fillTemplate` — пустая переменная уходит с разделителем). Один код у графика и
+  «Сцены»; график пока берёт свои копии в `render/format.ts` и `texts.ts` (переключение ждёт конца правки графика,
+  add-chart-3d 6.2) — новые слои берут сразу из `kit/text/`. RU-разряды — обычный пробел, минус — типографский.
+- **Сцена v2 и линия «Сцены»** (с 2026-12-22, `add-scene-widgets` Д13): `version: 2` = v1 + слой `badge` (плашка) + `text.bind`
+  (подстановки `{price}`, `{chart2.rsi}`); «Сцена» `0.2` читает v1 и v2, `0.1` — только v1, линия по версии —
+  `STREAM_SCENE_LINES`. Разбор v2 строгий: незнакомый тип слоя, вид плашки или ключ верхнего уровня — отказ с причиной
+  («обновите набор плагинов»), смена версии в `apply` — только перезапуском эфира. Плашки — встроенный тип слоя
+  «Сцены» (`plugins-dev/streamScene/badge/`: `kinds.ts` — каталог видов `badgeKinds`, именованный экспорт `scene.js`;
+  `icons.ts` — иконки кодом через `Path2D`, без эмодзи; `anim.ts` — смены и пульс функциями `t`; `draw.ts` — чистое
+  рисование; `runtime.ts` — слой). Пример — `scripts/plugin-cases/fixtures/stream-scene-v2.example.json`, стенд вживую —
+  `node scripts/scene-badge-stand/run.mjs` (Chrome без окна, BTCUSDT 1m, две минуты).
 - **Состав:** пара `node.ts` + `run.ts` (нода), `layer.ts` (слой) или `scene.ts` (сцена); слой можно и рядом с нодой,
   сцену — нет. Ни того, ни другого, ни третьего — ошибка сборки. `graph.ts` и `window.tsx` — части ноды.
 - **Без ноды** (только слой или сцена) нет `node.json` и `run.js`: хозяева — `hosts` из `plugin.json` (по умолчанию оба),

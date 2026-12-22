@@ -19,6 +19,8 @@ export interface WorldObject3d {
 	restY(): number;
 	/** Свечение пола под объектом: где (локально), каким цветом и насколько; нет — null. */
 	glowAt(): { local: Vec3; color: string; amount: number } | null;
+	/** «Шторм» кадра 0…1: покачивание камеры сильнее (`camera.sway.stormFactor`); нет метода или 0 — как обычно. */
+	swayStorm?(): number;
 	/** Рамка объекта в последнем кадре (локальная) — для прямоугольника элемента. */
 	bounds(): THREE.Box3 | null;
 	dispose(): void;

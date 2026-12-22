@@ -7,7 +7,9 @@
 //   история — /products/<id>/candles?granularity=<с>&start&end: до 300 свечей, НОВЫЕ ПЕРВЫМИ,
 //     строка [время в с, low, high, open, close, volume]; `end` включительно; окно = 300 интервалов;
 //   поток — wss://ws-feed.exchange.coinbase.com, канал ticker: свечей в потоке нет, каждая сделка
-//     (price, last_size, time) двигает свечу своего интервала (`trades`).
+//     (price, last_size, time) двигает свечу своего интервала (`trades`);
+//   открытие 24 ч — /products/<id>/stats: `open` (статистика за 24 ч; в `/ticker` поля нет; форма
+//     проверена 2026-12-22; add-chart-title-layout, живой режим), времени ответа нет.
 // Интервалы — только те, что есть у Coinbase: 1m, 5m, 15m, 1h, 6h, 1d.
 
 import type { LayerEnv } from '../../../kit/plugin/contract';
@@ -48,6 +50,14 @@ async function activity(env: LayerEnv): Promise<ActivityMap> {
 	return map;
 }
 
+/** Цена сутки назад одной пары (`/products/<id>/stats`, `open` за 24 ч); времени ответа нет. */
+async function ticker24h(symbol: string, env: LayerEnv): Promise<{ open24h: number; at: number } | null> {
+	const body = await getJson(REF, `${API}/products/${encodeURIComponent(symbol)}/stats`, env);
+	if (!isRecord(body)) return null;
+	const open24h = num(body.open);
+	return Number.isFinite(open24h) && open24h > 0 ? { open24h, at: 0 } : null;
+}
+
 function parseCandles(body: unknown): Candle[] {
 	if (!Array.isArray(body)) throw new ChartSourceError(REF, 'непонятный ответ на запрос свечей');
 	const out: Candle[] = [];
@@ -68,6 +78,7 @@ export const coinbase: ChartSource = {
 	roundTheClock: true,
 	pollMs: 5_000,
 	nameOf: (symbol) => dashedPairName(symbol),
+	ticker24h,
 	groups: async () => CRYPTO_GROUPS,
 	async instruments(group, env) {
 		needSpotGroup(REF, group);

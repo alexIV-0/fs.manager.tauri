@@ -390,7 +390,14 @@ export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 /** Ссылка на файл для слоя — идентичность, не URL (как в задачах конвейера). */
 export type LayerFileRef =
 	| { kind: 'library-card'; cardId: string; field: string }
-	| { kind: 'project-file'; projectId: string; fileId: string };
+	| { kind: 'project-file'; projectId: string; fileId: string }
+	/**
+	 * Шрифт из библиотеки шрифтов сайта (решение владельца 2026-12-22): файл обычного начертания семейства
+	 * `family` (`<family>.ttf`). В сохранённой сцене его нет — сайт подставляет ссылку сам текстовым слоям
+	 * без `ref` при предпросмотре, запуске и «Применить в эфир»; машина берёт файл через `files`, как файлы
+	 * слоёв, и регистрирует его ПОД именем `family` ссылки. Другие начертания тексту не нужны.
+	 */
+	| { kind: 'site-font'; family: string };
 
 /** Ответ сети хозяина — то немногое, что нужно слою. */
 export type LayerFetchResponse = { ok: boolean; status: number; text(): Promise<string> };
@@ -412,6 +419,12 @@ export type LayerEnv = {
 	 * модуль на имя; части нет — отказ. Нет у хозяина — слой рисует без неё (сообщением).
 	 */
 	loadPart?: (name: string) => Promise<Readonly<Record<string, unknown>>>;
+	/**
+	 * Файлы поля по ссылке (объекты мира: модель glTF с `.bin` и текстурами рядом; add-chart-3d Д15): все
+	 * файлы поля по порядку с именами — по имени загрузчик модели находит файлы, названные в `.gltf`.
+	 * Нет у хозяина — слой рисует без файлов (с предупреждением).
+	 */
+	files?: (ref: LayerFileRef) => Promise<SceneFileItem[]>;
 	log: (level: LogLevel, text: string) => void;
 	signal: AbortSignal;
 };
@@ -445,9 +458,55 @@ export type LayerInstance = {
 	update?: (props: Record<string, unknown>) => Promise<void> | void;
 	/** Прямоугольники элементов последнего нарисованного кадра (подсветка и щелчок в редакторе). */
 	elements?: () => LayerElement[];
+	/**
+	 * Данные слоя на этот кадр (add-scene-widgets Д1): источник для плашек, текста и правил «Сцены». Зовётся и у
+	 * скрытого слоя (без `draw`), один раз за такт, с тем же кадром, что получил бы `draw`. Тот же кадр — те же
+	 * данные. Нет метода — слой не источник.
+	 */
+	signals?: (frame: LayerFrame) => LayerSignals;
 	/** Подготовить кадр (перемотать видео фона и т. п.). Хозяин ждёт его перед `draw` при сборке ролика; в живом режиме не ждёт. */
 	prepare?: (frame: LayerFrame) => Promise<void>;
 	dispose?: () => void;
+};
+
+// ── Данные слоя — `signals(frame)` (add-scene-widgets Д1, общий с add-stream-reactions) ──
+
+/** Значение данных слоя: число, строка или логическое; `null` — значения пока нет (мало свечей, нет данных). */
+export type SignalValue = number | string | boolean | null;
+
+/** Событие слоя (правила стрима, add-stream-reactions): `seq` растёт, `t` — секунды кадра. */
+export type LayerSignalEvent = { id: string; seq: number; t: number; data?: Record<string, number | string> };
+
+export type LayerSignals = {
+	/** Источник готов для правил: у графика — ≥ minCandles свечей и рынок открыт. Плашки рисуют и без него. */
+	ready: boolean;
+	/** Числа и строки по id каталога (`signalCatalog`); null — значения пока нет (мало свечей, нет данных). */
+	values: Record<string, SignalValue>;
+	/** Состояния по id каталога: trend 'bull' | 'bear' | 'none', heat, weather, feed… */
+	states: Record<string, string>;
+	/** Когда состояние приняло текущее значение (время кадра t) и каким было до того — для плавных смен. */
+	changes: Record<string, { at: number; from: string }>;
+	/** События по возрастанию seq, до 32 последних. Заполняет add-stream-reactions; до неё у графика — []. */
+	events: LayerSignalEvent[];
+};
+
+// ── Каталог данных слоя — именованный экспорт `signalCatalog` (add-scene-widgets Д2) ──
+
+/** Как печатать значение в подстановке по умолчанию: у цен — знаков `digits` того же источника. */
+export type SignalFormat = 'price' | 'signedPrice' | 'percent' | 'signedPercent' | 'integer' | 'number' | 'duration' | 'time' | 'text' | 'boolean';
+
+export type SignalDescriptor = {
+	id: string;
+	kind: 'value' | 'state' | 'event';
+	title: LocalText;
+	/** Как печатать в подстановке по умолчанию (add-scene-widgets Д12); у цен — знаков `priceDigits` того же источника. */
+	format?: SignalFormat;
+	digits?: number;
+	unit?: LocalText;
+	/** Подписи состояний — для подстановок ({trend} → «рост» / «bull»). */
+	states?: { id: string; title: LocalText }[];
+	/** Поля данных события (add-stream-reactions). */
+	data?: { id: string; title: LocalText; format?: SignalFormat }[];
 };
 
 // ── 3D-мир `World3DV1` (add-chart-3d, design Д1; движок — kit/world3d/) ──
@@ -514,6 +573,23 @@ export type World3DLightV1 = {
 
 export type World3DBackgroundKind = 'transparent' | 'color' | 'radial';
 
+/**
+ * Дальний план тумана (add-chart-3d, «Туман: растворять»): `transparent` — объекты вдали теряют
+ * непрозрачность, и сквозь них виден фон хозяина (любого вида) или слои сцены ниже; `color` —
+ * красятся цветом тумана (как у образца).
+ */
+export type World3DFogFade = 'transparent' | 'color';
+
+export type World3DFogV1 = {
+	visible: boolean;
+	/** Цвет тумана — для `fade: 'color'`; при `transparent` не участвует. */
+	color: World3DColor;
+	near: number;
+	far: number;
+	/** Мир без поля (сохранён до него) — `transparent`. */
+	fade: World3DFogFade;
+};
+
 export type World3DV1 = {
 	version: 1;
 	camera: World3DCameraV1;
@@ -546,7 +622,7 @@ export type World3DV1 = {
 		glowUnder?: string;
 		glow: number;
 	};
-	fog: { visible: boolean; color: World3DColor; near: number; far: number };
+	fog: World3DFogV1;
 	post: {
 		bloom: { enabled: boolean; strength: number; radius: number; threshold: number };
 		msaa: 0 | 2 | 4;
@@ -594,6 +670,12 @@ export type LayerModule = {
 /** Плагин «Сцена»: id и линия для сцены версии 1. Новая линия «Сцены» = новая версия формата. */
 export const STREAM_SCENE_PLUGIN_ID = 'streamScene' as const;
 export const STREAM_SCENE_LINE = '0.1' as const;
+/**
+ * Версия сцены → линия «Сцены» (add-scene-widgets Д13): линия `0.2` читает v1 и v2, `0.1` — только v1. Машина
+ * берёт линию по `scene.version`; сцена v2 на машине без `0.2` — отказ с причиной до эфира.
+ */
+export const STREAM_SCENE_LINES = { 1: '0.1', 2: '0.2' } as const;
+export type StreamSceneVersion = keyof typeof STREAM_SCENE_LINES;
 
 /** Пределы v1 — одни у сайта и программы (сайт проверяет при сохранении и запуске, программа — при разборе задачи). */
 export const STREAM_SCENE_LIMITS_V1 = {
@@ -618,14 +700,32 @@ export const STREAM_SCENE_LIMITS_V1 = {
 	audio: { codec: 'aac', sampleRate: 44100, channels: 2 },
 } as const;
 
+/** Пределы v2 — пределы v1 и сцена с плашками (add-scene-widgets Д13). */
+export const STREAM_SCENE_LIMITS_V2 = {
+	...STREAM_SCENE_LIMITS_V1,
+	maxSceneBytes: 128 * 1024,
+	/** Подписи плашки (`props.labels`): ключей и знаков в одном шаблоне. */
+	maxBadgeLabels: 16,
+	maxLabelLength: 200,
+	/** Правила реакций (add-stream-reactions Д2, Д3): правил, действий в правиле, доп. условий (`and`), слоёв персонажа и баннера. */
+	maxRules: 100,
+	maxActionsPerRule: 8,
+	maxRuleAnd: 3,
+	maxCharacterLayers: 2,
+	maxBannerLayers: 1,
+} as const;
+
 /** `#RRGGBB` или `#RRGGBBAA` — данные сцены, не оформление сайта. */
 export type SceneColor = string;
 
 export const SCENE_LAYER_TYPES = ['video', 'image', 'text', 'audio', 'plugin', 'camera'] as const;
 export type SceneLayerType = (typeof SCENE_LAYER_TYPES)[number];
+/** Типы слоя сцены v2 — типы v1 и `badge` (плашка, add-scene-widgets Д9). */
+export const SCENE_LAYER_TYPES_V2 = [...SCENE_LAYER_TYPES, 'badge', 'character', 'banner'] as const;
+export type SceneLayerTypeV2 = (typeof SCENE_LAYER_TYPES_V2)[number];
 
 /** Общие поля слоя. `id` уникален в сцене; по нему `apply` сопоставляет слои и зерно случайности звука. */
-export type SceneLayerBaseV1<T extends SceneLayerType, P> = {
+export type SceneLayerBaseV1<T extends string, P> = {
 	id: string;
 	type: T;
 	/** Имя в списке слоёв редактора. */
@@ -646,6 +746,9 @@ export type SceneLayerBaseV1<T extends SceneLayerType, P> = {
 	rotation?: number;
 	props: P;
 };
+
+/** Общие поля слоя v2 — те же, что у v1 (холст, пределы v1 и преобразование слоя не меняются). */
+export type SceneLayerBaseV2<T extends SceneLayerTypeV2, P> = SceneLayerBaseV1<T, P>;
 
 /** Смещение угла рамки, пиксели холста: `[dx, dy]` в осях рамки (до поворота). */
 export type SceneCornerV1 = [number, number];
@@ -804,10 +907,12 @@ export type SceneImageFit = 'contain' | 'cover' | 'fill';
 export type SceneImagePropsV1 = { src: LayerFileRef; fit: SceneImageFit };
 
 /**
- * Шрифт текста: `ref` — поле карточки «Библиотеки» с файлами шрифтов (`.ttf` / `.otf` / `.woff2`);
- * каждый файл поля регистрируется семейством = имя файла без расширения, `family` выбирает одно.
- * Нет `ref`, нет файла с таким именем или файл не читается — запасной шрифт `family` (сайта,
- * программы, системы) с предупреждением.
+ * Шрифт текста. `family` — семейство из списка шрифтов сайта (редактор предлагает только его, решение
+ * владельца 2026-12-22); файл семейства сайт подставляет сам ссылкой `site-font`, хозяин регистрирует его
+ * семейством `family`. `ref` — поле карточки «Библиотеки» с файлами шрифтов (`.ttf` / `.otf` / `.woff2`) у
+ * старых сцен: каждый файл поля регистрируется семейством = имя файла без расширения, `family` выбирает
+ * одно; выбрать шрифт в списке — `ref` пропадает. Файла нет (семейство не из списка — системное), нет файла
+ * с таким именем или файл не читается — запасной шрифт `family` (сайта, программы, системы) с предупреждением.
  */
 export type SceneFontV1 = { ref?: LayerFileRef; family: string };
 export type SceneTextAlign = 'left' | 'center' | 'right';
@@ -821,6 +926,19 @@ export type SceneTextPropsV1 = {
 	outline: { color: SceneColor; width: number } | null;
 	shadow: { color: SceneColor; blur: number; dx: number; dy: number } | null;
 };
+
+/**
+ * Подстановки данных в текстовом слое (сцена v2, add-scene-widgets Д12): есть `bind` — текст каждый такт проходит
+ * подстановку `{имя}` / `{слой.имя}` по данным источника; нет — текст как есть (фигурные скобки в старых текстах
+ * ничего не значат).
+ */
+export type SceneTextBindV2 = {
+	/** id слоя-источника этой же сцены (сейчас — слой графика); нет — `{имя}` без слоя даёт предупреждение. */
+	source?: string;
+	/** Язык подписей состояний и чисел; нет — язык источника (`'en'`, как у образца). */
+	lang?: 'en' | 'ru';
+};
+export type SceneTextPropsV2 = SceneTextPropsV1 & { bind?: SceneTextBindV2 };
 
 /**
  * Фоновая музыка: все файлы поля карточки — треки, подряд без пауз, в случайном порядке с зерном
@@ -855,6 +973,253 @@ export type SceneAudioLayerV1 = SceneLayerBaseV1<'audio', SceneAudioPropsV1>;
 export type ScenePluginLayerV1 = SceneLayerBaseV1<'plugin', ScenePluginPropsV1>;
 export type SceneCameraLayerV1 = SceneLayerBaseV1<'camera', SceneCameraPropsV1>;
 
+// ── Плашка — встроенный тип слоя «Сцены» (сцена v2; add-scene-widgets Д9, Д10) ──
+
+export const SCENE_BADGE_KINDS = ['pair', 'price', 'change', 'trend', 'heat', 'weather', 'live', 'countdown'] as const;
+export type SceneBadgeKind = (typeof SCENE_BADGE_KINDS)[number];
+export type SceneBadgeColorsV2 = {
+	text: SceneColor;
+	muted: SceneColor;
+	up: SceneColor;
+	down: SceneColor;
+	hot: SceneColor;
+	cold: SceneColor;
+	warn: SceneColor;
+	panel: SceneColor;
+	border: SceneColor;
+};
+export type SceneBadgePropsV2 = {
+	kind: SceneBadgeKind;
+	/** id слоя-источника этой же сцены (сейчас — слой графика); нет — прочерки и предупреждение. */
+	source?: string;
+	/** Язык подписей по умолчанию и чисел: 'en' — как у образца, 'ru'. */
+	lang: 'en' | 'ru';
+	/** Свои тексты поверх подписей языка: ключ — из `badgeKinds` (Д11), значение — шаблон с подстановками (Д12). */
+	labels?: Record<string, string>;
+	/** Подписи; умолчание — 'sans-serif' без ref. */
+	font: SceneFontV1;
+	/** Цифры; нет — font. */
+	numberFont?: SceneFontV1;
+	/** Умолчания образца: up #22E3A1, down #FF4D61. */
+	colors: SceneBadgeColorsV2;
+	/** Подложка; null — без неё. */
+	panel: { radius: number; padding: number; borderWidth: number } | null;
+	align: 'left' | 'center' | 'right';
+	/** Плавные смены, пульс, мигание точки LIVE. */
+	animate: boolean;
+	/** Часы плашки `live`, часы от UTC (0 — как у образца). */
+	utcOffset?: number;
+};
+export type SceneBadgeLayerV2 = SceneLayerBaseV2<'badge', SceneBadgePropsV2>;
+export type SceneTextLayerV2 = SceneLayerBaseV2<'text', SceneTextPropsV2>;
+
+// ── Реакции (сцена v2, add-stream-reactions Д2–Д8, Д10, Д13) ──
+
+/**
+ * Звуковой слой v2 (Д6, Д11): как v1 и — перекрёстное сведение треков, тихие хвосты и приглушение, пока звучит
+ * персонаж. Нет полей — как в v1 (стык без паузы, без приглушения): сцена подставляет умолчания `0 / true / 0,72`.
+ */
+export type SceneAudioPropsV2 = SceneAudioPropsV1 & {
+	/** Следующий трек начинается за столько секунд до конца текущего (0 — как в v1; «Как в Den» — 3 с). */
+	crossfadeSec?: number;
+	/** Следующий трек начинается до начала тихого хвоста текущего (`media.tailSec` разбора файла). */
+	useTails?: boolean;
+	/** Приглушать этот слой (до доли 0…1), пока у видимого персонажа играет клип со звуком; `null` / нет — не приглушать. */
+	duckForCharacter?: number | null;
+};
+export type SceneAudioLayerV2 = SceneLayerBaseV2<'audio', SceneAudioPropsV2>;
+
+/** Баннер (Д5): рамка и стиль слоя; текст и цвет приходят действием правила. Умолчания — `SCENE_BANNER_DEFAULTS`. */
+export type SceneBannerPropsV2 = {
+	font: SceneFontV1;
+	/** Кегль заголовка, px холста (образец: Anton 118). */
+	titleSize: number;
+	/** Кегль подписи, px холста (образец: 34). */
+	subtitleSize: number;
+	/** Свечение заголовка цветом события. */
+	glow: boolean;
+	/** Подпись заглавными. */
+	uppercaseSubtitle: boolean;
+	/** Появление (сдвиг и масштаб), секунд. */
+	enterSec: number;
+};
+export const SCENE_BANNER_DEFAULTS: SceneBannerPropsV2 = { font: { family: 'sans-serif' }, titleSize: 118, subtitleSize: 34, glow: true, uppercaseSubtitle: true, enterSec: 0.35 };
+export type SceneBannerLayerV2 = SceneLayerBaseV2<'banner', SceneBannerPropsV2>;
+
+/**
+ * Плеер персонажа — правила §6 образца настройками (Д8). Часть настроек можно не задавать — недостающее берётся из
+ * `SCENE_CHARACTER_PLAYER_DEFAULTS`. Ключи состояний — ключи полей-видео карточки персонажа (все реакции — одна карточка,
+ * поле = реакция/состояние, в поле несколько клипов; решение владельца 2026-12-22): действие правила называет состояние
+ * этим ключом, плеер берёт клип только из файлов этого поля.
+ */
+export type SceneCharacterPlayerSettings = {
+	/** Правило 1: клип — не текущий, из «давно не игравшей» половины (`freshHalf`) или просто случайный. */
+	pick: 'freshHalf' | 'random';
+	/** Правило 2: запасное состояние по цепочке, когда в поле нет клипа; последнее звено — базовое состояние слоя. */
+	fallback: Record<string, string>;
+	/** Правило 3: срочные состояния; спокойные; состояния, которые ничто не обрывает само себя (шок — шоком). */
+	urgent: string[];
+	calm: string[];
+	noSelfInterrupt: string[];
+	/** Правило 3: какие состояния обрывают перечисленные спустя `sec` (`tp` и `sl` обрывают `shock` после 1 с). */
+	interruptAfter: Record<string, { states: string[]; sec: number }>;
+	/** Правило 3: состояния, обрывающие всё, кроме реакций (вход). */
+	cutsAllButReactions: string[];
+	/** Правило 3: спокойную реакцию можно оборвать, только если она отыграла столько секунд. */
+	minPlayedSec: number;
+	/** Правило 4: слот ожидания — срочное ждёт `urgent` секунд, обычное `normal`; срочное вытесняет обычное. */
+	pendingSec: { urgent: number; normal: number };
+	/** Правило 5: заряд следующего клипа до конца текущего и склейка до конца текущего, секунд. */
+	preArmSec: number;
+	cutBeforeEndSec: number;
+	/** Правило 6: «скучает» в состоянии — доля клипов скуки, через сколько и с какой долей поздняя скука, иное состояние. */
+	mix: Record<string, { chance: number; lateSec: number; lateChance: number; otherwise: string }>;
+	/** Правило 7: редкие состояния — из `from` состояния с шансом `chance` после `gapSec` секунд в нём. */
+	rare: { from: string; state: string; chance: number; gapSec: number }[];
+	/** Правило 8: «смотрит в камеру» (`cameraClips` слоя) не чаще раза в `cameraGapSec` секунд, кроме `cameraExempt`. */
+	cameraGapSec: number;
+	cameraExempt: string[];
+	/** Правило 9: перерыв — раз в ~`everyMin` минут (× 1 ± `jitter`), `durationSec` секунд, «уходит → нет → возвращается»;
+	 * `surpriseOn` — события-сигналы слоёв, после которых возвращается «удивлённым» (`backSurprised`); `onlyWhen` —
+	 * только из этих состояний. */
+	away: { everyMin: number; jitter: number; durationSec: number; out: string; loop: string; back: string; backSurprised: string; surpriseOn: SceneSignalRef[]; onlyWhen: string[] };
+};
+/** Умолчания плеера — таблица Д8 (правила §6 образца); `layer` у событий — подставляет слой. */
+export const SCENE_CHARACTER_PLAYER_DEFAULTS: Omit<SceneCharacterPlayerSettings, 'away'> & { away: Omit<SceneCharacterPlayerSettings['away'], 'surpriseOn'> & { surpriseOn: string[] } } = {
+	pick: 'freshHalf',
+	fallback: { watch: 'idle', tense1: 'watch', tense2: 'tense1', sl: 'tense2', shock: 'sl', tp: 'winning', entry: 'think', sleepy: 'bored', bored: 'idle', rare_seated: 'rare', rare: 'idle', think: 'idle', winning: 'idle', rare_in_big: 'rare_in', rare_in: 'idle', rare_out: 'idle', away: 'idle' },
+	urgent: ['tp', 'sl', 'shock'],
+	calm: ['idle', 'bored', 'watch', 'sleepy'],
+	noSelfInterrupt: ['shock'],
+	interruptAfter: { tp: { states: ['shock'], sec: 1 }, sl: { states: ['shock'], sec: 1 } },
+	cutsAllButReactions: ['entry'],
+	minPlayedSec: 0.6,
+	pendingSec: { urgent: 15, normal: 8 },
+	preArmSec: 1.6,
+	cutBeforeEndSec: 0.12,
+	mix: { bored: { chance: 0.35, lateSec: 270, lateChance: 0.6, otherwise: 'idle' } },
+	rare: [{ from: 'idle', state: 'rare', chance: 0.18, gapSec: 160 }, { from: 'watch', state: 'rare_seated', chance: 0.22, gapSec: 190 }],
+	cameraGapSec: 120,
+	cameraExempt: ['tp', 'sl', 'shock', 'winning', 'entry'],
+	away: { everyMin: 22, jitter: 0.25, durationSec: 75, out: 'rare_out', loop: 'away', back: 'rare_in', backSurprised: 'rare_in_big', surpriseOn: ['pumpUp', 'pumpDown', 'bigCandle', 'breakout', 'breakdown', 'trendChange'], onlyWhen: ['idle'] },
+};
+
+/** Слой «Персонаж» (Д7): все реакции — одна карточка раздела «Персонажи», поле карточки = состояние (ключ), в поле несколько клипов. */
+export type SceneCharacterPropsV2 = {
+	/** Карточка персонажа (все состояния — её поля-видео). */
+	card: { cardId: string };
+	/** Ключи полей-видео карточки = состояния (только непустые поля); файлы — `library-card` с `field` = ключ. */
+	states: string[];
+	/** Состояние по умолчанию (`idle`). */
+	base: string;
+	/** Громкость клипа (× `gainDb` файла). */
+	volume: number;
+	/** Растушёвка краёв слоя, доли высоты: сверху и снизу (0 / 0,22). */
+	feather: { top: number; bottom: number };
+	/** Стоячие клипы — своя растушёвка сверху и снизу (`rare_out`, `rare_in`…). */
+	featherByState?: Record<string, { top: number; bottom: number }>;
+	/** Имена файлов карточки «смотрит в камеру» (правило 8; без него — правило не действует). */
+	cameraClips?: string[];
+	/** Настройки плеера (Д8); нет или часть — умолчания `SCENE_CHARACTER_PLAYER_DEFAULTS`. */
+	player?: Partial<SceneCharacterPlayerSettings>;
+};
+export type SceneCharacterLayerV2 = SceneLayerBaseV2<'character', SceneCharacterPropsV2>;
+
+/** Ссылка на сигнал: сигнал слоя (из каталога слоя: значение, состояние или событие) или встроенный сигнал сцены. */
+export type SceneSignalRef = { layer: string; signal: string } | { scene: 'liveSec' | 'quietSec' | 'clockMin' | 'weekday' };
+/** Условие по сигналу (Д3). */
+export type SceneConditionV1 =
+	/** Событие слоя, с отбором по данным (`dir: 'up'`). */
+	| { op: 'event'; match?: Record<string, string | number> }
+	/** Состояние равно одному из перечисленных. */
+	| { op: 'state'; equals: string | string[] }
+	/** Число с гистерезисом (`gt 70, hysteresis 5`: входит > 70, выходит < 65). */
+	| { op: 'gt' | 'lt' | 'gte' | 'lte'; value: number; hysteresis?: number }
+	| { op: 'between'; from: number; to: number; hysteresis?: number };
+export type SceneTargetV1 = { layer: string; element?: string };
+/** Эффект слоя по команде (`instance.act`, add-chart-3d Д14): вспышка, волна, частицы (направление — `dir`), толчок камеры. */
+export type LayerEffect = 'flash' | 'shockwave' | 'particles' | 'cameraKick';
+export type SceneActionV1 =
+	| { type: 'banner'; title: string; subtitle?: string; color?: SceneColor | 'byDir' }
+	/** Поле карточки «Звуки событий»: случайный файл, не тот же, что в прошлый раз. */
+	| { type: 'sound'; src: LayerFileRef; volume: number }
+	| { type: 'effect'; layer: string; effect: LayerEffect; at?: string; dir?: 'up' | 'down' | 'byEvent'; strength?: number; color?: SceneColor }
+	/** Реакция (`sec`, у правила `once`) или состояние (`while`): ключ поля-видео карточки персонажа. */
+	| { type: 'character'; layer: string; state: string; sec?: number }
+	| { type: 'visible'; target: SceneTargetV1; visible: boolean; sec?: number }
+	| { type: 'style'; layer: string; style: SceneStyleRefV1 }
+	| { type: 'text'; layer: string; text: string; sec?: number }
+	/** Приглушить музыку до доли `level` на `sec` секунд. */
+	| { type: 'duck'; level: number; sec: number }
+	/** Переключить сцену: показать блок (среди переключаемых — только его); формат блоков — add-scene-composition. */
+	| { type: 'block'; block: string; transition?: { kind: 'fade' | 'cut'; sec: number }; sec?: number };
+export type SceneRuleV1 = {
+	id: string;
+	name: string;
+	enabled: boolean;
+	when: SceneSignalRef & { cond: SceneConditionV1 };
+	/** Дополнительные условия (не события), до `STREAM_SCENE_LIMITS_V2.maxRuleAnd`. */
+	and?: (SceneSignalRef & { cond: Exclude<SceneConditionV1, { op: 'event' }> })[];
+	/** `once` — по фронту / событию; `while` — пока условие верно (длительное). */
+	mode: 'once' | 'while';
+	/** Условие верно столько секунд подряд, прежде чем сработать. */
+	holdSec?: number;
+	cooldownSec: number;
+	/** Больше — раньше (при равенстве — порядок в списке). */
+	priority: number;
+	/** Срочное: не ждёт общей паузы, баннер срочный. */
+	urgent: boolean;
+	actions: SceneActionV1[];
+};
+/** Реакции сцены (Д3): умолчания — `SCENE_REACTIONS_DEFAULTS`. */
+export type SceneReactionsV1 = {
+	/** Сигналы после старта эфира / прогона не объявляются столько секунд (8). */
+	warmupSec: number;
+	/** Общая пауза между сработавшими правилами (срочные не ждут). */
+	globalCooldownSec: number;
+	/** Общая громкость звуков событий (0,55). */
+	sfxVolume: number;
+	banners: { max: number; showSec: number; gapSec: number };
+	/** Пояс для `clockMin` и `{scene.clock}` (3). */
+	utcOffset: number;
+	/** Подписи состояний в тексте с привязкой и баннерах. */
+	lang: 'ru' | 'en';
+	rules: SceneRuleV1[];
+};
+export const SCENE_REACTIONS_DEFAULTS: Omit<SceneReactionsV1, 'rules'> = { warmupSec: 8, globalCooldownSec: 0, sfxVolume: 0.55, banners: { max: 5, showSec: 3.3, gapSec: 0.65 }, utcOffset: 3, lang: 'en' };
+/** Запись журнала сработавших правил (`SceneInstance.journal`, Д13). */
+export type SceneJournalEntry = { t: number; ruleId: string; data?: Record<string, number | string>; actions: string[] };
+
+/**
+ * Каталог видов плашек — именованный экспорт `scene.js` `badgeKinds` (Д11): по нему редактор сайта строит меню
+ * «+ Слой → Плашка» и поля свойств; новый вид не требует правки сайта.
+ */
+export type SceneBadgeKindInfo = {
+	kind: SceneBadgeKind;
+	title: LocalText;
+	/** Расчётный размер плашки, пиксели холста: в него вид вписывается без искажения. */
+	size: { w: number; h: number };
+	align: 'left' | 'center' | 'right';
+	/** Подписи вида: ключ (для `props.labels`), название, тексты по умолчанию EN и RU (шаблоны с подстановками). */
+	labels: { key: string; title: LocalText; en: string; ru: string }[];
+	/** Какие ключи цветов вида вид читает. */
+	colors: (keyof SceneBadgeColorsV2)[];
+	/** id данных каталога, которые вид читает. */
+	uses: string[];
+};
+
+/** Слои сцены v2: слои v1 (текст — с `bind`, звук — с сведением и приглушением), плашка, персонаж и баннер (реакции). */
+export type SceneLayerV2 =
+	| SceneVideoLayerV1
+	| SceneImageLayerV1
+	| SceneTextLayerV2
+	| SceneAudioLayerV2
+	| ScenePluginLayerV1
+	| SceneCameraLayerV1
+	| SceneBadgeLayerV2
+	| SceneCharacterLayerV2
+	| SceneBannerLayerV2;
+
 export type SceneLayerV1 =
 	| SceneVideoLayerV1
 	| SceneImageLayerV1
@@ -867,7 +1232,34 @@ export type StreamSceneV1 = {
 	version: 1;
 	canvas: { width: number; height: number; fps: number };
 	layers: SceneLayerV1[];
+	/**
+	 * Шрифты кадра вне текстовых слоёв — поля стиля слоёв плагинов вида `font` (решение владельца
+	 * 2026-12-22): ссылки `site-font`, которые «Сцена» регистрирует у хозяина до первого кадра (`ready()` ждёт);
+	 * те же файлы едут машине с задачей. Нет поля — как раньше.
+	 */
+	fonts?: LayerFileRef[];
 };
+
+/**
+ * Сцена v2 (add-scene-widgets Д13) = v1 + слой `badge` + `text.bind`. Пишется, только если сцена пользуется ими;
+ * читается линией «Сцены» `0.2` (строго: незнакомый тип слоя, вид плашки или ключ верхнего уровня — отказ с
+ * причиной). Холст, пределы v1 и преобразование слоя — те же.
+ */
+export type StreamSceneV2 = {
+	version: 2;
+	canvas: { width: number; height: number; fps: number };
+	layers: SceneLayerV2[];
+	/** Шрифты кадра вне текстовых слоёв — как у v1 (текст, у которого есть `bind`; плашки — `font`, `numberFont`). */
+	fonts?: LayerFileRef[];
+	/**
+	 * Реакции (add-stream-reactions Д2): правила и их настройки. Та же линия «Сцены» `0.2`; сборка `0.2` без правил
+	 * получает сцену с `reactions` — отказ с причиной (строгий разбор), а не молчаливый пропуск. Сборка этой линии
+	 * (`add-scene-widgets`) правил ещё не знает — до группы 4.2 такие сцены отклоняет.
+	 */
+	reactions?: SceneReactionsV1;
+};
+/** Сцена любой версии: принимает «Сцена» `0.2`, `SceneInit.scene`, `apply`, задача эфира. */
+export type StreamScene = StreamSceneV1 | StreamSceneV2;
 
 /**
  * Текстовые поля карточек, на которые сцена ссылается не файлом (стиль слоя плагина), — по id
@@ -902,7 +1294,16 @@ export type SceneMediaItem = {
 	 * (`VideoFrame`) и снимок его не прочтут. Нет — без атрибута (тот же источник, `blob:`).
 	 */
 	crossOrigin?: 'anonymous' | 'use-credentials';
+	/** Разбор файла сайтом при загрузке и признак упаковленной прозрачности (add-stream-reactions Д10, Д12). */
+	media?: SceneMediaInfo;
 };
+
+/**
+ * Разбор файла с сайта (Д10): громкость до −14 LUFS (`gainDb`, нет разбора — 0), тихий хвост (`tailSec`), прозрачность и
+ * наличие звука — меряет сайт при загрузке; `packedAlpha` ставит хозяин машины после перевода клипа (Д12, Б): кадр —
+ * цвет слева, маска справа.
+ */
+export type SceneMediaInfo = { gainDb?: number; tailSec?: number; alpha?: boolean; hasAudio?: boolean; packedAlpha?: boolean };
 
 /** Шрифты поля карточки: каждый файл — `FontFace` с семейством = имя файла без расширения. */
 export type SceneFontsResult = {
@@ -918,6 +1319,9 @@ export type SceneFontsResult = {
  * `SceneStyleRefV1.preset`: список `{ id, style }`.
  */
 export type LayerModuleExports = { readonly default: LayerModule } & Readonly<Record<string, unknown>>;
+
+/** Файл поля по ссылке для слоя: адрес и имя файла (по имени находятся `.bin` и текстуры, названные в `.gltf`). */
+export type SceneFileItem = { name: string; url: string };
 
 /**
  * Хозяин сцены. Двое: скрытое окно эфира программы (такт из Rust) и превью редактора сайта
@@ -941,12 +1345,27 @@ export type SceneHost = {
 	 * Нет звука вовсе — `[]`; не удалось — `null`.
 	 */
 	audio: (ref: LayerFileRef) => Promise<(SceneAudioSource | null)[] | null>;
-	/** Зарегистрировать как `FontFace` все файлы поля карточки шрифтов (ждёт `load()`). */
+	/**
+	 * Зарегистрировать как `FontFace` файлы шрифта по ссылке (ждёт `load()`): у карточки — все файлы поля,
+	 * семейство = имя файла без расширения; у шрифта сайта — файл семейства ПОД именем `family` ссылки
+	 * (тексту нужно обычное начертание).
+	 */
 	loadFonts: (ref: LayerFileRef) => Promise<SceneFontsResult>;
 	/** Сеть хозяина: у программы — через Rust, без CORS. */
 	fetch: LayerEnv['fetch'];
 	/** `layer.js` плагина этой линии из того же набора, что сама «Сцена». */
 	layer: (id: string, line: string) => Promise<LayerModuleExports>;
+	/**
+	 * Часть сборки плагина слоя из того же набора, что `layer(id, line)` (add-chart-3d Д4): `<имя>.part.js`
+	 * из `files.parts` этой сборки, один модуль на имя; части нет — отказ. Нет у хозяина — слой рисует без неё
+	 * (сообщением). «Сцена» передаёт слою как `LayerEnv.loadPart`.
+	 */
+	layerPart?: (id: string, line: string, name: string) => Promise<Readonly<Record<string, unknown>>>;
+	/**
+	 * Файлы поля по ссылке для слоя (объекты мира, add-chart-3d Д15): все файлы поля по порядку с именами, у
+	 * файла папки — один; ничего нет — `[]`. «Сцена» передаёт слою как `LayerEnv.files`.
+	 */
+	files?: (ref: LayerFileRef) => Promise<SceneFileItem[]>;
 	/**
 	 * Окружение слоёв плагинов. `live: false` — офлайн-рендер: сцена перед кадром ждёт перемотку
 	 * видео и `prepare` слоёв плагинов; `live: true` (эфир, превью) — не ждёт ничего.
@@ -971,15 +1390,35 @@ export type SceneInstance = {
 	/** Звук `[fromSample, fromSample + count)`: стерео 44,1 кГц, перемежённый (`2 × count`). */
 	audio: (fromSample: number, count: number) => Promise<Float32Array>;
 	/** Новая сцена на лету: слои — по `id`, новое грузится до переключения; смена `canvas` — отказ. */
-	apply: (scene: StreamSceneV1, cards: SceneCards) => Promise<{ ok: true } | { ok: false; reason: string }>;
+	apply: (scene: StreamScene, cards: SceneCards) => Promise<{ ok: true } | { ok: false; reason: string }>;
+	/**
+	 * Последние данные источников сцены (add-scene-widgets Д3): по `id` слоя-источника — что отдал его `signals(frame)`
+	 * на последнем такте. Читает редактор сайта (значения рядом с выбором источника); эфир его не зовёт. У линии без
+	 * опроса (`0.1`) метода нет.
+	 */
+	signals?: () => Record<string, LayerSignals>;
+	/**
+	 * Витрина (add-stream-reactions Д13): выполнить действия правила сейчас, как будто оно сработало — разогрев, паузы и
+	 * условия не проверяются, баннер идёт срочным; данные — переданные или подставные. Только превью сайта.
+	 */
+	trigger?: (ruleId: string, data?: Record<string, number | string>) => void;
+	/** Журнал сработавших правил с начала (до 2000 записей) — итог прогона для сайта. */
+	journal?: () => SceneJournalEntry[];
 	dispose: () => void;
 };
 
-export type SceneInit = { canvas: HTMLCanvasElement | OffscreenCanvas; scene: StreamSceneV1; cards: SceneCards; host: SceneHost };
+export type SceneInit = {
+	canvas: HTMLCanvasElement | OffscreenCanvas;
+	scene: StreamScene;
+	cards: SceneCards;
+	host: SceneHost;
+	/** Прогон на истории (Д13): слои графика — роликом за период (время такта), правила — по времени ролика; только превью сайта. */
+	replay?: { from: number; to: number; speed: number };
+};
 
 /**
- * `export default` файла `scene.js`. Отказ — версия сцены не 1 или видимый слой `camera`.
- * Загрузка идёт в фоне: кадры до `ready()` рисуют то, что уже загружено.
+ * `export default` файла `scene.js`. Отказ — версия сцены не 1 и не 2, видимый слой `camera`, а в v2 — незнакомый
+ * тип слоя, вид плашки или ключ верхнего уровня. Загрузка идёт в фоне: кадры до `ready()` рисуют то, что загружено.
  */
 export type CreateScene = (init: SceneInit) => Promise<SceneInstance>;
 
@@ -1008,7 +1447,8 @@ export type StreamTaskPayloadV1 = {
 	schemaVersion: 1;
 	kind: 'stream';
 	stream: { id: string; runId: string; teamId: string; title: string };
-	scene: StreamSceneV1;
+	/** Сцена любой версии (`StreamSceneV1` | `StreamSceneV2`); линия «Сцены» — по `scene.version` (`STREAM_SCENE_LINES`). */
+	scene: StreamScene;
 	/** Ревизия сохранённой сцены, которую несёт задача. */
 	sceneRevision: number;
 	cards: SceneCards;

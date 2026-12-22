@@ -16,10 +16,14 @@
 //   - Начало свечи для сделки — от последней известной свечи шагами интервала (у бирж разное
 //     выравнивание, 3d у Binance и OKX не совпадают); месяц — календарный, UTC.
 // Шкала цены живого графика сглаживается по `frame.now` — `easeRange` (сам слой держит состояние).
+// Направление последнего тика — `tickUp` (add-chart-title-layout, цвет цены «по тику»; общее с сигналом `tick`
+// add-scene-widgets Д7): после каждого обновления закрытие последней свечи сравнивается с тем, что было; новая
+// свеча — с закрытием прежней. Равная цена направление не меняет; до первого тика — `null` (цвет по свече).
 
 import type { LayerEnv } from '../../kit/plugin/contract';
 import { loadCandles, needSource } from './data';
 import { intervalMs } from './intervals';
+import { tickDirection } from './market/tick';
 import { sourceName } from './net';
 import type { ChartSource, StreamCandle, StreamUpdate, Trade } from './sources/types';
 import type { Candle, ChartInstrument } from './types';
@@ -32,6 +36,10 @@ const HISTORY = 300;
 const KEEP = 600;
 /** Сделок после последней kline, которые помним (страж от потока, где kline не приходит). */
 const TAIL_MAX = 5_000;
+/** Времён сделок для часов источника (add-scene-widgets Д7). */
+const TRADE_TIMES = 50;
+/** Сколько держать кольцо цен сделок (add-stream-reactions Д1: `priceAgo`, окно рывка 20 с). */
+const PRICE_KEEP_MS = 60_000;
 /** Первый понедельник эпохи: неделя бирж открывается в понедельник 00:00 UTC. */
 const MONDAY = 4 * 86_400_000;
 
@@ -148,6 +156,22 @@ export class LiveFeed {
 	error = '';
 	/** Сколько раз открывалось соединение — для проверки «стиль не открывает второе». */
 	sockets = 0;
+	/** Куда сдвинулась цена последним тиком: true — вверх, false — вниз; тика ещё не было — null. */
+	tickUp: boolean | null = null;
+	/** Счётчик обновлений ленты (история, поток, опрос) — по нему слой узнаёт, что данные кадра изменились. */
+	version = 0;
+	/** Когда лента получила последние данные, мс на часах хозяина (`Date.now()` — живой режим). */
+	updatedAt = 0;
+	/** Время последних 50 сделок потока, мс UTC: смещение часов источника — медиана `(now − время сделки)` (add-scene-widgets Д7). */
+	readonly tradeTimes: number[] = [];
+	/**
+	 * Кольцо цен сделок (add-stream-reactions Д1): `[t, p]` — время на часах хозяина и закрытие живой свечи после
+	 * обновления ленты, за последние 60 с. Binance — по сделкам, OKX и Мосбиржа — по обновлениям свечи.
+	 */
+	readonly prices: [number, number][] = [];
+
+	/** Цена после прошлого обновления (закрытие последней свечи) — с ней сравнивается новый тик. */
+	private prevPrice: number | null = null;
 
 	private socket: WebSocket | null = null;
 	private ping: ReturnType<typeof setInterval> | null = null;
@@ -171,6 +195,21 @@ export class LiveFeed {
 		this.ms = intervalMs(inst.interval);
 		const base = src.derived?.[inst.interval];
 		this.subMs = base ? intervalMs(base) : 0;
+	}
+
+	/**
+	 * Цена `ms` назад (для рывка): самая старая запись кольца не старше `now − ms` (образец —
+	 * `ticks.find(t => t[0] >= now - 20000)`); такой нет (тишина дольше окна) — `null`.
+	 */
+	priceAgo(ms: number, now: number): number | null {
+		const limit = now - Math.max(0, ms);
+		for (const [t, p] of this.prices) if (t >= limit) return p;
+		return null;
+	}
+
+	/** Сколько мс истории цены есть: от старейшей записи кольца до `now`. */
+	priceHistoryMs(now: number): number {
+		return this.prices.length ? Math.max(0, now - this.prices[0][0]) : 0;
 	}
 
 	/** История, затем поток или опрос. Ошибки не бросает: они — в `state`/`error` и в журнале. */
@@ -336,6 +375,8 @@ export class LiveFeed {
 	}
 
 	private merge(c: Candle, m: Meta, tr: Trade): void {
+		this.tradeTimes.push(tr.t);
+		if (this.tradeTimes.length > TRADE_TIMES) this.tradeTimes.shift();
 		if (tr.p > c.h) c.h = tr.p;
 		if (tr.p < c.l) c.l = tr.p;
 		if (tr.t >= m.closeAt) {
@@ -354,15 +395,27 @@ export class LiveFeed {
 		}
 	}
 
-	/** После обновления: лишнее из памяти, сведения — только о трёх последних свечах. */
+	/** После обновления: тик, лишнее из памяти, сведения — только о трёх последних свечах. */
 	private settle(): void {
+		this.version++;
+		this.updatedAt = Date.now();
 		const list = this.candles;
 		if (list.length > KEEP) list.splice(0, list.length - KEEP);
 		const oldest = list.length >= 3 ? list[list.length - 3].t : -Infinity;
 		for (const t of this.meta.keys()) if (t < oldest) this.meta.delete(t);
-		if (list.length) {
+		const last = list.length ? list[list.length - 1] : null;
+		if (last) {
+			// Новая свеча или та же: в обоих случаях прошлая цена — закрытие прежней последней свечи.
+			// Сравнение — по значению, а не по ссылке: `put` меняет свечу на месте.
+			const direction = tickDirection(this.prevPrice, last.c);
+			if (direction !== null) this.tickUp = direction;
+			this.prevPrice = last.c;
 			this.state = 'live';
 			this.error = '';
+			// Кольцо цен (add-stream-reactions Д1): запись на каждое обновление ленты, старше 60 с — прочь.
+			const tail = this.prices[this.prices.length - 1];
+			if (!tail || tail[0] !== this.updatedAt) this.prices.push([this.updatedAt, last.c]);
+			while (this.prices.length && this.prices[0][0] < this.updatedAt - PRICE_KEEP_MS) this.prices.shift();
 		}
 	}
 

@@ -62,15 +62,25 @@ export function timelineAt(candles: readonly Candle[], duration: number, t: numb
 	const n = candles.length;
 	const progress = duration > 0 && Number.isFinite(t) ? clamp01(t / duration) : 1;
 	if (!n) return { visible: [], first: 0, complete: 0, fraction: 0, progress };
-	const pre = Number.isFinite(lead) ? Math.max(0, Math.min(n, Math.floor(lead))) : 0;
-	const k = pre + progress * (n - pre);
-	const complete = Math.min(n, Math.floor(k));
-	const fraction = complete < n ? k - complete : 0;
+	const { complete, fraction } = timelinePoint(n, duration, t, lead);
 	const shown = complete < n ? complete + 1 : n;
 	const first = Math.max(0, shown - Math.max(1, Math.floor(windowSize)));
 	const visible = candles.slice(first, complete);
 	if (complete < n) visible.push(formingCandle(candles[complete], fraction));
 	return { visible, first, complete, fraction, progress };
+}
+
+/**
+ * Сколько свечей закрылось к моменту `t` и на какой доле формирования стоит следующая — та же сетка, что у
+ * `timelineAt`, но без срезов: точку сетки времени (`market/market.ts`, add-scene-widgets Д6) считают дёшево.
+ */
+export function timelinePoint(n: number, duration: number, t: number, lead = 0): { complete: number; fraction: number } {
+	if (!n) return { complete: 0, fraction: 0 };
+	const progress = duration > 0 && Number.isFinite(t) ? clamp01(t / duration) : 1;
+	const pre = Number.isFinite(lead) ? Math.max(0, Math.min(n, Math.floor(lead))) : 0;
+	const k = pre + progress * (n - pre);
+	const complete = Math.min(n, Math.floor(k));
+	return { complete, fraction: complete < n ? k - complete : 0 };
 }
 
 /** Диапазон цен и наибольший объём видимого окна. */

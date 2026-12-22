@@ -21,8 +21,23 @@
 // в «Виде»; мир — ключ `world` вне полей (формат `World3DV1`, `kit/world3d/`): `normalizeStyle`
 // кладёт его всегда (нет — `defaultWorld`), в мире ровно один объект `chart` — сам слой. Поля мира
 // для редактора хозяина — экспорт `worldSchema` (`kit/world3d/schema.ts`). Стили 0.1 — плоские.
+//
+// Заголовок столбиком (add-chart-title-layout): `titleLayout` — `row` (в строку, как было) или `stack` (столбиком,
+// как у образца Den: пара, подзаголовок, крупная цена, изменение за 24 ч). Поля столбика показываются только при
+// `stack` (`showIf`): у каждой строки показ, шрифт, размер и цвет; первой строки — общие с строкой `titleText`,
+// `titleFont`, `titleSize`, `titleColor`, показы цены и изменения — общие галочки `titleShowPrice`, `titleShowChange`.
+// Старый стиль без `titleLayout` — в строку: его кадр не меняется.
+//
+// «Индикаторы» (add-scene-widgets Д5, add-chart-3d 6.1): группа `indicators` после «Вида» — линии EMA и полосы
+// Боллинджера (показ, периоды, цвета, толщина; в плоском виде рисует `render/indicators.ts`, в 3D — ленты и
+// полоса объекта `chart`, 6.2: числа те же, вид полосы в 3D — поле `bbPlace3d`) и параметры сигналов (периоды RSI
+// и ATR, пороги накала, «погоды» и сжатия, готовность) — их читают линии, данные слоя (`signals`) и плашки сцены.
+// Умолчания — числа §4 образца Den; пороги скрыты, пока стоит «Пороги сигналов — как у Den». Линии выключены:
+// пресеты и кадры до группы не меняются.
 
-import type { FieldValue, LayerFileRef, LocalText, NodeField } from '../../kit/plugin/contract';
+import type { FieldCondition, FieldValue, LayerFileRef, LocalText, NodeField } from '../../kit/plugin/contract';
+import type { IndicatorParams, Thresholds } from './market/market';
+import type { EventParams } from './market/events';
 import { defaultChartObject, defaultWorld } from '../../kit/world3d/defaults';
 import { normalizeWorld } from '../../kit/world3d/normalize';
 import type { World3DV1 } from '../../kit/world3d/types';
@@ -82,6 +97,8 @@ export type ChartStyle = {
 	/**
 	 * Раскладка заголовка (add-chart-title-layout): `row` — одна строка (текст, цена, изменение — как было);
 	 * `stack` — столбиком, как у образца Den: пара, подзаголовок, крупная цена, изменение за 24 ч.
+	 * Столбик: `titleShowPair` + текст `titleText`, шрифт/размер/цвет заголовка; `titleSub*` — подзаголовок;
+	 * цена — `titleShowPrice`, `titlePrice*`; изменение — `titleShowChange`, `titleChange*`.
 	 */
 	titleLayout: 'row' | 'stack';
 	titleShowPair: boolean;
@@ -96,9 +113,9 @@ export type ChartStyle = {
 	/** Цвет цены: по последнему изменению цены, по свече (рост / падение), свой. */
 	titlePriceColorBy: 'tick' | 'candle' | 'custom';
 	titlePriceColor: string;
-	/** База изменения: за 24 ч (Мосбиржа — за день) или от начала окна (как в строке). */
+	/** Период изменения: за 24 ч (у источника без круглосуточных торгов — за день) или от начала окна (как в строке). */
 	titleChangeBasis: '24h' | 'window';
-	/** Подпись перед числами; пусто — «24h» / «за 24 ч», «day» / «за день» по базе. */
+	/** Подпись перед числами как написана; пусто — по периоду: «24h», «за день» / «day», от начала окна — без подписи. */
 	titleChangeLabel: string;
 	titleChangeAbs: boolean;
 	titleChangePct: boolean;
@@ -169,6 +186,67 @@ export type ChartStyle = {
 	volumeHeight: number;
 	/** Высота тепловой полосы объёма, % области графика (у неё своя: полоса низкая). */
 	heatHeight: number;
+	// «Индикаторы»
+	/** Линии EMA за свечами: быстрая и медленная (числа — те же, что у `signals`). */
+	emaShow: boolean;
+	emaFastPeriod: number;
+	emaSlowPeriod: number;
+	emaFastColor: string;
+	emaSlowColor: string;
+	/** Толщина линий EMA, точки. */
+	emaWidth: number;
+	/** Полосы Боллинджера за свечами: заливка и две кромки. */
+	bbShow: boolean;
+	bbPeriod: number;
+	/** Ширина полос в квадратичных отклонениях (σ). */
+	bbMultiplier: number;
+	bbColor: string;
+	/** Заливка полос, % непрозрачности. */
+	bbFillOpacity: number;
+	/** Толщина кромок полос, точки. */
+	bbWidth: number;
+	/** Полоса в 3D (add-chart-3d 6.2): занавес за свечами или дорожка на полу под ними. */
+	bbPlace3d: 'curtain' | 'floor';
+	/** Пороги сигналов — числа образца; выключено — свои (поля ниже). */
+	signalDefaults: boolean;
+	rsiPeriod: number;
+	/** Накал RSI: вход выше, выход ниже. */
+	heatHotEnter: number;
+	heatHotExit: number;
+	/** Перепроданность RSI: вход ниже, выход выше. */
+	heatColdEnter: number;
+	heatColdExit: number;
+	atrPeriod: number;
+	/** «Погода»: окно среднего размаха, свечей; ATR ÷ размах — пороги штиля и шторма (вход / держится до). */
+	weatherWindow: number;
+	weatherCalmEnter: number;
+	weatherCalmExit: number;
+	weatherStormEnter: number;
+	weatherStormExit: number;
+	/** Сжатие: ширина полосы ниже средней за окно, % (вход) и выход, %; значений ширины нужно больше `squeezeMin`. */
+	squeezeEnter: number;
+	squeezeExit: number;
+	squeezeWindow: number;
+	squeezeMin: number;
+	/** Готовность источника: закрытых свечей не меньше. */
+	minCandles: number;
+	/** Состояния с гистерезисом пересчитываются раз в столько мс времени кадра. */
+	evalMs: number;
+	// События графика (add-stream-reactions Д1): пункт и правила §4 образца — те же числа, что у сигналов.
+	/** Пункт в цене для событий («крупная свеча», «рывок»): 0 — шаг цены инструмента (или по знакам цены, как у шкалы). */
+	point: number;
+	/** Крупная свеча: тело закрытой больше `bigCandleK` × среднее тело `bigCandleWindow` предыдущих и не меньше `bigCandleMinPoints` пунктов. */
+	bigCandleK: number;
+	bigCandleWindow: number;
+	bigCandleMinPoints: number;
+	/** Серия: от `streakFrom` свечей одного цвета подряд, далее шагом `streakStep`. */
+	streakFrom: number;
+	streakStep: number;
+	/** Рывок: движение за `pumpWindowSec` секунд не меньше max(`pumpAtrK` × ATR, `pumpMinPoints` пунктов), истории цены нужно `pumpHistorySec` секунд. */
+	pumpWindowSec: number;
+	pumpAtrK: number;
+	pumpMinPoints: number;
+	pumpHistorySec: number;
 	/** Часовой пояс старого стиля (ключ вне полей); `props.utcOffset` сильнее. */
 	utcOffset?: number;
 	/** 3D-мир (ключ вне полей): есть всегда после `normalizeStyle`. */
@@ -292,10 +370,54 @@ const D: Omit<ChartStyle, 'utcOffset' | 'world'> = {
 	volumeIntensity: 50,
 	volumeHeight: 20,
 	heatHeight: 7,
+	// «Индикаторы»: линии выключены (кадры и пресеты до группы не меняются); числа — §4 образца Den.
+	emaShow: false,
+	emaFastPeriod: 9,
+	emaSlowPeriod: 21,
+	emaFastColor: '#FFC24B',
+	emaSlowColor: '#7C8CFF',
+	emaWidth: 1.5,
+	bbShow: false,
+	bbPeriod: 20,
+	bbMultiplier: 2,
+	bbColor: '#5CC8FF',
+	bbFillOpacity: 7,
+	bbWidth: 1,
+	bbPlace3d: 'curtain',
+	signalDefaults: true,
+	rsiPeriod: 14,
+	heatHotEnter: 70,
+	heatHotExit: 65,
+	heatColdEnter: 30,
+	heatColdExit: 35,
+	atrPeriod: 14,
+	weatherWindow: 60,
+	weatherCalmEnter: 0.7,
+	weatherCalmExit: 0.8,
+	weatherStormEnter: 1.45,
+	weatherStormExit: 1.25,
+	squeezeEnter: 55,
+	squeezeExit: 80,
+	squeezeWindow: 60,
+	squeezeMin: 30,
+	minCandles: 25,
+	evalMs: 400,
+	// События: числа §4 образца (пункт 0 — шаг цены инструмента).
+	point: 0,
+	bigCandleK: 2.6,
+	bigCandleWindow: 20,
+	bigCandleMinPoints: 1.5,
+	streakFrom: 4,
+	streakStep: 2,
+	pumpWindowSec: 20,
+	pumpAtrK: 0.9,
+	pumpMinPoints: 1.5,
+	pumpHistorySec: 15,
 };
 
 const L = (ru: string, en: string): LocalText => ({ ru, en });
-const opt = (value: string, ru: string, en: string) => ({ value, label: L(ru, en) });
+/** Вариант выбора; `showIf` — когда вариант предлагают (у «Вида графика» — виды без объёмной версии только в плоском). */
+const opt = (value: string, ru: string, en: string, showIf?: FieldCondition) => ({ value, label: L(ru, en), ...(showIf ? { showIf } : {}) });
 const when = (param: keyof ChartStyle, ...values: (string | boolean)[]) => ({ param, in: values });
 /**
  * Поле плоского вида: в 3D его не читает никто (add-chart-3d, «2D-поля в 3D: скрыты до объёмной версии») —
@@ -304,11 +426,60 @@ const when = (param: keyof ChartStyle, ...values: (string | boolean)[]) => ({ pa
  */
 const flat = { param: 'view', in: ['2d'] };
 const flatAnd = (cond: { param: string; in: (string | boolean)[] }) => ({ all: [flat, cond] });
+/**
+ * Поля вида, у которого пока нет объёмной версии (полые, OHLC, горы): в 3D скрыты, в 3D такой вид рисуется свечами. Сам
+ * «Вид графика» в 3D виден: объёмные — «Свечи», «Восковые свечи» (add-chart-3d 4а.3), «Линия», «Область», «Комета» (4а.4).
+ */
+const kindFlat = (...values: string[]) => flatAnd(when('kind', ...values));
+/** Только в объёмном виде (условие поля и `view` = '3d'). */
+const deepAnd = (cond: { param: string; in: (string | boolean)[] }) => ({ all: [{ param: 'view', in: ['3d'] }, cond] });
 /** Заголовок столбиком (add-chart-title-layout) и строка столбика включена. */
 const stack = { all: [{ param: 'showTitle', in: [true] }, { param: 'titleLayout', in: ['stack'] }] };
 const stackLine = (toggle: keyof ChartStyle) => ({ all: [...stack.all, { param: toggle, in: [true] }] });
 /** Поле файла выбрано (пустое значение условия — нет файла). */
 const hasFile = (param: keyof ChartStyle) => ({ param, notIn: [''] });
+/**
+ * Стиль показывает строку изменения за 24 ч столбика: слою нужна база — тикер источника или часовые свечи
+ * (`change24-feed.ts`). График «в строку» и столбик без строки лишних запросов не шлёт.
+ */
+export const needsChange24 = (s: Pick<ChartStyle, 'showTitle' | 'titleLayout' | 'titleShowChange' | 'titleChangeBasis'>): boolean =>
+	s.showTitle && s.titleLayout === 'stack' && s.titleShowChange && s.titleChangeBasis === '24h';
+/** Стиль показывает цену столбика цветом «по тику»: слою нужно направление последнего тика (`market/tick.ts`). */
+export const needsTick = (s: Pick<ChartStyle, 'showTitle' | 'titleLayout' | 'titleShowPrice' | 'titlePriceColorBy'>): boolean =>
+	s.showTitle && s.titleLayout === 'stack' && s.titleShowPrice && s.titlePriceColorBy === 'tick';
+/** Стиль рисует линии индикаторов (EMA или полосы) — в плоском виде и в 3D. */
+export const needsIndicators = (s: Pick<ChartStyle, 'emaShow' | 'bbShow'>): boolean => s.emaShow || s.bbShow;
+/** Периоды индикаторов из стиля — для `market/` (линии, состояния, данные слоя). */
+export const indicatorParamsOf = (s: Pick<ChartStyle, 'emaFastPeriod' | 'emaSlowPeriod' | 'bbPeriod' | 'bbMultiplier' | 'rsiPeriod' | 'atrPeriod' | 'weatherWindow' | 'squeezeWindow' | 'squeezeMin'>): IndicatorParams => ({
+	emaFastPeriod: s.emaFastPeriod,
+	emaSlowPeriod: s.emaSlowPeriod,
+	bbPeriod: s.bbPeriod,
+	bbMultiplier: s.bbMultiplier,
+	rsiPeriod: s.rsiPeriod,
+	atrPeriod: s.atrPeriod,
+	weatherWindow: s.weatherWindow,
+	squeezeWindow: s.squeezeWindow,
+	squeezeMin: s.squeezeMin,
+});
+/** Параметры событий из стиля — для `market/events.ts` (add-stream-reactions Д1). */
+export const eventParamsOf = (s: Pick<ChartStyle, 'point' | 'bigCandleK' | 'bigCandleWindow' | 'bigCandleMinPoints' | 'streakFrom' | 'streakStep' | 'pumpWindowSec' | 'pumpAtrK' | 'pumpMinPoints' | 'pumpHistorySec'>): EventParams => ({
+	point: s.point,
+	bigCandleK: s.bigCandleK,
+	bigCandleWindow: s.bigCandleWindow,
+	bigCandleMinPoints: s.bigCandleMinPoints,
+	streakFrom: s.streakFrom,
+	streakStep: s.streakStep,
+	pumpWindowSec: s.pumpWindowSec,
+	pumpAtrK: s.pumpAtrK,
+	pumpMinPoints: s.pumpMinPoints,
+	pumpHistorySec: s.pumpHistorySec,
+});
+/** Пороги состояний из стиля — для `market/` (накал, «погода», сжатие). */
+export const indicatorThresholdsOf = (s: Pick<ChartStyle, 'heatHotEnter' | 'heatHotExit' | 'heatColdEnter' | 'heatColdExit' | 'weatherCalmEnter' | 'weatherCalmExit' | 'weatherStormEnter' | 'weatherStormExit' | 'squeezeEnter' | 'squeezeExit' | 'squeezeMin'>): Thresholds => ({
+	heat: { hotEnter: s.heatHotEnter, hotExit: s.heatHotExit, coldEnter: s.heatColdEnter, coldExit: s.heatColdExit },
+	weather: { calmEnter: s.weatherCalmEnter, calmExit: s.weatherCalmExit, stormEnter: s.weatherStormEnter, stormExit: s.weatherStormExit },
+	squeeze: { enter: s.squeezeEnter, exit: s.squeezeExit, min: s.squeezeMin },
+});
 const pct = (id: keyof ChartStyle, label: LocalText, min = 0, max = 100, extra: Partial<NodeField> = {}): NodeField => ({ id, kind: 'slider', label, default: D[id as keyof typeof D] as number, min, max, step: 1, ...extra });
 const SIDES = [opt('top', 'Сверху', 'Top'), opt('bottom', 'Снизу', 'Bottom')];
 const ALIGNS = [opt('left', 'Слева', 'Left'), opt('center', 'По центру', 'Center'), opt('right', 'Справа', 'Right')];
@@ -435,10 +606,10 @@ const GROUPS: Group[] = [
 			},
 			{ id: 'titleText', kind: 'text', label: L('Текст', 'Text'), hint: TEMPLATE_VARS, default: D.titleText, showIf: when('showTitle', true) },
 			{ id: 'titleShowPrice', kind: 'checkbox', label: L('Цена', 'Price'), default: D.titleShowPrice, showIf: when('showTitle', true) },
-			{ id: 'titleShowChange', kind: 'checkbox', label: L('Изменение, %', 'Change, %'), default: D.titleShowChange, showIf: when('showTitle', true) },
-			{ id: 'titleFont', kind: 'font', label: L('Шрифт', 'Font'), default: D.titleFont, showIf: when('showTitle', true) },
-			{ id: 'titleSize', kind: 'slider', label: L('Размер', 'Size'), default: D.titleSize, min: 10, max: 96, step: 1, showIf: when('showTitle', true) },
-			{ id: 'titleColor', kind: 'color', label: L('Цвет', 'Color'), hint: L('Изменение — цветами роста и падения', 'Change uses the up and down colors'), default: D.titleColor, showIf: when('showTitle', true) },
+			{ id: 'titleShowChange', kind: 'checkbox', label: L('Изменение', 'Change'), hint: L('В строку — проценты от начала окна; столбиком — четвёртая строка', 'In a row — percent from the window start; stacked — the fourth line'), default: D.titleShowChange, showIf: when('showTitle', true) },
+			{ id: 'titleFont', kind: 'font', label: L('Шрифт', 'Font'), hint: L('Столбиком — шрифт пары, первой строки', 'Stacked — the font of the pair, the first line'), default: D.titleFont, showIf: when('showTitle', true) },
+			{ id: 'titleSize', kind: 'slider', label: L('Размер', 'Size'), hint: L('Столбиком — размер пары, первой строки', 'Stacked — the size of the pair, the first line'), default: D.titleSize, min: 10, max: 96, step: 1, showIf: when('showTitle', true) },
+			{ id: 'titleColor', kind: 'color', label: L('Цвет', 'Color'), hint: L('Изменение — цветами роста и падения; столбиком — цвет пары, первой строки', 'Change uses the up and down colors; stacked — the color of the pair, the first line'), default: D.titleColor, showIf: when('showTitle', true) },
 			{ id: 'titleSide', kind: 'segmented', label: L('Место', 'Position'), default: D.titleSide, options: SIDES, showIf: when('showTitle', true) },
 			{ id: 'titleAlign', kind: 'segmented', label: L('Выравнивание', 'Alignment'), default: D.titleAlign, options: ALIGNS, showIf: when('showTitle', true) },
 			// Столбиком (add-chart-title-layout): у каждой строки — свой показ, шрифт, размер и цвет.
@@ -464,13 +635,13 @@ const GROUPS: Group[] = [
 			{
 				id: 'titleChangeBasis',
 				kind: 'segmented',
-				label: L('Изменение', 'Change'),
-				hint: L('«За 24 ч» — от цены сутки назад (у Мосбиржи — от закрытия прошлого дня); «От начала окна» — как в строке', '“24h” — from the price a day ago (MOEX — from the previous close); “From window start” — as in the row'),
+				label: L('Период изменения', 'Change period'),
+				hint: L('«За 24 ч» — от цены сутки назад по истории (на Мосбирже — от закрытия прошлого дня); «От начала окна» — как в строке', '“24h” — from the price a day ago by history (MOEX — from the previous close); “From window start” — as in the row'),
 				default: D.titleChangeBasis,
 				options: [opt('24h', 'За 24 ч', '24h'), opt('window', 'От начала окна', 'From window start')],
 				showIf: stackLine('titleShowChange'),
 			},
-			{ id: 'titleChangeLabel', kind: 'text', label: L('Подпись изменения', 'Change label'), hint: L('Пусто — «24h» / «за 24 ч» или «за день» по базе', 'Empty — “24h” or “day” by the basis'), default: D.titleChangeLabel, showIf: stackLine('titleShowChange') },
+			{ id: 'titleChangeLabel', kind: 'text', label: L('Подпись изменения', 'Change label'), hint: L('Пусто — по периоду: «24h», на Мосбирже «за день»; от начала окна — без подписи', 'Empty — by the period: “24h”, “day” on MOEX; from the window start — no label'), default: D.titleChangeLabel, showIf: stackLine('titleShowChange') },
 			{ id: 'titleChangeAbs', kind: 'checkbox', label: L('Изменение числом', 'Change as a value'), default: D.titleChangeAbs, showIf: stackLine('titleShowChange') },
 			{ id: 'titleChangePct', kind: 'checkbox', label: L('Изменение в %', 'Change in %'), default: D.titleChangePct, showIf: stackLine('titleShowChange') },
 			{ id: 'titleChangeFont', kind: 'font', label: L('Шрифт изменения', 'Change font'), default: D.titleChangeFont, showIf: stackLine('titleShowChange') },
@@ -511,24 +682,27 @@ const GROUPS: Group[] = [
 				kind: 'select',
 				label: L('Вид графика', 'Chart type'),
 				default: D.kind,
-				// В 3D пока только свечи (add-chart-3d): объёмные версии видов — следующими задачами.
-				showIf: flat,
+				// В 3D объёмные — «Свечи», «Восковые свечи» (add-chart-3d 4а.3), «Линия», «Область», «Комета» (4а.4); полые свечи,
+				// бары OHLC и «Горы» объёмной версии не имеют (не выбраны) — рисуются в 3D свечами, их поля скрыты (`kindFlat`).
 				options: [
 					opt('candles', 'Свечи', 'Candles'),
-					opt('hollow', 'Полые свечи', 'Hollow candles'),
+					// Виды без объёмной версии (полые свечи, бары OHLC, «Горы») — только в плоском виде; сохранённое значение
+					// в 3D не трогается — рисуется свечами, как раньше.
+					opt('hollow', 'Полые свечи', 'Hollow candles', flat),
 					opt('wax', 'Восковые свечи', 'Wax candles'),
-					opt('ohlc', 'Бары OHLC', 'OHLC bars'),
+					opt('ohlc', 'Бары OHLC', 'OHLC bars', flat),
 					opt('line', 'Линия', 'Line'),
 					opt('area', 'Область', 'Area'),
-					opt('mountains', 'Горы', 'Mountains'),
+					opt('mountains', 'Горы', 'Mountains', flat),
 					opt('comet', 'Комета', 'Comet'),
 				],
 			},
 			{ id: 'upColor', kind: 'color', label: L('Рост', 'Up'), default: D.upColor },
 			{ id: 'downColor', kind: 'color', label: L('Падение', 'Down'), default: D.downColor },
-			pct('candleWidth', L('Ширина свечи, %', 'Candle width, %'), 10, 100, { showIf: { any: [when('kind', 'candles', 'hollow', 'wax', 'ohlc'), when('showVolume', true)] } }),
+			// Ширина — поле плоского вида (в 3D ширину задаёт объект мира); «Объём» с 4а.2 виден и в 3D — потому `flat` здесь.
+			pct('candleWidth', L('Ширина свечи, %', 'Candle width, %'), 10, 100, { showIf: { all: [flat, { any: [when('kind', 'candles', 'hollow', 'wax', 'ohlc'), when('showVolume', true)] }] } }),
 			{ id: 'lineColor', kind: 'color', label: L('Цвет линии', 'Line color'), default: D.lineColor, showIf: when('kind', 'line', 'area') },
-			{ id: 'lineWidth', kind: 'slider', label: L('Толщина линии', 'Line width'), default: D.lineWidth, min: 0.5, max: 8, step: 0.5, showIf: when('kind', 'hollow', 'ohlc', 'line', 'area', 'comet') },
+			{ id: 'lineWidth', kind: 'slider', label: L('Толщина линии', 'Line width'), default: D.lineWidth, min: 0.5, max: 8, step: 0.5, showIf: { any: [kindFlat('hollow', 'ohlc'), when('kind', 'line', 'area', 'comet')] } },
 			pct('areaOpacity', L('Заливка области, %', 'Area fill, %'), 0, 100, { showIf: when('kind', 'area') }),
 			pct('waxTone', L('Цвет воска, %', 'Wax tone, %'), 0, 100, { hint: L('0 — цвет свечи, 100 — кремовый воск', '0 — candle color, 100 — creamy wax'), showIf: when('kind', 'wax') }),
 			{
@@ -543,18 +717,18 @@ const GROUPS: Group[] = [
 			pct('flameGlow', L('Ореол пламени, %', 'Flame glow, %'), 0, 100, { showIf: when('kind', 'wax') }),
 			pct('flicker', L('Дрожание пламени, %', 'Flame flicker, %'), 0, 100, { showIf: when('kind', 'wax') }),
 			{ id: 'drips', kind: 'checkbox', label: L('Потёки воска', 'Wax drips'), hint: L('Нижняя тень — потёки до минимума', 'The lower wick as drips down to the low'), default: D.drips, showIf: when('kind', 'wax') },
-			{ id: 'mountainColor', kind: 'color', label: L('Цвет скал', 'Rock color'), default: D.mountainColor, showIf: when('kind', 'mountains') },
-			{ id: 'mountainShade', kind: 'color', label: L('Тень у подножия', 'Foot shade'), hint: L('Заливка к низу графика растворяется', 'The fill fades out toward the bottom'), default: D.mountainShade, showIf: when('kind', 'mountains') },
+			{ id: 'mountainColor', kind: 'color', label: L('Цвет скал', 'Rock color'), default: D.mountainColor, showIf: kindFlat('mountains') },
+			{ id: 'mountainShade', kind: 'color', label: L('Тень у подножия', 'Foot shade'), hint: L('Заливка к низу графика растворяется', 'The fill fades out toward the bottom'), default: D.mountainShade, showIf: kindFlat('mountains') },
 			{
 				id: 'ridgeLineColorBy',
 				kind: 'segmented',
 				label: L('Цвет линии гребня', 'Ridge line color'),
 				default: D.ridgeLineColorBy,
 				options: [opt('fixed', 'Свой', 'Custom'), opt('trend', 'По движению', 'By trend')],
-				showIf: when('kind', 'mountains'),
+				showIf: kindFlat('mountains'),
 			},
-			{ id: 'ridgeLineColor', kind: 'color', label: L('Линия гребня', 'Ridge line'), default: D.ridgeLineColor, showIf: { all: [when('kind', 'mountains'), when('ridgeLineColorBy', 'fixed')] } },
-			{ id: 'ridgeLineWidth', kind: 'slider', label: L('Толщина линии гребня', 'Ridge line width'), default: D.ridgeLineWidth, min: 0.5, max: 8, step: 0.5, showIf: when('kind', 'mountains') },
+			{ id: 'ridgeLineColor', kind: 'color', label: L('Линия гребня', 'Ridge line'), default: D.ridgeLineColor, showIf: { all: [kindFlat('mountains'), when('ridgeLineColorBy', 'fixed')] } },
+			{ id: 'ridgeLineWidth', kind: 'slider', label: L('Толщина линии гребня', 'Ridge line width'), default: D.ridgeLineWidth, min: 0.5, max: 8, step: 0.5, showIf: kindFlat('mountains') },
 			{
 				id: 'ridges',
 				kind: 'segmented',
@@ -562,15 +736,15 @@ const GROUPS: Group[] = [
 				hint: L('Фон: светлые размытые холмы ниже гребня', 'Background: light blurred hills below the ridge'),
 				default: D.ridges,
 				options: [opt('0', 'Нет', 'None'), opt('1', 'Один', 'One'), opt('2', 'Два', 'Two')],
-				showIf: when('kind', 'mountains'),
+				showIf: kindFlat('mountains'),
 			},
-			{ id: 'snow', kind: 'checkbox', label: L('Снег на вершине', 'Snow on the summit'), hint: L('Снежная шапка на самой высокой вершине окна и подпись «макс» с ценой', 'A snow cap on the highest peak of the window with a “high” price label'), default: D.snow, showIf: when('kind', 'mountains') },
-			{ id: 'snowColor', kind: 'color', label: L('Цвет снега', 'Snow color'), default: D.snowColor, showIf: { all: [when('kind', 'mountains'), when('snow', true)] } },
-			pct('fog', L('Туман внизу, %', 'Fog at the bottom, %'), 0, 100, { showIf: when('kind', 'mountains') }),
-			{ id: 'fogColor', kind: 'color', label: L('Цвет тумана', 'Fog color'), default: D.fogColor, showIf: when('kind', 'mountains') },
-			{ id: 'climber', kind: 'checkbox', label: L('Альпинист', 'Climber'), hint: L('Идёт по гребню на последней цене', 'Walks the ridge at the last price'), default: D.climber, showIf: when('kind', 'mountains') },
-			{ id: 'climberColor', kind: 'color', label: L('Цвет альпиниста', 'Climber color'), default: D.climberColor, showIf: { all: [when('kind', 'mountains'), when('climber', true)] } },
-			{ id: 'climberSize', kind: 'slider', label: L('Размер альпиниста, %', 'Climber size, %'), default: D.climberSize, min: 50, max: 400, step: 5, showIf: { all: [when('kind', 'mountains'), when('climber', true)] } },
+			{ id: 'snow', kind: 'checkbox', label: L('Снег на вершине', 'Snow on the summit'), hint: L('Снежная шапка на самой высокой вершине окна и подпись «макс» с ценой', 'A snow cap on the highest peak of the window with a “high” price label'), default: D.snow, showIf: kindFlat('mountains') },
+			{ id: 'snowColor', kind: 'color', label: L('Цвет снега', 'Snow color'), default: D.snowColor, showIf: { all: [kindFlat('mountains'), when('snow', true)] } },
+			pct('fog', L('Туман внизу, %', 'Fog at the bottom, %'), 0, 100, { showIf: kindFlat('mountains') }),
+			{ id: 'fogColor', kind: 'color', label: L('Цвет тумана', 'Fog color'), default: D.fogColor, showIf: kindFlat('mountains') },
+			{ id: 'climber', kind: 'checkbox', label: L('Альпинист', 'Climber'), hint: L('Идёт по гребню на последней цене', 'Walks the ridge at the last price'), default: D.climber, showIf: kindFlat('mountains') },
+			{ id: 'climberColor', kind: 'color', label: L('Цвет альпиниста', 'Climber color'), default: D.climberColor, showIf: { all: [kindFlat('mountains'), when('climber', true)] } },
+			{ id: 'climberSize', kind: 'slider', label: L('Размер альпиниста, %', 'Climber size, %'), default: D.climberSize, min: 50, max: 400, step: 5, showIf: { all: [kindFlat('mountains'), when('climber', true)] } },
 			{
 				id: 'cometColorBy',
 				kind: 'segmented',
@@ -582,7 +756,8 @@ const GROUPS: Group[] = [
 			{ id: 'cometColor', kind: 'color', label: L('Комета', 'Comet'), default: D.cometColor, showIf: { all: [when('kind', 'comet'), when('cometColorBy', 'fixed')] } },
 			pct('tailLength', L('Длина хвоста, % окна', 'Tail length, % of window'), 5, 100, { showIf: when('kind', 'comet') }),
 			pct('particles', L('Искры за головой, %', 'Head particles, %'), 0, 100, { showIf: when('kind', 'comet') }),
-			{ id: 'showVolume', kind: 'checkbox', label: L('Объём', 'Volume'), default: D.showVolume, showIf: flat },
+			// «Объём», насыщенность и высота — в плоском виде и в 3D (столбики на полу, add-chart-3d 4а.2); способ показа — только 2D.
+			{ id: 'showVolume', kind: 'checkbox', label: L('Объём', 'Volume'), default: D.showVolume },
 			{
 				id: 'volumeKind',
 				kind: 'select',
@@ -597,11 +772,111 @@ const GROUPS: Group[] = [
 					opt('heat', 'Тепловая полоса', 'Heat strip'),
 					opt('stalagmites', 'Восковые сталагмиты', 'Wax stalagmites'),
 				],
-				showIf: when('showVolume', true),
+				showIf: flatAnd(when('showVolume', true)),
 			},
 			pct('volumeIntensity', L('Насыщенность объёма, %', 'Volume intensity, %'), 0, 100, { showIf: when('showVolume', true) }),
-			pct('volumeHeight', L('Высота объёма, % графика', 'Volume height, % of chart'), 5, 50, { showIf: { all: [when('showVolume', true), { param: 'volumeKind', notIn: ['heat'] }] } }),
-			pct('heatHeight', L('Высота полосы, % графика', 'Strip height, % of chart'), 2, 30, { showIf: { all: [when('showVolume', true), when('volumeKind', 'heat')] } }),
+			// В 3D способ один (столбики) — высота видна при любом способе; в плоском виде её нет у тепловой полосы.
+			pct('volumeHeight', L('Высота объёма, % графика', 'Volume height, % of chart'), 5, 50, {
+				showIf: { any: [{ all: [when('showVolume', true), { param: 'view', in: ['3d'] }] }, { all: [when('showVolume', true), { param: 'volumeKind', notIn: ['heat'] }] }] },
+			}),
+			pct('heatHeight', L('Высота полосы, % графика', 'Strip height, % of chart'), 2, 30, { showIf: { all: [flat, when('showVolume', true), when('volumeKind', 'heat')] } }),
+		],
+	},
+	{
+		id: 'indicators',
+		title: L('Индикаторы', 'Indicators'),
+		fields: [
+			// Линии — в плоском виде и в 3D (add-chart-3d 6.1, 6.2); те же числа — у данных слоя.
+			{
+				id: 'emaShow',
+				kind: 'checkbox',
+				label: L('Линии EMA', 'EMA lines'),
+				hint: L('Две экспоненциальные средние за свечами — быстрая и медленная; их положение — тренд у плашек сцены и правил', 'Two exponential averages behind the candles, fast and slow; their position is the trend for scene badges and rules'),
+				default: D.emaShow,
+			},
+			{ id: 'emaFastPeriod', kind: 'slider', label: L('Быстрая EMA, свечей', 'Fast EMA, candles'), default: D.emaFastPeriod, min: 2, max: 200, step: 1, showIf: when('emaShow', true) },
+			{ id: 'emaSlowPeriod', kind: 'slider', label: L('Медленная EMA, свечей', 'Slow EMA, candles'), default: D.emaSlowPeriod, min: 2, max: 400, step: 1, showIf: when('emaShow', true) },
+			{ id: 'emaFastColor', kind: 'color', label: L('Цвет быстрой EMA', 'Fast EMA color'), default: D.emaFastColor, showIf: when('emaShow', true) },
+			{ id: 'emaSlowColor', kind: 'color', label: L('Цвет медленной EMA', 'Slow EMA color'), default: D.emaSlowColor, showIf: when('emaShow', true) },
+			{ id: 'emaWidth', kind: 'slider', label: L('Толщина линий', 'Line width'), default: D.emaWidth, min: 0.5, max: 8, step: 0.5, showIf: when('emaShow', true) },
+			{
+				id: 'bbShow',
+				kind: 'checkbox',
+				label: L('Полосы Боллинджера', 'Bollinger bands'),
+				hint: L('Средняя и две кромки — ширина в σ; узкая полоса — «сжатие» у плашек сцены и правил', 'The middle and two edges — width in σ; a narrow band is the “squeeze” for scene badges and rules'),
+				default: D.bbShow,
+			},
+			{ id: 'bbPeriod', kind: 'slider', label: L('Полосы: период, свечей', 'Bands: period, candles'), default: D.bbPeriod, min: 5, max: 200, step: 1, showIf: when('bbShow', true) },
+			{ id: 'bbMultiplier', kind: 'slider', label: L('Полосы: ширина, σ', 'Bands: width, σ'), default: D.bbMultiplier, min: 0.5, max: 5, step: 0.1, showIf: when('bbShow', true) },
+			{ id: 'bbColor', kind: 'color', label: L('Цвет полос', 'Bands color'), default: D.bbColor, showIf: when('bbShow', true) },
+			pct('bbFillOpacity', L('Заливка полос, %', 'Bands fill, %'), 0, 60, { showIf: when('bbShow', true) }),
+			{ id: 'bbWidth', kind: 'slider', label: L('Толщина кромок', 'Edge width'), default: D.bbWidth, min: 0.5, max: 8, step: 0.5, showIf: when('bbShow', true) },
+			{
+				id: 'bbPlace3d',
+				kind: 'segmented',
+				label: L('Полоса в 3D', 'Band in 3D'),
+				hint: L('«Занавес» — полупрозрачный лист за свечами, как у образца; «На полу» — дорожка на полу под свечами, ширина полосы становится глубиной дорожки', '“Curtain” — a translucent sheet behind the candles, as in the reference; “On the floor” — a path on the floor under the candles, band width becomes path depth'),
+				default: D.bbPlace3d,
+				options: [opt('curtain', 'Занавес', 'Curtain'), opt('floor', 'На полу', 'On the floor')],
+				showIf: deepAnd(when('bbShow', true)),
+			},
+			// Параметры сигналов: периоды и пороги состояний для линий, данных слоя и плашек; умолчания — числа образца.
+			{
+				id: 'signalDefaults',
+				kind: 'checkbox',
+				label: L('Пороги сигналов — как у Den', 'Signal thresholds — as in Den'),
+				hint: L('Снимите, чтобы настроить периоды RSI и ATR, накал, «погоду», сжатие и готовность источника', 'Uncheck to tune the RSI and ATR periods, heat, weather, squeeze and source readiness'),
+				default: D.signalDefaults,
+			},
+			...([
+				['rsiPeriod', 'RSI: период, свечей', 'RSI: period, candles', 2, 100, 1],
+				['heatHotEnter', 'Накал: вход выше', 'Heat: enter above', 50, 100, 1],
+				['heatHotExit', 'Накал: выход ниже', 'Heat: exit below', 40, 100, 1],
+				['heatColdEnter', 'Перепроданность: вход ниже', 'Oversold: enter below', 0, 50, 1],
+				['heatColdExit', 'Перепроданность: выход выше', 'Oversold: exit above', 0, 60, 1],
+				['atrPeriod', 'ATR: период, свечей', 'ATR: period, candles', 2, 100, 1],
+				['weatherWindow', '«Погода»: окно размаха, свечей', 'Weather: range window, candles', 10, 300, 1],
+				['weatherCalmEnter', 'Штиль: ATR ÷ размах ниже', 'Calm: ATR ÷ range below', 0.1, 1.5, 0.05],
+				['weatherCalmExit', 'Штиль держится до', 'Calm holds until', 0.1, 1.5, 0.05],
+				['weatherStormEnter', 'Шторм: ATR ÷ размах выше', 'Storm: ATR ÷ range above', 1, 3, 0.05],
+				['weatherStormExit', 'Шторм держится до', 'Storm holds until', 1, 3, 0.05],
+				['squeezeEnter', 'Сжатие: ширина ниже средней, %', 'Squeeze: width below average, %', 10, 90, 1],
+				['squeezeExit', 'Сжатие: выход выше, %', 'Squeeze: exit above, %', 50, 150, 1],
+				['squeezeWindow', 'Сжатие: окно, свечей', 'Squeeze: window, candles', 10, 200, 1],
+				['squeezeMin', 'Сжатие: значений больше', 'Squeeze: more values than', 5, 100, 1],
+				['minCandles', 'Сигналам нужно свечей', 'Candles needed for signals', 5, 200, 1],
+				['evalMs', 'Проверка состояний, мс', 'State check, ms', 100, 2000, 50],
+				// События графика (add-stream-reactions Д1): правила §4 образца — крупная свеча, серия, рывок.
+				['bigCandleK', 'Крупная свеча: больше среднего тела в', 'Big candle: above mean body ×', 1, 10, 0.1],
+				['bigCandleWindow', 'Крупная свеча: среднее тело, свечей', 'Big candle: mean body over candles', 5, 100, 1],
+				['bigCandleMinPoints', 'Крупная свеча: не меньше, пунктов', 'Big candle: at least, points', 0, 100, 0.1],
+				['streakFrom', 'Серия: от свечей подряд', 'Streak: from candles in a row', 2, 50, 1],
+				['streakStep', 'Серия: дальше шагом', 'Streak: then every', 1, 20, 1],
+				['pumpWindowSec', 'Рывок: окно, с', 'Burst: window, s', 5, 300, 1],
+				['pumpAtrK', 'Рывок: больше ATR в', 'Burst: above ATR ×', 0.1, 5, 0.05],
+				['pumpMinPoints', 'Рывок: не меньше, пунктов', 'Burst: at least, points', 0, 100, 0.1],
+				['pumpHistorySec', 'Рывку нужно истории цены, с', 'Burst needs price history, s', 0, 120, 1],
+			] as [keyof ChartStyle, string, string, number, number, number][]).map(([id, ru, en, min, max, step]): NodeField => ({
+				id,
+				kind: 'slider',
+				label: L(ru, en),
+				default: D[id as keyof typeof D] as number,
+				min,
+				max,
+				step,
+				showIf: when('signalDefaults', false),
+			})),
+			// Пункт — не порог образца, а свой для инструмента: 0 — шаг цены инструмента (нет — по знакам цены, как у шкалы).
+			{
+				id: 'point',
+				kind: 'number',
+				label: L('Пункт', 'Point'),
+				hint: L('Размер пункта в цене для событий «крупная свеча» и «рывок»; 0 — шаг цены инструмента (нет — по знакам цены, как у шкалы)', 'Price point size for the big-candle and burst events; 0 — the instrument tick (none — by price digits, as the scale)'),
+				default: D.point,
+				min: 0,
+				max: 1_000_000,
+				step: 0.00001,
+			},
 		],
 	},
 ];
@@ -945,6 +1220,11 @@ export const presets: { id: string; title: LocalText; style: Record<string, Fiel
 		world: defaultWorld(),
 		kind: 'candles',
 		windowSize: 64,
+		// Линии индикаторов — как у образца (Den показывает средние 9 / 21 и полосы Боллинджера всегда); периоды и
+		// цвета — умолчания группы «Индикаторы». В 3D линии не рисуются (объёмная версия — add-chart-3d 6.2), числа —
+		// те же, что у данных слоя (`signals`).
+		emaShow: true,
+		bbShow: true,
 		upColor: '#22E3A1',
 		downColor: '#FF4D61',
 		lang: 'en',

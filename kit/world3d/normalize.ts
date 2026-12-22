@@ -49,6 +49,14 @@ function anchorOf(v: unknown): World3DAnchorV1 | undefined {
 	return undefined;
 }
 
+/**
+ * Дальний план тумана для движка: `fade` — объекты вдали растворяются до прозрачности (при любом фоне),
+ * `color` — красятся цветом тумана. Мир без поля (сохранён до него) — `fade`.
+ */
+export function fogModeOf(fog: Pick<World3DV1['fog'], 'fade'> | undefined): 'fade' | 'color' {
+	return fog?.fade === 'color' ? 'color' : 'fade';
+}
+
 /** Свойства объекта `chart` в пределах. */
 export function normalizeChartProps(v: unknown): ChartObjectProps {
 	const p = isRecord(v) ? v : {};
@@ -204,7 +212,14 @@ export function normalizeWorld(raw: unknown): NormalizedWorld {
 
 	const fg = isRecord(raw.fog) ? raw.fog : {};
 	const near = num(fg.near, d.fog.near, 0, 500);
-	const fog: World3DV1['fog'] = { visible: bool(fg.visible, d.fog.visible), color: color(fg.color, d.fog.color), near, far: Math.max(near + 0.1, num(fg.far, d.fog.far, 0.1, 1000)) };
+	const fog: World3DV1['fog'] = {
+		visible: bool(fg.visible, d.fog.visible),
+		color: color(fg.color, d.fog.color),
+		near,
+		far: Math.max(near + 0.1, num(fg.far, d.fog.far, 0.1, 1000)),
+		// Дальний план: мир без поля — растворяется (как до поля при прозрачном фоне).
+		fade: oneOf(fg.fade, ['transparent', 'color'] as const, d.fog.fade),
+	};
 
 	const p = isRecord(raw.post) ? raw.post : {};
 	const dp = d.post;
