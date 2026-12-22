@@ -5,6 +5,7 @@
 //
 //   node scripts/gen-masks-doc.mjs          — перегенерировать таблицу (запись)
 //   node scripts/gen-masks-doc.mjs --check  — только проверить актуальность (CI), не писать
+//   Оба режима падают, если у маски нет английских подписей (`en`).
 //
 // Таблица вставляется между маркерами <!-- MASKS:START --> и <!-- MASKS:END -->.
 // =============================================================================
@@ -69,6 +70,15 @@ function buildTable(masks) {
 
 // ── main ────────────────────────────────────────────────────────────────────
 const masks = await loadMasks();
+
+// Английские подписи (`en`) нужны сайту (копия реестра в innovation-hub/lib/kit/utils/):
+// маска без них на английском интерфейсе показалась бы по-русски. Таблица ui.md — по-прежнему русская.
+const withoutEn = masks.filter((m) => !m.en?.desc?.trim() || !m.en?.short?.trim()).map((m) => `$${m.key}`);
+if (withoutEn.length) {
+	console.error(`❌ У масок нет английских подписей (en: { desc, short }): ${withoutEn.join(', ')}`);
+	process.exit(1);
+}
+
 const table = buildTable(masks);
 
 const md = readFileSync(UI_MD, 'utf8');

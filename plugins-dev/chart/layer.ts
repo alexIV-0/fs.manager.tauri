@@ -1,4 +1,4 @@
-// Плагин «График» (chart 0.1) — слой сцены `layer.js` (openspec/changes/add-chart-plugin). Только
+// Плагин «График» (chart 0.2) — слой сцены `layer.js` (openspec/changes/add-chart-plugin). Только
 // слой: нода «Ролик графика» потом встанет рядом. Один код рисует на сайте (инструмент «Графики»,
 // редактор стрима) и в программе (скрытое окно эфира); сеть, файлы и холст даёт хозяин.
 //
@@ -16,6 +16,14 @@
 //   MAX_BASE_CANDLES — потолок 1s-свечей для интервалов, собранных из 1s (Binance 5s–30s);
 //   openLiveFeed(инструмент, env) — живая лента свечей без рисования (`candles`, `dispose()`);
 //   leadInStart(инструмент, from, lead, стиль) — с какого времени догрузить свечи разгона для «Старт с».
+//   worldSchema, defaultWorld, normalizeWorld, worldValue, setWorldValue — 3D-мир для редактора
+//     хозяина (линия 0.2, openspec/changes/add-chart-3d): поля по разделам, умолчания образца,
+//     нормализация и правка по пути поля.
+//
+// 3D-вид (`style.view: '3d'`, add-chart-3d design Д3–Д6): мир `style.world` рисует 3D-движок из
+// части сборки `view3d.part.js` — её грузит хозяин (`env.loadPart('view3d')`) только для 3D-стиля;
+// `update`/`create` ждут загрузку, `prepare` ролика — тоже. Нет `loadPart` или нет WebGL2 — вместо
+// мира сообщение. Подробности — `view3d.ts`.
 //
 // Экземпляр (договор LayerInstance): draw, duration (ролик), update, elements, prepare, dispose.
 //   - elements() — прямоугольники элементов последнего кадра в координатах кадра (как frame.width/
@@ -55,6 +63,7 @@ import { candleOf, stitch } from './net';
 import { drawChart } from './render';
 import { sourceById } from './sources';
 import { type ChartStyle, DEFAULT_CAPTION, DEFAULT_TITLE, readStyle } from './style';
+import { ChartView3d, type View3dStats } from './view3d';
 import { fillTemplate, templateVars } from './texts';
 import { rangeOf, smoothRangeAt, timelineAt } from './timeline';
 import type { Candle, ChartInstrument, ChartMode } from './types';
@@ -69,6 +78,11 @@ export { INTERVALS } from './intervals';
 export { timelineAt } from './timeline';
 export { openLiveFeed } from './live';
 export type { LiveFeed } from './live';
+export { worldSchema } from '../../kit/world3d/schema';
+export { defaultWorld } from '../../kit/world3d/defaults';
+export { normalizeWorld } from '../../kit/world3d/normalize';
+export { setWorldValue, worldValue } from '../../kit/world3d/path';
+export type { World3DV1 } from '../../kit/world3d/types';
 
 /** Длительность ролика, если хозяин её не задал, с. */
 const DEFAULT_DURATION = 30;
@@ -215,15 +229,20 @@ class ChartLayer {
 	/** Живой режим: шкала, которую показали в прошлом кадре, и его `frame.now`. */
 	private shown: PriceRange | null = null;
 	private shownAt = 0;
+	/** 3D-вид (часть `view3d`) — создаётся при первом 3D-стиле. */
+	private view3d: ChartView3d | null = null;
 
 	constructor(private readonly env: LayerEnv) {
-		this.instance = {
+		const instance: LayerInstance & { stats3d: () => View3dStats | null } = {
 			draw: (ctx, frame) => this.draw(ctx, frame),
 			update: (props) => this.update(props, false),
 			elements: () => this.shownElements.map((e) => ({ ...e })),
 			prepare: (frame) => this.prepare(frame),
 			dispose: () => this.dispose(),
+			// Замер (стенд, design Д16): время мира и переноса последнего 3D-кадра; только с `props.measure`.
+			stats3d: () => this.view3d?.stats ?? null,
 		};
+		this.instance = instance;
 		env.signal?.addEventListener?.('abort', () => this.dispose(), { once: true });
 	}
 
@@ -233,6 +252,12 @@ class ChartLayer {
 		const raw = first ? { ...(isRecord(props) ? props : {}) } : { ...this.raw, ...(isRecord(props) ? props : {}) };
 		const next = readProps(raw, this.env);
 		const key = dataKeyOf(next);
+		// 3D: часть сборки грузится до первого кадра; плоский вид освобождает контекст WebGL.
+		if (next.style.view === '3d') {
+			this.view3d ??= new ChartView3d(this.env);
+			this.view3d.clock = raw.measure === true && typeof globalThis.performance?.now === 'function' ? () => globalThis.performance.now() : null;
+			await this.view3d.load(next.style.lang);
+		} else this.view3d?.release();
 		try {
 			await Promise.all([this.loadMedia('bg', next.style.bgMedia), this.loadMedia('fg', next.style.fgMedia)]);
 			if (first || key !== this.dataKey || (next.mode === 'interval' && raw.candles !== this.rawCandles)) {
@@ -336,6 +361,7 @@ class ChartLayer {
 	/** Ролик: видео — к `t` по кругу, ждём готовый кадр. Живой режим — сразу. */
 	async prepare(frame: LayerFrame): Promise<void> {
 		if (this.disposed || this.props?.mode !== 'interval') return;
+		if (this.props.style.view === '3d') await this.view3d?.load(this.props.style.lang);
 		await Promise.all(this.videos().map((m) => seekVideo(m, frame.t)));
 	}
 
@@ -366,6 +392,11 @@ class ChartLayer {
 		let baseOpen: number | null;
 		let text = en ? 'no data' : 'нет данных';
 		let step: number;
+
+		if (s.view === '3d' && this.view3d) {
+			this.draw3d(ctx, frame, p, text);
+			return;
+		}
 
 		// Оба режима рисуются одним `drawChart` — свеча живого графика и свеча ролика одинаковы.
 		// Различие — откуда окно и шкала: ролик — функция от `t`, живой — последнее состояние ленты.
@@ -411,8 +442,41 @@ class ChartLayer {
 		});
 	}
 
+	/** 3D-кадр (`view3d.ts`): данные те же, что у плоского вида. */
+	private draw3d(ctx: LayerContext2D, frame: LayerFrame, p: Props, emptyText: string): void {
+		const s = p.style;
+		const inst = p.instrument;
+		const en = s.lang === 'en';
+		const live = p.mode === 'live' ? this.feed?.candles ?? [] : [];
+		let text = emptyText;
+		if (p.mode === 'live' && this.feed?.state === 'loading') text = en ? 'loading…' : 'загрузка…';
+		else if (p.mode === 'live' && this.feed?.state === 'error') text = this.feed.error;
+		if (p.mode === 'interval') for (const m of this.videos()) nudgeVideo(m, frame.t);
+		const view = p.mode === 'interval' ? timelineAt(this.data, p.duration, frame.t, s.windowSize, this.lead) : null;
+		const baseOpen = p.mode === 'interval' ? (this.data.length > this.lead ? this.data[this.lead].o : null) : live.length ? live[Math.max(0, live.length - Math.floor(s.windowSize))].o : null;
+		this.view3d!.draw(ctx, frame, {
+			style: s,
+			mode: p.mode,
+			data: this.data,
+			duration: p.duration,
+			lead: this.lead,
+			live,
+			intervalMs: inst ? intervalMs(inst.interval) : stepOf(p.mode === 'interval' ? this.data : live),
+			tick: inst?.tick ?? null,
+			title: this.texts.title,
+			caption: this.texts.caption,
+			baseOpen: view && !view.visible.length ? null : baseOpen,
+			message: text,
+			bgMedia: frameOf(this.media.bg.media),
+			fgMedia: frameOf(this.media.fg.media),
+		});
+		this.shownElements = this.view3d!.elements();
+	}
+
 	dispose(): void {
 		this.disposed = true;
+		this.view3d?.dispose();
+		this.view3d = null;
 		this.feed?.dispose();
 		this.feed = null;
 		for (const slot of ['bg', 'fg'] as const) {

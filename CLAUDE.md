@@ -47,6 +47,7 @@ Zustand-сторы между окнами **не шарятся** — это р
 | источник | дубль | как проверить |
 |---|---|---|
 | `MASKS` | таблица в `plugins-dev/_template/ui.md` (между `<!-- MASKS:START/END -->`) | `npm run masks:docs` предупредит о расхождении |
+| `kit/utils/masks.ts`, `formatNameByPattern.ts`, `timeStamp.ts`, `fileName.ts`, `path.ts` | копия на сайте — `innovation-hub/lib/kit/utils/` (побайтно) | `npm run plugins:check` в `innovation-hub`; править здесь, на сайт — копированием |
 | `jsx/dev` (исходник) | `jsx/distr` (сборка) | `npm run jsx:build` |
 | `plugins-dev/<id>/` (исходник) | `distr-plugins/<id>@<ver>/` (бандл) | `npm run plug:build <id>` |
 

@@ -65,10 +65,13 @@ export function pluginLabels(colorType: string | null | undefined, needs?: reado
  *   window.js   — export default окно настроек (React)          (необязательный)
  *   window.css  — стили окна внутри `.ffw-window`                  (необязательный)
  *   layer.js    — export default LayerModule — слой сцены           (необязательный)
+ *   scene.js    — export default CreateScene — сцена эфира          (необязательный)
+ *   <имя>.part.js — часть слоя, ESM без импортов, `files.parts`     (необязательный, add-chart-3d)
  *
- * Плагин — нода (`node.json` + `run.js`), слой (`layer.js`) или и то и другое
- * (openspec/changes/add-chart-plugin): слой рисует кадр по времени и работает и на сайте
- * (предпросмотр, ролик в браузере, редактор стрима), и в программе (скрытое окно эфира).
+ * Плагин — нода (`node.json` + `run.js`), слой (`layer.js`), сцена (`scene.js`) или нода вместе
+ * со слоем (openspec/changes/add-chart-plugin, add-stream-runner): слой рисует кадр по времени,
+ * сцена собирает из слоёв кадр и звук эфира. Слой и сцена работают и на сайте (предпросмотр,
+ * ролик в браузере, редактор стрима), и в программе (скрытое окно эфира) — только веб-API.
  */
 export const PLUGIN_FILES = {
 	manifest: 'plugin.json',
@@ -79,6 +82,7 @@ export const PLUGIN_FILES = {
 	window: 'window.js',
 	windowCss: 'window.css',
 	layer: 'layer.js',
+	scene: 'scene.js',
 } as const;
 
 export type PluginManifestV2 = {
@@ -98,8 +102,11 @@ export type PluginManifestV2 = {
 	/** Группа ноды (ffmpeg, helpers, ai…) — цвет шапки из общих словарей. */
 	colorType?: string;
 	description?: string;
-	/** Есть ли необязательные файлы сборки. Без `node.json` и `run.js`, но с `layer` — плагин-слой. */
-	files: { upgrade?: boolean; graph?: boolean; window?: boolean; windowCss?: boolean; layer?: boolean };
+	/**
+	 * Есть ли необязательные файлы сборки. Без `node.json` и `run.js`, но с `layer` — плагин-слой,
+	 * со `scene` — плагин «Сцена»; ни тот ни другой не нода.
+	 */
+	files: { upgrade?: boolean; graph?: boolean; window?: boolean; windowCss?: boolean; layer?: boolean; scene?: boolean; /** Части сборки слоя: `<имя>.part.js` (add-chart-3d Д4), грузит `LayerEnv.loadPart`. */ parts?: string[] };
 	/** Окно настроек: размер по умолчанию. */
 	window?: { width: number; height: number };
 	/** Стоимость запуска на машине (как в v1): число строкой и единица (`run`, `fromSite`…). Сайт не читает. */
@@ -400,6 +407,11 @@ export type LayerEnv = {
 	live: boolean;
 	/** Адрес файла по ссылке (картинка фона и т. п.). */
 	fileUrl?: (ref: LayerFileRef) => Promise<string>;
+	/**
+	 * Часть своей сборки (`<имя>.part.js` из `files.parts`, ESM без импортов; add-chart-3d Д4): один
+	 * модуль на имя; части нет — отказ. Нет у хозяина — слой рисует без неё (сообщением).
+	 */
+	loadPart?: (name: string) => Promise<Readonly<Record<string, unknown>>>;
 	log: (level: LogLevel, text: string) => void;
 	signal: AbortSignal;
 };
@@ -438,11 +450,570 @@ export type LayerInstance = {
 	dispose?: () => void;
 };
 
+// ── 3D-мир `World3DV1` (add-chart-3d, design Д1; движок — kit/world3d/) ──
+
+/** Цвет `#RRGGBB` или `#RRGGBBAA` (как `SceneColor` договора). */
+export type World3DColor = string;
+
+export type Vec3 = [number, number, number];
+
+export type World3DTransformV1 = { position: Vec3; rotation: Vec3 /* градусы */; scale: number | Vec3 };
+
+/** К чему привязан объект: к миру, к части другого объекта (у графика — 'liveCandle'), к уровню цены графика. */
+export type World3DAnchorV1 =
+	| { kind: 'world' }
+	| { kind: 'object'; object: string; part?: string }
+	| { kind: 'price'; object: string; price: 'last' | number };
+
+export type World3DObjectTypeV1 = 'chart' | 'model' | 'plane' | 'text3d' | 'particles';
+
+export type World3DObjectV1 = {
+	/** `^[a-z][a-z0-9-]{0,31}$`, уникален в мире; цель правил стрима. */
+	id: string;
+	/** Незнакомый тип движок пропускает с предупреждением. */
+	type: World3DObjectTypeV1 | (string & {});
+	name: string;
+	visible: boolean;
+	transform: World3DTransformV1;
+	anchor?: World3DAnchorV1;
+	/** Свойства типа. */
+	props: Record<string, unknown>;
+};
+
+export type World3DCameraV1 = {
+	/** Угол обзора по вертикали, градусы. */
+	fov: number;
+	/** На что смотрит камера: у графика — его живая свеча. */
+	target: { object?: string; part?: string; point?: Vec3 };
+	/** Азимут, рад (0 — камера на оси +Z, смотрит вдоль −Z). */
+	azimuth: number;
+	/** Высота камеры над точкой взгляда. */
+	height: number;
+	distance: number;
+	/** Сдвиг точки взгляда от цели (мировые единицы). */
+	lookOffset: Vec3;
+	/** `amount` 1 — формула образца: sin(t·0,05)·0,05 + sin(t·0,019)·0,03 рад, высота ± 0,2. */
+	sway: { amount: number; stormFactor: number };
+	/** Доля, на которую взгляд по высоте следует за целью (остальное — середина объекта). */
+	follow: number;
+	kick: { zoom: number; decaySec: number };
+	/** Части объектов, которые не должны вылезать за кадр (у графика — `priceScale`). */
+	keepInFrame?: string[];
+};
+
+export type World3DLightKind = 'directional' | 'hemisphere' | 'ambient' | 'point';
+
+export type World3DLightV1 = {
+	id: string;
+	kind: World3DLightKind;
+	color: World3DColor;
+	intensity: number;
+	position?: Vec3;
+	groundColor?: World3DColor;
+};
+
+export type World3DBackgroundKind = 'transparent' | 'color' | 'radial';
+
+export type World3DV1 = {
+	version: 1;
+	camera: World3DCameraV1;
+	/** ≤ 6. */
+	lights: World3DLightV1[];
+	environment: {
+		reflections: 'room' | 'none';
+		intensity: number;
+		/**
+		 * Фон под миром: рисует хозяин в 2D. `colors[0]` — цвет фона (у пятна — края), `colors[1]` —
+		 * центр пятна (70 %/40 %, как у страницы образца).
+		 */
+		background: { kind: World3DBackgroundKind; colors: World3DColor[] };
+		toneMapping: 'aces' | 'none';
+		exposure: number;
+	};
+	floor: {
+		visible: boolean;
+		grid: boolean;
+		repeat: [number, number];
+		color: World3DColor;
+		/**
+		 * Непрозрачность тела пола, 0…1 (сетка и свечение под объектом — своей непрозрачностью). С фоном
+		 * «Прозрачный» сквозь пол видно слои сцены ниже.
+		 */
+		opacity: number;
+		gridColor: World3DColor;
+		gridOpacity: number;
+		/** Свечение пола под объектом (id) цветом его тренда; нет — без свечения. */
+		glowUnder?: string;
+		glow: number;
+	};
+	fog: { visible: boolean; color: World3DColor; near: number; far: number };
+	post: {
+		bloom: { enabled: boolean; strength: number; radius: number; threshold: number };
+		msaa: 0 | 2 | 4;
+		vignette: number;
+		leftShade: number;
+		mood?: { object: string; sec: number; strength: number };
+	};
+	quality: 'high' | 'medium' | 'low';
+	/** ≤ 16. */
+	objects: World3DObjectV1[];
+};
+
+/** Пределы формата (design Д1, Д16). */
+export const WORLD3D_LIMITS = { lights: 6, objects: 16 } as const;
+
+/** Формат id объекта и источника света. */
+export const WORLD3D_ID = /^[a-z][a-z0-9-]{0,31}$/;
+
 /** `export default` файла `layer.js`. Именованные экспорты сверх него — дело плагина. */
 export type LayerModule = {
 	/** Тип слоя — совпадает с id плагина. */
 	type: string;
 	create: (props: Record<string, unknown>, env: LayerEnv) => Promise<LayerInstance>;
+};
+
+// ── Сцена эфира (add-stream-runner; сайт — add-stream-tool, design Д3, Д14) ──
+
+/**
+ * Сцена эфира v1 — один JSON на стрим: его правит редактор сайта, рисует `scene.js` плагина
+ * «Сцена» (`streamScene`) и в превью сайта, и в скрытом окне программы. Для людей —
+ * innovation-hub/docs/STREAM_SCENE.md и пример `docs/stream-scene.example.json` (копия —
+ * scripts/plugin-cases/fixtures/stream-scene.example.json). Правка формата — сначала здесь.
+ *
+ * Слои рисуются по порядку массива: первый — самый нижний. Координаты и размеры — пиксели
+ * холста (`canvas`), `opacity` 0…1. Цвета — `#RRGGBB` или `#RRGGBBAA`. Файлы — ссылкой на
+ * источник (`LayerFileRef`), не адресом: адрес даёт хозяин сцены.
+ *
+ * Свободное преобразование слоя (add-stream-tool, правки владельца 2026-12-21) — необязательные
+ * `corners` (перспектива: смещения четырёх углов рамки) и `rotation` (поворот вокруг середины рамки):
+ * слой рисуется в своей рамке как обычно, а нарисованное переносится на четырёхугольник
+ * `sceneLayerQuad` проективным преобразованием `sceneLayerHomography`. Нет полей — без
+ * преобразования, сцены без них остаются верными.
+ */
+
+/** Плагин «Сцена»: id и линия для сцены версии 1. Новая линия «Сцены» = новая версия формата. */
+export const STREAM_SCENE_PLUGIN_ID = 'streamScene' as const;
+export const STREAM_SCENE_LINE = '0.1' as const;
+
+/** Пределы v1 — одни у сайта и программы (сайт проверяет при сохранении и запуске, программа — при разборе задачи). */
+export const STREAM_SCENE_LIMITS_V1 = {
+	/** Холст новой сцены (16:9); на выходе кадр масштабируется до пресета качества (`output.video`). */
+	canvas: { width: 1920, height: 1080, fps: 30 },
+	/**
+	 * Какие холсты v1 бывают (правка владельца 2026-12-21): 16:9 и 9:16 (вертикальный эфир, YouTube
+	 * Shorts); частота — всегда `canvas.fps`. Холст идущей сцены меняется только перезапуском эфира.
+	 */
+	canvases: [
+		{ width: 1920, height: 1080 },
+		{ width: 1080, height: 1920 },
+	],
+	maxLayers: 50,
+	/** JSON сцены (`JSON.stringify`), байты UTF-8. */
+	maxSceneBytes: 64 * 1024,
+	/** `text.props.text`, знаки. */
+	maxTextLength: 2000,
+	/** `output.video.kbps`. */
+	videoKbps: { min: 1500, max: 9000 },
+	/** Звук эфира — всегда AAC 44,1 кГц стерео: звук идёт в FLV как PCM, 48 кГц FLV не несёт. */
+	audio: { codec: 'aac', sampleRate: 44100, channels: 2 },
+} as const;
+
+/** `#RRGGBB` или `#RRGGBBAA` — данные сцены, не оформление сайта. */
+export type SceneColor = string;
+
+export const SCENE_LAYER_TYPES = ['video', 'image', 'text', 'audio', 'plugin', 'camera'] as const;
+export type SceneLayerType = (typeof SCENE_LAYER_TYPES)[number];
+
+/** Общие поля слоя. `id` уникален в сцене; по нему `apply` сопоставляет слои и зерно случайности звука. */
+export type SceneLayerBaseV1<T extends SceneLayerType, P> = {
+	id: string;
+	type: T;
+	/** Имя в списке слоёв редактора. */
+	name: string;
+	x: number;
+	y: number;
+	w: number;
+	h: number;
+	/** 0…1. */
+	opacity: number;
+	visible: boolean;
+	/**
+	 * Перспектива: куда сдвинуты углы рамки (`SceneCornersV1`). Нет или все нули — прямоугольник.
+	 * Применяется до поворота, в осях рамки.
+	 */
+	corners?: SceneCornersV1;
+	/** Поворот вокруг середины рамки `x + w/2, y + h/2`, градусы по часовой стрелке, −180…180. Нет или 0 — без поворота. */
+	rotation?: number;
+	props: P;
+};
+
+/** Смещение угла рамки, пиксели холста: `[dx, dy]` в осях рамки (до поворота). */
+export type SceneCornerV1 = [number, number];
+
+/**
+ * Перспектива слоя («булавки» углов): смещения углов рамки — левый верхний `tl`, правый верхний `tr`,
+ * правый нижний `br`, левый нижний `bl`. Угол `tl` рамки `x, y, w, h` встаёт в `(x + tl[0], y + tl[1])`
+ * и т. д., потом всё поворачивается на `rotation` вокруг середины рамки. Нарисованное в рамке
+ * переносится на этот четырёхугольник проективно (как «Искажение» / corner pin), а не наклоном.
+ * Четырёхугольник должен быть выпуклым (редактор держит его таким); невыпуклый `scene.js` не рисует,
+ * у слоя — предупреждение.
+ */
+export type SceneCornersV1 = { tl: SceneCornerV1; tr: SceneCornerV1; br: SceneCornerV1; bl: SceneCornerV1 };
+
+/** Порядок углов во всех расчётах: по часовой стрелке от левого верхнего. */
+export const SCENE_CORNER_KEYS = ['tl', 'tr', 'br', 'bl'] as const;
+
+/** Точка холста `[x, y]`. */
+export type ScenePoint = [number, number];
+
+/**
+ * Проективная матрица 3×3 по строкам: `[X·W, Y·W, W] = H · [x, y, 1]`, точка холста — `X, Y`.
+ * Без перспективы (`H[6] = H[7] = 0`, `H[8] = 1`) — аффинная, её можно поставить холсту как
+ * `setTransform(H[0], H[3], H[1], H[4], H[2], H[5])`.
+ */
+export type SceneHomography = [number, number, number, number, number, number, number, number, number];
+
+/** Геометрия слоя для расчётов: рамка и преобразование. */
+export type SceneLayerGeometry = { x: number; y: number; w: number; h: number; rotation?: number; corners?: SceneCornersV1 };
+
+const sceneNum = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+
+/** Смещения углов по порядку `SCENE_CORNER_KEYS`; нет или все нули — `null`. Негодное — как 0. */
+export function sceneCornerOffsets(corners: unknown): ScenePoint[] | null {
+	if (!corners || typeof corners !== 'object' || Array.isArray(corners)) return null;
+	const c = corners as Record<string, unknown>;
+	const out = SCENE_CORNER_KEYS.map((key): ScenePoint => {
+		const p = c[key];
+		return Array.isArray(p) ? [sceneNum(p[0]), sceneNum(p[1])] : [0, 0];
+	});
+	return out.some(([dx, dy]) => dx !== 0 || dy !== 0) ? out : null;
+}
+
+/** Есть ли у слоя поворот или перспектива. */
+export function sceneLayerTransformed(layer: SceneLayerGeometry): boolean {
+	return sceneNum(layer.rotation) % 360 !== 0 || sceneCornerOffsets(layer.corners) !== null;
+}
+
+/**
+ * Углы слоя на холсте по порядку `tl, tr, br, bl`: углы рамки со смещениями `corners`, повёрнутые на
+ * `rotation` вокруг середины рамки. Без преобразования — углы рамки.
+ */
+export function sceneLayerQuad(layer: SceneLayerGeometry): ScenePoint[] {
+	const { x, y, w, h } = layer;
+	const off = sceneCornerOffsets(layer.corners);
+	const base: ScenePoint[] = [
+		[x, y],
+		[x + w, y],
+		[x + w, y + h],
+		[x, y + h],
+	];
+	const r = (sceneNum(layer.rotation) * Math.PI) / 180;
+	const cos = Math.cos(r);
+	const sin = Math.sin(r);
+	const cx = x + w / 2;
+	const cy = y + h / 2;
+	return base.map(([px, py], i): ScenePoint => {
+		const qx = px + (off ? off[i][0] : 0) - cx;
+		const qy = py + (off ? off[i][1] : 0) - cy;
+		return [cx + cos * qx - sin * qy, cy + sin * qx + cos * qy];
+	});
+}
+
+/** Выпуклый ли четырёхугольник (углы по порядку, без самопересечения и вырождения). */
+export function isConvexQuad(quad: readonly ScenePoint[]): boolean {
+	if (quad.length !== 4) return false;
+	let sign = 0;
+	for (let i = 0; i < 4; i++) {
+		const [ax, ay] = quad[i];
+		const [bx, by] = quad[(i + 1) % 4];
+		const [cx, cy] = quad[(i + 2) % 4];
+		const cross = (bx - ax) * (cy - by) - (by - ay) * (cx - bx);
+		if (Math.abs(cross) < 1e-9) return false;
+		const s = cross > 0 ? 1 : -1;
+		if (sign === 0) sign = s;
+		else if (s !== sign) return false;
+	}
+	return true;
+}
+
+/**
+ * Проективное преобразование слоя: точка рамки `x…x+w, y…y+h` (как её рисует слой) → точка холста на
+ * четырёхугольнике `sceneLayerQuad`. Без поворота и перспективы, при пустой рамке или невыпуклом
+ * четырёхугольнике — `null` (рисовать как есть; невыпуклый — не рисовать, решает вызывающий через
+ * `isConvexQuad`). Квадрат → четырёхугольник — формула Хекберта (1989); одна функция у `scene.js` и у
+ * редактора сайта (ручки, попадание щелчком, привязка) — один расчёт.
+ */
+export function sceneLayerHomography(layer: SceneLayerGeometry): SceneHomography | null {
+	const { x, y, w, h } = layer;
+	if (!(w > 0 && h > 0) || !sceneLayerTransformed(layer)) return null;
+	const quad = sceneLayerQuad(layer);
+	if (!isConvexQuad(quad)) return null;
+	const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = quad;
+	const sx = x0 - x1 + x2 - x3;
+	const sy = y0 - y1 + y2 - y3;
+	let g = 0;
+	let k = 0;
+	if (Math.abs(sx) > 1e-9 || Math.abs(sy) > 1e-9) {
+		const dx1 = x1 - x2;
+		const dx2 = x3 - x2;
+		const dy1 = y1 - y2;
+		const dy2 = y3 - y2;
+		const den = dx1 * dy2 - dx2 * dy1;
+		g = (sx * dy2 - dx2 * sy) / den;
+		k = (dx1 * sy - sx * dy1) / den;
+	}
+	// Единичный квадрат → четырёхугольник: [a b c; d e f; g k 1].
+	const a = x1 - x0 + g * x1;
+	const b = x3 - x0 + k * x3;
+	const d = y1 - y0 + g * y1;
+	const e = y3 - y0 + k * y3;
+	// … после рамки → единичный квадрат: u = (px − x) / w, v = (py − y) / h.
+	return [a / w, b / h, x0 - (a * x) / w - (b * y) / h, d / w, e / h, y0 - (d * x) / w - (e * y) / h, g / w, k / h, 1 - (g * x) / w - (k * y) / h];
+}
+
+/** Точка через проективную матрицу; за горизонтом (`W ≤ 0`) — `null`. */
+export function sceneProject(m: SceneHomography, x: number, y: number): ScenePoint | null {
+	const wv = m[6] * x + m[7] * y + m[8];
+	if (!(wv > 1e-12)) return null;
+	return [(m[0] * x + m[1] * y + m[2]) / wv, (m[3] * x + m[4] * y + m[5]) / wv];
+}
+
+/** Обратная проективная матрица (холст → рамка); вырожденная — `null`. */
+export function sceneHomographyInverse(m: SceneHomography): SceneHomography | null {
+	const [a, b, c, d, e, f, g, h, i] = m;
+	const A = e * i - f * h;
+	const B = -(d * i - f * g);
+	const C = d * h - e * g;
+	const det = a * A + b * B + c * C;
+	if (Math.abs(det) < 1e-12) return null;
+	const k = 1 / det;
+	return [A * k, -(b * i - c * h) * k, (b * f - c * e) * k, B * k, (a * i - c * g) * k, -(a * f - c * d) * k, C * k, -(a * h - b * g) * k, (a * e - b * d) * k];
+}
+
+/**
+ * Видео: файл проекта или все файлы поля карточки по порядку — плейлист (по кругу при `loop`; без
+ * него после конца стоит последний кадр). Кадр вписывается в рамку целиком (как `contain` у
+ * картинки). Звук видео идёт в эфир на громкости `volume` (0…1, умолчание 1; 0 — без звука).
+ * Видео без звуковой дорожки или с `volume: 0` считается беззвучным (`onlyWhenNoVideoAudio` его
+ * не замечает).
+ */
+export type SceneVideoPropsV1 = { src: LayerFileRef; loop: boolean; volume: number };
+
+/** Картинка (PNG/WebP с прозрачностью): первый файл поля карточки или файл проекта. */
+export type SceneImageFit = 'contain' | 'cover' | 'fill';
+export type SceneImagePropsV1 = { src: LayerFileRef; fit: SceneImageFit };
+
+/**
+ * Шрифт текста: `ref` — поле карточки «Библиотеки» с файлами шрифтов (`.ttf` / `.otf` / `.woff2`);
+ * каждый файл поля регистрируется семейством = имя файла без расширения, `family` выбирает одно.
+ * Нет `ref`, нет файла с таким именем или файл не читается — запасной шрифт `family` (сайта,
+ * программы, системы) с предупреждением.
+ */
+export type SceneFontV1 = { ref?: LayerFileRef; family: string };
+export type SceneTextAlign = 'left' | 'center' | 'right';
+export type SceneTextPropsV1 = {
+	text: string;
+	font: SceneFontV1;
+	/** Кегль, пиксели холста. */
+	size: number;
+	color: SceneColor;
+	align: SceneTextAlign;
+	outline: { color: SceneColor; width: number } | null;
+	shadow: { color: SceneColor; blur: number; dx: number; dy: number } | null;
+};
+
+/**
+ * Фоновая музыка: все файлы поля карточки — треки, подряд без пауз, в случайном порядке с зерном
+ * от `id` слоя, один трек не дважды подряд. Флагов `loop` / `shuffle` нет. `onlyWhenNoVideoAudio` —
+ * музыку плавно (~0,5 с) глушит видимое видео со звуковой дорожкой и `volume > 0`; время трека
+ * при этом идёт дальше. На холсте не рисуется.
+ */
+export type SceneAudioPropsV1 = { src: LayerFileRef; volume: number; onlyWhenNoVideoAudio: boolean };
+
+/**
+ * Стиль слоя плагина ссылкой (add-stream-tool, design Д14, Д18): пресет команды — карточка
+ * «Стилей графиков» (`cardId`; значения — `cards[cardId].values.style`, JSON) или встроенный
+ * пресет плагина (`preset`). Сцена подставляет в `props.style` для `create` / `update` слоя
+ * значения стиля; нет карточки или пресета — `style` не ставится, плагин берёт свой по умолчанию.
+ */
+export type SceneStyleRefV1 = { cardId: string } | { preset: string };
+
+/** Слой плагина (`layer.js` по договору выше): плагин и линия + свойства самого плагина как есть. */
+export type ScenePluginPropsV1 = {
+	plugin: { id: string; line: string };
+	style?: SceneStyleRefV1;
+	[key: string]: unknown;
+};
+
+/** Камера — только программа; сайт её не создаёт и не включает (видимый слой камеры с сайта — ошибка задачи). */
+export type SceneCameraPropsV1 = Record<string, unknown>;
+
+export type SceneVideoLayerV1 = SceneLayerBaseV1<'video', SceneVideoPropsV1>;
+export type SceneImageLayerV1 = SceneLayerBaseV1<'image', SceneImagePropsV1>;
+export type SceneTextLayerV1 = SceneLayerBaseV1<'text', SceneTextPropsV1>;
+export type SceneAudioLayerV1 = SceneLayerBaseV1<'audio', SceneAudioPropsV1>;
+export type ScenePluginLayerV1 = SceneLayerBaseV1<'plugin', ScenePluginPropsV1>;
+export type SceneCameraLayerV1 = SceneLayerBaseV1<'camera', SceneCameraPropsV1>;
+
+export type SceneLayerV1 =
+	| SceneVideoLayerV1
+	| SceneImageLayerV1
+	| SceneTextLayerV1
+	| SceneAudioLayerV1
+	| ScenePluginLayerV1
+	| SceneCameraLayerV1;
+
+export type StreamSceneV1 = {
+	version: 1;
+	canvas: { width: number; height: number; fps: number };
+	layers: SceneLayerV1[];
+};
+
+/**
+ * Текстовые поля карточек, на которые сцена ссылается не файлом (стиль слоя плагина), — по id
+ * карточки. Ключи `values` — ключи полей карточки; у «Стилей графиков» стиль — `values.style`.
+ */
+export type SceneCards = Record<string, { title?: string; values: Record<string, string> }>;
+
+// ── «Сцена» — `scene.js` и его хозяин (add-stream-runner, design Д5, Д6) ──────
+
+/**
+ * Источник звука сцены: трек звукового слоя или звуковая дорожка одного файла видеослоя, уже
+ * разложенные хозяином в PCM 44,1 кГц стерео (`STREAM_SCENE_LIMITS_V1.audio`). Машина читает
+ * блоки PCM-файла по `asset`-адресу с `Range` и запасом ~2 с, сайт — из `decodeAudioData`.
+ * Сцена читает подряд идущими блоками; память не должна расти с длиной файла.
+ */
+export type SceneAudioSource = {
+	/** Длина, кадров стерео (сэмплов на канал) при 44,1 кГц. */
+	length: number;
+	/** Кадры `[from, from + count)`: Float32 стерео перемежённый, `2 × count` чисел; за концом — нули. */
+	read: (from: number, count: number) => Promise<Float32Array> | Float32Array;
+	/** Отпустить буферы и чтение: слой удалён или сцена закрыта. */
+	dispose?: () => void;
+};
+
+/** Файл слоя у хозяина. */
+export type SceneMediaItem = {
+	url: string;
+	/** Имя файла — для предупреждений. */
+	name?: string;
+	/**
+	 * Режим CORS для `<img>` / `<video>`. Кадр с другого источника без CORS «портит» холст: эфир
+	 * (`VideoFrame`) и снимок его не прочтут. Нет — без атрибута (тот же источник, `blob:`).
+	 */
+	crossOrigin?: 'anonymous' | 'use-credentials';
+};
+
+/** Шрифты поля карточки: каждый файл — `FontFace` с семейством = имя файла без расширения. */
+export type SceneFontsResult = {
+	/** Зарегистрированные семейства (в `document.fonts`). */
+	families: string[];
+	/** Имена файлов, которые не прочитались как шрифт. */
+	failed: string[];
+};
+
+/**
+ * Модуль `layer.js` целиком, как его отдал `import()`: `default` — слой по договору, именованные
+ * экспорты — дело плагина. Сцена читает из них только `presets` — встроенные стили для
+ * `SceneStyleRefV1.preset`: список `{ id, style }`.
+ */
+export type LayerModuleExports = { readonly default: LayerModule } & Readonly<Record<string, unknown>>;
+
+/**
+ * Хозяин сцены. Двое: скрытое окно эфира программы (такт из Rust) и превью редактора сайта
+ * (`requestAnimationFrame`). Всё, что зависит от места, сцена берёт отсюда — внутри `scene.js`
+ * только веб-API (Canvas 2D, `OffscreenCanvas`, `<video>`, `<img>`, `createImageBitmap`).
+ */
+export type SceneHost = {
+	/** Частота такта хозяина; время кадра `n` — `n / fps` (не часы страницы). */
+	fps: number;
+	/**
+	 * Нужен ли звук. Эфир — да; превью — пока человек не включил звук, нет: тогда сцена не просит
+	 * источники и не сводит звук. Хозяин МОЖЕТ поменять значение на ходу — сцена читает его при
+	 * каждом `audio()` и тогда же догружает источники (до загрузки — тишина).
+	 */
+	audioSink: boolean;
+	/** Файлы по ссылке: у карточки — все файлы поля по порядку; картинке нужен первый. Нет — `null`. */
+	media: (ref: LayerFileRef) => Promise<SceneMediaItem[] | null>;
+	/**
+	 * Звук по ссылке. Звуковой слой — треки поля карточки. Видеослой — по элементу на каждый файл
+	 * `media(ref)` в том же порядке, `null` (или нет элемента) — у файла нет звуковой дорожки.
+	 * Нет звука вовсе — `[]`; не удалось — `null`.
+	 */
+	audio: (ref: LayerFileRef) => Promise<(SceneAudioSource | null)[] | null>;
+	/** Зарегистрировать как `FontFace` все файлы поля карточки шрифтов (ждёт `load()`). */
+	loadFonts: (ref: LayerFileRef) => Promise<SceneFontsResult>;
+	/** Сеть хозяина: у программы — через Rust, без CORS. */
+	fetch: LayerEnv['fetch'];
+	/** `layer.js` плагина этой линии из того же набора, что сама «Сцена». */
+	layer: (id: string, line: string) => Promise<LayerModuleExports>;
+	/**
+	 * Окружение слоёв плагинов. `live: false` — офлайн-рендер: сцена перед кадром ждёт перемотку
+	 * видео и `prepare` слоёв плагинов; `live: true` (эфир, превью) — не ждёт ничего.
+	 */
+	layerEnv: () => LayerEnv;
+	log: (level: LogLevel, text: string) => void;
+};
+
+/** Предупреждения загрузки текущей сцены (запасной шрифт, нечитаемый файл…). */
+export type SceneWarnings = {
+	warnings: string[];
+	/** Те же предупреждения по `id` слоя — пометка у слоя в редакторе. */
+	byLayer: Record<string, string[]>;
+};
+
+/** Экземпляр сцены: рисует в свой холст. */
+export type SceneInstance = {
+	/** Шрифты, первые кадры видео, слои плагинов (и звук, если `audioSink`) текущей сцены загружены. */
+	ready: () => Promise<SceneWarnings>;
+	/** Нарисовать такт `n` (время `n / fps`); `nowMs` — время на стене. Упавший слой пропущен и назван. */
+	renderFrame: (n: number, nowMs: number) => Promise<{ layerErrors: string[] }>;
+	/** Звук `[fromSample, fromSample + count)`: стерео 44,1 кГц, перемежённый (`2 × count`). */
+	audio: (fromSample: number, count: number) => Promise<Float32Array>;
+	/** Новая сцена на лету: слои — по `id`, новое грузится до переключения; смена `canvas` — отказ. */
+	apply: (scene: StreamSceneV1, cards: SceneCards) => Promise<{ ok: true } | { ok: false; reason: string }>;
+	dispose: () => void;
+};
+
+export type SceneInit = { canvas: HTMLCanvasElement | OffscreenCanvas; scene: StreamSceneV1; cards: SceneCards; host: SceneHost };
+
+/**
+ * `export default` файла `scene.js`. Отказ — версия сцены не 1 или видимый слой `camera`.
+ * Загрузка идёт в фоне: кадры до `ready()` рисуют то, что уже загружено.
+ */
+export type CreateScene = (init: SceneInit) => Promise<SceneInstance>;
+
+// ── Задача эфира `stream` (нагрузка `tasks.payload`, add-stream-tool design Д3) ──
+
+export type StreamPlatform = 'youtube' | 'custom';
+
+/** Как кодировать: видео — пресет качества сайта, звук — всегда `STREAM_SCENE_LIMITS_V1.audio`, 128 кбит/с. */
+export type StreamOutputV1 = {
+	platform: StreamPlatform;
+	video: { width: number; height: number; fps: number; kbps: number; keyframeSec: number; codec: 'h264' };
+	audio: { codec: 'aac'; kbps: number; sampleRate: 44100; channels: 2 };
+};
+
+/** Частота отчётов и снимков, секунды; ширина снимка — пиксели. */
+export type StreamReportV1 = { progressSec: number; prepareProgressSec: number; snapshotSec: number; snapshotWidth: number };
+export const STREAM_REPORT_DEFAULTS_V1: StreamReportV1 = { progressSec: 5, prepareProgressSec: 30, snapshotSec: 10, snapshotWidth: 640 };
+
+/**
+ * Нагрузка задачи `stream`. Ни ключа эфира, ни адреса приёма, ни ссылок на скачивание в ней нет:
+ * адрес и ключ — действие очереди `secrets`, ссылки на файлы — `files` (только держателю задачи).
+ * Ссылки на файлы машина собирает из сцены сама (`src` видео, картинок и звука, `font.ref` текста),
+ * карточки стилей — из `cards`. После `apply` сайт кладёт в задачу новую сцену, `sceneRevision` и `cards`.
+ */
+export type StreamTaskPayloadV1 = {
+	schemaVersion: 1;
+	kind: 'stream';
+	stream: { id: string; runId: string; teamId: string; title: string };
+	scene: StreamSceneV1;
+	/** Ревизия сохранённой сцены, которую несёт задача. */
+	sceneRevision: number;
+	cards: SceneCards;
+	output: StreamOutputV1;
+	report: StreamReportV1;
 };
 
 /**

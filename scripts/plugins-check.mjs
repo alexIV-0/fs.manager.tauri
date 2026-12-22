@@ -31,6 +31,8 @@ import {
 	PORT_TYPES,
 	findImports,
 	hasDefaultExport,
+	partFileName,
+	sceneForbiddenTraces,
 	validateManifestV2,
 	validateNodeDescription,
 } from '../plugins-dev/_packScripts/v2-format.js';
@@ -157,15 +159,25 @@ function recordingContext() {
 	return { ctx, calls };
 }
 
-/** Окружение слоя без сети: проверка не ходит в интернет. */
-function offlineLayerEnv() {
-	return {
+/**
+ * Окружение слоя без сети: проверка не ходит в интернет. С папкой сборки — ещё части сборки
+ * (`loadPart`, add-chart-3d Д4): только имена из `files.parts`, файл той же сборки.
+ */
+function offlineLayerEnv(build = null) {
+	const env = {
 		host: 'site',
 		live: false,
 		fetch: async () => ({ ok: false, status: 0, text: async () => '' }),
 		log: () => {},
 		signal: new AbortController().signal,
 	};
+	if (build) {
+		env.loadPart = async (name) => {
+			if (!(build.manifest.files?.parts ?? []).includes(name)) throw new Error(`части «${name}» нет в files.parts`);
+			return import(pathToFileURL(path.join(build.dir, partFileName(name))).href + `?check=${Date.now()}`);
+		};
+	}
+	return env;
 }
 
 async function checkLayerBuild(where, file, manifest) {
@@ -196,6 +208,114 @@ async function checkLayerBuild(where, file, manifest) {
 		instance.dispose?.();
 	} catch (e) {
 		fail(at, `create/draw с пустыми настройками упал: ${e.message}`);
+	}
+	// Части сборки (add-chart-3d Д4, Д17): без импортов, импортируются в Node.
+	const dir = path.dirname(file);
+	for (const name of manifest.files?.parts ?? []) {
+		const partAt = `${where}/${partFileName(name)}`;
+		try {
+			const partCode = await fs.readFile(path.join(dir, partFileName(name)), 'utf8');
+			const partImports = findImports(partCode);
+			if (partImports.length) fail(partAt, `импорты в сборке: ${partImports.join(', ')}`);
+			const part = await import(pathToFileURL(path.join(dir, partFileName(name))).href + `?check=${Date.now()}`);
+			if (Object.keys(part).length) ok();
+			else fail(partAt, 'нет экспортов');
+		} catch (e) {
+			fail(partAt, `не импортируется: ${e.message}`);
+		}
+	}
+	// Слой с 3D-миром (экспорт worldSchema): 3D-стиль без WebGL (Node) — сообщение, не падение; кадр
+	// детерминирован и без частей у хозяина, и с ними.
+	if (mod.worldSchema) {
+		for (const build of [null, { dir, manifest }]) {
+			const label = build ? 'с частями' : 'без частей';
+			try {
+				// Свечи есть — слой пробует мир (без WebGL в Node — сообщение «3D недоступен»).
+				const candles = Array.from({ length: 40 }, (_, i) => ({ t: 1_700_000_000_000 + i * 60_000, o: 100 + i, h: 102 + i, l: 99 + i, c: 101 + i, v: 10 }));
+				const instance = await layer.create({ mode: 'interval', candles, duration: 10, style: { view: '3d' } }, offlineLayerEnv(build));
+				const frame = { t: 1.5, now: 0, width: 1280, height: 720, pixelRatio: 1 };
+				const a = recordingContext();
+				const b = recordingContext();
+				instance.draw(a.ctx, frame);
+				instance.draw(b.ctx, frame);
+				if (JSON.stringify(a.calls) !== JSON.stringify(b.calls)) fail(at, `3D-стиль ${label}: один и тот же t рисуется по-разному`);
+				else if (!a.calls.some((c) => c[0] === 'fillText' && /3D/.test(String(c[1])))) fail(at, `3D-стиль ${label} без WebGL: нет сообщения «3D …»`);
+				else ok();
+				instance.dispose?.();
+			} catch (e) {
+				fail(at, `3D-стиль ${label}: create/draw упал: ${e.message}`);
+			}
+		}
+	}
+}
+
+/**
+ * Сборка «Сцены» (add-stream-runner, Д6): без импортов, без React и следов программы (работает в
+ * обычной странице браузера), `default` — createScene; пустая сцена с текстом создаётся и рисует
+ * один и тот же кадр дважды одинаково на поддельном холсте; хозяин без звука звука не отдаёт.
+ */
+async function checkSceneBuild(where, file) {
+	const at = `${where}/${PLUGIN_FILES.scene}`;
+	const code = await fs.readFile(file, 'utf8');
+	const imports = findImports(code);
+	if (imports.length) return fail(at, `импорты в сборке: ${imports.join(', ')}`);
+	ok();
+	const traces = sceneForbiddenTraces(code);
+	if (traces.length) fail(at, `следы программы: ${traces.join(', ')} — сцена работает и в обычной странице браузера`);
+	else ok();
+	const react = reactCopyEvidence(code);
+	if (react.length) fail(at, `внутри копия React: ${react.join(', ')}`);
+	else ok();
+	let mod;
+	try {
+		mod = await import(pathToFileURL(file).href + `?check=${Date.now()}`);
+	} catch (e) {
+		return fail(at, `не импортируется: ${e.message}`);
+	}
+	if (typeof mod.default !== 'function') return fail(at, 'export default — не функция createScene');
+	ok();
+	const asked = [];
+	const refuse = (name) => async () => {
+		asked.push(name);
+		throw new Error(`хозяин без файлов: ${name}`);
+	};
+	const host = {
+		fps: 30,
+		audioSink: false,
+		media: refuse('media'),
+		audio: refuse('audio'),
+		loadFonts: refuse('loadFonts'),
+		fetch: async () => ({ ok: false, status: 0, text: async () => '' }),
+		layer: refuse('layer'),
+		layerEnv: offlineLayerEnv,
+		log: () => {},
+	};
+	const text = { id: 't', type: 'text', name: 'T', x: 100, y: 100, w: 800, h: 200, opacity: 1, visible: true, props: { text: 'Проверка', font: { family: 'sans-serif' }, size: 48, color: '#FFFFFF', align: 'left', outline: null, shadow: null } };
+	const scene = { version: 1, canvas: { width: 1920, height: 1080, fps: 30 }, layers: [text] };
+	try {
+		// Контекст сцена берёт один раз — кадры режем по длине записи.
+		const rec = recordingContext();
+		const canvas = { width: 1920, height: 1080, getContext: () => rec.ctx };
+		const instance = await mod.default({ canvas, scene, cards: {}, host });
+		await instance.ready();
+		const frameCalls = async () => {
+			const start = rec.calls.length;
+			await instance.renderFrame(15, 0);
+			return rec.calls.slice(start);
+		};
+		const a = await frameCalls();
+		const b = await frameCalls();
+		if (!a.some((c) => c[0] === 'fillText')) fail(at, 'кадр со слоем текста не нарисовал текст');
+		else if (JSON.stringify(a) !== JSON.stringify(b)) fail(at, 'один и тот же такт рисуется по-разному');
+		else ok();
+		const silence = await instance.audio(0, 1470);
+		if (!(silence instanceof Float32Array) || silence.length !== 2940 || silence.some((x) => x !== 0)) fail(at, 'audio() без приёмника звука — не тишина нужной длины');
+		else ok();
+		if (asked.length) fail(at, `сцена без файлов спросила у хозяина: ${asked.join(', ')}`);
+		else ok();
+		instance.dispose();
+	} catch (e) {
+		fail(at, `пустая сцена с текстом не создалась или не нарисовалась: ${e.message}`);
 	}
 }
 
@@ -242,8 +362,9 @@ try {
 
 		// files ↔ файлы; copyAssets — разрешённые дополнительные вершины каталога.
 		const present = new Set(await fs.readdir(dir));
-		// Плагин-слой (add-chart-plugin): `layer.js` без `node.json`/`run.js`.
-		const layerOnly = manifest.files?.layer === true && !present.has(PLUGIN_FILES.node) && !present.has(PLUGIN_FILES.run);
+		// Плагин-слой (add-chart-plugin) и «Сцена» (add-stream-runner): `layer.js` / `scene.js` без
+		// `node.json`/`run.js` — не нода.
+		const layerOnly = (manifest.files?.layer === true || manifest.files?.scene === true) && !present.has(PLUGIN_FILES.node) && !present.has(PLUGIN_FILES.run);
 		const expected = new Set(layerOnly ? [PLUGIN_FILES.manifest] : [PLUGIN_FILES.manifest, PLUGIN_FILES.node, PLUGIN_FILES.run]);
 		let declaredAssets = [];
 		const sourceDir = path.join(root, 'plugins-dev', manifest.id);
@@ -262,6 +383,8 @@ try {
 			if (flagged) expected.add(file);
 			if (flagged !== present.has(file)) fail(where, `files.${key}=${flagged}, а ${file} ${present.has(file) ? 'есть' : 'нет'}`);
 		}
+		// Части сборки (add-chart-3d Д4): `<имя>.part.js` из files.parts.
+		for (const name of Array.isArray(manifest.files?.parts) ? manifest.files.parts : []) expected.add(partFileName(name));
 		for (const f of expected) if (!present.has(f)) fail(where, `нет ${f}`);
 		for (const f of present) if (!expected.has(f)) fail(where, `лишний файл ${f}`);
 
@@ -281,6 +404,8 @@ try {
 
 		// layer.js — без импортов, модуль слоя на месте, кадр детерминирован.
 		if (present.has(PLUGIN_FILES.layer)) await checkLayerBuild(where, path.join(dir, PLUGIN_FILES.layer), manifest);
+		// scene.js — сцена эфира в обычной странице браузера.
+		if (present.has(PLUGIN_FILES.scene)) await checkSceneBuild(where, path.join(dir, PLUGIN_FILES.scene));
 
 		// run.js, node.js, graph.js — без импортов; экспорты на месте
 		for (const [key, file] of [['run', PLUGIN_FILES.run], ['upgrade', PLUGIN_FILES.upgrade], ['graph', PLUGIN_FILES.graph]]) {
@@ -791,8 +916,74 @@ try {
 				ok();
 			} else fail('самопроверка слоя', 'слой с Math.random() прошёл проверку детерминизма');
 		}
+		// ── Части сборки (add-chart-3d, Д4): <имя>.part.ts → <имя>.part.js, files.parts, хеш ──
+		{
+			const partRoot = path.join(tmp, 'layer-part-root');
+			const partDir = path.join(tmp, 'layer-part-plugin');
+			const m = await makeLayer(partDir, { 'layer.ts': layerSource('ctx.fillRect(0, 0, 1, 1);'), 'extra.part.ts': 'export const answer = 42;\n' });
+			const built = await buildPluginV2({ root: partRoot, pluginDir: partDir, manifest: m });
+			const out = new Set(await fs.readdir(built.outDir));
+			const bm = JSON.parse(await fs.readFile(path.join(built.outDir, 'plugin.json'), 'utf8'));
+			expectEqual('самопроверка частей: extra.part.js в сборке и в files.parts', [out.has('extra.part.js'), bm.files?.parts], [true, ['extra']]);
+			for (const e of validateManifestV2(bm)) fail('самопроверка частей: plugin.json', e);
+			const part = await import(pathToFileURL(path.join(built.outDir, 'extra.part.js')).href + `?check=${Date.now()}`);
+			expectEqual('самопроверка частей: экспорт части', part.answer, 42);
+			const env = offlineLayerEnv({ dir: built.outDir, manifest: bm });
+			expectEqual('самопроверка частей: loadPart своей части', (await env.loadPart('extra')).answer, 42);
+			let refused = false;
+			await env.loadPart('nope').catch(() => (refused = true));
+			expectEqual('самопроверка частей: части не из files.parts — отказ', refused, true);
+			await fs.writeFile(path.join(partDir, 'extra.part.ts'), 'export const answer = 43;\n');
+			const rebuilt = await buildPluginV2({ root: partRoot, pluginDir: partDir, manifest: m });
+			if (rebuilt.hash !== built.hash) ok();
+			else fail('самопроверка частей', 'хеш сборки не изменился после правки части');
+			expectEqual('самопроверка частей: files.parts — только имена частей', validateManifestV2({ ...bm, files: { layer: true, parts: ['../x'] } }).length > 0, true);
+		}
+		for (const [label, files, expected] of [
+			['часть без слоя', { 'node.ts': "export default { hosts: ['machine'], title: 'x', inputs: [], outputs: [], fields: [] };\n", 'run.ts': 'export default async function run() { return {}; }\n', 'extra.part.ts': 'export const a = 1;\n' }, 'без layer.ts'],
+			['часть с импортом Node', { 'layer.ts': layerSource(''), 'extra.part.ts': "import fs from 'fs'; export const a = fs;\n" }, 'встроенные модули Node'],
+			['имя части', { 'layer.ts': layerSource(''), 'Bad_Name.part.ts': 'export const a = 1;\n' }, 'имя части'],
+		]) {
+			const dir = path.join(tmp, `part-bad-${label.replace(/[^a-z]/gi, '')}-${Math.random().toString(36).slice(2, 7)}`);
+			const m = await makeLayer(dir, files);
+			try {
+				await buildPluginV2({ root: path.join(tmp, 'part-bad-root'), pluginDir: dir, manifest: m });
+				fail('самопроверка частей', `${label}: сборка прошла`);
+			} catch (e) {
+				if (String(e.message).includes(expected)) ok();
+				else fail('самопроверка частей', `${label}: другая ошибка — ${e.message}`);
+			}
+		}
+		// ── «Сцена» (add-stream-runner): только scene.ts, правило состава, следы программы ──
+		const sceneSource = (body) => `export default async function createScene(init) { ${body} return { ready: async () => ({ warnings: [], byLayer: {} }), renderFrame: async () => ({ layerErrors: [] }), audio: async (f, n) => new Float32Array(n * 2), apply: async () => ({ ok: true }), dispose() {} }; }\n`;
+		{
+			const sceneRoot = path.join(tmp, 'scene-only-root');
+			const sceneDir = path.join(tmp, 'scene-only-plugin');
+			const m = await makeLayer(sceneDir, { 'scene.ts': sceneSource('void init;') });
+			const built = await buildPluginV2({ root: sceneRoot, pluginDir: sceneDir, manifest: { ...m, id: 'sceneFixture' } });
+			const out = new Set(await fs.readdir(built.outDir));
+			expectEqual('самопроверка сцены: только сцена — есть scene.js, нет node.json и run.js', [out.has('scene.js'), out.has('node.json') || out.has('run.js')], [true, false]);
+			const bm = JSON.parse(await fs.readFile(path.join(built.outDir, 'plugin.json'), 'utf8'));
+			expectEqual('самопроверка сцены: files.scene, хозяева по умолчанию — оба', [bm.files?.scene, [...bm.hosts].sort()], [true, ['machine', 'site']]);
+			for (const e of validateManifestV2(bm)) fail('самопроверка сцены: plugin.json', e);
+			const before = errors.length;
+			await checkSceneBuild('самопроверка сцены (заглушка)', path.join(built.outDir, 'scene.js'));
+			// Заглушка не рисует текст — проверка обязана это поймать, остальное она проходит.
+			const caught = errors.slice(before);
+			errors.length = before;
+			expectEqual('самопроверка сцены: заглушка без текста поймана только на кадре', caught.map((e) => e.replace(/^[^:]+: /, '')), ['кадр со слоем текста не нарисовал текст']);
+		}
+		expectEqual('самопроверка сцены: следы программы', [
+			sceneForbiddenTraces('const x = window.__TAURI__;'),
+			sceneForbiddenTraces('await window.__TAURI_INTERNALS__.invoke("x");'),
+			sceneForbiddenTraces('const u = convertFileSrc(p); fetch("http://ipc.localhost/x"); img.src = "http://asset.localhost/a";'),
+			sceneForbiddenTraces('export default async function createScene() {}\n//# sourceMappingURL=data:application/json;base64,invoke'),
+		], [['__TAURI__'], ['__TAURI__', 'invoke'], ['convertFileSrc', 'ipc.localhost', 'asset.localhost'], []]);
 		for (const [label, files, needle] of [
 			['ни ноды, ни слоя', { 'README.md': 'x' }, 'ни ноды'],
+			['scene.ts рядом с нодой', { 'node.ts': "export default { hosts: ['machine'], title: 'x', inputs: [], outputs: [], fields: [] };\n", 'run.ts': 'export default async function run() { return {}; }\n', 'scene.ts': sceneSource('') }, 'отдельный плагин «Сцена»'],
+			['window.tsx у сцены', { 'scene.ts': sceneSource(''), 'window.tsx': 'export default function W() { return null; }\n' }, 'части ноды'],
+			['следы программы в scene.ts', { 'scene.ts': sceneSource('const w = globalThis.__TAURI__;') }, 'следы программы'],
 			['node.ts без run.ts', { 'node.ts': "export default { hosts: ['machine'], title: 'x', inputs: [], outputs: [], fields: [] };\n" }, 'нет run.ts'],
 			['window.tsx у слоя', { 'layer.ts': layerSource(''), 'window.tsx': 'export default function W() { return null; }\n' }, 'части ноды'],
 		]) {

@@ -62,4 +62,9 @@ export type ChartSource = ChartSourceInfo & {
 	derived?: Readonly<Record<string, string>>;
 	/** Человеческое название по коду без сети — когда хозяин не передал `instrument.title`. */
 	nameOf: (symbol: string, lang: 'ru' | 'en') => string;
+	/**
+	 * Открытие скользящих 24 часов у источника (живой режим, add-chart-title-layout; плашка `change` —
+	 * add-scene-widgets Д7): дёшево — один запрос. Нет — база 24 ч из часовых свечей (`change24-feed.ts`).
+	 */
+	ticker24h?: (symbol: string, env: LayerEnv) => Promise<{ open24h: number; at: number } | null>;
 };

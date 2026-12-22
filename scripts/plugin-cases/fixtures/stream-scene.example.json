@@ -1,0 +1,111 @@
+{
+  "version": 1,
+  "canvas": { "width": 1920, "height": 1080, "fps": 30 },
+  "layers": [
+    {
+      "id": "bg-video",
+      "type": "video",
+      "name": "Фон",
+      "x": 0,
+      "y": 0,
+      "w": 1920,
+      "h": 1080,
+      "opacity": 1,
+      "visible": true,
+      "props": {
+        "src": { "kind": "library-card", "cardId": "7d1f0c2e-5b4a-4c8e-9f21-3a6b8d0e4c11", "field": "loops" },
+        "loop": true,
+        "volume": 0.8
+      }
+    },
+    {
+      "id": "music",
+      "type": "audio",
+      "name": "Музыка",
+      "x": 0,
+      "y": 0,
+      "w": 0,
+      "h": 0,
+      "opacity": 1,
+      "visible": true,
+      "props": {
+        "src": { "kind": "library-card", "cardId": "2b9e4f60-8c1d-4e7a-b3f5-0d6c9a1e7b22", "field": "tracks" },
+        "volume": 0.5,
+        "onlyWhenNoVideoAudio": true
+      }
+    },
+    {
+      "id": "chart",
+      "type": "plugin",
+      "name": "График",
+      "x": 120,
+      "y": 140,
+      "w": 1100,
+      "h": 620,
+      "opacity": 1,
+      "visible": true,
+      "props": {
+        "plugin": { "id": "chart", "line": "0.1" },
+        "instrument": { "source": "moex", "group": "shares", "symbol": "SBER", "interval": "1m", "title": "Сбербанк" },
+        "utcOffset": 3,
+        "style": { "cardId": "c3a1d7e9-2f4b-4a6c-8e0d-5b7f9a1c3e33" },
+        "mode": "live"
+      }
+    },
+    {
+      "id": "overlay",
+      "type": "image",
+      "name": "Шапка",
+      "x": 0,
+      "y": 0,
+      "w": 1920,
+      "h": 120,
+      "opacity": 0.9,
+      "visible": true,
+      "props": {
+        "src": { "kind": "project-file", "projectId": "f0e1d2c3-b4a5-4968-8776-655443322110", "fileId": "a9b8c7d6-e5f4-4321-8fed-cba987654321" },
+        "fit": "cover"
+      }
+    },
+    {
+      "id": "title",
+      "type": "text",
+      "name": "Заголовок",
+      "x": 1260,
+      "y": 160,
+      "w": 560,
+      "h": 120,
+      "opacity": 1,
+      "visible": true,
+      "props": {
+        "text": "Котировки в эфире",
+        "font": {
+          "ref": { "kind": "library-card", "cardId": "4e6a8c0b-1d3f-4b5a-9c7e-2f4a6c8e0b44", "field": "fonts" },
+          "family": "Inter-Bold"
+        },
+        "size": 56,
+        "color": "#FFFFFF",
+        "align": "left",
+        "outline": { "color": "#000000CC", "width": 2 },
+        "shadow": { "color": "#00000080", "blur": 8, "dx": 0, "dy": 4 }
+      }
+    },
+    {
+      "id": "logo",
+      "type": "image",
+      "name": "Логотип",
+      "x": 1580,
+      "y": 860,
+      "w": 260,
+      "h": 160,
+      "opacity": 1,
+      "visible": true,
+      "corners": { "tl": [0, 0], "tr": [-24, 18], "br": [-24, -18], "bl": [0, 0] },
+      "rotation": -8,
+      "props": {
+        "src": { "kind": "library-card", "cardId": "5f7b9d1e-3a5c-4e7f-8b9d-1c3e5a7b9d55", "field": "logo" },
+        "fit": "contain"
+      }
+    }
+  ]
+}

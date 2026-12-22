@@ -45,6 +45,8 @@ pub const V2_RUN_FILE: &str = "run.js";
 pub const V2_NODE_FILE: &str = "node.json";
 /// Слой сцены сборки v2 (add-chart-plugin).
 pub const V2_LAYER_FILE: &str = "layer.js";
+/// Сцена эфира сборки v2 — плагин «Сцена» (add-stream-runner).
+pub const V2_SCENE_FILE: &str = "scene.js";
 
 /// Необязательные файлы сборки v2 (`files` в plugin.json).
 #[derive(Debug, Serialize, Deserialize, Clone, Default, specta::Type)]
@@ -60,6 +62,9 @@ pub struct PluginFilesV2 {
     /// Слой сцены `layer.js` (add-chart-plugin): плагин-слой рисует кадр по времени.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layer: Option<bool>,
+    /// Сцена эфира `scene.js` (add-stream-runner): собирает кадр и звук эфира из слоёв.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene: Option<bool>,
 }
 
 /// Манифест плагина. Один тип на оба формата: у v2 (`PluginManifestV2` договора) нет
@@ -429,22 +434,26 @@ fn normalize_manifest(manifest: &mut PluginManifest) {
     }
 }
 
-/// Плагин-слой (add-chart-plugin): у сборки v2 есть `layer.js` (`files.layer`), но нет
-/// `node.json`. Это не нода обработки: точка входа — `layer.js`, UI ноды нет, тип `layer`.
-/// Грузить его будет плагин «Сцена» (add-stream-runner); здесь — только не ломаться и не
-/// показывать его нодой. Решается по папке: в манифесте ноду не отличить от её отсутствия.
+/// Сборка v2 без ноды: плагин-слой (add-chart-plugin, `layer.js`, `files.layer`) или плагин
+/// «Сцена» (add-stream-runner, `scene.js`, `files.scene`) без `node.json`. Это не нода обработки:
+/// UI ноды нет, тип — `layer` и/или `scene` (фронт показывает нодами только `nodeui`), точка
+/// входа — `layer.js`, у одной сцены — `scene.js`. Грузит их скрытое окно эфира; здесь — только
+/// не ломаться и не показывать их нодой. Решается по папке: в манифесте ноду не отличить от её
+/// отсутствия.
 pub(crate) fn apply_layer_only(manifest: &mut PluginManifest, has_node_file: bool) {
-    let has_layer = manifest
-        .files
-        .as_ref()
-        .and_then(|f| f.layer)
-        .unwrap_or(false);
-    if manifest.api_version < 2 || !has_layer || has_node_file {
+    let files = manifest.files.as_ref();
+    let has_layer = files.and_then(|f| f.layer).unwrap_or(false);
+    let has_scene = files.and_then(|f| f.scene).unwrap_or(false);
+    if manifest.api_version < 2 || !(has_layer || has_scene) || has_node_file {
         return;
     }
-    manifest.main = V2_LAYER_FILE.to_string();
+    manifest.main = if has_layer { V2_LAYER_FILE } else { V2_SCENE_FILE }.to_string();
     manifest.ui = None;
-    manifest.plugin_type = vec!["layer".to_string()];
+    manifest.plugin_type = [(has_layer, "layer"), (has_scene, "scene")]
+        .into_iter()
+        .filter(|(has, _)| *has)
+        .map(|(_, kind)| kind.to_string())
+        .collect();
 }
 
 fn load_plugin_internal(
@@ -1764,6 +1773,27 @@ mod manifest_tests {
         apply_layer_only(&mut m, true);
         assert_eq!(m.main, "run.js");
         assert!(m.plugin_type.contains(&"nodeui".to_string()));
+    }
+
+    /// Плагин «Сцена» (add-stream-runner): `scene.js` без `node.json` — тоже не нода.
+    const SCENE: &str = r#"{
+        "id": "streamScene", "name": "Stream scene", "version": "0.1", "apiVersion": 2,
+        "hosts": ["machine", "site"], "files": { "scene": true }
+    }"#;
+
+    #[test]
+    fn сцена_без_ноды_не_нода() {
+        let mut m = разобрать(SCENE);
+        assert!(check_manifest(&m, SUPPORTED_API_VERSIONS, "mac", false).is_ok());
+        normalize_manifest(&mut m);
+        apply_layer_only(&mut m, false);
+        assert_eq!(m.main, "scene.js");
+        assert!(m.ui.is_none(), "у сцены нет UI ноды");
+        assert_eq!(m.plugin_type, vec!["scene".to_string()]);
+        assert!(!m.plugin_type.contains(&"nodeui".to_string()));
+        // files.scene переживает разбор и обратную запись (фронт видит, что это сцена).
+        let json = serde_json::to_value(&m).unwrap();
+        assert_eq!(json["files"]["scene"], serde_json::json!(true));
     }
 
     fn разобрать(json: &str) -> PluginManifest {

@@ -1,0 +1,86 @@
+<!doctype html>
+<!--
+  Стенд 3D-графика (openspec/changes/add-chart-3d, задачи 1.2–1.3): «Den 3D» на записанных свечах
+  BTCUSDT 1m в 1920×1080, как в «Сцене» — слой рисует мир в свой OffscreenCanvas WebGL2 и переносит в
+  2D. Сборка — distr-plugins/chart@<линия>/ (layer.js + view3d.part.js). Замеры — в конце страницы
+  результатом JSON и POST /result (если открыта скриптом run.mjs).
+-->
+<html><head><meta charset="utf-8"><title>chart3d bench</title>
+<style>html,body{margin:0;background:#000;color:#ccc;font:13px monospace}canvas{display:block;width:960px;height:540px}#out{white-space:pre;padding:8px}</style></head>
+<body><canvas id="c" width="1920" height="1080"></canvas><div id="out">готовлю…</div>
+<script type="module">
+const q = new URLSearchParams(location.search);
+const line = q.get('line') || '0.2';
+const out = document.getElementById('out');
+const say = (t) => { out.textContent += `\n${t}`; };
+const chart = await import(`/build/chart@${line}/layer.js`);
+const { candles } = await (await fetch('/candles.json')).json();
+const env = () => ({
+  host: 'site', live: false, signal: new AbortController().signal,
+  log: (l, t) => say(`${l}: ${t}`),
+  fetch: async () => ({ ok: false, status: 0, text: async () => '' }),
+  loadPart: (name) => import(`/build/chart@${line}/${name}.part.js`),
+});
+const den = chart.presets.find((p) => p.id === 'den3d');
+const instrument = { source: 'binance', group: 'usdt', symbol: 'BTCUSDT', interval: '1m', title: 'BTC / USDT', tick: 0.01 };
+const props = (style) => ({ instrument, mode: 'interval', candles, from: candles[64].t, to: candles[candles.length - 1].t + 60000, lead: 1, duration: 120, style, measure: true });
+const make = async (over = {}) => chart.default.create(props(chart.normalizeStyle({ ...den.style, ...over, world: { ...den.style.world, ...(over.world ?? {}) } })), env());
+const frame = (t, w = 1920, h = 1080) => ({ t, now: 0, width: w, height: h, pixelRatio: 1 });
+const stat = (a) => { const s = [...a].sort((x, y) => x - y); const avg = a.reduce((x, y) => x + y, 0) / a.length; return { avg: +avg.toFixed(2), p50: +s[Math.floor(s.length * 0.5)].toFixed(2), p95: +s[Math.floor(s.length * 0.95)].toFixed(2), max: +s[s.length - 1].toFixed(2) }; };
+const raf = () => new Promise((r) => requestAnimationFrame(r));
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const gpu = (() => { const g = document.createElement('canvas').getContext('webgl2'); const e = g?.getExtension('WEBGL_debug_renderer_info'); return g ? (e ? g.getParameter(e.UNMASKED_RENDERER_WEBGL) : g.getParameter(g.RENDERER)) : 'нет WebGL2'; })();
+const result = { userAgent: navigator.userAgent, gpu, line, frames: Number(q.get('frames') || 300), quality: {}, two: null, contexts: null };
+say(`GPU: ${gpu}`);
+
+// Время кадра: полный кадр слоя (мир + перенос + 2D) — по часам страницы; мир и перенос — из слоя
+// (`stats3d`); «с ожиданием GPU» — тот же кадр + чтение 1 пикселя из маленького холста (ждёт GPU).
+const probe = new OffscreenCanvas(1, 1).getContext('2d');
+async function measure(inst, n, sync) {
+  const all = []; const world = []; const blit = [];
+  for (let i = 0; i < 20; i++) inst.draw(ctx, frame(10 + i / 30));
+  for (let i = 0; i < n; i++) {
+    const a = performance.now();
+    inst.draw(ctx, frame(20 + i / 30));
+    if (sync) { probe.drawImage(canvas, 0, 0, 1, 1); probe.getImageData(0, 0, 1, 1); }
+    all.push(performance.now() - a);
+    const s = inst.stats3d(); world.push(s.worldMs); blit.push(s.blitMs);
+    if (i % 30 === 29) await raf();
+  }
+  return { frame: stat(all), world: stat(world), blit: stat(blit), calls: inst.stats3d().calls, triangles: inst.stats3d().triangles };
+}
+for (const quality of ['high', 'medium', 'low']) {
+  const inst = await make({ world: { quality } });
+  inst.draw(ctx, frame(5));
+  result.quality[quality] = { cpu: await measure(inst, result.frames, false), withGpu: await measure(inst, Math.min(120, result.frames), true) };
+  say(`${quality}: ${JSON.stringify(result.quality[quality])}`);
+  inst.dispose();
+}
+// Две 3D-поверхности одновременно (предел design Д16).
+{
+  const a = await make(); const b = await make();
+  const t = [];
+  for (let i = 0; i < 120; i++) { const s = performance.now(); a.draw(ctx, frame(20 + i / 30)); b.draw(ctx, frame(30 + i / 30)); probe.drawImage(canvas, 0, 0, 1, 1); probe.getImageData(0, 0, 1, 1); t.push(performance.now() - s); if (i % 30 === 29) await raf(); }
+  result.two = stat(t);
+  say(`две поверхности (с ожиданием GPU): ${JSON.stringify(result.two)}`);
+  a.dispose(); b.dispose();
+}
+// Сколько живых контекстов WebGL выдерживает страница (какой теряется первым).
+{
+  const list = []; let lostFirst = null;
+  for (let i = 0; i < 20; i++) {
+    const inst = await make(); inst.draw(ctx, frame(5)); list.push(inst);
+    const el = inst.elements().find((e) => e.id === 'chart');
+    if (!el && lostFirst === null) lostFirst = i;
+  }
+  result.contexts = { created: list.length, firstWithoutWorld: lostFirst };
+  say(`контекстов: ${JSON.stringify(result.contexts)}`);
+  for (const x of list) x.dispose();
+}
+// Снимок кадра «Den 3D» (t = 60) — видно, что стенд рисовал.
+{ const inst = await make(); inst.draw(ctx, frame(59.9)); inst.draw(ctx, frame(60)); inst.dispose(); }
+say('готово');
+window.__result = result;
+if (q.has('report')) await fetch('/result', { method: 'POST', body: JSON.stringify(result) }).catch(() => {});
+</script></body></html>

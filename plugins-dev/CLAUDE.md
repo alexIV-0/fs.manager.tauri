@@ -48,6 +48,18 @@ npm run plug:watch          # вотчер на время работы
 | `run.ts` — `export default defineRun<typeof node>(async ({ inputs, params }, ctx) => …)` | `run.js` — один ESM без импортов |
 | `graph.ts` — необязательно, чистый сборщик команды ffmpeg | `graph.js` |
 | `window.tsx` — необязательно, `export default` React-компонент `WindowProps` на `kit/ui` | `window.js` (React хозяина) + `window.css` (область `.ffw-window`) |
+| `layer.ts` — слой сцены: `export default { type, create }` (`LayerModule`), образец — `chart/` | `layer.js` — один ESM без импортов, `files.layer` |
+| `scene.ts` — сцена эфира: `export default createScene` (`CreateScene`), только `streamScene/` | `scene.js` — один ESM без импортов, без React и следов программы, `files.scene` |
+| `<имя>.part.ts` — часть слоя, грузится по требованию (`env.loadPart('<имя>')`), образец — `chart/view3d.part.ts` (3D-движок `kit/world3d/` с three.js) | `<имя>.part.js` — один ESM без импортов, **сжатый**, без карты исходников; список — `files.parts`; только рядом с `layer.ts` (add-chart-3d Д4) |
+
+- **Состав:** пара `node.ts` + `run.ts` (нода), `layer.ts` (слой) или `scene.ts` (сцена); слой можно и рядом с нодой,
+  сцену — нет. Ни того, ни другого, ни третьего — ошибка сборки. `graph.ts` и `window.tsx` — части ноды.
+- **Без ноды** (только слой или сцена) нет `node.json` и `run.js`: хозяева — `hosts` из `plugin.json` (по умолчанию оба),
+  в NODE_WIN такая сборка не нода (`apply_layer_only` в `plugin_commands.rs`: тип `layer` / `scene`).
+- **Слой и сцена — только веб-API**: их грузят и браузер сайта, и скрытое окно эфира программы. Сеть, файлы, шрифты,
+  звук и слои плагинов даёт хозяин (`LayerEnv`, `SceneHost` договора). `plugins:check` рисует кадр на поддельном
+  холсте и сверяет, что один и тот же `t` (такт) рисуется одинаково; в `scene.js` ищет следы программы (`__TAURI__`,
+  `invoke`, `convertFileSrc`, `ipc.localhost`, `asset.localhost`) — сборка с ними падает.
 
 - В `plugin.json` v2 нет `main`, `ui`, `type`, `external` — с ними сборка падает. `copyAssets` разрешён только у ноды без
   `site`, правила ниже.

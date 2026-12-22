@@ -3909,7 +3909,11 @@ export type PluginFilesV2 = { upgrade?: boolean | null; graph?: boolean | null; 
 /**
  * Слой сцены `layer.js` (add-chart-plugin): плагин-слой рисует кадр по времени.
  */
-layer?: boolean | null }
+layer?: boolean | null; 
+/**
+ * Сцена эфира `scene.js` (add-stream-runner): собирает кадр и звук эфира из слоёв.
+ */
+scene?: boolean | null }
 export type PluginInfo = { id: string; version: string; name: string; description: string; type: string[]; hasUI: boolean; path: string; manifest: PluginManifest; uiType: string | null; cost: string; costUnit: string }
 /**
  * Манифест плагина. Один тип на оба формата: у v2 (`PluginManifestV2` договора) нет

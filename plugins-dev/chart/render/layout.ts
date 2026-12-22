@@ -9,6 +9,7 @@
 import type { LayerContext2D, LayerFrame } from '../../../kit/plugin/contract';
 import type { ChartStyle } from '../style';
 import { decimalsOf, formatNumber, significantDecimals } from './format';
+import { titleRowHeight } from './title';
 import { volumeKindOf } from './volume';
 
 export type Rect = { x: number; y: number; w: number; h: number };
@@ -76,7 +77,8 @@ export function computeLayout(
 	const padL = (width * s.padLeft) / 100;
 	const padR = (width * s.padRight) / 100;
 	const innerW = Math.max(0, width - padL - padR);
-	const titleH = s.showTitle ? s.titleSize * u * 1.5 : 0;
+	// Столбиком (add-chart-title-layout) — сумма строк; в строку — как было.
+	const titleH = titleRowHeight(s, u);
 	const capH = s.showCaption ? s.captionSize * u * 1.8 : 0;
 	let top = padT;
 	let bottom = height - padB;

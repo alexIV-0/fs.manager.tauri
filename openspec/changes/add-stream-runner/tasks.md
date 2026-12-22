@@ -83,16 +83,23 @@ design, Д1–Д15. Каждая новая IPC-команда регистри�
 
 ## 3. Ветка `stream` у воркера
 
-- [ ] 3.1 Договор `kit/plugin/contract.ts` (главная копия), раздел «Сцена эфира»: `StreamSceneV1`, `SceneLayerV1`
+- [x] 3.1 Договор `kit/plugin/contract.ts` (главная копия), раздел «Сцена эфира»: `StreamSceneV1`, `SceneLayerV1`
   со свойствами слоёв по таблице `add-stream-tool` Д14, имена те же (`video.volume` = 1,0 по умолчанию; `audio = {
   src, volume, onlyWhenNoVideoAudio }`; `text.font = { ref?, family }` и `text.size`, без `weight`; ссылка на файл —
   `LayerFileRef` из `add-chart-plugin`), `SceneCards`, `StreamTaskPayloadV1` (`stream`, `scene`, `sceneRevision`,
   `cards`, `output`, `report`) и пределы v1
   (Д7); `STREAM_SCENE_LINE`. Копия примера сайта — `scripts/plugin-cases/fixtures/stream-scene.example.json`.
   Проверка: обе `tsc`; копия договора и примера на сайте — вместе с `add-stream-tool` (Workflow follow-up).
+  Сделано 2026-12-21: плюс `STREAM_SCENE_PLUGIN_ID`, `STREAM_SCENE_LIMITS_V1`, `STREAM_REPORT_DEFAULTS_V1`. Стиль слоя
+  плагина — `props.style = { cardId } | { preset }` (`SceneStyleRefV1`, таблица Д14 сайта после решения 2026-12-18), а
+  не `props.styleCardId` из Д6: сцена подставляет значения стиля в `props.style` сама (4.4). Пример — сцена, не вся
+  нагрузка: случай 3.2 оборачивает его в `StreamTaskPayloadV1`. `output.video` — размер пресета качества сайта
+  (1920×1080 / 1280×720 / 854×480), холст при этом всегда 1920×1080 — сверено 2026-12-21: Д7 и Д2 поправлены
+  (холст масштабируется до `output.video` перед кодированием).
 - [ ] 3.2 `src/PROCESSING/remoteWorker/streamTask.ts` — чистый разбор нагрузки по Д7 (без IPC); случай
   `scripts/plugin-cases/stream-task.mjs`: копия примера сайта разбирается без ошибок; сцена версии 2; скрытый
-  `camera` пропущен, видимый — ошибка; 60 к/с и 1280×720 — ошибка; 51 слой; сцена > 64 КБ; `output.audio.sampleRate`
+  `camera` пропущен, видимый — ошибка; холст 60 к/с и холст 1280×720 — ошибка, а `output.video` 1280×720 и
+  854×480 при 30 к/с — допустимо, другой размер или частота выхода — ошибка; 51 слой; сцена > 64 КБ; `output.audio.sampleRate`
   48000 — ошибка; битрейт вне 1500–9000; умолчания `report`; лишний ключ эфира в нагрузке игнорируется. Проверка:
   `npm run plugins:check`.
 - [ ] 3.3 `taskKindOf` → `stream`; `runStreamTask.ts` по Д8 (метка `stream` из `machine_passport_get`, `holdTaskSet`,
@@ -112,7 +119,7 @@ design, Д1–Д15. Каждая новая IPC-команда регистри�
 Предпосылка группы — `add-chart-plugin`, группы 1–3 (договор слоя, сборка `layer.js`, слой-плагин в программе):
 правило «плагин = нода и/или слой» вводится там, здесь оно только расширяется сценой.
 
-- [ ] 4.1 Договор и сборщик — третий вид плагина (Д6): `PLUGIN_FILES.scene = 'scene.js'`, `files.scene`, `SceneHost`,
+- [x] 4.1 Договор и сборщик — третий вид плагина (Д6): `PLUGIN_FILES.scene = 'scene.js'`, `files.scene`, `SceneHost`,
   `SceneInstance`, `SceneAudioSource`; `_packScripts`: `scene.ts` → `scene.js` (ESM без импортов, без React), правило
   состава «`layer.ts` или `scene.ts` или пара `node.ts` + `run.ts`»; зеркало `v2-format.js`; `plugins:check`
   проверяет `scene.js` (экспорт по умолчанию, без импортов и React, без следов программы: `__TAURI__`, `invoke`,
@@ -120,7 +127,16 @@ design, Д1–Д15. Каждая новая IPC-команда регистри�
   сценой не нода, как `layerOnly` (тест рядом, регенерация `src/bindings.ts`, если менялись типы specta).
   Документация — `plugins-dev/CLAUDE.md` (состав сборки). Проверка: `npm run plugins:check`, обе `tsc`,
   `cargo test`.
-- [ ] 4.2 `plugins-dev/streamScene/` (`plugin.json`, `scene.ts`): Canvas 2D, порядок слоёв, `opacity`, `visible`,
+  Сделано 2026-12-21: договор — `PLUGIN_FILES.scene`, `files.scene`, `SceneAudioSource`, `SceneMediaItem`,
+  `SceneFontsResult`, `LayerModuleExports`, `SceneHost`, `SceneWarnings`, `SceneInstance`, `SceneInit`, `CreateScene`
+  (отличия от Д6 — design, «Расхождения … 4.1–4.4»); копия на сайте совпадает побайтно, `plugins:check` сайта зелёный.
+  Сборщик: `scene.ts` рядом с нодой — ошибка (сцена — отдельный плагин), следы программы в `scene.js` — ошибка сборки
+  (`sceneForbiddenTraces` в `v2-format.js`, ещё `asset.localhost` и `__ffwHost`). `plugins:check`: `scene.js` без
+  импортов, React и следов, `default` — функция, сцена с текстом на поддельном холсте рисует один такт дважды
+  одинаково, без приёмника — тишина и ни одного запроса к хозяину; самопроверки сборщика. Rust: `apply_layer_only`
+  ведёт и сцену (тип `scene`, точка входа `scene.js`, UI нет), тест `сцена_без_ноды_не_нода`; `bindings.ts` —
+  `PluginFilesV2.scene`. `cargo test` — 542 зелёных.
+- [x] 4.2 `plugins-dev/streamScene/` (`plugin.json`, `scene.ts`): Canvas 2D, порядок слоёв, `opacity`, `visible`,
   `image` с `fit` (`contain` по умолчанию), `video` (следование такту по Д6 с поправкой от 40 мс), `text`
   (`font.family`, `size`, цвет, выравнивание, `outline`, `shadow`); шрифты — `host.loadFonts(font.ref)` для каждой
   ссылки, `ready()` ждёт их; запасной шрифт с предупреждением (Д6). Только веб-API, всё прочее — через `SceneHost`.
@@ -134,7 +150,14 @@ design, Д1–Д15. Каждая новая IPC-команда регистри�
   - шрифт: нужное имя среди загруженных — без предупреждения, нет имени — предупреждение и запасной.
 
   Проверка: `npm run plug:build streamScene`, `npm run plugins:check`.
-- [ ] 4.3 Звук сцены (Д5): `audio(fromSample, count)` сводит собственный звук видимых видеослоёв (время по модулю
+  Сделано 2026-12-21: `scene.ts` (сцена, слои), чистые части — `geometry.ts` (`fitRect`), `diff.ts` (`planApply`,
+  `rejectReason`), `audio.ts`, `text.ts`, `video.ts` (следование такту по Д6 — копия `src/STREAM_WIN/videoFollow.ts`),
+  `props.ts` (умолчания), `random.ts`; всё чистое — и именованными экспортами `scene.js`. Случай
+  `scripts/plugin-cases/streamScene.mjs` — на поддельном DOM (`<video>`, `<img>`, `createImageBitmap`,
+  `OffscreenCanvas`) и поддельном хозяине. Плюс кадры в headless Chrome с браузерным хозяином (видео со звуком,
+  картинка, текст шрифтом из «карточки» через `FontFace`, запасной шрифт, график `chart`, музыка): кадры офлайн-рендера
+  точно по такту, `apply` меняет текст и стиль графика без перезагрузки видео, смена `canvas` — отказ.
+- [x] 4.3 Звук сцены (Д5): `audio(fromSample, count)` сводит собственный звук видимых видеослоёв (время по модулю
   длины ролика) и видимые звуковые слои, каждый со своим `volume`. Фоновая музыка из `props.src` всегда случайна и
   непрерывна: следующий трек — случайный, не тот же подряд, зерно — `id` слоя. `onlyWhenNoVideoAudio` — плавно к 0
   за ~0,5 с, пока виден видеослой с дорожкой и `volume > 0`, время трека идёт дальше. Блоки — ровно по запросу, время —
@@ -145,13 +168,22 @@ design, Д1–Д15. Каждая новая IPC-команда регистри�
   - огибающая без щелчка (нет скачка больше шага ~0,5 с).
 
   Проверка: `npm run plugins:check`.
-- [ ] 4.4 Слои плагинов по договору `add-chart-plugin` Р1: `host.layer(id, line)` → `create(props, env)` →
+  Сделано 2026-12-21: всё от номера сэмпла целыми (`sampleStarts`, `playlistSegments`, `TrackSchedule`), огибающая
+  `envelopeBlock` (пропуск между блоками проходит, как прошла бы), сводка + мягкий ограничитель (до 0,9 — как есть).
+  В Chrome на настоящем декодировании (`decodeAudioData`): пока видео видно, слышно только его (RMS 0,062), видео
+  скрыли — музыка вступает за ~0,5 с (0,009 → 0,024 → 0,031 по четвертям секунды).
+- [x] 4.4 Слои плагинов по договору `add-chart-plugin` Р1: `host.layer(id, line)` → `create(props, env)` →
   `draw(ctx, frame)` в свой `OffscreenCanvas`, `update(props)` при `apply` (нет — пересоздание), `dispose`; `env`
   машины — `host: 'machine'`, `live: true`, `fetch` через Rust, `fileUrl`, `log`, `signal`; `props.style` из
-  `cards[styleCardId].values.style`; пропуск слоя при ошибке, журнал не чаще раза в минуту на слой. Проверка: в случае
+  `cards[style.cardId].values.style` или встроенного `style.preset`; пропуск слоя при ошибке, журнал не чаще раза в минуту на слой. Проверка: в случае
   4.2 — подставной слой, бросающий ошибку, не мешает остальным; подставной слой получает `props.style` из карточки и
   при `apply` с другим стилем — `update`, а не `create`; со сборкой `chart` из `add-chart-plugin` — график рисуется в
   STREAM_WIN.
+  Сделано 2026-12-21: стиль — `props.style` ссылкой (`{ cardId }` → `cards[cardId].values.style`, `{ preset }` →
+  `presets` из `layer.js`, 3.1), прежнее `styleCardId` тоже понимается; без `update` — новый экземпляр до
+  переключения, старый освобождается после; у слоя свой `AbortController` (гаснет с сессией и со слоем); офлайн-рендер
+  (`layerEnv().live === false`) ждёт `prepare` и точную перемотку видео. Сборка `chart` проверена в браузерном хозяине
+  (headless Chrome: график по пресету, после `apply` — другой пресет через `update`); в STREAM_WIN — вместе с 4.5.
 - [ ] 4.5 Хозяин сцены в STREAM_WIN: `loadPluginSceneBuild` и `loadPluginLayerBuild` в `src/PluginAPI/loader.ts`
   (через `resolvePluginBuild(id, line, pluginSet)`); `media` — локальный путь из карты `stream_window_config` через
   `toFileUrl`; `audio` — чтение PCM-файлов треков и дорожек видео блоками через `asset`-протокол с `Range` и запасом
@@ -160,10 +192,43 @@ design, Д1–Д15. Каждая новая IPC-команда регистри�
   `scene.ready()`. Тестовая сцена прототипа остаётся вариантом `scene: 'proto'`. Проверка: `npx tsc --noEmit`; сцена
   из видео со своим звуком, текста шрифтом из карточки и музыки с `onlyWhenNoVideoAudio` идёт на локальный приёмник
   через `streamScene`. В `proto.flv` слышен звук видео, музыка вступает, когда видео скрыто, а текст с первого кадра
-  нарисован шрифтом карточки.
+  нарисован шрифтом карточки; слой `chart` рисуется (перенесено из проверки 4.4).
 - [ ] 4.6 Выпуск: `streamScene` проходит dry-run выпуска (`release-plugins.mjs --dry-run --ephemeral-key
   --offline-state --plugins streamScene`), в `SYSTEM_PLUGIN_IDS` не попадает. Проверка: dry-run зелёный.
 - [ ] 4.7 Проверка группы: `npx tsc --noEmit`, `npx tsc --noEmit -p plugins-dev/tsconfig.json`, `cargo check`.
+- [x] 4.8 Поворот, перспектива и холст 9:16 (правки владельца 2026-12-21, сайт — `add-stream-tool`). Договор
+  `kit/plugin/contract.ts`, раздел «Сцена эфира» (главная копия, на сайте — побайтно): у `SceneLayerBaseV1`
+  необязательные `rotation?: number` (градусы по часовой, −180…180, вокруг середины рамки `x + w/2, y + h/2`) и
+  `corners?: SceneCornersV1` = `{ tl, tr, br, bl: [dx, dy] }` (смещения углов рамки в пикселях холста, в осях
+  рамки, до поворота; нет или все нули — прямоугольник; четырёхугольник выпуклый); расчёт один у `scene.js` и
+  редактора сайта — `sceneCornerOffsets`, `sceneLayerTransformed`, `sceneLayerQuad` (углы на холсте),
+  `isConvexQuad`, `sceneLayerHomography` (рамка → холст, 3×3 по строкам, формула Хекберта), `sceneProject`,
+  `sceneHomographyInverse`; `STREAM_SCENE_LIMITS_V1.canvases` — 1920×1080 и 1080×1920 (вертикальный эфир, Shorts),
+  `canvas` — холст новой сцены. Ранний вариант с наклоном `skewX` / `skewY` убран до выпуска. `scene.js`: без
+  преобразования — как раньше; поворот и углы параллелограммом — аффинная матрица `setTransform` перед слоем;
+  перспектива — слой рисуется в свой холст размером с рамку и переносится на четырёхугольник одним WebGL-контекстом
+  сцены (`warp.ts`: обратная матрица в фрагментном шейдере, край сглажен на ~1 px по якобиану, только охватывающий
+  прямоугольник), без WebGL или после потери контекста — сетка 12 × 12 аффинных треугольников с предупреждением у
+  слоя; невыпуклые углы — слой не рисуется, предупреждение. Холст сцены — из `scene.canvas`. Проверка: случай
+  `scripts/plugin-cases/streamScene.mjs` (4.8), `npm run plug:build streamScene`, `npm run plugins:check`, обе `tsc`;
+  кадры и замер в headless Chrome.
+  Сделано 2026-12-21: чистые части — `geometry.ts` (`quadBounds`, `triangleAffine`, `expandTriangle`,
+  `meshTriangles`, `isProjective`, `affineOf`), перенос — `warp.ts` (`GlWarper`, `drawMesh`); всё и расчёты
+  договора — именованными экспортами `scene.js`. Случай 4.8: матрица переносит углы рамки на `sceneLayerQuad`,
+  обратная — назад; поворот 90° и углы параллелограммом — `setTransform` прямо перед слоем, у остальных слоёв его
+  нет; в Node (WebGL нет) перспектива — 288 кусков холста слоя по своим `clip`, с прозрачностью — через
+  промежуточный холст одним `drawImage`, предупреждение «сетка» в журнал один раз; невыпуклые углы — не рисуется;
+  холст 1080×1920. `plugins:check` — без ошибок (7924 проверки на 2026-12-21). Замер (headless Chrome 1920×1080, ANGLE Metal на
+  AMD Radeon Pro 5700 XT — настоящий GPU, не SwiftShader; хозяин как у эфира: `renderFrame` + `VideoFrame(canvas)`
+  каждый кадр, среднее за 90 кадров с ожиданием GPU в конце; «перспективный слой» = картинка 800×450 + текст
+  поверх, оба с перспективой и поворотом, то есть 2 переноса): 5 обычных слоёв — 0,8 мс на кадр; WebGL — 1 слой
+  3,0 мс, 3 слоя 6,5 мс, 5 слоёв 10,8 мс (на ЦП из них 0,2 / 0,5 / 0,8 мс; с 2D-холстом кадра не на GPU — то же);
+  сетка без WebGL — 3,8 / 9,4 / 16,3 мс. Бюджет такта 33 мс; ~1 мс на перенос — копирование холста WebGL в 2D.
+  Кадр — `/tmp/scene-editor-shots/perspective-scenejs.png` (края ровные, швов сетки не видно).
+  Дополнено при проверке на сайте (2026-12-21): холст слоя, «испорченный» файлом с другого адреса без CORS (превью
+  сайта берёт файлы папок подписанной ссылкой хранилища без `crossOrigin`), WebGL не принимает (`SecurityError` в
+  `texImage2D`) — такой слой дальше рисуется сеткой (`NOTE_MESH_CORS` у слоя), остальные — WebGL; раньше слой
+  пропускался с ошибкой. У машины файлы локальные (`asset:`), её это не касается.
 
 ## 5. Файлы эфира
 

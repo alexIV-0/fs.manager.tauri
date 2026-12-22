@@ -18,10 +18,40 @@ export const PLUGIN_FILES = {
 	window: 'window.js',
 	windowCss: 'window.css',
 	layer: 'layer.js',
+	scene: 'scene.js',
 };
 
-/** Необязательные файлы сборки — ключи `files` в plugin.json. `layer` — плагин-слой (add-chart-plugin). */
-export const OPTIONAL_FILES = ['upgrade', 'graph', 'window', 'windowCss', 'layer'];
+/**
+ * Необязательные файлы сборки — ключи `files` в plugin.json. `layer` — плагин-слой (add-chart-plugin),
+ * `scene` — плагин «Сцена» (add-stream-runner).
+ */
+export const OPTIONAL_FILES = ['upgrade', 'graph', 'window', 'windowCss', 'layer', 'scene'];
+
+/**
+ * Части сборки (add-chart-3d, design Д4): `files.parts` — имена частей, файл части —
+ * `<имя>.part.js` (ESM без импортов, `LayerEnv.loadPart`). Имя — как id объекта мира.
+ */
+export const PART_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+export const partFileName = (name) => `${name}.part.js`;
+
+/**
+ * Следы программы в `scene.js`: сцена работает и в обычной странице браузера (превью сайта),
+ * поэтому Tauri, IPC и адреса протоколов программы в ней запрещены (add-stream-runner, Д6).
+ */
+export const SCENE_FORBIDDEN = [
+	['__TAURI__', /__TAURI(?:_INTERNALS)?__/],
+	['invoke', /\binvoke\b/],
+	['convertFileSrc', /convertFileSrc/],
+	['ipc.localhost', /ipc\.localhost/],
+	['asset.localhost', /asset\.localhost/],
+	['__ffwHost', /__ffwHost/],
+];
+
+/** Какие следы программы есть в собранном `scene.js` (карта исходников не смотрится). */
+export function sceneForbiddenTraces(code) {
+	const body = code.replace(/\/\/# sourceMappingURL=.*$/m, '');
+	return SCENE_FORBIDDEN.filter(([, re]) => re.test(body)).map(([name]) => name);
+}
 
 export const HOSTS = ['machine', 'site'];
 export const PLATFORMS = ['mac', 'win', 'linux'];
@@ -464,9 +494,15 @@ export function validateManifestV2(m) {
 	if (m.build !== undefined && (!Number.isSafeInteger(m.build) || m.build < 1)) errors.push('plugin.json: build — положительное целое');
 	if (!isObj(m.files)) errors.push('plugin.json: нет files');
 	else {
-		const ex = extraKeys(m.files, OPTIONAL_FILES);
+		const ex = extraKeys(m.files, [...OPTIONAL_FILES, 'parts']);
 		if (ex.length) errors.push(`plugin.json: files — лишние ключи ${ex.join(', ')}`);
-		for (const [k, v] of Object.entries(m.files)) if (typeof v !== 'boolean') errors.push(`plugin.json: files.${k} — true/false`);
+		for (const [k, v] of Object.entries(m.files)) if (k !== 'parts' && typeof v !== 'boolean') errors.push(`plugin.json: files.${k} — true/false`);
+		if (m.files.parts !== undefined) {
+			const parts = m.files.parts;
+			if (!Array.isArray(parts) || !parts.length || !parts.every((x) => typeof x === 'string' && PART_NAME.test(x)) || new Set(parts).size !== parts.length) {
+				errors.push('plugin.json: files.parts — непустой список имён частей (^[a-z][a-z0-9-]{0,31}$) без повторов');
+			}
+		}
 	}
 	if (m.window !== undefined && !(isObj(m.window) && typeof m.window.width === 'number' && typeof m.window.height === 'number')) errors.push('plugin.json: window — { width, height }');
 	return errors;

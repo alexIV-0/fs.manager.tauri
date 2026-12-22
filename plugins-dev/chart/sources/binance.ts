@@ -56,6 +56,15 @@ async function activity(env: LayerEnv): Promise<ActivityMap> {
 	return map;
 }
 
+/** Открытие скользящих 24 ч одной пары (`ticker/24hr`, `openPrice`) и время ответа биржи (`closeTime`). */
+async function ticker24h(symbol: string, env: LayerEnv): Promise<{ open24h: number; at: number } | null> {
+	const body = await getJson(REF, `${API}/ticker/24hr?symbol=${encodeURIComponent(symbol)}`, env);
+	if (!isRecord(body)) return null;
+	const open24h = num(body.openPrice);
+	const at = num(body.closeTime);
+	return Number.isFinite(open24h) && open24h > 0 ? { open24h, at: Number.isFinite(at) ? at : 0 } : null;
+}
+
 /** Шаг цены символа из `filters` (PRICE_FILTER.tickSize). */
 function priceTick(filters: unknown): number | undefined {
 	if (!Array.isArray(filters)) return undefined;
@@ -71,6 +80,7 @@ export const binance: ChartSource = {
 	roundTheClock: true,
 	pollMs: 5_000,
 	nameOf: (symbol) => joinedPairName(symbol),
+	ticker24h,
 	groups: async () => CRYPTO_GROUPS,
 	async instruments(group, env) {
 		needSpotGroup(REF, group);

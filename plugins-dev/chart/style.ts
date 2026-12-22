@@ -16,11 +16,20 @@
 // доли → проценты, отступы в точках → проценты кадра 1920×1080, картинка фона → `bgMedia`.
 // Часовой пояс старого стиля (`utcOffset`) сохраняется ключом вне полей — запасной вариант, когда
 // хозяин не передал `props.utcOffset`.
+//
+// 3D-вид (линия 0.2, openspec/changes/add-chart-3d, design Д3): поле `view` (`2d` / `3d`) — первым
+// в «Виде»; мир — ключ `world` вне полей (формат `World3DV1`, `kit/world3d/`): `normalizeStyle`
+// кладёт его всегда (нет — `defaultWorld`), в мире ровно один объект `chart` — сам слой. Поля мира
+// для редактора хозяина — экспорт `worldSchema` (`kit/world3d/schema.ts`). Стили 0.1 — плоские.
 
 import type { FieldValue, LayerFileRef, LocalText, NodeField } from '../../kit/plugin/contract';
+import { defaultChartObject, defaultWorld } from '../../kit/world3d/defaults';
+import { normalizeWorld } from '../../kit/world3d/normalize';
+import type { World3DV1 } from '../../kit/world3d/types';
 
 export type ChartKind = 'candles' | 'hollow' | 'wax' | 'ohlc' | 'line' | 'area' | 'mountains' | 'comet';
 export type FgBlend = 'normal' | 'screen' | 'multiply' | 'add';
+export type ChartView = '2d' | '3d';
 
 /** Значения стиля с типами — то, что рисует слой. Проценты — 0…100. */
 export type ChartStyle = {
@@ -70,6 +79,32 @@ export type ChartStyle = {
 	titleColor: string;
 	titleSide: 'top' | 'bottom';
 	titleAlign: 'left' | 'center' | 'right';
+	/**
+	 * Раскладка заголовка (add-chart-title-layout): `row` — одна строка (текст, цена, изменение — как было);
+	 * `stack` — столбиком, как у образца Den: пара, подзаголовок, крупная цена, изменение за 24 ч.
+	 */
+	titleLayout: 'row' | 'stack';
+	titleShowPair: boolean;
+	titleSubShow: boolean;
+	titleSubText: string;
+	titleSubUpper: boolean;
+	titleSubFont: string;
+	titleSubSize: number;
+	titleSubColor: string;
+	titlePriceFont: string;
+	titlePriceSize: number;
+	/** Цвет цены: по последнему изменению цены, по свече (рост / падение), свой. */
+	titlePriceColorBy: 'tick' | 'candle' | 'custom';
+	titlePriceColor: string;
+	/** База изменения: за 24 ч (Мосбиржа — за день) или от начала окна (как в строке). */
+	titleChangeBasis: '24h' | 'window';
+	/** Подпись перед числами; пусто — «24h» / «за 24 ч», «day» / «за день» по базе. */
+	titleChangeLabel: string;
+	titleChangeAbs: boolean;
+	titleChangePct: boolean;
+	titleChangeFont: string;
+	titleChangeSize: number;
+	titleChangeColor: string;
 	// «Подпись»
 	showCaption: boolean;
 	captionText: string;
@@ -79,6 +114,8 @@ export type ChartStyle = {
 	captionSide: 'top' | 'bottom';
 	captionAlign: 'left' | 'center' | 'right';
 	// «Вид»
+	/** Плоский или объёмный (3D) — линия 0.2. */
+	view: ChartView;
 	kind: ChartKind;
 	upColor: string;
 	downColor: string;
@@ -134,14 +171,18 @@ export type ChartStyle = {
 	heatHeight: number;
 	/** Часовой пояс старого стиля (ключ вне полей); `props.utcOffset` сильнее. */
 	utcOffset?: number;
+	/** 3D-мир (ключ вне полей): есть всегда после `normalizeStyle`. */
+	world: World3DV1;
 };
 
 /** Подпись источника по умолчанию — когда текст подписи пуст. */
 export const DEFAULT_CAPTION = '{source} · {name} · {interval} · {delay}';
 /** Заголовок по умолчанию — когда текст заголовка пуст. */
 export const DEFAULT_TITLE = '{name}';
+/** Подзаголовок столбика по умолчанию (add-chart-title-layout): «BITCOIN · TETHER · 1M». */
+export const DEFAULT_SUBTITLE = '{fullname} · {interval}';
 
-const D: Omit<ChartStyle, 'utcOffset'> = {
+const D: Omit<ChartStyle, 'utcOffset' | 'world'> = {
 	bgKind: 'color',
 	bgColor: '#131722',
 	bgColor2: '#1e222d',
@@ -186,6 +227,25 @@ const D: Omit<ChartStyle, 'utcOffset'> = {
 	titleColor: '#d1d4dc',
 	titleSide: 'top',
 	titleAlign: 'left',
+	titleLayout: 'row',
+	titleShowPair: true,
+	titleSubShow: true,
+	titleSubText: DEFAULT_SUBTITLE,
+	titleSubUpper: true,
+	titleSubFont: 'Arial',
+	titleSubSize: 15,
+	titleSubColor: '#787b86',
+	titlePriceFont: 'JetBrains Mono',
+	titlePriceSize: 64,
+	titlePriceColorBy: 'tick',
+	titlePriceColor: '#d1d4dc',
+	titleChangeBasis: '24h',
+	titleChangeLabel: '',
+	titleChangeAbs: true,
+	titleChangePct: true,
+	titleChangeFont: 'JetBrains Mono',
+	titleChangeSize: 19,
+	titleChangeColor: '#787b86',
 
 	showCaption: true,
 	captionText: DEFAULT_CAPTION,
@@ -195,6 +255,7 @@ const D: Omit<ChartStyle, 'utcOffset'> = {
 	captionSide: 'bottom',
 	captionAlign: 'left',
 
+	view: '2d',
 	kind: 'candles',
 	upColor: '#26a69a',
 	downColor: '#ef5350',
@@ -236,14 +297,24 @@ const D: Omit<ChartStyle, 'utcOffset'> = {
 const L = (ru: string, en: string): LocalText => ({ ru, en });
 const opt = (value: string, ru: string, en: string) => ({ value, label: L(ru, en) });
 const when = (param: keyof ChartStyle, ...values: (string | boolean)[]) => ({ param, in: values });
+/**
+ * Поле плоского вида: в 3D его не читает никто (add-chart-3d, «2D-поля в 3D: скрыты до объёмной версии») —
+ * скрыто, пока `view` = '3d'; значение остаётся в стиле, назад в 2D — как было. Зависящие от такого поля
+ * (`in`) скрываются сами.
+ */
+const flat = { param: 'view', in: ['2d'] };
+const flatAnd = (cond: { param: string; in: (string | boolean)[] }) => ({ all: [flat, cond] });
+/** Заголовок столбиком (add-chart-title-layout) и строка столбика включена. */
+const stack = { all: [{ param: 'showTitle', in: [true] }, { param: 'titleLayout', in: ['stack'] }] };
+const stackLine = (toggle: keyof ChartStyle) => ({ all: [...stack.all, { param: toggle, in: [true] }] });
 /** Поле файла выбрано (пустое значение условия — нет файла). */
 const hasFile = (param: keyof ChartStyle) => ({ param, notIn: [''] });
 const pct = (id: keyof ChartStyle, label: LocalText, min = 0, max = 100, extra: Partial<NodeField> = {}): NodeField => ({ id, kind: 'slider', label, default: D[id as keyof typeof D] as number, min, max, step: 1, ...extra });
 const SIDES = [opt('top', 'Сверху', 'Top'), opt('bottom', 'Снизу', 'Bottom')];
 const ALIGNS = [opt('left', 'Слева', 'Left'), opt('center', 'По центру', 'Center'), opt('right', 'Справа', 'Right')];
 const TEMPLATE_VARS = L(
-	'Переменные: {name} — название, {symbol} — код, {source} — источник, {interval} — интервал, {delay} — задержка данных. Пустая переменная пропадает вместе с разделителем; пустой текст — как по умолчанию',
-	'Variables: {name}, {symbol}, {source}, {interval}, {delay} (data delay). An empty variable disappears with its separator; empty text — the default',
+	'Переменные: {name} — название, {fullname} — полные названия («Биткоин · Тезер»), {symbol} — код, {source} — источник, {interval} — интервал, {delay} — задержка данных. Пустая переменная пропадает вместе с разделителем; пустой текст — как по умолчанию',
+	'Variables: {name}, {fullname} (full names, “Bitcoin · Tether”), {symbol}, {source}, {interval}, {delay} (data delay). An empty variable disappears with its separator; empty text — the default',
 );
 
 type Group = { id: string; title: LocalText; fields: NodeField[] };
@@ -253,8 +324,8 @@ const GROUPS: Group[] = [
 		id: 'background',
 		title: L('Фон', 'Background'),
 		fields: [
-			{ id: 'bgKind', kind: 'segmented', label: L('Фон', 'Background'), default: D.bgKind, options: [opt('color', 'Цвет', 'Color'), opt('gradient', 'Градиент', 'Gradient')] },
-			{ id: 'bgColor', kind: 'color', label: L('Цвет фона', 'Background color'), default: D.bgColor },
+			{ id: 'bgKind', kind: 'segmented', label: L('Фон', 'Background'), default: D.bgKind, options: [opt('color', 'Цвет', 'Color'), opt('gradient', 'Градиент', 'Gradient')], showIf: flat },
+			{ id: 'bgColor', kind: 'color', label: L('Цвет фона', 'Background color'), default: D.bgColor, showIf: flat },
 			{ id: 'bgColor2', kind: 'color', label: L('Второй цвет', 'Second color'), default: D.bgColor2, showIf: when('bgKind', 'gradient') },
 			{ id: 'bgAngle', kind: 'slider', label: L('Угол градиента, °', 'Gradient angle, °'), default: D.bgAngle, min: 0, max: 360, step: 1, showIf: when('bgKind', 'gradient') },
 			{
@@ -273,7 +344,7 @@ const GROUPS: Group[] = [
 				showIf: hasFile('bgMedia'),
 			},
 			pct('bgMediaOpacity', L('Непрозрачность картинки, %', 'Image opacity, %'), 0, 100, { showIf: hasFile('bgMedia') }),
-			{ id: 'showGrid', kind: 'checkbox', label: L('Сетка', 'Grid'), default: D.showGrid },
+			{ id: 'showGrid', kind: 'checkbox', label: L('Сетка', 'Grid'), default: D.showGrid, showIf: flat },
 			{ id: 'gridColor', kind: 'color', label: L('Цвет сетки', 'Grid color'), default: D.gridColor, showIf: when('showGrid', true) },
 			pct('gridOpacity', L('Непрозрачность сетки, %', 'Grid opacity, %'), 0, 100, { showIf: when('showGrid', true) }),
 			{
@@ -329,13 +400,13 @@ const GROUPS: Group[] = [
 				label: L('Сторона шкалы цены', 'Price scale side'),
 				default: D.priceScaleSide,
 				options: [opt('left', 'Слева', 'Left'), opt('right', 'Справа', 'Right')],
-				showIf: when('showPriceScale', true),
+				showIf: flatAnd(when('showPriceScale', true)),
 			},
-			{ id: 'showTimeScale', kind: 'checkbox', label: L('Шкала времени', 'Time scale'), default: D.showTimeScale },
-			{ id: 'showAxisLines', kind: 'checkbox', label: L('Линии осей', 'Axis lines'), default: D.showAxisLines },
+			{ id: 'showTimeScale', kind: 'checkbox', label: L('Шкала времени', 'Time scale'), default: D.showTimeScale, showIf: flat },
+			{ id: 'showAxisLines', kind: 'checkbox', label: L('Линии осей', 'Axis lines'), default: D.showAxisLines, showIf: flat },
 			{ id: 'axisColor', kind: 'color', label: L('Цвет линий осей', 'Axis line color'), default: D.axisColor, showIf: when('showAxisLines', true) },
 			{ id: 'showLastPrice', kind: 'checkbox', label: L('Последняя цена', 'Last price'), hint: L('Плашка на шкале цены', 'Label on the price scale'), default: D.showLastPrice },
-			{ id: 'lastPriceLine', kind: 'checkbox', label: L('Линия последней цены', 'Last price line'), default: D.lastPriceLine, showIf: when('showLastPrice', true) },
+			{ id: 'lastPriceLine', kind: 'checkbox', label: L('Линия последней цены', 'Last price line'), default: D.lastPriceLine, showIf: flatAnd(when('showLastPrice', true)) },
 			{
 				id: 'lastPriceColorBy',
 				kind: 'segmented',
@@ -353,6 +424,15 @@ const GROUPS: Group[] = [
 		title: L('Заголовок', 'Title'),
 		fields: [
 			{ id: 'showTitle', kind: 'checkbox', label: L('Заголовок', 'Title'), default: D.showTitle },
+			{
+				id: 'titleLayout',
+				kind: 'segmented',
+				label: L('Раскладка', 'Layout'),
+				hint: L('Столбиком — пара, подзаголовок, крупная цена и изменение за 24 ч друг под другом', 'Stacked — pair, subtitle, big price and 24h change one under another'),
+				default: D.titleLayout,
+				options: [opt('row', 'В строку', 'In a row'), opt('stack', 'Столбиком', 'Stacked')],
+				showIf: when('showTitle', true),
+			},
 			{ id: 'titleText', kind: 'text', label: L('Текст', 'Text'), hint: TEMPLATE_VARS, default: D.titleText, showIf: when('showTitle', true) },
 			{ id: 'titleShowPrice', kind: 'checkbox', label: L('Цена', 'Price'), default: D.titleShowPrice, showIf: when('showTitle', true) },
 			{ id: 'titleShowChange', kind: 'checkbox', label: L('Изменение, %', 'Change, %'), default: D.titleShowChange, showIf: when('showTitle', true) },
@@ -361,6 +441,41 @@ const GROUPS: Group[] = [
 			{ id: 'titleColor', kind: 'color', label: L('Цвет', 'Color'), hint: L('Изменение — цветами роста и падения', 'Change uses the up and down colors'), default: D.titleColor, showIf: when('showTitle', true) },
 			{ id: 'titleSide', kind: 'segmented', label: L('Место', 'Position'), default: D.titleSide, options: SIDES, showIf: when('showTitle', true) },
 			{ id: 'titleAlign', kind: 'segmented', label: L('Выравнивание', 'Alignment'), default: D.titleAlign, options: ALIGNS, showIf: when('showTitle', true) },
+			// Столбиком (add-chart-title-layout): у каждой строки — свой показ, шрифт, размер и цвет.
+			{ id: 'titleShowPair', kind: 'checkbox', label: L('Пара (текст выше)', 'Pair (the text above)'), default: D.titleShowPair, showIf: stack },
+			{ id: 'titleSubShow', kind: 'checkbox', label: L('Подзаголовок', 'Subtitle'), default: D.titleSubShow, showIf: stack },
+			{ id: 'titleSubText', kind: 'text', label: L('Текст подзаголовка', 'Subtitle text'), hint: TEMPLATE_VARS, default: D.titleSubText, showIf: stackLine('titleSubShow') },
+			{ id: 'titleSubUpper', kind: 'checkbox', label: L('Заглавными', 'Uppercase'), default: D.titleSubUpper, showIf: stackLine('titleSubShow') },
+			{ id: 'titleSubFont', kind: 'font', label: L('Шрифт подзаголовка', 'Subtitle font'), default: D.titleSubFont, showIf: stackLine('titleSubShow') },
+			{ id: 'titleSubSize', kind: 'slider', label: L('Размер подзаголовка', 'Subtitle size'), default: D.titleSubSize, min: 8, max: 64, step: 1, showIf: stackLine('titleSubShow') },
+			{ id: 'titleSubColor', kind: 'color', label: L('Цвет подзаголовка', 'Subtitle color'), default: D.titleSubColor, showIf: stackLine('titleSubShow') },
+			{ id: 'titlePriceFont', kind: 'font', label: L('Шрифт цены', 'Price font'), default: D.titlePriceFont, showIf: stackLine('titleShowPrice') },
+			{ id: 'titlePriceSize', kind: 'slider', label: L('Размер цены', 'Price size'), default: D.titlePriceSize, min: 10, max: 160, step: 1, showIf: stackLine('titleShowPrice') },
+			{
+				id: 'titlePriceColorBy',
+				kind: 'segmented',
+				label: L('Цвет цены', 'Price color'),
+				hint: L('«По тику» — по последнему изменению цены: выросла — цвет роста, упала — падения', '“By tick” — by the last price move: up — the up color, down — the down color'),
+				default: D.titlePriceColorBy,
+				options: [opt('tick', 'По тику', 'By tick'), opt('candle', 'По свече', 'By candle'), opt('custom', 'Свой', 'Custom')],
+				showIf: stackLine('titleShowPrice'),
+			},
+			{ id: 'titlePriceColor', kind: 'color', label: L('Свой цвет цены', 'Custom price color'), default: D.titlePriceColor, showIf: { all: [stackLine('titleShowPrice'), when('titlePriceColorBy', 'custom')] } },
+			{
+				id: 'titleChangeBasis',
+				kind: 'segmented',
+				label: L('Изменение', 'Change'),
+				hint: L('«За 24 ч» — от цены сутки назад (у Мосбиржи — от закрытия прошлого дня); «От начала окна» — как в строке', '“24h” — from the price a day ago (MOEX — from the previous close); “From window start” — as in the row'),
+				default: D.titleChangeBasis,
+				options: [opt('24h', 'За 24 ч', '24h'), opt('window', 'От начала окна', 'From window start')],
+				showIf: stackLine('titleShowChange'),
+			},
+			{ id: 'titleChangeLabel', kind: 'text', label: L('Подпись изменения', 'Change label'), hint: L('Пусто — «24h» / «за 24 ч» или «за день» по базе', 'Empty — “24h” or “day” by the basis'), default: D.titleChangeLabel, showIf: stackLine('titleShowChange') },
+			{ id: 'titleChangeAbs', kind: 'checkbox', label: L('Изменение числом', 'Change as a value'), default: D.titleChangeAbs, showIf: stackLine('titleShowChange') },
+			{ id: 'titleChangePct', kind: 'checkbox', label: L('Изменение в %', 'Change in %'), default: D.titleChangePct, showIf: stackLine('titleShowChange') },
+			{ id: 'titleChangeFont', kind: 'font', label: L('Шрифт изменения', 'Change font'), default: D.titleChangeFont, showIf: stackLine('titleShowChange') },
+			{ id: 'titleChangeSize', kind: 'slider', label: L('Размер изменения', 'Change size'), default: D.titleChangeSize, min: 8, max: 64, step: 1, showIf: stackLine('titleShowChange') },
+			{ id: 'titleChangeColor', kind: 'color', label: L('Цвет подписи изменения', 'Change label color'), hint: L('Числа — цветами роста и падения', 'The numbers use the up and down colors'), default: D.titleChangeColor, showIf: stackLine('titleShowChange') },
 		],
 	},
 	{
@@ -380,6 +495,15 @@ const GROUPS: Group[] = [
 		id: 'view',
 		title: L('Вид', 'View'),
 		fields: [
+			// 3D-вид (add-chart-3d, сайт design Д5): первым — переключатель «Плоский / Объёмный (3D)».
+			{
+				id: 'view',
+				kind: 'segmented',
+				label: L('Вид', 'View'),
+				hint: L('Объёмный — 3D-мир: камера, свет, пол и туман настраиваются в разделах 3D', 'Volumetric — a 3D world: camera, lights, floor and fog are set in the 3D sections'),
+				default: D.view,
+				options: [opt('2d', 'Плоский', 'Flat'), opt('3d', 'Объёмный (3D)', 'Volumetric (3D)')],
+			},
 			// Первым (решение владельца 2026-12-18): главный ползунок вида не должен теряться в настройках.
 			{ id: 'windowSize', kind: 'slider', label: L('Свечей на экране', 'Candles on screen'), default: D.windowSize, min: 10, max: 300, step: 1 },
 			{
@@ -387,6 +511,8 @@ const GROUPS: Group[] = [
 				kind: 'select',
 				label: L('Вид графика', 'Chart type'),
 				default: D.kind,
+				// В 3D пока только свечи (add-chart-3d): объёмные версии видов — следующими задачами.
+				showIf: flat,
 				options: [
 					opt('candles', 'Свечи', 'Candles'),
 					opt('hollow', 'Полые свечи', 'Hollow candles'),
@@ -456,7 +582,7 @@ const GROUPS: Group[] = [
 			{ id: 'cometColor', kind: 'color', label: L('Комета', 'Comet'), default: D.cometColor, showIf: { all: [when('kind', 'comet'), when('cometColorBy', 'fixed')] } },
 			pct('tailLength', L('Длина хвоста, % окна', 'Tail length, % of window'), 5, 100, { showIf: when('kind', 'comet') }),
 			pct('particles', L('Искры за головой, %', 'Head particles, %'), 0, 100, { showIf: when('kind', 'comet') }),
-			{ id: 'showVolume', kind: 'checkbox', label: L('Объём', 'Volume'), default: D.showVolume },
+			{ id: 'showVolume', kind: 'checkbox', label: L('Объём', 'Volume'), default: D.showVolume, showIf: flat },
 			{
 				id: 'volumeKind',
 				kind: 'select',
@@ -640,9 +766,27 @@ export function normalizeStyle(values: unknown): Record<string, FieldValue> {
 	// способ «столбики») — столбики, чтобы его вид не поменялся. Сохранённым считается стиль хотя бы с
 	// одним своим полем: одни чужие ключи — это пустой стиль (они и так отбрасываются).
 	if (!('volumeKind' in input) && styleFields.some((f) => f.id in input)) out.volumeKind = 'bars';
+	out.world = worldOf(input.world) as unknown as Record<string, unknown>;
 	const off = utcOffsetOf(input.utcOffset);
 	if (off !== null) out.utcOffset = off;
 	return out;
+}
+
+/**
+ * Мир стиля (design Д3): `normalizeWorld`, в нём ровно один объект `chart` — сам слой (первый
+ * остаётся, лишние прочь; нет — добавляется первым). Незнакомые типы объектов остаются.
+ */
+function worldOf(raw: unknown): World3DV1 {
+	const world = normalizeWorld(raw).world;
+	let seen = false;
+	const objects = world.objects.filter((o) => {
+		if (o.type !== 'chart') return true;
+		if (seen) return false;
+		seen = true;
+		return true;
+	});
+	if (!seen) objects.unshift(defaultChartObject());
+	return { ...world, objects };
 }
 
 /** То же с типами — для рисования. */
@@ -793,5 +937,57 @@ export const presets: { id: string; title: LocalText; style: Record<string, Fiel
 		lastPriceColor: '#ffd166',
 		lastPriceTextColor: '#050816',
 		volumeIntensity: 45,
+	}),
+	// «Den 3D» (add-chart-3d, design Д3, Д7): мир образца Den Classic Live — камера в ¾ на живой
+	// свече, пол с сеткой, туман 9–25, свечение, MSAA ×4; цвета, шрифты и подписи — как у образца.
+	preset('den3d', L('Den 3D', 'Den 3D'), {
+		view: '3d',
+		world: defaultWorld(),
+		kind: 'candles',
+		windowSize: 64,
+		upColor: '#22E3A1',
+		downColor: '#FF4D61',
+		lang: 'en',
+		showVolume: false,
+		showTimeScale: false,
+		showAxisLines: false,
+		showGrid: false,
+		bgColor: '#05070B',
+		scaleFont: 'JetBrains Mono',
+		scaleSize: 14,
+		scaleColor: '#7D8796',
+		lastPriceColorBy: 'candle',
+		lastPriceTextColor: '#04130D',
+		titleText: '{name}',
+		titleFont: 'Inter Tight',
+		titleSize: 46,
+		titleColor: '#EEF2F6',
+		titleShowPrice: true,
+		titleShowChange: true,
+		// Заголовок столбиком — пропорции образца при 1080p (`den_live.html`: #pair 46, #sub 15, #px 64, #chg 19).
+		titleLayout: 'stack',
+		titleSubText: '{fullname} · {interval}',
+		titleSubUpper: true,
+		titleSubFont: 'Inter Tight',
+		titleSubSize: 15,
+		titleSubColor: '#7D8796',
+		titlePriceFont: 'JetBrains Mono',
+		titlePriceSize: 64,
+		titlePriceColorBy: 'tick',
+		titleChangeBasis: '24h',
+		titleChangeFont: 'JetBrains Mono',
+		titleChangeSize: 19,
+		titleChangeColor: '#7D8796',
+		// Подзаголовок столбика заменяет подпись (у образца её нет).
+		showCaption: false,
+		captionText: '{source} · {interval}',
+		captionFont: 'Inter Tight',
+		captionSize: 15,
+		captionColor: '#7D8796',
+		captionSide: 'top',
+		padTop: 4.4,
+		padLeft: 2.9,
+		padRight: 2.9,
+		padBottom: 4,
 	}),
 ];

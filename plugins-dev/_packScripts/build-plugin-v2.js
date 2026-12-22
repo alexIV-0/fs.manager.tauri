@@ -11,6 +11,12 @@
 //   window.tsx   необязательно — React-окно настроек на kit/ui
 //   layer.ts     необязательно — слой сцены (export default { type, create }); плагин без
 //                node.ts/run.ts, но с layer.ts — плагин-слой (add-chart-plugin)
+//   scene.ts     необязательно — сцена эфира (export default createScene); плагин без
+//                node.ts/run.ts, но со scene.ts — плагин «Сцена» (add-stream-runner): только
+//                веб-API, всё остальное даёт хозяин (SceneHost договора)
+//
+// Состав: пара node.ts + run.ts (нода), layer.ts (слой), scene.ts (сцена); слой можно и рядом с
+// нодой. graph.ts и window.tsx — части ноды.
 //
 // Сборка distr-plugins/<id>@<линия>/ (состав — kit/plugin/contract.ts, PLUGIN_FILES):
 //   plugin.json  PluginManifestV2 с files
@@ -20,6 +26,10 @@
 //   graph.js     (если есть graph.ts)
 //   window.js    React даёт хозяин через globalThis.__ffwHost (если есть window.tsx)
 //   window.css   Tailwind только внутри .ffw-window, без base/preflight
+//   layer.js     ESM, export default { type, create }, без импортов (если есть layer.ts)
+//   scene.js     ESM, export default createScene, без импортов, без React и следов программы
+//   <имя>.part.js части сборки слоя (`<имя>.part.ts`, add-chart-3d Д4): ESM без импортов, сжатые;
+//                список — files.parts; грузит хозяин (`LayerEnv.loadPart`) по требованию слоя
 //   <assets>     copyAssets с той же структурой, только у ноды без site
 //
 // Код v2 работает и в WebView программы, и на сервере сайта, поэтому ему запрещены
@@ -35,7 +45,7 @@ import { pathToFileURL } from 'url';
 import postcss from 'postcss';
 import tailwindcss from 'tailwindcss';
 import autoprefixer from 'autoprefixer';
-import { DEFAULT_MIN_APP, MACHINE_MANIFEST_EXTRAS, PLUGIN_FILES, findImports, hasDefaultExport, validateManifestV2, validateNodeDescription } from './v2-format.js';
+import { DEFAULT_MIN_APP, MACHINE_MANIFEST_EXTRAS, PART_NAME, PLUGIN_FILES, findImports, hasDefaultExport, partFileName, sceneForbiddenTraces, validateManifestV2, validateNodeDescription } from './v2-format.js';
 import { hashPluginDirectory } from './plugin-hash.js';
 
 const require = createRequire(import.meta.url);
@@ -444,17 +454,25 @@ export async function buildPluginV2({ root, pluginDir, manifest, buildNumber, ou
 		graph: path.join(pluginDir, 'graph.ts'),
 		window: path.join(pluginDir, 'window.tsx'),
 		layer: path.join(pluginDir, 'layer.ts'),
+		scene: path.join(pluginDir, 'scene.ts'),
 	};
-	// Плагин — нода (node.ts + run.ts), слой (layer.ts) или и то и другое (add-chart-plugin).
+	// Плагин — нода (node.ts + run.ts), слой (layer.ts), сцена (scene.ts) или нода со слоем
+	// (add-chart-plugin, add-stream-runner).
 	const hasNodeSrc = (await exists(src.node)) || (await exists(src.run));
 	const hasLayerSrc = await exists(src.layer);
+	const hasSceneSrc = await exists(src.scene);
+	// Части сборки (add-chart-3d, Д4): `<имя>.part.ts` рядом с layer.ts — свои точки входа.
+	const partNames = (await fs.readdir(pluginDir)).filter((f) => f.endsWith('.part.ts')).map((f) => f.slice(0, -'.part.ts'.length)).sort();
+	for (const name of partNames) if (!PART_NAME.test(name)) errors.push(`${name}.part.ts: имя части — ^[a-z][a-z0-9-]{0,31}$`);
+	if (partNames.length && !hasLayerSrc) errors.push('*.part.ts — части слоя: без layer.ts их некому загрузить');
 	if (hasNodeSrc) {
 		if (!(await exists(src.node))) errors.push('нет node.ts — у ноды нужны node.ts и run.ts');
 		if (!(await exists(src.run))) errors.push('нет run.ts — у ноды нужны node.ts и run.ts');
-	} else if (!hasLayerSrc) {
-		errors.push('нет ни ноды (node.ts + run.ts), ни слоя (layer.ts)');
+		if (hasSceneSrc) errors.push('scene.ts — отдельный плагин «Сцена»: рядом с нодой (node.ts + run.ts) его быть не должно');
+	} else if (!hasLayerSrc && !hasSceneSrc) {
+		errors.push('нет ни ноды (node.ts + run.ts), ни слоя (layer.ts), ни сцены (scene.ts)');
 	} else if ((await exists(src.graph)) || (await exists(src.window))) {
-		errors.push('graph.ts и window.tsx — части ноды: у плагина-слоя без node.ts и run.ts их быть не должно');
+		errors.push('graph.ts и window.tsx — части ноды: у плагина без node.ts и run.ts (слой, сцена) их быть не должно');
 	}
 	if (errors.length) throw new BuildError(errors.join('\n'));
 
@@ -468,8 +486,8 @@ export async function buildPluginV2({ root, pluginDir, manifest, buildNumber, ou
 
 	try {
 		// ── node.ts → node.json (+ node.js) ─────────────────────────────────────
-		// У плагина-слоя ноды нет: хозяева, платформы и цвет — из plugin.json, хозяева по
-		// умолчанию — оба (слой рисует и на сайте, и в программе).
+		// У плагина-слоя и «Сцены» ноды нет: хозяева, платформы и цвет — из plugin.json, хозяева
+		// по умолчанию — оба (слой и сцена рисуют и на сайте, и в программе).
 		let node = null;
 		let hasUpgrade = false;
 		if (hasNodeSrc) {
@@ -528,6 +546,27 @@ export async function buildPluginV2({ root, pluginDir, manifest, buildNumber, ou
 			files.layer = true;
 		}
 
+		// ── scene.ts → scene.js ─────────────────────────────────────────────────
+		// Сцена эфира (add-stream-runner, Д6): один ESM без импортов. Его грузит и превью
+		// редактора сайта в обычной вкладке браузера — поэтому без React и без следов программы.
+		if (hasSceneSrc) {
+			await bundle(ctx, { entryPoints: [src.scene], outfile: path.join(stage, PLUGIN_FILES.scene), sourcemap: devSourcemap(ctx) });
+			const sceneCode = await fs.readFile(path.join(stage, PLUGIN_FILES.scene), 'utf8');
+			if (!hasDefaultExport(sceneCode)) throw new BuildError('scene.ts: нет export default — нужна функция createScene (CreateScene договора)');
+			const traces = sceneForbiddenTraces(sceneCode);
+			if (traces.length) throw new BuildError(`scene.ts: следы программы в сборке (${traces.join(', ')}) — сцена работает и в обычной странице браузера, всё нужное даёт SceneHost`);
+			files.scene = true;
+		}
+
+		// ── <имя>.part.ts → <имя>.part.js ───────────────────────────────────────
+		// Части слоя (add-chart-3d, Д4): тот же страж и «без импортов», что у layer.js; сжатые (в
+		// них тяжёлые пакеты — three.js), без карты исходников (она удвоила бы размер).
+		for (const name of partNames) {
+			const out = path.join(stage, partFileName(name));
+			await bundle(ctx, { entryPoints: [path.join(pluginDir, `${name}.part.ts`)], outfile: out, minify: true, keepNames: false, legalComments: 'none' });
+			files.parts = [...(files.parts ?? []), name];
+		}
+
 		// ── graph.ts → graph.js ─────────────────────────────────────────────────
 		if (await exists(src.graph)) {
 			await bundle(ctx, { entryPoints: [src.graph], outfile: path.join(stage, PLUGIN_FILES.graph) });
@@ -555,7 +594,7 @@ export async function buildPluginV2({ root, pluginDir, manifest, buildNumber, ou
 			files.windowCss = true;
 		}
 
-		for (const f of [PLUGIN_FILES.run, PLUGIN_FILES.upgrade, PLUGIN_FILES.graph, PLUGIN_FILES.window, PLUGIN_FILES.layer]) {
+		for (const f of [PLUGIN_FILES.run, PLUGIN_FILES.upgrade, PLUGIN_FILES.graph, PLUGIN_FILES.window, PLUGIN_FILES.layer, PLUGIN_FILES.scene, ...partNames.map(partFileName)]) {
 			const p = path.join(stage, f);
 			if (!(await exists(p))) continue;
 			const imports = findImports(await fs.readFile(p, 'utf8'));

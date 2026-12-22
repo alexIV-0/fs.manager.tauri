@@ -11,15 +11,17 @@ import type { MediaFrame } from '../media';
 import type { FlickerClock } from './wax';
 import type { ChartStyle } from '../style';
 import type { Candle } from '../types';
+import type { Change24 } from '../market/change24';
 import { drawAxes, drawGrid, timeLabels } from './axes';
 import { drawBackground, drawBackgroundMedia, drawForeground } from './background';
-import { drawCaption, drawLastPrice, drawMessage, drawTitle } from './labels';
+import { drawCaption, drawLastPrice, drawMessage } from './labels';
+import { drawTitleBlock } from './title';
 import { type Rect, computeLayout } from './layout';
 import { drawSeries } from './series';
 import { drawVolume } from './volume';
 
 /** Id элементов кадра — постоянные: хозяин сопоставляет их своим разделам. */
-export const ELEMENT_IDS = ['background', 'chart', 'volume', 'priceScale', 'timeScale', 'title', 'caption'] as const;
+export const ELEMENT_IDS = ['background', 'chart', 'volume', 'priceScale', 'timeScale', 'title', 'titleSub', 'titlePrice', 'titleChange', 'caption'] as const;
 export type ChartElementId = (typeof ELEMENT_IDS)[number];
 
 export type ChartModel = {
@@ -41,6 +43,12 @@ export type ChartModel = {
 	tick: number | null;
 	/** Цена, от которой считается изменение в заголовке. */
 	baseOpen: number | null;
+	/** Подзаголовок столбика — уже по шаблону (add-chart-title-layout). */
+	subtitle: string;
+	/** Изменение за 24 ч (или за день) в момент кадра; нет — `null`. */
+	change24: Change24 | null;
+	/** Последнее изменение цены (цвет цены «по тику»); неизвестно — `null`. */
+	tickUp: boolean | null;
 	/** Что написать, когда свечей нет. */
 	message: string;
 	/** Часы дрожания пламени восковых свечей: ролик — `t`, живой — `frame.now`. */
@@ -63,10 +71,11 @@ export function drawChart(ctx: LayerContext2D, frame: LayerFrame, m: ChartModel)
 	ctx.clip();
 	drawBackground(ctx, s, L.width, L.height);
 	drawBackgroundMedia(ctx, s, L.width, L.height, m.bgMedia);
-	let titleBox: Rect | null;
+	let titleBoxes: { id: string; rect: Rect }[];
 	let captionBox: Rect | null;
+	const titleInfo = { text: m.title, sub: m.subtitle, last, baseOpen: m.baseOpen, change24: m.change24, tickUp: m.tickUp };
 	if (!last) {
-		titleBox = drawTitle(ctx, s, L, m.title, null, null);
+		titleBoxes = drawTitleBlock(ctx, s, L, titleInfo);
 		drawMessage(ctx, s, L, m.message);
 		captionBox = drawCaption(ctx, s, L, m.caption);
 	} else {
@@ -77,7 +86,7 @@ export function drawChart(ctx: LayerContext2D, frame: LayerFrame, m: ChartModel)
 		const plate = s.showLastPrice ? { y: Math.min(L.price.y + L.price.h, Math.max(L.price.y, L.y(last.c))), h: L.fontPx * 1.6 } : null;
 		drawAxes(ctx, s, L, labels, plate);
 		drawLastPrice(ctx, s, L, last);
-		titleBox = drawTitle(ctx, s, L, m.title, last, m.baseOpen);
+		titleBoxes = drawTitleBlock(ctx, s, L, titleInfo);
 		captionBox = drawCaption(ctx, s, L, m.caption);
 	}
 	drawForeground(ctx, s, L.width, L.height, m.fgMedia);
@@ -90,7 +99,7 @@ export function drawChart(ctx: LayerContext2D, frame: LayerFrame, m: ChartModel)
 		element('volume', L.volume),
 		element('priceScale', L.priceAxis),
 		element('timeScale', L.timeAxis),
-		element('title', titleBox),
+		...titleBoxes.map((t) => element(t.id as ChartElementId, t.rect)),
 		element('caption', captionBox),
 	].filter((e): e is LayerElement => e !== null);
 }
