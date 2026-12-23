@@ -16,8 +16,8 @@ import { Switch } from '@kit/ui/switch';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
 import { listen } from '@tauri-apps/api/event';
 import { CheckCircle2, Download, FolderInput, Loader2, Trash2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import type { FfmpegInstallResult, FfmpegStatus, WhisperModel } from '@/bindings';
+import { useEffect, useRef, useState } from 'react';
+import type { FfmpegInstallResult, FfmpegStatus, TtsEngineStatus, TtsModel, WhisperModel } from '@/bindings';
 
 // ── Событие прогресса от Rust (deps_commands.rs emit_progress) ──────────────────
 type DepsProgress = {
@@ -338,6 +338,297 @@ export function WhisperModelsSection() {
 										</Tooltip>
 										{/* Подтверждение прямо в строке: два шага защищают от случайного
 										    клика, но не блокируют окно, как это делает confirm(). */}
+										{isConfirming ? (
+											<>
+												<Button
+													variant='ghost'
+													size='sm'
+													onClick={() => deleteOne(m)}
+													className='h-auto px-1 py-0 text-[0.6875rem] text-destructive hover:bg-destructive/10 hover:text-destructive'
+												>
+													удалить?
+												</Button>
+												<Button
+													variant='ghost'
+													size='sm'
+													onClick={() => setConfirmDelete(null)}
+													className='h-auto px-1 py-0 text-[0.6875rem] text-ws-3 hover:bg-ws-hover hover:text-ws-1'
+												>
+													нет
+												</Button>
+											</>
+										) : (
+											<Tooltip>
+												<TooltipTrigger asChild>
+													<Button
+														variant='ghost'
+														size='icon'
+														disabled={isDeleting}
+														onClick={() => setConfirmDelete(m.filename)}
+														className={cn(ICON_BUTTON, 'p-0.5')}
+													>
+														{isDeleting ? <Loader2 size={14} className='animate-spin' /> : <Trash2 size={15} />}
+													</Button>
+												</TooltipTrigger>
+												<TooltipContent className='text-xs'>{`Удалить с диска (${m.sizeLabel})`}</TooltipContent>
+											</Tooltip>
+										)}
+									</>
+								) : (
+									<Button variant='ghost' size='icon' disabled={isActive} onClick={() => downloadOne(m)} className={cn(ICON_BUTTON, 'p-1 text-ws-2')}>
+										{isActive ? <Loader2 size={16} className='animate-spin text-primary' /> : <Download size={16} />}
+									</Button>
+								)}
+							</div>
+
+							{isActive && (
+								<div className='mt-1'>
+									<ProgressBar value={prog && prog.percent > 0 ? prog.percent : null} className='h-[3px]' />
+									{prog?.text && <span className='text-[0.625rem] text-ws-3'>{prog.text}</span>}
+								</div>
+							)}
+
+							{err && <span className='block break-all text-[0.625rem] text-destructive'>❌ {err}</span>}
+						</div>
+					);
+				})}
+			</div>
+		</div>
+	);
+}
+
+// ════════════════════════════════════════════════════════════════════════════════
+// Озвучка (Qwen3-TTS через llama.cpp)
+// ════════════════════════════════════════════════════════════════════════════════
+
+export function TtsEngineSection() {
+	const [status, setStatus] = useState<TtsEngineStatus | null>(null);
+	const [busy, setBusy] = useState(false);
+	const [progress, setProgress] = useState<DepsProgress | null>(null);
+	const [error, setError] = useState<string | null>(null);
+
+	const refreshStatus = () => commands.depsTtsEngineStatus().then((r) => setStatus(unwrap(r))).catch(() => {});
+
+	useEffect(() => {
+		refreshStatus();
+		const un = listen<DepsProgress>('deps-progress', (e) => {
+			if (e.payload.id === 'tts-engine') setProgress(e.payload);
+		});
+		return () => {
+			un.then((f) => f()).catch(() => {});
+		};
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, []);
+
+	const handleDownload = async () => {
+		setBusy(true);
+		setError(null);
+		setProgress(null);
+		try {
+			const res = unwrap(await commands.depsDownloadTtsEngine());
+			setStatus(res);
+			if (!res.installed) setError('llama-tts установлен, но не запускается');
+		} catch (e) {
+			setError(e instanceof Error ? e.message : String(e));
+		} finally {
+			setBusy(false);
+			setProgress(null);
+		}
+	};
+
+	const installed = status?.installed;
+
+	return (
+		<div className='px-2 pb-2'>
+			<div className='flex flex-wrap items-center gap-3'>
+				<span className='text-xs text-ws-3'>Движок озвучки — llama.cpp (llama-tts)</span>
+				<Button variant='outline' size='sm' disabled={busy} onClick={handleDownload} className={OUTLINE_BUTTON}>
+					{busy ? <Loader2 className='animate-spin' /> : <Download />}
+					{busy ? 'Скачивание…' : installed ? 'Переустановить' : 'Скачать llama-tts'}
+				</Button>
+
+				{installed && (
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<span className='flex items-center gap-1 text-xs text-success'>
+								<CheckCircle2 size={14} /> установлен
+							</span>
+						</TooltipTrigger>
+						{status?.version && <TooltipContent className='text-xs'>{status.version}</TooltipContent>}
+					</Tooltip>
+				)}
+			</div>
+
+			{busy && (
+				<div className='mt-2'>
+					{progress?.text && <span className='text-xs text-ws-3'>{progress.text}</span>}
+					<ProgressBar value={progress && progress.percent > 0 ? progress.percent : null} className='mt-1 h-1' />
+				</div>
+			)}
+
+			{error && <span className='mt-2 block break-all text-xs text-destructive'>❌ {error}</span>}
+		</div>
+	);
+}
+
+export function TtsModelsSection() {
+	const [models, setModels] = useState<TtsModel[]>([]);
+	const [dir, setDir] = useState<string>('');
+	const [downloading, setDownloading] = useState<Set<string>>(new Set());
+	const [progressByFile, setProgressByFile] = useState<Record<string, DepsProgress>>({});
+	const [errorByFile, setErrorByFile] = useState<Record<string, string>>({});
+	const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+	const [deleting, setDeleting] = useState<Set<string>>(new Set());
+	const idsRef = useRef<Set<string>>(new Set());
+
+	const folderEntries = folderPath_store((s) => s.patternStore);
+	const ttsEntry = folderEntries.find((e) => e.name === 'tts');
+	const connectedDir = ttsEntry?.path?.[0] ?? '';
+
+	const targetDir = connectedDir.trim() || null;
+	const refreshList = () =>
+		commands
+			.depsListTtsModels(targetDir)
+			.then((r) => {
+				const list = unwrap(r);
+				idsRef.current = new Set(list.map((m) => m.filename));
+				setModels(list);
+			})
+			.catch(() => {});
+
+	useEffect(() => {
+		refreshList();
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [targetDir]);
+
+	useEffect(() => {
+		commands.depsTtsModelsDir().then((r) => setDir(unwrap(r))).catch(() => {});
+		const un = listen<DepsProgress>('deps-progress', (e) => {
+			const p = e.payload;
+			if (!idsRef.current.has(p.id)) return;
+			setProgressByFile((prev) => ({ ...prev, [p.id]: p }));
+		});
+		return () => {
+			un.then((f) => f()).catch(() => {});
+		};
+	}, []);
+
+	const isConnected = !!connectedDir.trim();
+	const handleConnect = () => {
+		if (dir) connectPath(folderPath_store, 'tts', dir);
+	};
+
+	const downloadOne = async (m: TtsModel) => {
+		if (m.downloaded || downloading.has(m.filename)) return;
+		setDownloading((s) => new Set(s).add(m.filename));
+		setErrorByFile((e) => {
+			const n = { ...e };
+			delete n[m.filename];
+			return n;
+		});
+		try {
+			unwrap(await commands.depsDownloadTtsModel(m.filename, targetDir));
+			if (!targetDir && dir) connectPath(folderPath_store, 'tts', dir);
+			await refreshList();
+		} catch (e) {
+			setErrorByFile((er) => ({ ...er, [m.filename]: e instanceof Error ? e.message : String(e) }));
+		} finally {
+			setDownloading((s) => {
+				const n = new Set(s);
+				n.delete(m.filename);
+				return n;
+			});
+			setProgressByFile((p) => {
+				const n = { ...p };
+				delete n[m.filename];
+				return n;
+			});
+		}
+	};
+
+	const deleteOne = async (m: TtsModel) => {
+		setConfirmDelete(null);
+		setDeleting((s) => new Set(s).add(m.filename));
+		setErrorByFile((e) => {
+			const n = { ...e };
+			delete n[m.filename];
+			return n;
+		});
+		try {
+			unwrap(await commands.depsDeleteTtsModel(m.filename, targetDir));
+			await refreshList();
+		} catch (e) {
+			setErrorByFile((er) => ({ ...er, [m.filename]: e instanceof Error ? e.message : String(e) }));
+		} finally {
+			setDeleting((s) => {
+				const n = new Set(s);
+				n.delete(m.filename);
+				return n;
+			});
+		}
+	};
+
+	const handleDownloadAll = async () => {
+		const queue = models.filter((m) => !m.downloaded && !downloading.has(m.filename));
+		const workers = Array.from({ length: Math.min(ALL_CONCURRENCY, queue.length) }, async () => {
+			let next: TtsModel | undefined;
+			while ((next = queue.shift())) await downloadOne(next);
+		});
+		await Promise.all(workers);
+	};
+
+	const pendingCount = models.filter((m) => !m.downloaded).length;
+
+	return (
+		<div className='px-2 pb-2'>
+			<div className='mb-2 flex flex-wrap items-center gap-2'>
+				<span className='text-xs text-ws-3'>Модели озвучки (Qwen3-TTS): {connectedDir.trim() || dir || '…'}</span>
+				{dir && !isConnected && (
+					<Button variant='ghost' size='sm' onClick={handleConnect} className={LINK_BUTTON}>
+						<FolderInput />
+						подключить
+					</Button>
+				)}
+				{isConnected && (
+					<span className='flex items-center gap-1 text-xs text-success'>
+						<CheckCircle2 size={13} /> подключена
+					</span>
+				)}
+				<div className='flex-1' />
+				{pendingCount > 0 && (
+					<Button variant='outline' size='sm' onClick={handleDownloadAll} className={cn(OUTLINE_BUTTON, 'h-7 [&_svg]:size-3.5')}>
+						<Download />
+						Скачать всё ({pendingCount})
+					</Button>
+				)}
+			</div>
+
+			<div className='flex flex-col gap-0.5'>
+				{models.map((m) => {
+					const isActive = downloading.has(m.filename);
+					const isDeleting = deleting.has(m.filename);
+					const isConfirming = confirmDelete === m.filename;
+					const prog = progressByFile[m.filename];
+					const err = errorByFile[m.filename];
+					return (
+						<div key={m.filename} className='rounded bg-ws-well px-2 py-1'>
+							<div className='flex items-center gap-2'>
+								<span className='flex-1 text-sm text-ws-1'>
+									{m.name}
+									{m.recommended && <span className='ml-2 text-[0.6875rem] text-primary'>рекоменд.</span>}
+								</span>
+								<span className='min-w-16 text-right text-xs text-ws-4'>{m.sizeLabel}</span>
+
+								{m.downloaded ? (
+									<>
+										<Tooltip>
+											<TooltipTrigger asChild>
+												<span className='inline-flex text-success'>
+													<CheckCircle2 size={18} />
+												</span>
+											</TooltipTrigger>
+											<TooltipContent className='text-xs'>скачано: модель и mmproj</TooltipContent>
+										</Tooltip>
 										{isConfirming ? (
 											<>
 												<Button

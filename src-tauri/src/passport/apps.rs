@@ -449,6 +449,58 @@ pub(super) fn detect_whisper(dir: Option<&str>) -> Option<AppInfo> {
     })
 }
 
+// ─── tts (Qwen3-TTS через llama.cpp) ─────────────────────────────────────
+
+/// Озвучка: движок `llama-tts` из `app_data/bin/llama-b13171` отвечает `--version` и в
+/// папке моделей TTS (из «Путей» или `app_data/tts-models`) есть хотя бы одна полная
+/// пара «основная модель + mmproj». `models` — число таких пар.
+pub(super) fn detect_tts(app: &tauri::AppHandle, dir: Option<&str>) -> Option<AppInfo> {
+    use crate::commands::deps_commands;
+
+    let engine_dir = deps_commands::llama_tts_dir(app).ok();
+    let bin = engine_dir.as_deref().map(deps_commands::llama_tts_bin);
+    let engine = match bin.as_deref() {
+        Some(bin) if bin.is_file() => Some(deps_commands::llama_tts_version(bin)),
+        _ => None,
+    };
+
+    let models_dir = deps_commands::target_tts_models_dir(app, dir.map(str::to_string)).ok();
+    let models = models_dir
+        .as_deref()
+        .map(deps_commands::count_tts_pairs)
+        .unwrap_or(0);
+
+    let mut reasons = Vec::new();
+    let version = match &engine {
+        None => {
+            reasons.push("движок llama.cpp (llama-tts) не установлен".to_string());
+            None
+        }
+        Some(Err(e)) => {
+            reasons.push(e.clone());
+            None
+        }
+        Some(Ok(v)) => Some(v.clone()),
+    };
+    if models == 0 {
+        reasons.push("в папке моделей TTS нет ни одной полной пары «модель + mmproj»".to_string());
+    }
+    let ok = reasons.is_empty();
+    Some(AppInfo {
+        ok,
+        version,
+        reason: (!ok).then(|| reasons.join("; ")),
+        path: Some(
+            bin.as_deref()
+                .map(|p| p.to_string_lossy().to_string())
+                .or_else(|| models_dir.as_ref().map(|p| p.to_string_lossy().to_string()))
+                .unwrap_or_default(),
+        ),
+        source: Some("settings".into()),
+        models: Some(models),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

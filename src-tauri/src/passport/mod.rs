@@ -37,7 +37,7 @@ use crate::commands::process_utils::HiddenConsole;
 pub const SCHEMA: u32 = 1;
 
 /// Метки — как `MACHINE_LABELS` в `kit/plugin/contract.ts`; порядок тот же.
-pub const LABELS: [&str; 5] = ["ffmpeg", "ae", "moho", "whisper", "stream"];
+pub const LABELS: [&str; 6] = ["ffmpeg", "ae", "moho", "whisper", "tts", "stream"];
 
 /// Пороги «не ниже» (решение владельца 2026-12-17): старшее число версии. Не прочиталась
 /// версия — порог не применяется: машины настраиваем сами, версия — не главное.
@@ -74,6 +74,8 @@ pub struct Apps {
     pub moho: Option<AppInfo>,
     pub ffmpeg: Option<AppInfo>,
     pub whisper: Option<AppInfo>,
+    /// Движок llama.cpp (`llama-tts`) и пары моделей Qwen3-TTS.
+    pub tts: Option<AppInfo>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, specta::Type)]
@@ -126,6 +128,8 @@ pub struct Passport {
 pub struct RefreshInput {
     /// Папка моделей whisper из «Путей» (`folderPath.whisper[0]`).
     pub whisper_dir: Option<String>,
+    /// Папка моделей Qwen3-TTS из «Путей» (`folderPath.tts[0]`).
+    pub tts_dir: Option<String>,
     /// Локальная рабочая папка — по ней считается свободное место.
     pub work_dir: Option<String>,
 }
@@ -164,6 +168,7 @@ fn compute_labels(apps: &Apps, stream: Option<&StreamCheck>) -> Vec<String> {
             "ae" => ok(&apps.ae),
             "moho" => ok(&apps.moho),
             "whisper" => ok(&apps.whisper),
+            "tts" => ok(&apps.tts),
             // Стрим без рабочего ffmpeg не пойдёт, даже если когда-то проверка прошла.
             "stream" => ffmpeg && stream.map(|s| s.ok).unwrap_or(false),
             _ => false,
@@ -200,6 +205,7 @@ pub fn refresh(app: &tauri::AppHandle, input: RefreshInput) -> Passport {
     }
     let (ffmpeg, ffmpeg_path) = apps::detect_ffmpeg(&paths);
     let whisper = apps::detect_whisper(input.whisper_dir.as_deref());
+    let tts = apps::detect_tts(app, input.tts_dir.as_deref());
     let hardware = hardware::collect(input.work_dir.as_deref());
 
     let app_version = env!("CARGO_PKG_VERSION").to_string();
@@ -222,7 +228,7 @@ pub fn refresh(app: &tauri::AppHandle, input: RefreshInput) -> Passport {
         (None, _) => false,
     };
 
-    let apps = Apps { ae, moho, ffmpeg, whisper };
+    let apps = Apps { ae, moho, ffmpeg, whisper, tts };
     let labels = compute_labels(&apps, stream.as_ref());
     let passport = Passport {
         schema: SCHEMA,
@@ -332,6 +338,7 @@ pub fn site_payload(p: &Passport) -> Value {
         ("moho", &p.apps.moho),
         ("ffmpeg", &p.apps.ffmpeg),
         ("whisper", &p.apps.whisper),
+        ("tts", &p.apps.tts),
     ] {
         if let Some(info) = info {
             apps.insert(name.into(), site_app(info));
@@ -493,9 +500,11 @@ mod tests {
 
     #[test]
     fn метки_по_найденному() {
-        let apps = Apps { ae: found(true), moho: found(false), ffmpeg: found(true), whisper: None };
+        let apps = Apps { ae: found(true), moho: found(false), ffmpeg: found(true), whisper: None, tts: None };
         let stream = StreamCheck { ok: true, ..Default::default() };
         assert_eq!(compute_labels(&apps, Some(&stream)), vec!["ffmpeg", "ae", "stream"]);
+        let apps = Apps { tts: found(true), ..Default::default() };
+        assert_eq!(compute_labels(&apps, None), vec!["tts"]);
     }
 
     #[test]
@@ -541,6 +550,7 @@ mod tests {
             moho: apps::detect_moho(&json!([])),
             ffmpeg: ffmpeg_info,
             whisper: apps::detect_whisper(None),
+            tts: None,
         };
         let p = Passport {
             schema: SCHEMA,

@@ -5,7 +5,14 @@ import { Button } from '@kit/ui/button';
 import { FolderOpen } from 'lucide-react';
 import { CustomUserSettings } from '../CustomUserSettings';
 import { LocalOnlyNote, SettingsSyncRow } from '../SettingsSyncRow';
-import { FfmpegDownloadSection, WhisperModelsSection, TgServerSection, FontsSection } from './DepsDownloadPanel';
+import {
+	FfmpegDownloadSection,
+	WhisperModelsSection,
+	TtsEngineSection,
+	TtsModelsSection,
+	TgServerSection,
+	FontsSection,
+} from './DepsDownloadPanel';
 import { MachinePassportSection } from '@/MAIN_WIN/passport/MachinePassportSection';
 
 export default function TabPaths() {
@@ -57,6 +64,8 @@ export default function TabPaths() {
 				options={['Custom Folder...']}
 			/>
 			<WhisperModelsSection />
+			<TtsEngineSection />
+			<TtsModelsSection />
 			<LocalOnlyNote why='шрифты ставятся на каждой машине своей папкой' />
 			<FontsSection />
 			<TgServerSection />

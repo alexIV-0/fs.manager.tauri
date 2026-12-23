@@ -1067,6 +1067,57 @@ async depsDeleteWhisperModel(filename: string, dir: string | null) : Promise<Res
     else return { status: "error", error: e  as any };
 }
 },
+async depsTtsEngineStatus() : Promise<Result<TtsEngineStatus, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("deps_tts_engine_status") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async depsDownloadTtsEngine() : Promise<Result<TtsEngineStatus, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("deps_download_tts_engine") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async depsTtsModelsDir() : Promise<Result<string, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("deps_tts_models_dir") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async depsListTtsModels(dir: string | null) : Promise<Result<TtsModel[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("deps_list_tts_models", { dir }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async depsDownloadTtsModel(filename: string, dir: string | null) : Promise<Result<string, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("deps_download_tts_model", { filename, dir }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Удаляет пару модели TTS (основную и mmproj) и их `.part`.
+ */
+async depsDeleteTtsModel(filename: string, dir: string | null) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("deps_delete_tts_model", { filename, dir }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 /**
  * Скачивает бинарь telegram-bot-api под текущую ОС из фиксированного релиза в app_data/bin,
  * ставит +x и снимает карантин на macOS. Возвращает путь к бинарю.
@@ -3283,7 +3334,11 @@ source: string | null;
  * Модели whisper: сколько файлов в папке.
  */
 models: number | null }
-export type Apps = { ae: AppInfo | null; moho: AppInfo | null; ffmpeg: AppInfo | null; whisper: AppInfo | null }
+export type Apps = { ae: AppInfo | null; moho: AppInfo | null; ffmpeg: AppInfo | null; whisper: AppInfo | null; 
+/**
+ * Движок llama.cpp (`llama-tts`) и пары моделей Qwen3-TTS.
+ */
+tts: AppInfo | null }
 export type ArchiveDay = { date: string; items: number; bytes: number }
 /**
  * Одна строка листинга по ФАЙЛОВОМУ пути — то, чем колонки рисуют зеркало.
@@ -4136,6 +4191,10 @@ export type RefreshInput = {
  */
 whisperDir: string | null; 
 /**
+ * Папка моделей Qwen3-TTS из «Путей» (`folderPath.tts[0]`).
+ */
+ttsDir: string | null; 
+/**
  * Локальная рабочая папка — по ней считается свободное место.
  */
 workDir: string | null }
@@ -4609,6 +4668,11 @@ direction: string; name: string; bytesTotal: number | null; bytesDone: number;
  * `queued` | `active` | `paused` | `error` | `done`.
  */
 state: string; error: string | null; updatedAt: number }
+export type TtsEngineStatus = { installed: boolean; version: string | null; path: string | null }
+/**
+ * Пара файлов Qwen3-TTS: основная модель и mmproj (речевой энкодер/проектор).
+ */
+export type TtsModel = { name: string; filename: string; mmprojFilename: string; sizeBytes: number; sizeLabel: string; downloaded: boolean; recommended: boolean }
 export type UploadField = { field: string; value: string }
 export type UploadFile = { field: string; path: string; mime?: string | null; filename?: string | null }
 export type UploadQueueItem = { path: string; name: string; 

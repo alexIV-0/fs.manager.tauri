@@ -93,6 +93,27 @@ pub struct WhisperModel {
     pub recommended: bool,
 }
 
+/// Пара файлов Qwen3-TTS: основная модель и mmproj (речевой энкодер/проектор).
+#[derive(Debug, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TtsModel {
+    pub name: String,
+    pub filename: String,
+    pub mmproj_filename: String,
+    pub size_bytes: u64,
+    pub size_label: String,
+    pub downloaded: bool,
+    pub recommended: bool,
+}
+
+#[derive(Debug, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TtsEngineStatus {
+    pub installed: bool,
+    pub version: Option<String>,
+    pub path: Option<String>,
+}
+
 // ==================== app_data пути ====================
 
 fn app_data(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -114,6 +135,26 @@ fn models_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let dir = app_data(app)?.join("whisper-models");
     std::fs::create_dir_all(&dir).map_err(|e| format!("create_dir_all whisper-models: {}", e))?;
     Ok(dir)
+}
+
+fn tts_models_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let dir = app_data(app)?.join("tts-models");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("create_dir_all tts-models: {}", e))?;
+    Ok(dir)
+}
+
+/// Куда смотреть и качать модели: подключённая папка «tts» из «Путей», а если её
+/// нет — папка программы `tts-models`.
+pub(crate) fn target_tts_models_dir(app: &tauri::AppHandle, dir: Option<String>) -> Result<PathBuf, String> {
+    match dir.map(|d| d.trim().to_string()).filter(|d| !d.is_empty()) {
+        Some(d) => {
+            let path = PathBuf::from(d);
+            std::fs::create_dir_all(&path)
+                .map_err(|e| format!("папка моделей TTS {}: {}", path.display(), e))?;
+            Ok(path)
+        }
+        None => tts_models_dir(app),
+    }
 }
 
 /// Куда смотреть и качать модели: подключённая папка «whisper» из «Путей» (например, на
@@ -840,7 +881,8 @@ fn check_model_filename(filename: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        check_model_filename, extract_binary_from_zip, human_size, parse_capability_names,
+        check_model_filename, count_tts_pairs, extract_binary_from_zip, human_size,
+        parse_capability_names, TTS_MODEL_SPECS,
     };
     use std::io::Write;
     use std::path::PathBuf;
@@ -863,6 +905,21 @@ mod tests {
             w.write_all(data).unwrap();
         }
         w.finish().unwrap();
+    }
+
+    /// Пара TTS считается только когда есть оба файла и оба непустые.
+    #[test]
+    fn пара_tts_считается_по_двум_непустым_файлам() {
+        let dir = песочница("tts-pairs");
+        let spec = &TTS_MODEL_SPECS[0];
+        assert_eq!(count_tts_pairs(&dir), 0);
+        std::fs::write(dir.join(spec.filename), b"main").unwrap();
+        assert_eq!(count_tts_pairs(&dir), 0);
+        std::fs::write(dir.join(spec.mmproj_filename), b"").unwrap();
+        assert_eq!(count_tts_pairs(&dir), 0);
+        std::fs::write(dir.join(spec.mmproj_filename), b"mmproj").unwrap();
+        assert_eq!(count_tts_pairs(&dir), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Раскладка архива — дело чужой стороны (martin-riedl отдаёт плоский, BtbN —
@@ -1065,6 +1122,461 @@ pub fn deps_delete_whisper_model(
         std::fs::remove_file(&path).map_err(|e| format!("удаление {}: {}", filename, e))?;
     }
     let _ = std::fs::remove_file(dir.join(format!("{}.part", filename)));
+    Ok(())
+}
+
+// ==================== Команды: движок llama.cpp и модели Qwen3-TTS ====================
+//
+// Озвучка идёт через `llama-tts` из фиксированного релиза llama.cpp (`LLAMA_TAG`):
+// пользователь ничего не ставит руками — программа качает архив своей ОС/арх в
+// `app_data/bin/llama-b13171` и снимает карантин macOS. Модели — пары «основная +
+// mmproj» из `ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF` в папку «tts» из «Путей»
+// (или `app_data/tts-models`, пока папка не подключена), как у whisper.
+
+pub const LLAMA_TAG: &str = "b13171";
+
+struct TtsModelSpec {
+    name: &'static str,
+    filename: &'static str,
+    mmproj_filename: &'static str,
+    size_bytes: u64,
+    recommended: bool,
+}
+
+/// Пары моделей Qwen3-TTS (подтверждены HEAD-запросами к репозиторию HF). Размеры —
+/// сумма основной модели и mmproj. Менять имена — только вместе с плагином озвучки.
+const TTS_MODEL_SPECS: [TtsModelSpec; 3] = [
+    TtsModelSpec {
+        name: "Qwen3-TTS 1.7B Base Q8_0",
+        filename: "Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf",
+        mmproj_filename: "mmproj-Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf",
+        size_bytes: 1_847_874_400 + 446_422_912,
+        recommended: true,
+    },
+    TtsModelSpec {
+        name: "Qwen3-TTS 1.7B Base Q4_K_M",
+        filename: "Qwen3-TTS-12Hz-1.7B-Base-Q4_K_M.gguf",
+        mmproj_filename: "mmproj-Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf",
+        size_bytes: 1_035_965_280 + 446_422_912,
+        recommended: false,
+    },
+    TtsModelSpec {
+        name: "Qwen3-TTS 1.7B Base bf16",
+        filename: "Qwen3-TTS-12Hz-1.7B-Base-bf16.gguf",
+        mmproj_filename: "mmproj-Qwen3-TTS-12Hz-1.7B-Base-bf16.gguf",
+        size_bytes: 3_472_593_760 + 669_081_472,
+        recommended: false,
+    },
+];
+
+const TTS_REPO_BASE: [&str; 2] = [
+    "https://huggingface.co/ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF/resolve/main",
+    "https://hf-mirror.com/ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF/resolve/main",
+];
+
+/// Папка движка llama.cpp в `app_data/bin`.
+pub fn llama_tts_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    Ok(bin_dir(app)?.join(format!("llama-{}", LLAMA_TAG)))
+}
+
+pub fn llama_tts_bin(dir: &Path) -> PathBuf {
+    dir.join(exe_name("llama-tts"))
+}
+
+/// Запуск `llama-tts --version` из папки движка (там же dylib-ы): на macOS `@rpath`
+/// ищет библиотеки по `DYLD_LIBRARY_PATH`/cwd. Успех — код 0 и непустая версия.
+pub fn llama_tts_version(bin: &Path) -> Result<String, String> {
+    let dir = bin.parent().unwrap_or_else(|| Path::new("."));
+    let mut cmd = Command::new(bin);
+    cmd.arg("--version").current_dir(dir);
+    #[cfg(target_os = "macos")]
+    cmd.env("DYLD_LIBRARY_PATH", dir);
+    #[cfg(target_os = "linux")]
+    cmd.env("LD_LIBRARY_PATH", dir);
+    let out = cmd
+        .hide_console()
+        .output()
+        .map_err(|e| format!("llama-tts не запускается: {}", e))?;
+    if !out.status.success() {
+        return Err(format!(
+            "llama-tts --version: код {}",
+            out.status.code().unwrap_or(-1)
+        ));
+    }
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("")
+        .to_string();
+    if line.is_empty() {
+        return Err("llama-tts не сообщил версию".into());
+    }
+    Ok(line.chars().take(120).collect())
+}
+
+/// Ассет релиза llama.cpp под текущую ОС/арх: (имя файла, tar.gz или zip).
+fn llama_asset() -> Option<(String, bool)> {
+    let os = std::env::consts::OS;
+    let arch = std::env::consts::ARCH;
+    match (os, arch) {
+        ("macos", "aarch64") => Some((format!("llama-{}-bin-macos-arm64.tar.gz", LLAMA_TAG), true)),
+        ("macos", "x86_64") => Some((format!("llama-{}-bin-macos-x64.tar.gz", LLAMA_TAG), true)),
+        ("linux", "aarch64") => Some((format!("llama-{}-bin-ubuntu-arm64.tar.gz", LLAMA_TAG), true)),
+        ("linux", "x86_64") => Some((format!("llama-{}-bin-ubuntu-x64.tar.gz", LLAMA_TAG), true)),
+        ("windows", "x86_64") => Some((format!("llama-{}-bin-win-cpu-x64.zip", LLAMA_TAG), false)),
+        ("windows", "aarch64") => Some((format!("llama-{}-bin-win-cpu-arm64.zip", LLAMA_TAG), false)),
+        _ => None,
+    }
+}
+
+/// Все обычные файлы в папке — с правом запуска (dylib-ы и бинарники архива).
+#[cfg(unix)]
+fn make_tree_executable(root: &Path) -> Result<(), String> {
+    for entry in std::fs::read_dir(root).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let path = entry.path();
+        let ft = entry.file_type().map_err(|e| e.to_string())?;
+        if ft.is_dir() {
+            make_tree_executable(&path)?;
+        } else if ft.is_file() {
+            set_executable(&path)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn make_tree_executable(_root: &Path) -> Result<(), String> {
+    Ok(())
+}
+
+/// Распаковать архив llama.cpp во временную папку, поднять верхний каталог (`llama-b13171/`)
+/// как содержимое `final_dir`. В архиве есть symlink-и dylib-ов — их сохраняет tar/zip.
+fn install_llama_archive(archive: &Path, is_tar_gz: bool, final_dir: &Path) -> Result<(), String> {
+    let parent = final_dir
+        .parent()
+        .ok_or_else(|| "у папки движка нет родителя".to_string())?;
+    let stage = parent.join(format!(".llama-install-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&stage);
+    std::fs::create_dir_all(&stage).map_err(|e| format!("папка распаковки: {}", e))?;
+
+    let extract_result = (|| -> Result<(), String> {
+        if is_tar_gz {
+            let file = std::fs::File::open(archive).map_err(|e| e.to_string())?;
+            let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(file));
+            tar.unpack(&stage)
+                .map_err(|e| format!("распаковка tar.gz: {}", e))?;
+        } else {
+            let file = std::fs::File::open(archive).map_err(|e| e.to_string())?;
+            let mut zip =
+                zip::ZipArchive::new(std::io::BufReader::new(file)).map_err(|e| e.to_string())?;
+            const MAX_FILE: u64 = 4 * 1024 * 1024 * 1024;
+            for i in 0..zip.len() {
+                let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
+                let Some(rel) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
+                    return Err("в zip недопустимый путь".into());
+                };
+                if entry.is_dir() {
+                    std::fs::create_dir_all(stage.join(&rel)).map_err(|e| e.to_string())?;
+                    continue;
+                }
+                let dest = stage.join(&rel);
+                if let Some(p) = dest.parent() {
+                    std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
+                }
+                let mut out = std::fs::File::create(&dest).map_err(|e| e.to_string())?;
+                let written = std::io::copy(
+                    &mut std::io::Read::take(&mut entry, MAX_FILE + 1),
+                    &mut out,
+                )
+                .map_err(|e| e.to_string())?;
+                if written > MAX_FILE {
+                    return Err(format!("файл {} в архиве слишком большой", rel.display()));
+                }
+            }
+        }
+        Ok(())
+    })();
+
+    if let Err(e) = extract_result {
+        let _ = std::fs::remove_dir_all(&stage);
+        return Err(e);
+    }
+
+    // Верхний каталог архива (llama-b13171/) — если он один, поднимаем его содержимое.
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(&stage)
+        .map_err(|e| e.to_string())?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .collect();
+    let root = if entries.len() == 1 && entries[0].is_dir() {
+        entries.remove(0)
+    } else {
+        stage.clone()
+    };
+
+    if final_dir.exists() {
+        std::fs::remove_dir_all(final_dir)
+            .map_err(|e| format!("удаление старого движка: {}", e))?;
+    }
+    std::fs::rename(&root, final_dir)
+        .map_err(|e| format!("перенос движка в {}: {}", final_dir.display(), e))?;
+    let _ = std::fs::remove_dir_all(&stage);
+
+    make_tree_executable(final_dir)?;
+
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("xattr")
+            .arg("-dr")
+            .arg("com.apple.quarantine")
+            .arg(final_dir)
+            .status();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn deps_tts_engine_status(app: tauri::AppHandle) -> Result<TtsEngineStatus, String> {
+    let dir = llama_tts_dir(&app)?;
+    let bin = llama_tts_bin(&dir);
+    if !bin.is_file() {
+        return Ok(TtsEngineStatus {
+            installed: false,
+            version: None,
+            path: None,
+        });
+    }
+    match llama_tts_version(&bin) {
+        Ok(version) => Ok(TtsEngineStatus {
+            installed: true,
+            version: Some(version),
+            path: Some(bin.to_string_lossy().to_string()),
+        }),
+        Err(_) => Ok(TtsEngineStatus {
+            installed: false,
+            version: None,
+            path: None,
+        }),
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn deps_download_tts_engine(app: tauri::AppHandle) -> Result<TtsEngineStatus, String> {
+    let (asset, is_tar_gz) = llama_asset().ok_or_else(|| {
+        format!(
+            "нет сборки llama.cpp под эту ОС/арх ({}/{})",
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        )
+    })?;
+    let url = format!(
+        "https://github.com/ggml-org/llama.cpp/releases/download/{}/{}",
+        LLAMA_TAG, asset
+    );
+    let archive = std::env::temp_dir().join(&asset);
+    emit_progress(
+        &app,
+        "tts-engine",
+        "download",
+        &format!("⬇️ {}", asset),
+        0,
+        None,
+    );
+    if let Err(e) = download_to(&app, &url, &archive, "tts-engine", &format!("⬇️ {}", asset)).await {
+        emit_progress(&app, "tts-engine", "error", &e, 0, None);
+        return Err(e);
+    }
+
+    emit_progress(
+        &app,
+        "tts-engine",
+        "extract",
+        "Распаковка llama.cpp…",
+        0,
+        None,
+    );
+    let final_dir = llama_tts_dir(&app)?;
+    let archive_for_job = archive.clone();
+    let final_for_job = final_dir.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        install_llama_archive(&archive_for_job, is_tar_gz, &final_for_job)
+    })
+    .await
+    .map_err(|e| format!("распаковка llama.cpp: {}", e))?;
+    let _ = std::fs::remove_file(&archive);
+    if let Err(e) = res {
+        emit_progress(&app, "tts-engine", "error", &e, 0, None);
+        return Err(e);
+    }
+
+    let status = deps_tts_engine_status(app.clone())?;
+    if status.installed {
+        emit_progress(
+            &app,
+            "tts-engine",
+            "done",
+            &format!(
+                "✅ {}",
+                status.version.clone().unwrap_or_else(|| "llama.cpp".into())
+            ),
+            1,
+            Some(1),
+        );
+    } else {
+        emit_progress(
+            &app,
+            "tts-engine",
+            "error",
+            "llama-tts установлен, но не запускается",
+            0,
+            None,
+        );
+    }
+    Ok(status)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn deps_tts_models_dir(app: tauri::AppHandle) -> Result<String, String> {
+    Ok(tts_models_dir(&app)?.to_string_lossy().to_string())
+}
+
+/// Число полных пар «основная модель + mmproj» в папке моделей TTS (для паспорта).
+pub fn count_tts_pairs(dir: &Path) -> u32 {
+    let entries: HashSet<String> = std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .filter(|e| e.metadata().map(|m| m.len() > 0).unwrap_or(false))
+                .map(|e| e.file_name().to_string_lossy().to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    TTS_MODEL_SPECS
+        .iter()
+        .filter(|s| entries.contains(s.filename) && entries.contains(s.mmproj_filename))
+        .count() as u32
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn deps_list_tts_models(
+    app: tauri::AppHandle,
+    dir: Option<String>,
+) -> Result<Vec<TtsModel>, String> {
+    let dir = target_tts_models_dir(&app, dir)?;
+    let existing: HashSet<String> = std::fs::read_dir(&dir)
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .filter(|e| e.metadata().map(|m| m.len() > 0).unwrap_or(false))
+                .map(|e| e.file_name().to_string_lossy().to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+
+    Ok(TTS_MODEL_SPECS
+        .iter()
+        .map(|s| TtsModel {
+            name: s.name.to_string(),
+            filename: s.filename.to_string(),
+            mmproj_filename: s.mmproj_filename.to_string(),
+            size_bytes: s.size_bytes,
+            size_label: human_size(s.size_bytes),
+            downloaded: existing.contains(s.filename) && existing.contains(s.mmproj_filename),
+            recommended: s.recommended,
+        })
+        .collect())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn deps_download_tts_model(
+    app: tauri::AppHandle,
+    filename: String,
+    dir: Option<String>,
+) -> Result<String, String> {
+    // Имя приходит с фронта: берём пару только из каталога, а не склеиваем URL из строки.
+    let spec = TTS_MODEL_SPECS
+        .iter()
+        .find(|s| s.filename == filename)
+        .ok_or_else(|| format!("неизвестная модель TTS: {}", filename))?;
+    let dir = target_tts_models_dir(&app, dir)?;
+
+    for (file, what) in [
+        (spec.filename, "модель"),
+        (spec.mmproj_filename, "mmproj"),
+    ] {
+        let dest = dir.join(file);
+        if dest.metadata().map(|m| m.len() > 0).unwrap_or(false) {
+            continue;
+        }
+        let mut last_err = String::new();
+        let mut ok = false;
+        for base in TTS_REPO_BASE {
+            let url = format!("{}/{}", base, file);
+            match download_to(
+                &app,
+                &url,
+                &dest,
+                &filename,
+                &format!("⬇️ {} ({})", file, what),
+            )
+            .await
+            {
+                Ok(()) => {
+                    ok = true;
+                    break;
+                }
+                Err(e) => {
+                    last_err = format!("{} → {}", url, e);
+                    emit_progress(&app, &filename, "error", &last_err, 0, None);
+                }
+            }
+        }
+        if !ok {
+            return Err(format!("не удалось скачать {}: {}", file, last_err));
+        }
+    }
+
+    let model_path = dir.join(spec.filename);
+    emit_progress(
+        &app,
+        &filename,
+        "done",
+        &format!("✅ {}", spec.name),
+        1,
+        Some(1),
+    );
+    Ok(model_path.to_string_lossy().to_string())
+}
+
+/// Удаляет пару модели TTS (основную и mmproj) и их `.part`.
+#[tauri::command]
+#[specta::specta]
+pub fn deps_delete_tts_model(
+    app: tauri::AppHandle,
+    filename: String,
+    dir: Option<String>,
+) -> Result<(), String> {
+    let spec = TTS_MODEL_SPECS
+        .iter()
+        .find(|s| s.filename == filename)
+        .ok_or_else(|| format!("неизвестная модель TTS: {}", filename))?;
+    let dir = target_tts_models_dir(&app, dir)?;
+    for file in [spec.filename, spec.mmproj_filename] {
+        let path = dir.join(file);
+        if path.exists() {
+            std::fs::remove_file(&path).map_err(|e| format!("удаление {}: {}", file, e))?;
+        }
+        let _ = std::fs::remove_file(dir.join(format!("{}.part", file)));
+    }
     Ok(())
 }
 

@@ -56,7 +56,7 @@ export function sceneForbiddenTraces(code) {
 export const HOSTS = ['machine', 'site'];
 export const PLATFORMS = ['mac', 'win', 'linux'];
 /** Как MACHINE_LABELS в contract.ts: метки паспорта машины (add-machine-passport). */
-export const MACHINE_LABELS = ['ffmpeg', 'ae', 'moho', 'whisper', 'stream'];
+export const MACHINE_LABELS = ['ffmpeg', 'ae', 'moho', 'whisper', 'tts', 'stream'];
 export const PORT_TYPES = ['image', 'video', 'audio', 'text', 'json', 'file', 'path', 'timecode', 'title', 'folder', 'all'];
 export const FIELD_KINDS = ['text', 'textarea', 'number', 'slider', 'select', 'segmented', 'checkbox', 'color', 'font', 'tags', 'timecode', 'range', 'saveTo', 'path', 'window'];
 export const CUSTOM_INPUT_KINDS = ['link', 'text', 'number', 'range', 'checkbox', 'timecode', 'timeRange', 'jsonPath'];

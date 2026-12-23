@@ -24,10 +24,11 @@ let checking = false;
 let forceWhenIdle = false;
 
 function refreshInput(): RefreshInput {
-	const whisper = folderPath_store.getState().patternStore.find((e) => e.name === 'whisper');
-	const whisperDir = whisper?.path?.[0]?.trim() || null;
+	const folders = folderPath_store.getState().patternStore;
+	const whisperDir = folders.find((e) => e.name === 'whisper')?.path?.[0]?.trim() || null;
+	const ttsDir = folders.find((e) => e.name === 'tts')?.path?.[0]?.trim() || null;
 	const workDir = localFolders_stor.getState().localFolder?.trim() || null;
-	return { whisperDir, workDir };
+	return { whisperDir, ttsDir, workDir };
 }
 
 /** Воркер держит задачу или идёт локальная обработка. */
@@ -55,6 +56,20 @@ async function connectDownloadedWhisperModels(): Promise<void> {
 		if (dir) store.updatePatternElementPath(entry.id, [dir]);
 	} catch (e) {
 		console.warn('[passport] папка моделей whisper:', e);
+	}
+}
+
+async function connectDownloadedTtsModels(): Promise<void> {
+	const store = folderPath_store.getState();
+	const entry = store.patternStore.find((e) => e.name === 'tts');
+	if (!entry || entry.path?.[0]?.trim()) return;
+	try {
+		const models = unwrap(await commands.depsListTtsModels(null));
+		if (!models.some((m) => m.downloaded)) return;
+		const dir = unwrap(await commands.depsTtsModelsDir());
+		if (dir) store.updatePatternElementPath(entry.id, [dir]);
+	} catch (e) {
+		console.warn('[passport] папка моделей tts:', e);
 	}
 }
 
@@ -92,19 +107,24 @@ export async function recheckMachinePassport(): Promise<void> {
 
 /** Запуск из MAIN_WIN после загрузки плагинов. Возвращает отписку. */
 export function startMachinePassport(): () => void {
-	const before = refreshInput().whisperDir;
-	let whisperDir = before;
-	void connectDownloadedWhisperModels().then(() => {
-		// Папку вписали — паспорт уже собирает подписка ниже; второй раз незачем.
-		if (refreshInput().whisperDir === before) void refresh();
-	});
+	const before = refreshInput();
+	let whisperDir = before.whisperDir;
+	let ttsDir = before.ttsDir;
+	void connectDownloadedWhisperModels()
+		.then(() => connectDownloadedTtsModels())
+		.then(() => {
+			const now = refreshInput();
+			// Папку вписали — паспорт уже собирает подписка ниже; второй раз незачем.
+			if (now.whisperDir === before.whisperDir && now.ttsDir === before.ttsDir) void refresh();
+		});
 
 	const unsubscribe = [
-		// Подключили или сменили папку моделей whisper — метка могла появиться.
+		// Подключили или сменили папку моделей whisper/tts — метка могла появиться.
 		folderPath_store.subscribe(() => {
-			const next = refreshInput().whisperDir;
-			if (next === whisperDir) return;
-			whisperDir = next;
+			const now = refreshInput();
+			if (now.whisperDir === whisperDir && now.ttsDir === ttsDir) return;
+			whisperDir = now.whisperDir;
+			ttsDir = now.ttsDir;
 			void refresh();
 		}),
 		// Машина освободилась — можно гонять отложенную проверку.

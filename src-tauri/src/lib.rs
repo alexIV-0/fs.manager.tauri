@@ -163,6 +163,13 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         deps_list_whisper_models,
         deps_download_whisper_model,
         deps_delete_whisper_model,
+        // deps: движок llama.cpp (llama-tts) + пары моделей Qwen3-TTS
+        deps_tts_engine_status,
+        deps_download_tts_engine,
+        deps_tts_models_dir,
+        deps_list_tts_models,
+        deps_download_tts_model,
+        deps_delete_tts_model,
         deps_download_tg_server,
         // deps: шрифты — своя папка app_data/fonts + догрузка с Google Fonts
         deps_fonts_dir,

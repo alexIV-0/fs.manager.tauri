@@ -18,6 +18,7 @@ const LABEL_TITLE: Record<string, string> = {
 	ae: 'After Effects',
 	moho: 'Moho',
 	whisper: 'Модели whisper',
+	tts: 'Озвучка (TTS)',
 	stream: 'Стрим',
 };
 
@@ -141,6 +142,7 @@ export function MachinePassportSection() {
 				.join(' · ')
 		: '';
 	const whisper = passport?.apps.whisper ?? null;
+	const tts = passport?.apps.tts ?? null;
 
 	return (
 		<div className='px-2 pb-3'>
@@ -148,7 +150,7 @@ export function MachinePassportSection() {
 				<div className='flex flex-col'>
 					<span className='text-[0.8125rem] font-medium text-ws-1'>Эта машина</span>
 					<span className='text-[0.6875rem] text-ws-4'>
-						Метки уходят на сайт: задачи After Effects, Moho, whisper и стримы попадают только на машины с нужной меткой.
+						Метки уходят на сайт: задачи After Effects, Moho, whisper, озвучки и стримы попадают только на машины с нужной меткой.
 					</span>
 				</div>
 				<Button variant='outline' size='sm' disabled={busy || passport?.streamRunning} onClick={handleRecheck} className={OUTLINE_BUTTON}>
@@ -182,6 +184,7 @@ export function MachinePassportSection() {
 							noVersion
 							extra={whisper?.models ? `моделей: ${whisper.models}` : undefined}
 						/>
+						<AppRow title='Озвучка (TTS)' info={tts} noVersion extra={tts?.models ? `моделей: ${tts.models}` : undefined} />
 						<Row title='Железо'>{hardware || <span className='text-ws-4'>не удалось узнать</span>}</Row>
 						<StreamRow stream={passport.stream} needed={passport.streamNeeded} running={passport.streamRunning} />
 					</div>

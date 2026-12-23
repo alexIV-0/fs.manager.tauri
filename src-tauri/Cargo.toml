@@ -32,6 +32,10 @@ url = "2"
 # C-зависимостей, из которых нам не нужна ни одна. Архивы плагинов и сборок ffmpeg —
 # deflate или stored.
 zip = { version = "4", default-features = false, features = ["deflate"] }
+# Распаковка tar.gz сборок llama.cpp (macOS/Linux): архив и gzip уже есть в дереве
+# зависимостей, но без явного указания их нельзя импортировать.
+flate2 = "1"
+tar = "0.4"
 tokio = { version = "1", features = ["time", "rt", "rt-multi-thread", "net", "io-util", "fs", "sync"] }
 # `stream` — тело запроса потоком: заливка мастера не должна читаться в память целиком.
 reqwest = { version = "0.12", features = ["json", "multipart", "stream"] }

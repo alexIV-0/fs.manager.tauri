@@ -26,7 +26,7 @@ export type LocalText = string | { ru: string; en?: string };
  * Что есть на машине — метки её паспорта. Ставит программа при запуске; сайт отдаёт задачу
  * только машине, у которой есть все метки, нужные плагинам задачи.
  */
-export const MACHINE_LABELS = ['ffmpeg', 'ae', 'moho', 'whisper', 'stream'] as const;
+export const MACHINE_LABELS = ['ffmpeg', 'ae', 'moho', 'whisper', 'tts', 'stream'] as const;
 export type MachineLabel = (typeof MACHINE_LABELS)[number];
 
 /**

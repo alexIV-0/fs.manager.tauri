@@ -388,7 +388,10 @@ const programmsPathDefault: PatternElement[] = [
 function dropLegacyFfplay(items: PatternElement[]): PatternElement[] {
 	return items.filter((el) => !(el.name === 'ffplay' && (el.path?.length ?? 0) === 0));
 }
-const folderPathDefault: PatternElement[] = [{ color: null, id: 'whisper', name: 'whisper', path: [], inactivePath: [] }];
+const folderPathDefault: PatternElement[] = [
+	{ color: null, id: 'whisper', name: 'whisper', path: [], inactivePath: [] },
+	{ color: null, id: 'tts', name: 'tts', path: [], inactivePath: [] },
+];
 
 // ========================
 // TAURI-BACKED STORE FACTORY

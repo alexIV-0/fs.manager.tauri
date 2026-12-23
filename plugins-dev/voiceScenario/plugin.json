@@ -1,0 +1,12 @@
+{
+	"id": "voiceScenario",
+	"name": "Озвучка сценария",
+	"version": "0.1",
+	"apiVersion": 2,
+	"description": "Локальная озвучка сценария (scripts/NN.json) через llama.cpp и Qwen3-TTS: по WAV-файлу на каждую непустую реплику vo_clean.",
+	"colorType": "ai",
+	"needs": ["tts"],
+	"cost": "0",
+	"costUnit": "run",
+	"resourcePool": "local"
+}
