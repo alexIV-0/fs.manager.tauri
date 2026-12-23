@@ -43,6 +43,12 @@ const CARD = {
 	rare_in_big: [{ name: 'rare_in_big-1.webm', duration: 1.2, camera: false }],
 };
 
+// Карточка живой пробы: по одному клипу в полях idle (9,6 с) и bored (7,5 с).
+const LIVE_CARD = {
+	idle: [{ name: 'n1.webm', duration: 9.6, camera: false }],
+	bored: [{ name: 'b1.webm', duration: 7.5, camera: false }],
+};
+
 // ── Поддельный 2D-контекст ─────────────────────────────────────────────────────────────────────
 const r3 = (n) => Math.round(n * 1000) / 1000;
 function recorder(width = 1920, height = 1080) {
@@ -220,7 +226,7 @@ export default async function characterCase(t) {
 			st = out.state;
 			if (out.play) plays.push([Math.round(tick * 1000) / 1000, out.play.state, out.play.index]);
 			if (onTick) onTick(tick, st, out);
-			states.push([Math.round(tick * 1000) / 1000, st.current?.state ?? null, st.current?.index ?? null, out.away]);
+			states.push([Math.round(tick * 1000) / 1000, st.current?.state ?? null, st.current?.index ?? null, out.away, st.baseState]);
 		}
 		return { plays, states, st };
 	};
@@ -293,6 +299,26 @@ export default async function characterCase(t) {
 		const hour2 = simulate({ until: 3600, reactions: Array.from({ length: 40 }, (_, i) => ({ at: 30 + i * 85, state: ['think', 'tp', 'sl', 'shock', 'entry'][i % 5] })) });
 		expectEqual(`${where}: (a) час симуляции: тот же список клипов (${hour.plays.length} смен); каждый клип — из поля своего состояния; реакции — не чаще, чем приходили`, [json(hour.plays) === json(hour2.plays), hour.plays.every(([at, state, clip]) => CARD[state]?.[clip] !== undefined), hour.plays.filter((p) => ['think', 'tp', 'sl', 'shock', 'entry'].includes(p[1])).length <= 40], [true, true, true]);
 		notes.push(`${where}: (a) спокойный цикл: смен ${calm.plays.length} за 90 с; час: ${hour.plays.length} смен, реакций ${hour.plays.filter((p) => ['think', 'tp', 'sl', 'shock', 'entry'].includes(p[1])).length}; редких за час ${rares.length}`);
+		// 12. Смена базового состояния правилом while: после 0,6 с спокойного — сразу, раньше — в конце клипа;
+		// первый клип новой базы играется всегда; база держится и при смешении клипов; уже играющий клип новой базы не
+		// перезапускается; при настоящем возврате в idle берётся следующий клип поля, а не прошлый.
+		const first = simulate({ card: LIVE_CARD, until: 20, base: (tick) => (tick >= 4 ? 'bored' : 'idle') });
+		const earlyBase = simulate({ until: 3, base: (tick) => (tick >= 0.1 ? 'bored' : 'idle') });
+		const same = simulate({ card: LIVE_CARD, until: 6, base: (tick) => (tick >= 4 ? 'idle' : 'bored') });
+		const nextIdle = simulate({ until: 7, base: (tick) => (tick >= 6 ? 'idle' : tick >= 4 ? 'bored' : 'idle') });
+		expectEqual(`${where}: (a) while: первая активация сразу ведёт в новую базу (если спокойный играет ≥ 0,6 с), раньше 0,6 с — в конце клипа; база держится без баннера; тот же клип с нуля не перезапускается; возврат в idle — следующий клип поля`, [
+			first.plays.map((p) => p.slice(0, 3)),
+			first.states.filter((s) => s[0] >= 4).every((s) => s[4] === 'bored'),
+			earlyBase.plays.map((p) => p.slice(0, 3)),
+			same.plays.map((p) => p.slice(0, 3)),
+			nextIdle.plays.map((p) => p.slice(0, 3)),
+		], [
+			[[0, 'idle', 0], [4, 'bored', 0], [11.5, 'idle', 0]],
+			true,
+			[[0, 'idle', 1], [2.5, 'bored', 0]],
+			[[0, 'idle', 0]],
+			[[0, 'idle', 1], [2.4, 'idle', 0], [4, 'bored', 0], [6, 'idle', 2]],
+		]);
 	}
 
 	// ── (b) слой в «Сцене» 0.2 на поддельном хозяине ──────────────────────────────────────────────
@@ -372,19 +398,26 @@ export default async function characterCase(t) {
 			// Реакция «думает» (обычная): в 0,6 с спокойного — ждёт конца спокойного клипа (2 с), играет затем; звук клипа — в звуке сцены.
 			current = { ...current, events: [{ id: 'pumpUp', seq: 1, t: 0, data: { value: 312, dir: 'up' } }] };
 			await frame(3);
-			const thinkSrc = videos.some((v) => v.src === 'think-1.webm' || v.src === 'think-2.webm');
 			// Спокойный клип 2,5–3 с: «думает» играет после его конца (такт 75–90) — обычная реакция не обрывает спокойный.
+			// Звук сводится блоками текущего такта: замер — на такте, где «думает» уже играет 0,3 с (приглушение музыки вышло).
 			const untilThink = [];
+			let buf = null;
+			let thinkStarted = null;
+			let thinkFile = null;
 			for (let n = 4; n < 140; n++) {
 				await frame(n);
-				if (videos.some((v) => v.src.startsWith('think') && !v.paused)) untilThink.push(n);
+				if (thinkStarted === null && videos.some((v) => v.src.startsWith('think') && !v.paused)) {
+					thinkStarted = n;
+					thinkFile = videos.find((v) => v.src.startsWith('think') && !v.paused)?.src ?? null;
+				}
+				// Как хозяин эфира: каждый такт — свой блок звука (огибающая приглушения идёт по блокам).
+				if (thinkStarted !== null && n >= thinkStarted) {
+					const block = await scene.audio(Math.round((n / 30) * 44100), 4410);
+					if (n === thinkStarted + 9) buf = block;
+				}
 			}
-			const thinkStarted = untilThink[0];
-			const buf = await scene.audio(Math.round((thinkStarted / 30) * 44100) + 4410, 4410);
 			const level = r3(buf[0]);
-			notes.push(`${where2}: (b) отладка звука: уровень ${buf[0]}, ${buf[1]}, ${buf[2]}, ${buf[4410]}, ${buf[8818]}; srcs ${json(videos.map((v) => [v.src, v.paused, v.readyState, v.duration]))}; audioCalls ${json(audioCalls.slice(0, 6))}`);
-			// Музыка приглушена за персонажа со звуком (0,72 × 0,35 × 0,2).
-			const musicLevel = r3(Math.round(buf[0] / 0.0504) * 1000) / 1000;
+			const thinkSrc = thinkFile === 'think-1.webm' || thinkFile === 'think-2.webm';
 			// `while` «скучает»: базовое состояние меняется — спокойный клип обрывается, играет клип поля bored.
 			current = { ...current, events: [], states: { weather: 'active', squeeze: 'on' } };
 			let boredAt = null;
@@ -396,11 +429,88 @@ export default async function characterCase(t) {
 			const poolSize = videos.length;
 			const allSrcs = videos.map((v) => v.src).filter(Boolean);
 			scene.dispose();
-			expectEqual(`${where2}: (b) слой: пул из четырёх видео (без звука в элементе); спокойный клип — файл поля idle, кадр рисуется; звук клипа «думает» — в звуке сцены (уровень ${level} = 0,25 × выравнивание −6 дБ ≈ 0,125 + музыка 0,07); музыка за персонажа со звуком — до 72 %`, [poolSize, start.some((x) => x.startsWith('idle-')), drawn0 > 0, thinkSrc, typeof thinkStarted === 'number', Math.abs(level - (0.25 * 10 ** (-6 / 20) + 0.0504)) < 0.004], [4, true, true, true, true, true]);
-			expectEqual(`${where2}: (b) смена состояния — клип только названного поля: «думает» — после конца спокойного клипа (такт ${thinkStarted}, файл think-*), «скучает» (while) — сразу при смене базы (такт ${boredAt}, файл bored-*); журнал: реакции и while`, [[thinkStarted >= 75 && thinkStarted <= 92, boredAt >= 140 && boredAt <= 141], allSrcs.every((x) => Object.values(CARD).some((list) => list.some((c) => c.name === x))), journal.slice(0, 3), ready.warnings], [[true, true], true, [[3, 'think'], [150, 'bored']], []]);
+			expectEqual(`${where2}: (b) слой: пул из четырёх видео (без звука в элементе); спокойный клип — файл поля idle, кадр рисуется; звук клипа «думает» — в звуке сцены (уровень ${level} = 0,5 × выравнивание −6 дБ ≈ 0,25 + музыка 0,0504); музыка за персонажа со звуком — до 72 % за 0,15 с`, [poolSize, start.some((x) => x.startsWith('idle-')), drawn0 > 0, thinkSrc, typeof thinkStarted === 'number', Math.abs(level - (0.5 * 10 ** (-6 / 20) + 0.2 * 0.35 * 0.72)) < 0.004], [4, true, true, true, true, true]);
+			expectEqual(`${where2}: (b) смена состояния — клип только названного поля: «думает» — после конца спокойного клипа (такт ${thinkStarted}, файл think-*), «скучает» (while) — сразу при смене базы (такт ${boredAt}, файл bored-*); журнал: реакции и while`, [[thinkStarted >= 75 && thinkStarted <= 92, boredAt >= 140 && boredAt <= 141], allSrcs.every((x) => Object.values(CARD).some((list) => list.some((c) => c.name === x))), journal.slice(0, 3), ready.warnings], [[true, true], true, [[3, 'think'], [140, 'bored']], []]);
 		} finally {
 			dom.restore();
 		}
+	}
+	// ── (c) живая проба B–E: quietSec, 30 к/с, один клип в каждом поле ─────────────────────────────
+	{
+		const where3 = `${ID} quietSec`;
+		const file2 = path.join(distr, 'streamScene@0.2', 'scene.js');
+		if (!(await exists(file2))) return notes.push(`${where3}: нет сборки streamScene@0.2 — раздел (c) пропущен`);
+		const create2 = (await import(pathToFileURL(file2).href + '?case=streamSceneCharacterQuiet')).default;
+		const mediaInfo = Object.fromEntries(Object.values(LIVE_CARD).flat().map((c) => [c.name, { duration: c.duration, width: 1200, height: 720 }]));
+		const runObserved = async (kind, cooldownSec = 0) => {
+			const dom = fakeDom(mediaInfo);
+			dom.install();
+			try {
+				const host = {
+					fps: 30,
+					audioSink: false,
+					async media(ref) {
+						return (LIVE_CARD[ref.field] ?? []).map((c) => ({ url: c.name, name: c.name, media: { hasAudio: false } }));
+					},
+					async audio() { return []; },
+					async loadFonts() { return { families: ['Inter Tight'], failed: [] }; },
+					fetch: async () => ({ ok: false, status: 0, text: async () => '' }),
+					async layer() { throw new Error('слоёв плагинов в пробе нет'); },
+					layerEnv: () => ({ host: 'site', live: true, log() {}, signal: new AbortController().signal }),
+					log() {},
+				};
+				const layer = (id, type, props, over = {}) => ({ id, type, name: id, x: 0, y: 0, w: 1920, h: 1080, opacity: 1, visible: true, props, ...over });
+				const layers = [
+					layer('note', 'text', { text: 'NOTE', font: { ref: { kind: 'site-font', family: 'Inter Tight' }, family: 'Inter Tight' }, size: 40, color: '#FFFFFF', align: 'left', outline: null, shadow: null }, { w: 600, h: 100 }),
+					layer('den', 'character', { card: { cardId: 'den' }, states: ['idle', 'bored'], base: 'idle', volume: 1, feather: { top: 0, bottom: 0.22 } }, { y: 360, w: 760, h: 720 }),
+					layer('banner', 'banner', {}, { w: 1200, h: 240 }),
+				];
+				const rules = [];
+				if (kind !== 'B') rules.push({ id: 'banner', name: 'Баннер', enabled: true, when: { scene: 'quietSec', cond: { op: 'gte', value: 6 } }, mode: 'once', cooldownSec, priority: 50, urgent: false, actions: [{ type: 'banner', title: 'BANNER' }] });
+				rules.push({ id: 'bored', name: 'Скучает', enabled: true, when: { scene: 'quietSec', cond: { op: 'gte', value: 4 } }, mode: 'while', cooldownSec: 0, priority: 50, urgent: false, actions: [{ type: 'character', layer: 'den', state: 'bored' }] });
+				const reactions = { warmupSec: 2, globalCooldownSec: 0, sfxVolume: 0.55, banners: { max: 5, showSec: 3.3, gapSec: 0.65 }, utcOffset: 3, lang: 'ru', rules };
+				const rec = recorder();
+				const scene = await create2({ canvas: { width: 1920, height: 1080, getContext: () => rec.ctx }, scene: { version: 2, canvas: { width: 1920, height: 1080, fps: 30 }, layers, reactions }, cards: {}, host });
+				await scene.ready();
+				const tracks = [];
+				const banners = [];
+				let previous = '';
+				let bannerFrom = null;
+				for (let n = 0; n <= 600; n++) {
+					await new Promise((r) => setTimeout(r, 0));
+					rec.calls.length = 0;
+					await scene.renderFrame(n, Date.UTC(2026, 11, 23, 12, 0) + n * 33);
+					const active = dom.created.video.map((v, slot) => ({ v, slot })).find((x) => x.v.src && !x.v.paused);
+					const signature = active ? `${active.slot}:${active.v.src}` : '';
+					if (signature !== previous) {
+						if (active) tracks.push([n, active.v.src === 'n1.webm' ? 'idle' : 'bored', active.v.src, active.slot]);
+						previous = signature;
+					}
+					const banner = rec.calls.some((c) => c[0] === 'fillText' && c[1] === 'BANNER');
+					if (banner && bannerFrom === null) bannerFrom = n;
+					if (!banner && bannerFrom !== null) { banners.push([bannerFrom, n]); bannerFrom = null; }
+				}
+				if (bannerFrom !== null) banners.push([bannerFrom, null]);
+				const journal = scene.journal().map((e) => [Math.round(e.t * 30), e.ruleId]);
+				scene.dispose();
+				return { tracks, banners, journal };
+			} finally {
+				dom.restore();
+			}
+		};
+		const print = (kind, r) => {
+			const clips = r.tracks.map(([n, state, clip, slot]) => `такт ${n} (t=${r3(n / 30)}): состояние=${state}, поле=${state}, клип=${clip}, слот=${slot}`).join('; ');
+			const banners = r.banners.map(([a, b]) => `${a}…${b ?? 'конец'}`).join(', ') || 'нет';
+			notes.push(`${where3}: ${kind}: ${clips}; баннер на тактах ${banners}; журнал ${json(r.journal)}`);
+		};
+		const B = await runObserved('B');
+		const C = await runObserved('C', 60);
+		const D = await runObserved('D', 0);
+		print('B', B); print('C', C); print('D', D);
+		const clips = (r) => r.tracks.map(([n, state, clip]) => [n, state, clip]);
+		expectEqual(`${where3}: B — первая активация while в 4 с переключает на bored; повторного запуска n1 в 4 с нет; дальше mix по Д8, база bored держится без баннера`, [clips(B), B.banners, B.journal], [[[0, 'idle', 'n1.webm'], [120, 'bored', 'b1.webm'], [345, 'idle', 'n1.webm']], [], [[120, 'bored']]]);
+		expectEqual(`${where3}: C — баннер в 6 с возвращает базу idle на следующем такте, в 10 с bored входит снова; пауза баннера 60 с держит bored до конца пробы`, [clips(C), C.banners, C.journal], [[[0, 'idle', 'n1.webm'], [120, 'bored', 'b1.webm'], [181, 'idle', 'n1.webm'], [300, 'bored', 'b1.webm'], [525, 'bored', 'b1.webm']], [[180, 279]], [[120, 'bored'], [180, 'banner'], [300, 'bored']]]);
+		expectEqual(`${where3}: D — без паузы баннер повторяется в 12 и 18 с; bored входит в 10 и 16 с и выходит после следующего баннера; возврат в idle — без перезапуска того же клипа, если он уже играет`, [clips(D), D.banners, D.journal], [[[0, 'idle', 'n1.webm'], [120, 'bored', 'b1.webm'], [181, 'idle', 'n1.webm'], [300, 'bored', 'b1.webm'], [361, 'idle', 'n1.webm'], [480, 'bored', 'b1.webm'], [541, 'idle', 'n1.webm']], [[180, 279], [360, 459], [540, null]], [[120, 'bored'], [180, 'banner'], [300, 'bored'], [360, 'banner'], [480, 'bored'], [540, 'banner']]]);
 	}
 	void HERE;
 }

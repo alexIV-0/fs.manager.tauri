@@ -48,7 +48,9 @@
 //     вверх; скрытые стилем не отдаются; до первого кадра — пусто. Заголовок — всегда один элемент
 //     `title`: в строку и столбиком (все четыре строки — щелчок по любой открывает «Заголовок»).
 //   - prepare(frame) — ролик: видео фона и переднего плана перематываются к `t mod длительность`;
-//     хозяин ждёт его перед draw при сборке ролика. Живой режим — сразу (видео играет само).
+//     хозяин ждёт его перед draw при сборке ролика. Живой режим — сразу (видео играет само). Ролик, у
+//     которого уже звали `signals`, — ждёт и начатую тем вызовом загрузку базы 24 ч и разгона индикаторов
+//     (прогон на истории, add-stream-reactions Д13: офлайн-кадры без сети).
 //
 // Настройки слоя (`props`, design Р4): { instrument?, mode?: 'live' | 'interval', from?, to? (мс UTC),
 // duration? (с), candles? (свечи, загруженные хозяином), lead? (0…1), utcOffset? (часы), style? }.
@@ -296,6 +298,8 @@ class ChartLayer {
 	private warmup: Candle[] = [];
 	private warmKey = '';
 	private warmLoading: Promise<void> | null = null;
+	/** Загрузка базы 24 ч и разгона, начатая первым читателем `signals`; `prepare` ролика её ждёт. */
+	private signalsLoading: Promise<void> | null = null;
 	/** Ряды индикаторов: один раз на набор закрытых свечей (разгон + данные) и параметров. */
 	private series: { candles: Candle[]; key: string; value: IndicatorSeries } | null = null;
 	/** Ролик: память свёртки состояний по сетке времени (design Д6). */
@@ -309,6 +313,9 @@ class ChartLayer {
 	private liveTick: { value: TickState | null; change: { at: number; from: string } | null } = { value: null, change: null };
 	/** События живого режима (add-stream-reactions Д1): последний шаг (на часах хозяина), память и кольцо последних событий. */
 	private liveEvents: { at: number; memo: EventMemo | null; list: LayerSignalEvent[] } | null = null;
+	/** Живой режим: начало сжатия в часах пульса (`frame.now`, секунды) — пульс идёт только первые секунды сжатия; сжатия нет — `null`. */
+	private liveSqueezeAt: number | null = null;
+	private liveSqueezeOn = false;
 	/** Последний ответ `signals(frame)`: тот же кадр и те же данные — тот же ответ без пересчёта. */
 	private lastSignals: { key: string; value: LayerSignals } | null = null;
 	/** Счётчик изменений данных и стиля — часть ключа кеша. */
@@ -561,6 +568,8 @@ class ChartLayer {
 		let evaluated = false;
 		/** Ряд закрытых свечей живого режима — полоса и ATR последней закрытой для событий. */
 		let closedSeries: IndicatorSeries | null = null;
+		/** Свечи ленты живого режима: закрытые и живая (последняя) — `candles` кадра событий. */
+		let liveCandles: readonly Candle[] = [];
 		// Пункт событий (add-stream-reactions Д1): поле «Пункт» пресета → шаг цены инструмента → по знакам цены (как у шкалы).
 		const pointAt = (price: number | null): number | null => {
 			if (s.point > 0) return s.point;
@@ -629,6 +638,7 @@ class ChartLayer {
 			tick = up === null ? null : up ? 'up' : 'down';
 		} else {
 			const list = this.feed?.candles ?? [];
+			liveCandles = list;
 			const at = Math.max(0, list.length - 1);
 			live = list.length ? list[list.length - 1] : null;
 			price = live ? live.c : null;
@@ -683,10 +693,13 @@ class ChartLayer {
 			if (!ready || !closedSeries || !numbers) this.liveEvents = { at: now, memo: null, list: [] };
 			else {
 				const lastIdx = closed - 1;
+				// `at` — число закрытых, `candles[at]` — живая свеча (как у ролика): ряд ленты целиком, а не только закрытые
+				// (ревизия 2026-12-23: с рядом закрытых `candles[at]` был пуст — закрытие свечи, крупная свеча и серия в
+				// живом режиме не объявлялись никогда). Полоса и ATR — по закрытым.
 				const ef: EventFrame = {
 					at: closed,
 					price,
-					candles: closedSeries.candles,
+					candles: liveCandles,
 					point,
 					atr: closedSeries.atr[lastIdx]?.value ?? null,
 					band: closedSeries.boll[lastIdx] ?? { upper: null, lower: null },
@@ -745,10 +758,14 @@ class ChartLayer {
 		const p = this.props;
 		if (!p || this.disposed) return noSignals('loading');
 		this.signalsUsed = true;
-		if (!this.change24On || (p.mode === 'interval' && this.warmKey === '' && !this.warmLoading)) {
-			void this.prepareTitleData(p, true)
+		if (!this.signalsLoading && (!this.change24On || (p.mode === 'interval' && this.warmKey === '' && !this.warmLoading))) {
+			const task: Promise<void> = this.prepareTitleData(p, true)
 				.then(() => (p.mode === 'interval' ? this.loadWarmup(p) : undefined))
-				.catch(() => {});
+				.catch(() => {})
+				.finally(() => {
+					if (this.signalsLoading === task) this.signalsLoading = null;
+				});
+			this.signalsLoading = task;
 		}
 		const value = this.frameSignals(p, frame);
 		return { ...value, values: { ...value.values }, states: { ...value.states }, changes: { ...value.changes }, events: value.events.map((e) => ({ ...e, ...(e.data ? { data: { ...e.data } } : {}) })) };
@@ -798,7 +815,21 @@ class ChartLayer {
 			upper.push(series.boll[idx]?.upper ?? null);
 			lower.push(series.boll[idx]?.lower ?? null);
 		}
-		return { fast, slow, upper, lower, squeeze: sig.states.squeeze === 'on', clock };
+		// Начало сжатия в часах пульса: ролик — время смены состояния свёртки (функция `t`); живой — смена записывается
+		// в секундах кадра (`t`), а часы пульса — `now`: начало помним здесь, с первого кадра, где сжатие увидено.
+		const squeeze = sig.states.squeeze === 'on';
+		let squeezeAt: number | null = null;
+		if (squeeze) {
+			if (p.mode === 'interval') {
+				const change = sig.changes.squeeze;
+				squeezeAt = change && change.from === 'off' && Number.isFinite(change.at) ? change.at : null;
+			} else {
+				if (!this.liveSqueezeOn || this.liveSqueezeAt === null) this.liveSqueezeAt = clock;
+				squeezeAt = this.liveSqueezeAt;
+			}
+		} else this.liveSqueezeAt = null;
+		this.liveSqueezeOn = squeeze;
+		return { fast, slow, upper, lower, squeeze, clock, squeezeAt };
 	}
 
 	/**
@@ -917,9 +948,10 @@ class ChartLayer {
 		return [this.media.bg.media, this.media.fg.media].filter((m): m is LoadedMedia => m?.kind === 'video');
 	}
 
-	/** Ролик: видео — к `t` по кругу, ждём готовый кадр. Живой режим — сразу. */
+	/** Ролик: видео — к `t` по кругу, ждём готовый кадр; база 24 ч и разгон для `signals` — до кадра. Живой режим — сразу. */
 	async prepare(frame: LayerFrame): Promise<void> {
 		if (this.disposed || this.props?.mode !== 'interval') return;
+		if (this.signalsLoading) await this.signalsLoading;
 		if (this.props.style.view === '3d') await this.view3d?.load(this.props.style.lang);
 		await Promise.all(this.videos().map((m) => seekVideo(m, frame.t)));
 	}

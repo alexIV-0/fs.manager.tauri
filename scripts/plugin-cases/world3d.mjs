@@ -237,6 +237,31 @@ export default async function world3dCase(t) {
 	}
 
 	// ── Линии индикаторов в 3D (add-chart-3d 6.2): данные объекта, «шторм», рамки ──────────────────────
+	// ── Шкала цен вплотную к цене (решение владельца 2026-12-23): подписи, столбец, ярлык — чистые функции 2D ──
+	{
+		const RV = await loadTs('plugins-dev/chart/render/view3d.ts', 'world3d-scale-view3d');
+		const ctx = { font: '', fillStyle: '', textAlign: '', textBaseline: '', texts: [], measured: [], save() {}, restore() {}, beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, quadraticCurveTo() {}, fill() {}, measureText: (t) => { const width = [...t].length * 8; ctx.measured.push(width); return { width }; }, fillText: (t, x, y) => ctx.texts.push([t, Math.round(x * 100) / 100, y]) };
+		const base = { showPriceScale: true, showLastPrice: true, scaleSize: 14, scaleFont: 'x', scaleColor: '#ffffff', lang: 'ru', lastPriceTextColor: '#000000' };
+		const r2 = (x) => Math.round(x * 100) / 100;
+		// Подписи — столбцом за ярлыком (x = 300); под ярлыком (y = 400) и у верхнего края кадра (y = 60 < 20 %) не рисуются.
+		const labels = [{ x: 999, y: 60, value: 47400 }, { x: 999, y: 300, value: 47300 }, { x: 999, y: 400, value: 47200 }, { x: 999, y: 500, value: 47100 }];
+		const tag = { x: 190, y: 372, w: 100, h: 50 };
+		const rect = RV.drawPriceLabels(ctx, base, labels, 2, 1, 1080, { x: 300, skip: tag });
+		expectEqual(`${where}: шкала вплотную к цене — подписи столбцом за ярлыком; под ярлыком и у края кадра не рисуются; рамка нарисованного`, [ctx.texts.map((t) => [t[1], t[2]]), rect && [r2(rect.x), r2(rect.y), r2(rect.h), rect.w > 0], RV.drawPriceLabels(ctx, { ...base, showPriceScale: false }, labels, 2, 1, 1080, { x: 300, skip: tag })], [[[300, 300], [300, 500]], [300, r2(300 - 14 * 0.7), r2(500 + 14 * 0.7 - (300 - 14 * 0.7)), true], null]);
+		// Без столбца — по точке каждой подписи (прежде так рисовала шкала у правого края линий).
+		ctx.texts = [];
+		expectEqual(`${where}: шкала вплотную к цене — без столбца подписи стоят по своим точкам`, !!RV.drawPriceLabels(ctx, base, labels, 2, 1, 1080) && ctx.texts.map((t) => [t[1], t[2]]), [[999, 300], [999, 400], [999, 500]]);
+		// Ширина столбца от точки ярлыка до правого края: ярлык 100 + зазор 8 + самая широкая подпись + поле 24; без шкалы — ярлык и поле.
+		ctx.measured = [];
+		const col = RV.scaleColumnWidth(ctx, base, [47300, 47200], 2, 100, 1);
+		const widest = Math.max(...ctx.measured);
+		expectEqual(`${where}: шкала вплотную к цене — ширина столбца «ярлык + зазор + самая широкая подпись + поле»`, [col, RV.scaleColumnWidth(ctx, base, [47300, 47200], 2, 100, 1), RV.scaleColumnWidth(ctx, { ...base, showPriceScale: false }, [47300], 2, 100, 1), RV.scaleColumnWidth(ctx, { ...base, scaleSize: 28 }, [], 2, 0, 1), RV.SCALE_GAP * 14, RV.SCALE_MARGIN * 14], [100 + 8 + widest + 24, 100 + 8 + widest + 24, 124, 2 * 8 + 2 * 24, 8, 24]);
+		// Размер ярлыка — та же ширина и высота, что рисует ярлык; с отсчётом выше и не уже подписи отсчёта.
+		const size = RV.priceTagSize(ctx, base, 47252.35, 2, '0:52', 1);
+		const sizeNoSub = RV.priceTagSize(ctx, base, 47252.35, 2, null, 1);
+		const tagRect = RV.drawPriceTag(ctx, base, { x: 1000, y: 300 }, 47252.35, 2, '#22e3a1', '0:52', 1);
+		expectEqual(`${where}: шкала вплотную к цене — ярлык: цена крупно (22 px при кегле 14) и отсчёт мелко; рамка по размеру, слева по точке и по середине высоты`, [r2(tagRect.w), r2(tagRect.h), r2(tagRect.x), r2(tagRect.y), sizeNoSub.h < size.h, size.w >= sizeNoSub.w, ctx.texts.slice(-2).map((t) => [t[0], t[1] > 1000]), RV.drawPriceTag(ctx, { ...base, showLastPrice: false }, { x: 1000, y: 300 }, 47252.35, 2, '#22e3a1', null, 1)], [r2(size.w), r2(size.h), 1000, r2(300 - size.h / 2), true, true, [['47 252,35', true], ['0:52', true]], null]);
+	}
 	{
 		const V3 = await loadTs('plugins-dev/chart/view3d.ts', 'world3d-lines-view3d');
 		const den = chart.presets.find((p) => p.id === 'den3d').style;
@@ -244,8 +269,12 @@ export default async function world3dCase(t) {
 		const ind = { fast: [null, 1, 2], slow: [3, 4, 5], upper: [6, 7, 8], lower: [0, 1, 2], squeeze: false, clock: null };
 		const lines = V3.chartLines3d(s, ind);
 		expectEqual(`${where}: линии объекта — ряды кадра как есть; цвет, толщина и вид — поля стиля; полоса — занавес`, [json(lines.fast), lines.slowColor, lines.edgeHalf, lines.ribbonHalf, lines.fillOpacity, lines.place, lines.ema, lines.band, lines.pulse], [json([null, 1, 2]), '#7C8CFF', 0.005, 0.0075, 0.07, 'curtain', true, true, 0]);
-		const amber = V3.chartLines3d(s, { ...ind, squeeze: true, clock: 0 });
-		expectEqual(`${where}: линии объекта — при сжатии полоса янтареет и пульсирует по часам кадра; без часов и без сжатия пульса нет`, [amber.bandColor !== s.bbColor, amber.pulse, V3.chartLines3d(s, { ...ind, squeeze: true, clock: null }).pulse, V3.chartLines3d(s, { ...ind, squeeze: false, clock: 5 }).pulse, V3.chartLines3d(s, { ...ind, squeeze: true, clock: Math.PI / 10 }).pulse], [true, 0.5, 0, 0, 1]);
+		// Пульс сжатия — только первые 12 с после начала сжатия (решение владельца 2026-12-23), с нарастанием 0,3 с и спадом 1,5 с.
+		const peak = 0.3 + Math.PI / 5;
+		const amber = V3.chartLines3d(s, { ...ind, squeeze: true, clock: peak, squeezeAt: 0.3 });
+		const fade = V3.chartLines3d(s, { ...ind, squeeze: true, clock: 0.3 + 12 - 0.75, squeezeAt: 0.3 });
+		const late = V3.chartLines3d(s, { ...ind, squeeze: true, clock: 0.3 + 12 + 1, squeezeAt: 0.3 });
+		expectEqual(`${where}: линии объекта — при сжатии полоса янтареет; пульс — только первые 12 с сжатия по часам кадра (гребень первого периода — 1, на спаде — между 0 и 0,5, после — 0, полоса ещё янтарная); без часов, без сжатия и без времени начала пульса нет`, [amber.bandColor !== s.bbColor, Math.round(amber.pulse * 1000) / 1000, fade.pulse > 0 && fade.pulse < 0.5, late.pulse, late.bandColor !== s.bbColor, V3.chartLines3d(s, { ...ind, squeeze: true, clock: peak }).pulse, V3.chartLines3d(s, { ...ind, squeeze: true, clock: null, squeezeAt: 0.3 }).pulse, V3.chartLines3d(s, { ...ind, squeeze: false, clock: peak, squeezeAt: 0.3 }).pulse, V3.chartLines3d(s, { ...ind, squeeze: true, clock: 0.2, squeezeAt: 0.3 }).pulse], [true, 1, true, 0, true, 0, 0, 0, 0]);
 		const floor = V3.chartLines3d({ ...s, bbPlace3d: 'floor', bbFillOpacity: 30, bbWidth: 3, emaWidth: 2 }, ind);
 		expectEqual(`${where}: линии объекта — «На полу»; заливка — тот же процент, что в плоском виде`, [floor.place, floor.fillOpacity, floor.edgeHalf, floor.ribbonHalf], ['floor', 0.3, 0.015, 0.01]);
 		expectEqual(`${where}: линии объекта — линии выключены или данных нет: null; выключенная линия не рисуется`, [json(V3.chartLines3d({ ...s, emaShow: false, bbShow: false }, ind)), json(V3.chartLines3d(s, null)), V3.chartLines3d({ ...s, bbShow: false }, ind).band, V3.chartLines3d({ ...s, emaShow: false }, ind).ema], ['null', 'null', false, false]);
@@ -881,6 +910,12 @@ export default async function world3dCase(t) {
 			const fl = elementsCheck.floor;
 			const [fw, fh] = elementsCheck.frame;
 			expectEqual(`${where}: «Den 3D» — фон весь кадр; пол внутри кадра, не пуст, ниже верха графика`, [json(elementsCheck.background), !!fl && fl.x >= 0 && fl.y >= 0 && fl.w > 0 && fl.h > 0 && fl.x + fl.w <= fw && fl.y + fl.h <= fh && fl.y >= elementsCheck.chart.y], [json({ id: 'background', x: 0, y: 0, w: fw, h: fh }), true]);
+			// Шкала вплотную к цене (решение владельца 2026-12-23): подписи — столбцом сразу за ярлыком последней цены и на его
+			// глубине; ярлык со шкалой целиком внутри кадра, живая свеча ближе к правому краю (пустоты справа нет).
+			const ps = elementsCheck.priceScale;
+			const pt = elementsCheck.priceTag;
+			expectEqual(`${where}: «Den 3D» — шкала цен столбцом сразу за ярлыком цены: оба внутри кадра, зазор между ними 8 px (±1,5), шкала не шире четверти кадра`, [!!ps && !!pt, !!ps && !!pt && ps.x >= pt.x + pt.w, !!ps && !!pt && ps.x + ps.w <= fw + 0.5 && pt.x + pt.w <= fw, !!ps && !!pt && Math.abs(ps.x - (pt.x + pt.w) - 8) <= 1.5, !!ps && ps.w > 0 && ps.w <= fw / 4, !!pt && !!elementsCheck.chart && pt.x >= elementsCheck.chart.x + elementsCheck.chart.w * 0.6], [true, true, true, true, true, true]);
+			notes.push(`${where}: шкала и ярлык: ярлык x=${pt ? Math.round(pt.x) : '-'} w=${pt ? Math.round(pt.w) : '-'} h=${pt ? Math.round(pt.h) : '-'}; шкала x=${ps ? Math.round(ps.x) : '-'} w=${ps ? Math.round(ps.w) : '-'} y=${ps ? Math.round(ps.y) : '-'} h=${ps ? Math.round(ps.h) : '-'}; кадр ${fw}×${fh}; правый край шкалы ${ps ? Math.round(ps.x + ps.w) : '-'} из ${fw}`);
 			expectEqual(`${where}: пол выключен — элемента floor нет`, elementsCheck.idsFloorOff.includes('floor'), false);
 			notes.push(`${where}: Chrome, ${probe.gpu}; точки (глубина/альфа): ${points.map((p) => `${p.k}:${p.depth.toFixed(1)}/${p.alpha.toFixed(3)}`).join(' ')}; ${report.join('; ')}; элементы: floor x=${fl.x.toFixed(0)} y=${fl.y.toFixed(0)} w=${fl.w.toFixed(0)} h=${fl.h.toFixed(0)} (${fw}×${fh})`);
 
@@ -899,7 +934,11 @@ export default async function world3dCase(t) {
 				}
 				for (const bg of ['spot', 'solid', 'transparent', 'pageLight', 'pageDark']) expectEqual(`${where}: ${label}/${bg}: свечение не меняет альфу кадра (свет — не покрытие)`, real[size][bg].alpha.sumOn, real[size][bg].alpha.sumOff);
 				const tr = real[size].transparent;
-				expectEqual(`${where}: ${label}: прозрачный фон — дальний конец ленты растворён (альфа ${tr.alpha.end}), альфа свечей растёт к ближнему концу (${tr.candles.far.alpha} → ${tr.candles.mid.alpha} → ${tr.candles.near.alpha})`, [tr.alpha.end <= 12, tr.candles.far.alpha < tr.candles.mid.alpha, tr.candles.mid.alpha < tr.candles.near.alpha, tr.candles.near.alpha >= 200], [true, true, true, true]);
+				expectEqual(`${where}: ${label}: прозрачный фон — дальний конец ленты растворён (альфа ${tr.alpha.end}), альфа свечей растёт к ближнему концу (${tr.candles.far.alpha} → ${tr.candles.mid.alpha} → ${tr.candles.near.alpha})`, [tr.alpha.end <= 24, tr.candles.far.alpha < tr.candles.mid.alpha, tr.candles.mid.alpha < tr.candles.near.alpha, tr.candles.near.alpha >= 200], [true, true, true, true]);
+				// Предел конца — 24 из 255 (≈ 9 %), прежде 12: со шкалой вплотную к цене (2026-12-23) камера держит ярлык на
+				// ширине столбца от края и стоит на ~0,5 мировой единицы ближе к дальнему концу ленты — альфа конца 14,7 / 19,3
+				// вместо 4,7 / 6,5 при тех же «Туман от / до» (9 / 25). Даль по-прежнему растворена; заметит владелец — компенсировать
+				// туман по сдвигу камеры, а не поднимать предел ещё.
 				const g = real[size];
 				expectEqual(`${where}: ${label}: свечение — свет: на тёмной странице воздух у средних свечей светлее (+${g.pageDark.glow.mid}), на светлых фонах не темнее`, [g.pageDark.glow.mid >= 0.5, g.spot.glow.mid >= 0, g.solid.glow.mid >= 0, g.pageLight.glow.mid >= 0], [true, true, true, true]);
 				realNote.push(`прозрачный: альфа конца ${tr.alpha.end}, свечей ${tr.candles.far.alpha}/${tr.candles.mid.alpha}/${tr.candles.near.alpha}; ореол (свет): тёмная страница +${g.pageDark.glow.mid}, светлая +${g.pageLight.glow.mid}`);

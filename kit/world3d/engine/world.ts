@@ -236,8 +236,22 @@ export function createWorld3d(opts: { log: World3dLog }): World3d {
 	const qualityOf = (w: World3DV1) => w.quality;
 	const msaaOf = (w: World3DV1) => (w.quality === 'low' ? 0 : w.quality === 'medium' ? Math.min(2, w.post.msaa) : w.post.msaa);
 
+	/**
+	 * Освободить композитор вместе с проходами (ревизия 2026-12-23): `EffectComposer.dispose()` three.js освобождает
+	 * только свои цели и проход копирования — цели и материалы свечения (`UnrealBloomPass`), выхода и прохода сцены
+	 * остались бы в памяти GPU на каждую смену качества или MSAA.
+	 */
+	function disposeComposer() {
+		if (!composer) return;
+		for (const pass of composer.passes) pass.dispose();
+		composer.dispose();
+		composer = null;
+		bloom = null;
+		output = null;
+	}
+
 	function buildComposer(s: Surface, samples: number) {
-		composer?.dispose();
+		disposeComposer();
 		const rt = new THREE.WebGLRenderTarget(Math.max(1, size.w), Math.max(1, size.h), { samples, type: THREE.HalfFloatType });
 		composer = new EffectComposer(s.renderer, rt);
 		composer.setPixelRatio(1);
@@ -643,7 +657,7 @@ export function createWorld3d(opts: { log: World3dLog }): World3d {
 			glowMat.dispose();
 			glowMap?.dispose();
 			envTexture?.dispose();
-			composer?.dispose();
+			disposeComposer();
 			lastImage?.close();
 			lastImage = null;
 			lastCopy = null;

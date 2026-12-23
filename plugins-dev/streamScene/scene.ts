@@ -51,7 +51,11 @@
 //     шаг исполнителя по данным источников (слои правил опрашиваются вместе с плашками и текстами); действия —
 //     наложения поверх сцены (видимость слоя, элемента через `act`, текст слоя, пресет через `update`) с `sec` и
 //     снятием при выходе правила `while`; `apply` снимает наложения изменённых слоёв, пересозданный слой — новый
-//     источник; `journal()` — сработавшие правила. Баннеры (Д5) — очередь сцены, рисует слой «Баннер»; звуки
+//     источник; `journal()` — сработавшие правила. Витрина `trigger(ruleId, data?)` (Д13) — действия правила сейчас,
+//     без условий, баннер и реакции срочные, данные подставные; прогон на истории (`init.replay`, всегда офлайн) — слои
+//     плагинов роликом за период со скоростью, часы такта — время истории, правила и плеер по времени такта; офлайн
+//     источники готовятся до первого кадра (`signals` + `prepare`: разгон графика — до `ready()`, за кадрами сети нет).
+//     Баннеры (Д5) — очередь сцены, рисует слой «Баннер»; звуки
 //     событий (Д6) — источники с началом в такте срабатывания, до 8; приглушение музыки — действием правила и за
 //     персонажа со звуком; «Персонаж» (Д7, Д8) — плеер по состояниям-полям одной карточки; музыка v2 (Д11) — сведение
 //     равной мощности, тихие хвосты, громкость по разбору файла.
@@ -68,6 +72,7 @@ import type {
 	LayerSignals,
 	SceneAudioSource,
 	SceneCards,
+	SceneCharacterPropsV2,
 	SceneFontsResult,
 	SceneHost,
 	SceneInit,
@@ -330,11 +335,11 @@ class VideoRuntime extends Runtime {
 		return Math.round(this.origin * RATE);
 	}
 
-	/** Слышен ли слой в начале блока: виден, громкость > 0, у файла этого места есть дорожка. */
+	/** Слышен ли слой в начале блока: виден (с наложениями реакций), громкость > 0, у файла этого места есть дорожка. */
 	audibleAt(from: number): boolean {
 		const p = this.props;
 		const starts = this.starts;
-		if (!this.layer.visible || p.volume <= 0 || this.audioState !== 'ready' || !starts) return false;
+		if (!this.core.layerVisible(this.layer) || p.volume <= 0 || this.audioState !== 'ready' || !starts) return false;
 		const seg = playlistSegments(starts, p.loop, from - this.originSample, 1)[0];
 		return !!seg && !!this.sources[seg.file];
 	}
@@ -342,7 +347,8 @@ class VideoRuntime extends Runtime {
 	async mixAudio(from: number, count: number): Promise<Float32Array | null> {
 		const p = this.props;
 		const starts = this.starts;
-		if (!this.layer.visible || p.volume <= 0 || this.audioState !== 'ready' || !starts) return null;
+		// Видимость — та же, что у рисования (с наложениями реакций): скрытый правилом слой не звучит.
+		if (!this.core.layerVisible(this.layer) || p.volume <= 0 || this.audioState !== 'ready' || !starts) return null;
 		const segments = playlistSegments(starts, p.loop, from - this.originSample, count).filter((s) => this.sources[s.file]);
 		if (!segments.length) return null;
 		const out = new Float32Array(count * 2);
@@ -445,6 +451,8 @@ class AudioRuntime extends Runtime {
 	private schedule: TrackSchedule | null = null;
 	private music: MusicSchedule | null = null;
 	private envelope: EnvelopeState | null = null;
+	/** До какого сэмпла времени слоя музыка уже сведена (`mixAudio`); `null` — ещё не звучала. */
+	private mixedTo: number | null = null;
 
 	private get props() {
 		return readAudio(this.layer.props);
@@ -454,6 +462,16 @@ class AudioRuntime extends Runtime {
 		if (!readAudio(this.layer.props).src) this.warn('нет карточки с треками');
 	}
 
+	/** Длины, тихие хвосты, сведение и громкости треков по свойствам слоя (Д11). */
+	private scheduleInputs() {
+		const p = this.props;
+		const lengths = this.sources.map((s) => (s && s.length > 0 ? Math.floor(s.length) : 0));
+		const tails = this.items.map((item) => (p.useTails && typeof item.media?.tailSec === 'number' && item.media.tailSec > 0 ? Math.round(item.media.tailSec * RATE) : 0));
+		const cross = Math.round(p.crossfadeSec * RATE);
+		const gains = this.items.map((item) => gainOfDb(item.media?.gainDb));
+		return { lengths, tails, cross, gains };
+	}
+
 	async loadAudio(): Promise<void> {
 		const { src } = this.props;
 		if (this.audioState !== 'idle' || !src) return;
@@ -461,15 +479,49 @@ class AudioRuntime extends Runtime {
 		const [list, items] = await Promise.all([this.core.audioSources(src, this), this.core.media(src, this)]);
 		this.sources = list ?? [];
 		this.items = items ?? [];
-		const lengths = this.sources.map((s) => (s && s.length > 0 ? Math.floor(s.length) : 0));
+		const { lengths, tails, cross, gains } = this.scheduleInputs();
 		// Зерно — id слоя: порядок треков одинаков в превью, эфире и офлайн-рендере.
-		const tails = this.items.map((item) => (this.props.useTails && typeof item.media?.tailSec === 'number' && item.media.tailSec > 0 ? Math.round(item.media.tailSec * RATE) : 0));
-		const cross = Math.round(this.props.crossfadeSec * RATE);
-		if (cross > 0 || tails.some((t) => t > 0)) this.music = new MusicSchedule(lengths, tails, cross, this.items.map((item) => gainOfDb(item.media?.gainDb)), this.layer.id);
+		if (cross > 0 || tails.some((t) => t > 0)) this.music = new MusicSchedule(lengths, tails, cross, gains, this.layer.id);
 		else this.schedule = new TrackSchedule(lengths, this.layer.id);
 		if (lengths.some((len) => len > 0) && !this.schedule && this.music?.empty) this.music = null;
 		if (this.sources.length && (this.schedule?.empty || this.music?.empty)) this.warn('в карточке нет треков со звуком');
 		this.audioState = 'ready';
+	}
+
+	/**
+	 * `apply` без смены источника (ревизия 2026-12-23): сменились сведение (`crossfadeSec`) или хвосты (`useTails`) —
+	 * расписание перестраивается: уже начавшиеся треки звучат дальше с того же места (текущий не перезапускается),
+	 * следующие — по новым правилам (`MusicSchedule.continueFrom`). Музыка ещё не звучала — расписание как при загрузке.
+	 * Прочие поля (громкость, приглушение) читаются каждый блок сами.
+	 */
+	async retarget(next: SceneLayer): Promise<() => void> {
+		return () => {
+			const before = this.props;
+			this.layer = next;
+			const after = this.props;
+			if (this.audioState !== 'ready' || (before.crossfadeSec === after.crossfadeSec && before.useTails === after.useTails)) return;
+			const { lengths, tails, cross, gains } = this.scheduleInputs();
+			const prev = this.music ?? this.schedule;
+			if (this.mixedTo === null || !prev) {
+				this.music = null;
+				this.schedule = null;
+				if (cross > 0 || tails.some((t) => t > 0)) this.music = new MusicSchedule(lengths, tails, cross, gains, this.layer.id);
+				else this.schedule = new TrackSchedule(lengths, this.layer.id);
+				if (this.music?.empty) this.music = null;
+				return;
+			}
+			const music = new MusicSchedule(lengths, tails, cross, gains, this.layer.id);
+			try {
+				music.continueFrom(prev, this.mixedTo);
+			} catch {
+				// Другой ряд треков — не продолжить: новое расписание с начала времени слоя.
+				this.music = new MusicSchedule(lengths, tails, cross, gains, this.layer.id);
+				this.schedule = null;
+				return;
+			}
+			this.music = music.empty ? null : music;
+			this.schedule = null;
+		};
 	}
 
 	private get empty(): boolean {
@@ -482,8 +534,11 @@ class AudioRuntime extends Runtime {
 		const target = p.onlyWhenNoVideoAudio && videoAudible ? 0 : 1;
 		const env = envelopeBlock(this.envelope, target, from, count, envelopeStep());
 		this.envelope = env.state;
-		if (!this.layer.visible || p.volume <= 0 || this.empty) return null;
 		const local = from - Math.round(this.origin * RATE);
+		// Время расписания идёт и у скрытого слоя: «текущий трек» перенастройки — по последнему запрошенному блоку.
+		if (this.audioState === 'ready') this.mixedTo = Math.max(this.mixedTo ?? 0, local + count);
+		// Видимость — с наложениями реакций (действие «скрыть» глушит и звук слоя).
+		if (!this.core.layerVisible(this.layer) || p.volume <= 0 || this.empty) return null;
 		// Приглушение (Д6): действие «приглушить» и персонаж со звуком (`duckForCharacter`) — к цели за 0,15 с, назад за 0,5 с.
 		const duck = this.core.duckGains(this, from, count);
 		let out: Float32Array;
@@ -588,7 +643,7 @@ class PluginRuntime extends Runtime {
 	}
 
 	private resolve(layer: SceneLayer, cards: SceneCards, warnings: string[]): Record<string, unknown> {
-		const props = pluginLayerProps(layer.props, cards, this.exports, (text) => warnings.push(`«${layerName(layer)}»: ${text}`));
+		const props = this.core.replayProps(pluginLayerProps(layer.props, cards, this.exports, (text) => warnings.push(`«${layerName(layer)}»: ${text}`)));
 		// Наложение пресета (реакции): стиль действия — вместо стиля слоя, пока правило его держит.
 		if (!this.styleOverride) return props;
 		const style = styleValuesOf(this.styleOverride, cards, this.exports, (text) => warnings.push(`«${layerName(layer)}»: ${text}`));
@@ -762,18 +817,23 @@ class PluginRuntime extends Runtime {
 
 // ── Сцена ───────────────────────────────────────────────────────────────────
 
+/** Подставные данные витрины (Д13): `value: 123`, `count: 4`, `window: 64`; `dir: 'up'` — баннер цветом по направлению и `{dir}` показывают рост. */
+const SHOWCASE_SAMPLE: Record<string, number | string> = { value: 123, count: 4, window: 64, dir: 'up' };
+
 /** Данные упавшего источника на такт: пустые (плашки рисуют прочерки). */
 const NO_SIGNALS: LayerSignals = { ready: false, values: {}, states: {}, changes: {}, events: [] };
 
 /**
- * На какие слои ссылается слой (design Д3): `source` плашки; `bind.source` и `{слой.имя}` текста с подстановками.
- * Только на эти слои сцена зовёт `signals(frame)`.
+ * На какие слои ссылается слой (design Д3): `source` плашки и `{слой.имя}` её своих подписей (`props.labels`, та же
+ * грамматика `bind.ts`, ревизия 2026-12-23: `{chart2.price}` в плашке графика `chart1` опрашивает и `chart2`);
+ * `bind.source` и `{слой.имя}` текста с подстановками. Только на эти слои сцена зовёт `signals(frame)`.
  */
 export function sourceRefsOf(layer: SceneLayer): string[] {
 	const out: string[] = [];
 	if (layer.type === 'badge') {
 		const source = readBadgeSource(layer.props);
 		if (source) out.push(source);
+		for (const template of Object.values(readBadge(layer.props).labels)) for (const id of templateSources(template)) if (!out.includes(id)) out.push(id);
 	} else if (layer.type === 'text') {
 		const p = readText(layer.props);
 		if (p.bind?.source) out.push(p.bind.source);
@@ -840,7 +900,8 @@ class SceneCore {
 	private readonly duckStates = new Map<Runtime, DuckState>();
 	private characterBases = new Map<string, { state: string; ruleId: string }>();
 	private readonly characterAudible = new Set<string>();
-	private characterSurprise = false;
+	/** Персонажи, у которых с прошлого шага плеера было событие «удивлённого возвращения». */
+	private readonly characterSurprise = new Set<string>();
 	/** Время последнего такта: на стене (мс) — для подстановок `{scene.clock}` и встроенных `clockMin` / `weekday`; в секундах — для `liveSec` / `quietSec`. */
 	private frameNow = 0;
 	private frameT = 0;
@@ -850,6 +911,14 @@ class SceneCore {
 	private journal: SceneJournalEntry[] = [];
 	/** Предупреждения «нет цели» — раз в минуту на ключ. */
 	private readonly ruleWarnedAt = new Map<string, number>();
+	/** Прогон на истории (Д13, только превью сайта): слои плагинов — роликом за период со скоростью; правила и плеер — по времени такта. */
+	private replay: { from: number; to: number; speed: number } | null = null;
+	/** Витрина (Д13): номер показа — зерно звуков; предупреждения «правила нет» — по id. */
+	private showcaseCount = 0;
+	private readonly showcaseWarned = new Set<string>();
+	private lastFrame: Frame | null = null;
+	/** Офлайн: источники, уже подготовленные до первого кадра (`primeSources`). */
+	private readonly primed = new WeakSet<Runtime>();
 
 	constructor(init: SceneInit) {
 		this.host = init.host;
@@ -862,7 +931,12 @@ class SceneCore {
 		const ctx = this.canvas.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
 		if (!ctx) throw new Error('холст не дал 2D-контекст');
 		this.ctx = ctx;
-		this.offline = this.host.layerEnv().live === false;
+		// Прогон на истории (Д13) — до создания слоёв: свойства слоёв плагинов разрешаются уже с наложением периода.
+		const rp = init.replay;
+		if (rp && Number.isFinite(rp.from) && Number.isFinite(rp.to) && Number.isFinite(rp.speed) && rp.to > rp.from && rp.speed > 0) this.replay = { from: rp.from, to: rp.to, speed: rp.speed };
+		else if (rp) this.host.log('warn', 'прогон на истории: нужны from < to и speed > 0 — слои остаются в их режиме');
+		// Прогон — всегда офлайн (Д13): кадр ждёт `prepare` слоёв и перемотку видео, даже если хозяин забыл `live: false`.
+		this.offline = this.host.layerEnv().live === false || this.replay !== null;
 		this.runtimes = init.scene.layers.map((layer) => this.makeRuntime(layer, 0));
 		const reactions = init.scene.version === 2 ? init.scene.reactions : undefined;
 		if (reactions !== undefined) {
@@ -870,7 +944,8 @@ class SceneCore {
 			// `rejectReason` уже проверил; негодное здесь — только защита от вызова без проверки.
 			this.reactions = parsed.ok ? parsed.value : null;
 		}
-		this.loading = this.loadAll(this.runtimes);
+		// Офлайн: источники готовятся до первого кадра (разгон и база 24 ч графика — до `ready()`, за кадрами сети нет).
+		this.loading = this.loadAll(this.runtimes).then(() => this.primeSources());
 		// Шрифты кадра (`scene.fonts`) — до первого кадра, вместе с загрузкой слоёв.
 		this.loading = Promise.all([this.loading, this.loadSceneFonts(init.scene)]).then(() => undefined);
 	}
@@ -914,21 +989,8 @@ class SceneCore {
 	 */
 	private pollSignals(frame: Frame, clock: number): void {
 		const byId = new Map(this.runtimes.map((rt) => [rt.layer.id, rt] as const));
-		const ids = new Set<string>();
-		for (const rt of this.runtimes) for (const id of sourceRefsOf(rt.layer)) ids.add(id);
-		// Источники правил реакций (Д1, Д3): `when` / `and` правил и события «удивлённого возвращения» персонажа — в тот же
-		// опрос: вызов `signals` за такт по-прежнему один на слой (и у скрытого).
-		const ruleLayers = reactionSources(this.reactions);
-		for (const id of ruleLayers) ids.add(id);
-		for (const rt of this.runtimes) {
-			if (rt.layer.type !== 'character') continue;
-			const props = readCharacterProps(rt.layer.props);
-			if (!props.ok) continue;
-			// События «удивлённого возвращения» из умолчаний — имена без слоя: привязываются к первому слою правил.
-			for (const ref of characterPlayerOf(props.value, ruleLayers[0] ?? null).away.surpriseOn) if (ref && typeof ref === 'object' && 'layer' in ref) ids.add(ref.layer);
-		}
 		const next: Record<string, LayerSignals> = {};
-		for (const id of ids) {
+		for (const id of this.sourceIds()) {
 			const src = byId.get(id);
 			if (!(src instanceof PluginRuntime)) continue;
 			try {
@@ -945,6 +1007,57 @@ class SceneCore {
 			}
 		}
 		this.signalData = next;
+	}
+
+	/**
+	 * Id слоёв-источников сцены: `source` плашек, `bind.source` и `{слой.имя}` текстов, источники правил реакций (Д1, Д3:
+	 * `when` / `and`) и события «удивлённого возвращения» персонажа — один опрос на слой за такт (и у скрытого).
+	 */
+	private sourceIds(): Set<string> {
+		const ids = new Set<string>();
+		for (const rt of this.runtimes) for (const id of sourceRefsOf(rt.layer)) ids.add(id);
+		for (const id of reactionSources(this.reactions)) ids.add(id);
+		for (const rt of this.runtimes) {
+			if (rt.layer.type !== 'character') continue;
+			const props = readCharacterProps(rt.layer.props);
+			if (!props.ok) continue;
+			for (const ref of this.characterSettingsOf(props.value).away.surpriseOn) if (ref && typeof ref === 'object' && 'layer' in ref) ids.add(ref.layer);
+		}
+		return ids;
+	}
+
+	/**
+	 * Настройки плеера персонажа для сцены: события «удивлённого возвращения» из умолчаний — имена без слоя — привязаны к
+	 * первому слою правил (Д8; заметки этапа 9a). Одна привязка у опроса источников и у проверки событий такта.
+	 */
+	private characterSettingsOf(props: SceneCharacterPropsV2) {
+		return characterPlayerOf(props, reactionSources(this.reactions)[0] ?? null);
+	}
+
+	/**
+	 * Офлайн (сборка ролика, прогон на истории Д13): до первого кадра (и после `apply` — до его ответа) каждый новый
+	 * слой-источник (и скрытый) узнаёт, что его данные читают (`signals` такта 0), и готовит кадр (`prepare`): график
+	 * начинает и дожидается загрузки разгона индикаторов и базы 24 ч — за кадрами сети нет. Подготовленный слой второй
+	 * раз не трогается. Ошибка здесь — не ошибка: её назовёт кадр.
+	 */
+	private async primeSources(): Promise<void> {
+		if (!this.offline || this.disposed) return;
+		const ids = this.sourceIds();
+		const replay = this.replay;
+		const frame: Frame = { n: 0, t: 0, now: replay ? replay.from : 0, offline: true, frameSec: 1 / this.fps };
+		await Promise.all(
+			this.runtimes
+				.filter((rt): rt is PluginRuntime => rt instanceof PluginRuntime && ids.has(rt.layer.id) && !this.primed.has(rt))
+				.map(async (rt) => {
+					this.primed.add(rt);
+					try {
+						rt.signals(frame);
+						await rt.prepare(frame);
+					} catch {
+						// Кадр назовёт ошибку слоя сам.
+					}
+				}),
+		);
 	}
 
 	/** Последние данные всех источников — редактору сайта (`SceneInstance.signals()`), копией: эфир не зовёт. */
@@ -1284,15 +1397,23 @@ class SceneCore {
 	async renderFrame(n: number, nowMs: number): Promise<{ layerErrors: string[] }> {
 		const layerErrors: string[] = [];
 		if (this.disposed) return { layerErrors };
-		const frame: Frame = { n, t: n / this.fps, now: nowMs, offline: this.offline, frameSec: 1 / this.fps };
-		const clock = Number.isFinite(nowMs) && nowMs > 0 ? nowMs : Date.now();
+		// Прогон на истории (Д13): часы такта — время внутри периода (`from + t × speed`), а не стенные: правила с часами
+		// и тексты `{scene.clock}` — по истории; два прогона одного периода — один журнал.
+		const replay = this.replay;
+		const wall = replay ? replay.from + (n / this.fps) * replay.speed * 1000 : nowMs;
+		const frame: Frame = { n, t: n / this.fps, now: wall, offline: this.offline, frameSec: 1 / this.fps };
+		this.lastFrame = frame;
+		const clock = Number.isFinite(wall) && wall > 0 ? wall : Date.now();
 		const runtimes = this.runtimes;
 		const failed = new Set<Runtime>();
-		if (frame.offline) {
+		const prepared = new Set<Runtime>();
+		/** Офлайн: подготовить кадр видимых слоёв, ещё не подготовленных на этом такте (перемотка видео, `prepare` слоя). */
+		const prepareVisible = async () => {
 			await Promise.all(
 				runtimes
-					.filter((rt) => this.layerVisible(rt.layer))
+					.filter((rt) => !prepared.has(rt) && this.layerVisible(rt.layer))
 					.map(async (rt) => {
+						prepared.add(rt);
 						try {
 							await rt.prepare(frame);
 						} catch (e) {
@@ -1301,13 +1422,17 @@ class SceneCore {
 						}
 					}),
 			);
-		}
+		};
+		if (frame.offline) await prepareVisible();
 		// Источники — до рисования такта (Д3): плашки и тексты этого кадра берут те же данные, что ярлык графика.
 		this.pollSignals(frame, clock);
 		// Реакции (Д3): шаг исполнителя — до рисования, действия этого такта видны в кадре.
 		this.frameNow = frame.now;
 		this.frameT = frame.t;
 		this.stepRules(frame, clock);
+		// Офлайн: слои, которые правила показали на этом такте (действие «показать», вышел срок «скрыть»), — тоже
+		// подготовленными: иначе их первый кадр — без `prepare` и перемотки (ревизия 2026-12-23). Остальные — как были.
+		if (frame.offline) await prepareVisible();
 		const ctx = this.ctx;
 		const { width, height } = this.scene.canvas;
 		ctx.save();
@@ -1409,11 +1534,9 @@ class SceneCore {
 		return typeof v === 'boolean' ? v : true;
 	}
 
-	/** Было ли за перерыв событие «удивлённого возвращения» (забирается плеером). */
-	takeCharacterSurprise(): boolean {
-		const v = this.characterSurprise;
-		this.characterSurprise = false;
-		return v;
+	/** Было ли с прошлого шага плеера событие «удивлённого возвращения» у персонажа `layerId` (забирается его плеером). */
+	takeCharacterSurprise(layerId: string): boolean {
+		return this.characterSurprise.delete(layerId);
 	}
 
 	setCharacterAudible(layerId: string, on: boolean): void {
@@ -1446,8 +1569,11 @@ class SceneCore {
 		return sceneBindOf(this.frameNow, utc, c.liveSec, c.quietSec);
 	}
 
-	/** Видимость слоя с наложениями реакций (действие «показать / скрыть»): наложение важнее поля слоя. */
-	private layerVisible(layer: SceneLayer): boolean {
+	/**
+	 * Видимость слоя с наложениями реакций (действие «показать / скрыть»): наложение важнее поля слоя. Одна на рисование
+	 * и звук: скрытый правилом слой не рисуется и не звучит (видео, музыка, персонаж и приглушение за него).
+	 */
+	layerVisible(layer: SceneLayer): boolean {
 		for (let i = this.overrides.length - 1; i >= 0; i--) {
 			const o = this.overrides[i];
 			if (o.kind === 'visible' && o.layer === layer.id && !o.element) return o.value;
@@ -1503,11 +1629,16 @@ class SceneCore {
 			else keep.push(o);
 		}
 		this.overrides = keep;
-		// Базовые состояния персонажей от правил `while`: чьё правило неактивно — прочь; событие «удивлённого возвращения» —
-		// событие из `away.surpriseOn` персонажа на слое-источнике правил.
+		// Базовые состояния персонажей от правил `while`: чьё правило неактивно — прочь.
 		for (const [layerId, b] of this.characterBases) if (!activeIds.has(b.ruleId)) this.characterBases.delete(layerId);
+		// «Удивлённое возвращение» (Д8, правило 9): новое событие такта из `away.surpriseOn` персонажа — умолчания (имена без
+		// слоя) привязаны к первому слою правил (ревизия 2026-12-23: прежде без привязки они отбрасывались); событие
+		// считается, даже если правило на него не сработало (пауза, разогрев) или его нет. Отметка — своя у каждого персонажа.
+		for (const rt of this.runtimes) {
+			if (!(rt instanceof CharacterRuntime)) continue;
+			if (this.characterSettingsOf(rt.props).away.surpriseOn.some((x) => 'layer' in x && (step.fresh[x.layer] ?? []).some((e) => e.id === x.signal))) this.characterSurprise.add(rt.layer.id);
+		}
 		for (const f of step.fired) {
-			if (f.source && f.eventId && this.runtimes.some((rt) => rt instanceof CharacterRuntime && characterPlayerOf((rt as CharacterRuntime).props).away.surpriseOn.some((x) => 'layer' in x && x.layer === f.source && x.signal === f.eventId))) this.characterSurprise = true;
 			if (f.mode === 'once') for (const a of f.actions) this.applyAction(a, f, frame, clock, 'once');
 		}
 		for (const r of active) for (const a of r.actions) this.applyAction(a, r, frame, clock, 'while');
@@ -1608,7 +1739,8 @@ class SceneCore {
 				const rt = this.targetOf(a.layer, f, 'персонаж', clock);
 				if (!(rt instanceof CharacterRuntime)) return;
 				if (mode === 'while') this.characterBases.set(a.layer, { state: a.state, ruleId: f.ruleId });
-				else rt.pushReaction({ state: a.state, urgent: characterPlayerOf(rt.props).urgent.includes(a.state), sec: a.sec });
+				// Витрина (Д13): реакция срочная — обрывает текущий клип сразу.
+				else rt.pushReaction({ state: a.state, urgent: f.showcase === true || characterPlayerOf(rt.props).urgent.includes(a.state), sec: a.sec });
 				return;
 			}
 			default:
@@ -1639,7 +1771,71 @@ class SceneCore {
 		} else this.reactions = null;
 		const ids = (this.reactions?.rules ?? []).map((r) => r.id);
 		this.engineState = keepRules(this.engineState, ids);
-		this.overrides = this.overrides.filter((o) => o.ruleId === null || ids.includes(o.ruleId));
+		// Правило удалено — его наложения снимаются с отпуском у слоя (ревизия 2026-12-23): пресет — назад к стилю слоя
+		// (`setStyleOverride(null)`), элемент — «как в стиле» (`act({ visible: null })`); иначе прежний пресет или видимость
+		// элемента оставались бы в слое и после правила. Наложения изменённых и ушедших слоёв уже сняты выше.
+		this.overrides = this.overrides.filter((o) => {
+			if (o.ruleId === null || ids.includes(o.ruleId)) return true;
+			this.release(o, clock);
+			return false;
+		});
+	}
+
+	/**
+	 * Прогон на истории (Д13): свойства слоя плагина поверх его собственных, только на время прогона — ролик за период
+	 * со скоростью (`mode: 'interval', from, to, duration = (to − from) / 1000 / speed`). Свечи периода даёт хозяин
+	 * (в `candles` слоя — до первого кадра, без сети) или `env.fetch` слоя; без прогона — свойства как есть.
+	 */
+	replayProps(base: Record<string, unknown>): Record<string, unknown> {
+		const r = this.replay;
+		if (!r) return base;
+		return { ...base, mode: 'interval', from: r.from, to: r.to, duration: (r.to - r.from) / 1000 / r.speed };
+	}
+
+	/**
+	 * Витрина (Д13): выполнить действия правила сейчас, как будто оно сработало — без условий, пауз и разогрева (память
+	 * исполнителя не трогается: пауз и тишины витрина не ставит); баннер — срочный (вперёд, обрывает текущий обычный,
+	 * за срочным — ждёт), реакции персонажа — срочные; звук — с начала последнего такта, время записи — его `t`; данные —
+	 * переданные или подставные. Правила нет — предупреждение (одно на id), ничего не срабатывает. В журнал — запись.
+	 */
+	trigger(ruleId: string, data?: Record<string, number | string>): void {
+		if (this.disposed) return;
+		const rules = this.reactions?.rules;
+		const index = rules ? rules.findIndex((r) => r.id === ruleId) : -1;
+		if (!rules || index < 0) {
+			if (!this.showcaseWarned.has(ruleId)) {
+				this.showcaseWarned.add(ruleId);
+				this.host.log('warn', `витрина: правила «${ruleId}» в сцене нет — ничего не выполнено`);
+			}
+			return;
+		}
+		const rule = rules[index];
+		const when = rule.when;
+		const source = 'layer' in when ? when.layer : null;
+		const eventId = 'layer' in when ? when.signal : null;
+		const n = Math.round(this.frameT * this.fps);
+		const frame: Frame = this.lastFrame ?? { n, t: this.frameT, now: this.frameNow, offline: this.offline, frameSec: 1 / this.fps };
+		const f: Fired = {
+			ruleId,
+			index,
+			t: frame.t,
+			mode: 'once',
+			urgent: true,
+			priority: rule.priority,
+			count: ++this.showcaseCount,
+			source,
+			eventId,
+			data: data ? { ...data } : { ...SHOWCASE_SAMPLE },
+			actions: rule.actions,
+			showcase: true,
+		};
+		// Как сработавшее «однократное»: правило `while` в витрине — те же действия одним показом (наложение держится до
+		// следующего действия или apply, персонаж — реакция, не базовое состояние): иначе следующий такт снял бы наложение
+		// правила `while`, которое не активно.
+		const clock = Number.isFinite(frame.now) && frame.now > 0 ? frame.now : Date.now();
+		for (const a of rule.actions) this.applyAction(a, f, frame, clock, 'once');
+		this.journal.push({ t: frame.t, ruleId, data: { ...f.data }, actions: rule.actions.map((a) => a.type) });
+		if (this.journal.length > JOURNAL_MAX) this.journal.splice(0, this.journal.length - JOURNAL_MAX);
 	}
 
 	/** Журнал сработавших правил (`SceneInstance.journal`, Д13): время такта, правило, данные события, что сделано — копией. */
@@ -1710,7 +1906,10 @@ class SceneCore {
 				this.host.log('warn', `«${layerName(rt.layer)}»: освобождение: ${message(e)}`);
 			}
 		}
-		this.loading = Promise.resolve();
+		// Офлайн: новые источники (новые слои, слои, ставшие источниками новых правил) — до ответа `apply`.
+		const priming = this.primeSources();
+		this.loading = priming;
+		await priming;
 		return { ok: true };
 	}
 
@@ -1746,6 +1945,7 @@ const createScene: CreateScene = async (init: SceneInit): Promise<SceneInstance>
 		apply: (scene, cards) => core.apply(scene, cards),
 		signals: () => core.signals(),
 		journal: () => core.journalEntries(),
+		trigger: (ruleId, data) => core.trigger(ruleId, data),
 		dispose: () => core.dispose(),
 	};
 };

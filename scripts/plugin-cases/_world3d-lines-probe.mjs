@@ -39,6 +39,8 @@ for (let i = 0; i < 400; i++) {
 const instrument = { source: 'binance', group: 'spot', symbol: 'EURUSDT', interval: '1m', title: 'EUR / USDT', tick: 0.00001 };
 const out = { log: [], error: null };
 const env = { host: 'site', live: false, signal: new AbortController().signal, log: (l, t) => out.log.push(l + ': ' + t), fetch: async () => ({ ok: false, status: 0, text: async () => '' }), loadPart: (part) => import('/b/after/chart@0.2/' + part + '.part.js') };
+/** Свечи окна (от дальнего конца), между которыми меряется альфа заливки: семь столбцов от дальней части полосы к ближней. */
+const FILL_COLS = [21, 27, 33, 39, 45, 51, 57];
 const draw = async (style) => {
 	const c = document.createElement('canvas');
 	c.width = W; c.height = H;
@@ -57,10 +59,14 @@ const draw = async (style) => {
 	const at = (k) => inst.project3d('chart', [(k - 63) * 0.42, 2, 0])?.x ?? 0;
 	const x5 = at(5);
 	const x8 = at(8);
+	// Столбцы замера альфы заливки — между свечами (там полоса видна целиком), от дальнего конца полосы к ближнему:
+	// полоса считается с 20-го значения окна, поэтому первая пара — 21-я и 22-я свечи. Координаты — по проекции
+	// свечей кадра, а не фиксированные пиксели: с 2026-12-23 график стоит правее (шкала вплотную к цене).
+	const xs = FILL_COLS.map((k) => Math.round((at(k) + at(k + 1)) / 2));
 	const stats = inst.stats3d();
 	const ids = inst.elements().map((e) => e.id);
 	inst.dispose();
-	return { data, stats, ids, x5, x8, times };
+	return { data, stats, ids, x5, x8, xs, times };
 };
 window.__probe = (async () => {
 	try {
@@ -69,18 +75,27 @@ window.__probe = (async () => {
 		const base = { ...den, titleShowChange: false };
 		const w = base.world;
 		// Заливка в чистом виде: прозрачный фон, без пола и свечения; туман выключен и «Растворять» пресета (9–25).
-		const rawStyle = (fogOn) => ({ ...base, emaShow: false, bbColor: '#FF0000', bbFillOpacity: 60, world: { ...w, floor: { ...w.floor, visible: false }, fog: { ...w.fog, visible: fogOn }, post: { ...w.post, bloom: { ...w.post.bloom, enabled: false } }, environment: { ...w.environment, background: { kind: 'transparent', colors: ['#000000', '#000000'] } } } });
-		// Альфа заливки по столбцам (от дальнего конца к ближнему): медиана среди пикселей заливки (альфа 1…250) в столбце.
-		const alphaCols = (data) => [350, 500, 650, 800, 950, 1100, 1250].map((x) => {
-			const vals = [];
+		// Свечи — нитевидные, без сетки и линии цены: в столбце замера остаются только заливка и кромки полосы. С обычными
+		// тел (края тела — вертикальная линия одной альфы на всю высоту свечи) самое частое значение столбца бывало краем
+		// свечи, а не заливкой.
+		const rawStyle = (fogOn) => ({ ...base, emaShow: false, bbColor: '#FF0000', bbFillOpacity: 60, world: { ...w, objects: w.objects.map((o) => (o.type === 'chart' ? { ...o, props: { ...o.props, width: 0.01, wick: 0.01, gridLines: false, priceLine: false } } : o)), floor: { ...w.floor, visible: false }, fog: { ...w.fog, visible: fogOn }, post: { ...w.post, bloom: { ...w.post.bloom, enabled: false } }, environment: { ...w.environment, background: { kind: 'transparent', colors: ['#000000', '#000000'] } } } });
+		// Альфа заливки по столбцам (от дальнего конца к ближнему): самое частое значение среди пикселей полосы (альфа 1…250)
+		// в столбце — ровно внутренность заливки. Медиана и максимум не годятся: в столбец попадают кромки (альфа 115),
+		// сглаженные края и свечи с прозрачными краями — на дальнем конце, где полоса узкая, они перевешивали (83 / 75).
+		const alphaCols = (data, xs) => xs.map((x) => {
+			const counts = new Map();
 			for (let y = 200; y < 950; y += 2) {
 				const a = data[(y * W + x) * 4 + 3];
-				if (a > 0 && a < 250) vals.push(a);
+				if (a > 0 && a < 250) counts.set(a, (counts.get(a) ?? 0) + 1);
 			}
-			vals.sort((p, r) => p - r);
-			return vals.length ? vals[vals.length >> 1] : null;
+			let best = null;
+			let bestN = 0;
+			for (const [a, n] of [...counts].sort((p, r) => p[0] - r[0])) if (n >= bestN) { best = a; bestN = n; }
+			return best;
 		});
-		out.fill = { off: alphaCols((await draw(rawStyle(false))).data), fade: alphaCols((await draw(rawStyle(true))).data) };
+		// Туман камеру не двигает: столбцы одни у обоих кадров.
+		const plainDraw = await draw(rawStyle(false));
+		out.fill = { off: alphaCols(plainDraw.data, plainDraw.xs), fade: alphaCols((await draw(rawStyle(true))).data, plainDraw.xs), cols: plainDraw.xs };
 		// Дальняя зона с туманом «Растворять»: кадр пресета с линиями и тот же без линий.
 		const withLines = await draw(base);
 		const noLines = await draw({ ...base, emaShow: false, bbShow: false });

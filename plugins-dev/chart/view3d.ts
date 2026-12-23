@@ -19,7 +19,7 @@
 // цвет полосы и пульс сжатия, тренд для свечения пола и «настроения», «шторм» для покачивания камеры.
 
 import type { LayerContext2D, LayerElement, LayerEnv, LayerFrame, LayerSignals, Vec3 } from '../../kit/plugin/contract';
-import { CHART_GRID_Z, CHART_LABEL_X, CHART_TAG_X, chartLiveX, chartMidY, chartPriceY } from '../../kit/world3d/chart-model';
+import { CHART_TAG_X, chartLiveX, chartMidY, chartPriceY } from '../../kit/world3d/chart-model';
 import type { ChartLines3d, ChartVolume3d, ChartWax3d } from '../../kit/world3d/chart-model';
 import { seedOfString } from '../../kit/world3d/noise';
 import type { ChartObjectProps } from '../../kit/world3d/defaults';
@@ -33,7 +33,7 @@ import { drawCaption } from './render/labels';
 import { computeLayout, type Rect } from './render/layout';
 import { bandColorOf, squeezePulse, type IndicatorFrame } from './render/indicators';
 import { drawTitle } from './render/title';
-import { countdownText, drawCenterMessage, drawFrameShade, drawMood, drawPriceLabels, drawPriceTag, drawWorldBackground } from './render/view3d';
+import { countdownText, drawCenterMessage, drawFrameShade, drawMood, drawPriceLabels, drawPriceTag, drawWorldBackground, priceTagSize, SCALE_GAP, scaleColumnWidth, type PriceScaleColumn } from './render/view3d';
 import { needsIndicators, type ChartStyle } from './style';
 import type { Candle } from './types';
 import { intervalModel, liveModel, type LiveWorldState, type ModelExtras, type RibbonInput, type StormInput } from './world';
@@ -384,6 +384,18 @@ export class ChartView3d {
 			if (r && r.w > 0 && r.h > 0) out.push({ id, x: r.x, y: r.y, w: r.w, h: r.h });
 		};
 
+		// Цена живой свечи, знаки и ярлык — до кадра мира: ширина ярлыка со шкалой нужна камере («держать в кадре»).
+		const lastCandle = model ? model.candles[model.candles.length - 1] : null;
+		const stepDec = model && model.grid.length > 1 ? decimalsOf(model.grid[1] - model.grid[0]) : 2;
+		const decimals = input.tick && input.tick > 0 ? decimalsOf(input.tick) : s.priceDecimals !== 'auto' ? Number(s.priceDecimals) : Math.max(stepDec, 0);
+		const tagDecimals = lastCandle && !(input.tick && input.tick > 0) && s.priceDecimals === 'auto' ? Math.max(stepDec, significantDecimals(lastCandle.c)) : decimals;
+		const remain = extras?.remainMs != null ? countdownText(extras.remainMs) : null;
+		ctx.save();
+		const tagWidth = s.showLastPrice && lastCandle ? priceTagSize(ctx, s, lastCandle.c, tagDecimals, remain, u).w : 0;
+		// Ширина столбца «ярлык + шкала» от точки ярлыка до правого края кадра, px (шкала цен выключена — ярлык и поле).
+		const scaleColumn = lastCandle && model ? scaleColumnWidth(ctx, s, model.grid, decimals, tagWidth, u) : 0;
+		ctx.restore();
+
 		ctx.save();
 		ctx.beginPath();
 		ctx.rect(0, 0, W, H);
@@ -409,8 +421,9 @@ export class ChartView3d {
 				now: input.mode === 'live' && frame.now > 0 ? frame.now : 0,
 				width: w3,
 				height: h3,
-				// Подписи цен справа не вылезают за кадр (Den: правый край − 150 px при 1920).
-				keep: world.camera.keepInFrame?.includes('priceScale') ? { local: [CHART_LABEL_X, midY, CHART_GRID_Z], x: w3 - ((150 * s.scaleSize) / 14) * u * scale } : undefined,
+				// Ярлык цены со шкалой не вылезают за правый край (шкала вплотную к цене, решение владельца 2026-12-23):
+				// камера держит точку ярлыка на ширине столбца от края — живая свеча стоит ближе к правому краю.
+				keep: world.camera.keepInFrame?.includes('priceScale') ? { local: [CHART_TAG_X, midY, 0], x: w3 - scaleColumn * scale } : undefined,
 			};
 			const t0 = this.clock?.() ?? 0;
 			frame3d = engine.render(renderInput);
@@ -428,7 +441,6 @@ export class ChartView3d {
 		drawFrameShade(ctx, world, W, H);
 
 		const last = input.mode === 'interval' ? null : input.live[input.live.length - 1] ?? null;
-		const lastCandle = model ? model.candles[model.candles.length - 1] : null;
 		if (frame3d?.ok && engine && model && lastCandle && chartObj) {
 			const id = chartObj.id;
 			const range = model.range;
@@ -436,16 +448,6 @@ export class ChartView3d {
 				const p = engine.project(id, [x, y, z]);
 				return p ? { x: p.x / scale, y: p.y / scale } : null;
 			};
-			// Знаков: шаг цены инструмента, иначе по шагу сетки и цене.
-			const stepDec = model.grid.length > 1 ? decimalsOf(model.grid[1] - model.grid[0]) : 2;
-			const decimals = input.tick && input.tick > 0 ? decimalsOf(input.tick) : s.priceDecimals !== 'auto' ? Number(s.priceDecimals) : Math.max(stepDec, 0);
-			const tagDecimals = input.tick && input.tick > 0 ? decimals : s.priceDecimals !== 'auto' ? decimals : Math.max(stepDec, significantDecimals(lastCandle.c));
-			const labels = model.grid
-				.map((value) => {
-					const p = project(CHART_LABEL_X, chartPriceY(props, range, value), CHART_GRID_Z);
-					return p ? { x: p.x, y: p.y, value } : null;
-				})
-				.filter((x): x is { x: number; y: number; value: number } => x !== null);
 			// Пол — под рамкой графика: щелчок по свече — график, по полу вокруг — пол («Фон»); пол скрыт — элемента нет.
 			const floor = world.floor.visible ? floorRect(project, props, model, W, H) : null;
 			el('chart', (() => {
@@ -453,7 +455,20 @@ export class ChartView3d {
 				return r ? { x: r.x / scale, y: r.y / scale, w: r.w / scale, h: r.h / scale } : null;
 			})());
 			if (floor) out.splice(1, 0, { id: 'floor', x: floor.x, y: floor.y, w: floor.w, h: floor.h });
-			el('priceScale', drawPriceLabels(ctx, s, labels, decimals, u, H));
+			// Ярлык цены у живой свечи — первым: шкала встаёт столбцом сразу за ним и на его глубине (та же точка по x и z),
+			// так числа стоят по высоте свечей, а правее и ниже ярлыка не уходят.
+			const tagAt = project(CHART_TAG_X, chartPriceY(props, range, lastCandle.c), 0);
+			const tagColor = s.lastPriceColorBy === 'custom' ? s.lastPriceColor : lastCandle.c >= lastCandle.o ? s.upColor : s.downColor;
+			const tagRect = tagAt ? drawPriceTag(ctx, s, tagAt, lastCandle.c, tagDecimals, tagColor, remain, u) : null;
+			const anchor = tagAt ?? project(CHART_TAG_X, chartMidY(props), 0);
+			const labels = model.grid
+				.map((value) => {
+					const p = project(CHART_TAG_X, chartPriceY(props, range, value), 0);
+					return p ? { x: p.x, y: p.y, value } : null;
+				})
+				.filter((x): x is { x: number; y: number; value: number } => x !== null);
+			const column: PriceScaleColumn | null = anchor ? { x: anchor.x + (tagRect ? tagRect.w + SCALE_GAP * s.scaleSize * u : 0), skip: tagRect } : null;
+			el('priceScale', column ? drawPriceLabels(ctx, s, labels, decimals, u, H, column) : null);
 			// Линии индикаторов — тонкими зонами по отрезкам выше графика и шкалы: точка на линии находит линию
 			// (щелчок открывает «Индикаторы»), а не график; общая рамка линии накрыла бы свечи. Полоса на полу — по
 			// кромкам дорожки (её полуглубина — от слота), ярлык цены и заголовок — ещё выше.
@@ -481,12 +496,7 @@ export class ChartView3d {
 					for (const r of [...slow, ...fast]) el('ema', r);
 				}
 			}
-			const tagAt = project(CHART_TAG_X, chartPriceY(props, range, lastCandle.c), 0);
-			if (tagAt) {
-				const color = s.lastPriceColorBy === 'custom' ? s.lastPriceColor : lastCandle.c >= lastCandle.o ? s.upColor : s.downColor;
-				const remain = extras?.remainMs != null ? countdownText(extras.remainMs) : null;
-				el('priceTag', drawPriceTag(ctx, s, tagAt, lastCandle.c, tagDecimals, color, remain, u));
-			}
+			el('priceTag', tagRect);
 		} else {
 			const text = !this.part ? this.partError ?? (en ? 'loading 3D…' : 'загрузка 3D…') : frame3d && !frame3d.ok ? frame3d.message : input.message;
 			drawCenterMessage(ctx, s, text, W, H);

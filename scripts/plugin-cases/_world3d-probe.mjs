@@ -174,7 +174,7 @@ const fogs = {
     const r = await render(probeKey, { ...denOf(probeKey), titleShowChange: false });
     out.elements = r.els;
     const byId = Object.fromEntries(r.els.map((e) => [e.id, e]));
-    out.elementsCheck = { frame: [W, H], floor: byId.floor ?? null, background: byId.background ?? null, chart: byId.chart ?? null, ids: r.els.map((e) => e.id) };
+    out.elementsCheck = { frame: [W, H], floor: byId.floor ?? null, background: byId.background ?? null, chart: byId.chart ?? null, priceScale: byId.priceScale ?? null, priceTag: byId.priceTag ?? null, ids: r.els.map((e) => e.id) };
     r.dispose();
     const offFloor = await render(probeKey, { ...denOf(probeKey), titleShowChange: false, world: { ...denOf(probeKey).world, floor: { ...denOf(probeKey).world.floor, visible: false } } });
     out.elementsCheck.idsFloorOff = offFloor.els.map((e) => e.id);

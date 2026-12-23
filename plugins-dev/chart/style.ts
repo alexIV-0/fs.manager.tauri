@@ -32,7 +32,8 @@
 // Боллинджера (показ, периоды, цвета, толщина; в плоском виде рисует `render/indicators.ts`, в 3D — ленты и
 // полоса объекта `chart`, 6.2: числа те же, вид полосы в 3D — поле `bbPlace3d`) и параметры сигналов (периоды RSI
 // и ATR, пороги накала, «погоды» и сжатия, готовность) — их читают линии, данные слоя (`signals`) и плашки сцены.
-// Умолчания — числа §4 образца Den; пороги скрыты, пока стоит «Пороги сигналов — как у Den». Линии выключены:
+// Умолчания — числа §4 образца Den; пороги скрыты, пока стоит «Пороги сигналов — по умолчанию» (так поле назвал
+// владелец 2026-12-23; прежде — «как у Den») и тогда не действуют: расчёт берёт умолчания (`readStyle`). Линии выключены:
 // пресеты и кадры до группы не меняются.
 
 import type { FieldCondition, FieldValue, LayerFileRef, LocalText, NodeField } from '../../kit/plugin/contract';
@@ -824,7 +825,7 @@ const GROUPS: Group[] = [
 			{
 				id: 'signalDefaults',
 				kind: 'checkbox',
-				label: L('Пороги сигналов — как у Den', 'Signal thresholds — as in Den'),
+				label: L('Пороги сигналов — по умолчанию', 'Signal thresholds — default'),
 				hint: L('Снимите, чтобы настроить периоды RSI и ATR, накал, «погоду», сжатие и готовность источника', 'Uncheck to tune the RSI and ATR periods, heat, weather, squeeze and source readiness'),
 				default: D.signalDefaults,
 			},
@@ -1064,9 +1065,25 @@ function worldOf(raw: unknown): World3DV1 {
 	return { ...world, objects };
 }
 
+/** Поля «Индикаторов», видимые только при снятых «Порогах сигналов — по умолчанию» (`showIf: signalDefaults = false`). */
+const SIGNAL_TUNED_FIELDS: string[] = styleFields
+	.filter((f) => {
+		const c = f.showIf as Record<string, unknown> | undefined;
+		return !!c && c.param === 'signalDefaults' && Array.isArray(c.in) && c.in.length === 1 && c.in[0] === false;
+	})
+	.map((f) => f.id);
+
 /** То же с типами — для рисования. */
 export function readStyle(values: unknown): ChartStyle {
-	return normalizeStyle(values) as unknown as ChartStyle;
+	const style = normalizeStyle(values) as unknown as ChartStyle;
+	if (!style.signalDefaults) return style;
+	// «Пороги сигналов — по умолчанию» (ревизия 2026-12-23): пока стоит, расчёт (`indicatorParamsOf`,
+	// `indicatorThresholdsOf`, `eventParamsOf`, готовность и сетка состояний) берёт умолчания образца, а не сохранённые
+	// свои значения скрытых полей; сами значения в стиле остаются (снимете галку — вернутся). Список полей — те, что
+	// показываются только при снятой галке.
+	const out = { ...style } as Record<string, unknown>;
+	for (const id of SIGNAL_TUNED_FIELDS) out[id] = D[id as keyof typeof D];
+	return out as unknown as ChartStyle;
 }
 
 /** Стиль по умолчанию. */

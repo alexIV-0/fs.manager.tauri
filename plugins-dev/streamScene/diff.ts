@@ -3,10 +3,11 @@
 //   kept      — слой не менялся: продолжает играть с того же места;
 //   changed   — поменялись рамка, прозрачность, видимость или свойства, но не источник: слой
 //               продолжает играть, новые свойства — со следующего кадра (видео не перезапускается);
-//   reloaded  — сменился тип или источник (файл, плагин и линия): новый слой грузится до
+//   reloaded  — сменился тип или источник (файл, плагин и линия, карточка и состояния персонажа): новый слой грузится до
 //               переключения, старый освобождается после;
 //   added / removed — новые и удалённые.
 // Смена `canvas` (размер, частота), версия не 1 и не 2, смена версии на лету — отказ: только перезапуском эфира.
+// Сцена v2 сверх пределов `STREAM_SCENE_LIMITS_V2` (слоёв, подписей плашки и знаков в них, правил…) — тоже отказ.
 // Сцена v2 (add-scene-widgets Д13) разбирается строго: незнакомый тип слоя, вид плашки или ключ верхнего уровня —
 // отказ с причиной («обновите набор плагинов»), а не молчаливый пропуск, как у v1: так следующие изменения
 // дополняют v2 в той же линии `0.2`, не рискуя, что старая сборка молча выкинет новое.
@@ -55,6 +56,18 @@ export function rejectReason(next: unknown, current: StreamScene | null): string
 		}
 	}
 	if (next.version === 2) {
+		// Пределы v2 (`STREAM_SCENE_LIMITS_V2`, одни у сайта и машины; ревизия 2026-12-23): слоёв, подписей плашки и знаков в
+		// подписи — отказ с причиной, как у прочих нарушений строгого разбора. v1 — как была (её пределы проверяет сайт).
+		if (next.layers.length > STREAM_SCENE_LIMITS_V2.maxLayers) return `слоёв больше ${STREAM_SCENE_LIMITS_V2.maxLayers}`;
+		for (const layer of next.layers as Record<string, unknown>[]) {
+			if (layer.type !== 'badge' || !isRecord(layer.props) || !isRecord(layer.props.labels)) continue;
+			const name = String(layer.name ?? layer.id);
+			const labels = Object.entries(layer.props.labels);
+			if (labels.length > STREAM_SCENE_LIMITS_V2.maxBadgeLabels) return `у плашки «${name}» подписей больше ${STREAM_SCENE_LIMITS_V2.maxBadgeLabels}`;
+			for (const [key, value] of labels) {
+				if (typeof value === 'string' && value.length > STREAM_SCENE_LIMITS_V2.maxLabelLength) return `у плашки «${name}» подпись «${key}» длиннее ${STREAM_SCENE_LIMITS_V2.maxLabelLength} знаков`;
+			}
+		}
 		// Пределы v2 на слои реакций.
 		const count = (type: string) => (next.layers as unknown[]).filter((l) => isRecord(l) && l.type === type).length;
 		if (count('character') > STREAM_SCENE_LIMITS_V2.maxCharacterLayers) return `слоёв «Персонаж» больше ${STREAM_SCENE_LIMITS_V2.maxCharacterLayers}`;
@@ -78,6 +91,13 @@ export function sourceKey(layer: SceneLayerV1 | SceneLayerV2): string {
 			return `${layer.type}:${stableJson(readFileRef(isRecord(props) ? props.src : null))}`;
 		case 'plugin':
 			return `plugin:${stableJson(readPluginRef(props))}`;
+		case 'character': {
+			// Персонаж (ревизия 2026-12-23): карточка и список состояний — его файлы (поле = состояние); их смена —
+			// пересоздание слоя. Остальное (база, громкость, растушёвка, настройки плеера) — `retarget` без перезапуска.
+			const r = isRecord(props) ? props : {};
+			const card = isRecord(r.card) && typeof r.card.cardId === 'string' ? r.card.cardId : '';
+			return `character:${stableJson(card)}:${stableJson(Array.isArray(r.states) ? r.states : [])}`;
+		}
 		default:
 			return layer.type;
 	}

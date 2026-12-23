@@ -213,7 +213,7 @@ export const DUCK_DOWN_SEC = 0.15;
 export const DUCK_UP_SEC = 0.5;
 
 export type Duck = { level: number; from: number; until: number };
-export type DuckState = { gain: number; end: number };
+export type DuckState = { gain: number; end: number; base: number };
 
 /** Цель приглушения в момент `t` (с): самая глубокая из действующих приглушений и приглушение за персонажа; нет — 1. */
 export function duckTarget(ducks: readonly Duck[], t: number, characterLevel: number | null): number {
@@ -224,25 +224,35 @@ export function duckTarget(ducks: readonly Duck[], t: number, characterLevel: nu
 }
 
 /**
- * Коэффициенты приглушения на блок `[from, from + count)` (сэмплы): к цели не быстрее `down` (вниз) и `up` (вверх)
- * секунд; пропущенные между блоками сэмплы огибающая проходит так, как прошла бы. Первый блок — с цели 1.
+ * Коэффициенты приглушения на блок `[from, from + count)` (сэмплы): к цели — за `DUCK_DOWN_SEC` (вниз) и назад от
+ * достигнутой глубины — за `DUCK_UP_SEC` (вверх), шаг пропорционален расстоянию; пропущенные между блоками сэмплы
+ * огибающая проходит так, как прошла бы. Первый блок — с 1. Блоки, нарезанные как угодно, склеиваются в ту же кривую.
  */
 export function duckBlock(state: DuckState | null, targetAt: (t: number) => number, from: number, count: number, rate = RATE): { gains: Float32Array; state: DuckState } {
-	const down = 1 / (DUCK_DOWN_SEC * rate);
-	const up = 1 / (DUCK_UP_SEC * rate);
-	const targetAtSample = (at: number) => targetAt(at / rate);
+	const at = (sample: number) => targetAt(sample / rate);
 	let g = state ? state.gain : 1;
+	let base = state ? state.base : 1;
+	const stepTo = (goal: number, sec: number) => Math.max(1e-6, 1 - (goal < 1 ? goal : base)) / (sec * rate);
 	if (state && from > state.end) {
-		const goal = targetAtSample(state.end);
-		g = g < goal ? Math.min(goal, g + (from - state.end) * up) : Math.max(goal, g - (from - state.end) * down);
+		// Пропуск: идём по той же кривой по одному сэмплу (пропуски короткие — такта).
+		for (let s = state.end; s < from; s++) {
+			const goal = at(s);
+			if (goal < g) {
+				g = Math.max(goal, g - stepTo(goal, DUCK_DOWN_SEC));
+				base = Math.min(base, goal);
+			} else if (goal > g) g = Math.min(goal, g + stepTo(goal, DUCK_UP_SEC));
+		}
 	}
 	const gains = new Float32Array(Math.max(0, count));
 	for (let i = 0; i < gains.length; i++) {
-		const goal = targetAtSample(from + i);
-		g = g < goal ? Math.min(goal, g + up) : Math.max(goal, g - down);
+		const goal = at(from + i);
+		if (goal < g) {
+			g = Math.max(goal, g - stepTo(goal, DUCK_DOWN_SEC));
+			base = Math.min(base, goal);
+		} else if (goal > g) g = Math.min(goal, g + stepTo(goal, DUCK_UP_SEC));
 		gains[i] = g;
 	}
-	return { gains, state: { gain: g, end: from + count } };
+	return { gains, state: { gain: g, end: from + count, base } };
 }
 
 /** Множитель громкости по децибелам разбора (`media.gainDb`); нет — 1. */
@@ -256,14 +266,23 @@ export type MusicPiece = { file: number; from: number; outFrom: number; count: n
  * `crossfade` (сэмплы): следующий начинается за `crossfade` до конца предыдущего — или до начала его тихого хвоста
  * (`tails`, сэмплы, когда `useTails`), сведение равной мощности (cos / sin). Без сведения (`crossfade` = 0) — как v1:
  * трек целиком, стык без паузы. `gains` — множители треков (разбор `gainDb`). Строится лениво по мере времени.
+ *
+ * Сведение не длиннее, чем позволяют треки (ревизия 2026-12-23): на стыке — не больше половины звучащей части каждого
+ * из двух треков, так что вход и выход трека не накладываются, а следующий трек всегда начинается позже предыдущего
+ * (иначе трек короче сведения давал начала 0, −2, −4… и расписание не кончалось). Треки не короче двух сведений —
+ * как раньше. Окно сведения смешивается один раз: до него — трек как есть (или вход), в нём — только выход.
  */
 export class MusicSchedule {
 	private readonly playable: number[];
 	private readonly rand: () => number;
 	readonly tracks: number[] = [];
 	readonly starts: number[] = [0];
-	/** Конец звучания трека k (следующий начинается за `crossfade` до него, если сведение есть). */
+	/** Конец звучания трека k (следующий начинается за сведение до него, если сведение есть). */
 	readonly ends: number[] = [];
+	/** Сведение трека k со следующим, сэмплы: окно `[starts[k + 1], starts[k + 1] + fades[k])` — k выходит, k + 1 входит. */
+	readonly fades: number[] = [];
+	/** Следующий трек не начинается раньше этого сэмпла (перенастройка на лету: уже звучавшее не переигрывается). */
+	private notBefore = 0;
 
 	constructor(
 		readonly lengths: readonly number[],
@@ -280,19 +299,63 @@ export class MusicSchedule {
 		return this.playable.length === 0;
 	}
 
+	/** Звучащая часть трека, сэмплы: без тихого хвоста при сведении (хвост не длиннее «длина − сведение»). */
+	private audible(track: number): number {
+		const length = this.lengths[track];
+		const tail = this.crossfade > 0 ? Math.max(0, Math.min(this.tails[track] ?? 0, length - this.crossfade)) : 0;
+		return length - tail;
+	}
+
+	/** Следующий трек по зерну (тот же ряд случайных чисел, что у v1-расписания). */
+	private draw(): number {
+		const k = this.tracks.length;
+		const prevPos = k ? this.playable.indexOf(this.tracks[k - 1]) : null;
+		return this.playable[nextTrack(prevPos, this.playable.length, this.rand)];
+	}
+
 	private extend(until: number): void {
 		while (!this.empty && this.starts[this.starts.length - 1] <= until) {
 			const k = this.tracks.length;
-			const prevPos = k ? this.playable.indexOf(this.tracks[k - 1]) : null;
-			const track = this.playable[nextTrack(prevPos, this.playable.length, this.rand)];
-			const start = k ? this.ends[k - 1] - this.crossfade : 0;
-			const length = this.lengths[track];
-			const tail = this.crossfade > 0 ? Math.max(0, Math.min(this.tails[track] ?? 0, length - this.crossfade)) : 0;
+			const track = this.draw();
+			const audible = this.audible(track);
+			let start = 0;
+			if (k) {
+				// Сведение на стыке — не длиннее половины звучащей части обоих треков: следующий начинается позже предыдущего.
+				const fade = Math.max(0, Math.min(this.crossfade, Math.floor((this.ends[k - 1] - this.starts[k - 1]) / 2), Math.floor(audible / 2)));
+				start = Math.max(this.ends[k - 1] - fade, this.notBefore);
+				this.fades.push(fade);
+				// `starts[0]` уже стоит (начало первого трека — 0): дальше — по одному на новый трек.
+				this.starts.push(start);
+			}
 			this.tracks.push(track);
-			// `starts[0]` уже стоит (начало первого трека — 0): дальше — по одному на новый трек.
-			if (k) this.starts.push(start);
-			this.ends.push(start + length - tail);
+			this.ends.push(start + audible);
 		}
+	}
+
+	/**
+	 * Перенастройка на лету (`apply` сменил `crossfadeSec` или `useTails`, ревизия 2026-12-23): треки прежнего расписания
+	 * `prev`, начавшиеся до сэмпла `at`, остаются как звучали (тот же порядок — то же зерно; текущий трек не
+	 * перезапускается), конец последнего из них — по новым правилам, дальше — новое сведение; следующий трек не начинается
+	 * раньше `at`. `prev` без концов и сведений — v1-расписание (`TrackSchedule`: стык без сведения). Только у нового
+	 * расписания (до первого куска).
+	 */
+	continueFrom(prev: { readonly tracks: readonly number[]; readonly starts: readonly number[]; readonly ends?: readonly number[]; readonly fades?: readonly number[] }, at: number): void {
+		if (this.empty || this.tracks.length || !(at > 0)) return;
+		let keep = 0;
+		while (keep < prev.tracks.length && prev.starts[keep] < at) keep++;
+		for (let k = 0; k < keep; k++) {
+			const track = this.draw();
+			// Другой ряд треков (не тот же список файлов) — прежнего порядка не продолжить: расписание с нуля.
+			if (track !== prev.tracks[k]) throw new Error('расписание музыки: другой порядок треков');
+			if (k) {
+				this.fades.push(prev.fades ? prev.fades[k - 1] : 0);
+				this.starts.push(prev.starts[k]);
+			}
+			this.tracks.push(track);
+			this.ends.push(prev.ends ? prev.ends[k] : prev.starts[k + 1]);
+		}
+		if (keep) this.ends[keep - 1] = this.starts[keep - 1] + this.audible(this.tracks[keep - 1]);
+		this.notBefore = at;
 	}
 
 	/** Первые `n` треков расписания (для проверки порядка). */
@@ -308,21 +371,27 @@ export class MusicSchedule {
 		const out: MusicPiece[] = [];
 		for (let k = 0; k < this.tracks.length; k++) {
 			const start = this.starts[k];
-			const end = k + 1 < this.tracks.length ? this.ends[k] : start + this.lengths[this.tracks[k]];
+			const track = this.tracks[k];
+			const gain = this.gains[track] ?? 1;
+			const hasNext = k + 1 < this.tracks.length;
+			// Сведение: окно [nextStart, nextStart + outLen) — трек k выходит (cos), k + 1 входит (sin) — `fades[k]`.
+			const inLen = k > 0 ? this.fades[k - 1] : 0;
+			const outLen = hasNext ? this.fades[k] : 0;
+			const nextStart = hasNext ? this.starts[k + 1] : Infinity;
+			const end = hasNext ? nextStart + outLen : start + this.lengths[track];
 			if (end <= localFrom || start >= localFrom + count) continue;
 			const from = Math.max(start, localFrom);
 			const to = Math.min(end, localFrom + count);
-			const track = this.tracks[k];
-			const piece: MusicPiece = { file: track, from: from - start, outFrom: from - localFrom, count: to - from, fade: null, theta0: 0, dTheta: 0, gain: this.gains[track] ?? 1 };
-			// Сведение: трек k входит (sin) на `[start, start + crossfade)`, когда до него играл k − 1; k − 1 выходит (cos).
-			if (this.crossfade > 0 && k > 0 && from < start + this.crossfade) Object.assign(piece, { fade: 'in', theta0: (from - start) / this.crossfade, dTheta: 1 / this.crossfade });
-			out.push(piece);
-			if (this.crossfade > 0 && k + 1 < this.tracks.length) {
-				const nextStart = this.starts[k + 1];
-				const f = Math.max(nextStart, localFrom);
-				const t2 = Math.min(nextStart + this.crossfade, localFrom + count, end);
-				if (t2 > f) out.push({ file: track, from: f - start, outFrom: f - localFrom, count: t2 - f, fade: 'out', theta0: (f - nextStart) / this.crossfade, dTheta: 1 / this.crossfade, gain: this.gains[track] ?? 1 });
-			}
+			const piece = (f: number, t: number, fade: MusicPiece['fade']): MusicPiece => {
+				const len = fade === 'out' ? outLen : fade === 'in' ? inLen : 0;
+				return { file: track, from: f - start, outFrom: f - localFrom, count: t - f, fade, theta0: len ? (f - (fade === 'out' ? nextStart : start)) / len : 0, dTheta: len ? 1 / len : 0, gain };
+			};
+			// До окна выхода — трек как есть (первые `inLen` сэмплов — вход); окно выхода — только выход: перекрытие
+			// смешивается один раз.
+			const outAt = outLen > 0 ? nextStart : Infinity;
+			const before = Math.min(to, outAt);
+			if (from < before) out.push(piece(from, before, inLen > 0 && from < start + inLen ? 'in' : null));
+			if (to > outAt) out.push(piece(Math.max(from, outAt), to, 'out'));
 		}
 		return out;
 	}

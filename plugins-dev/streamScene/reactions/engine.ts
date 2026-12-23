@@ -11,7 +11,8 @@
 //   - пауза правила — от последнего срабатывания; общая пауза — после не срочного правила с баннером, звуком или
 //     эффектом прочие такие же ждут, срочные идут сразу; разогрев — первые `warmupSec` правила `once` не срабатывают
 //     (фронты запоминаются, события — consumed), `while` считаются сразу;
-//   - приоритет — больше раньше, при равенстве — порядок в списке (так и идут `fired`);
+//   - приоритет — больше раньше, при равенстве — порядок в списке (так и идут `fired`); общая пауза проверяется в том же
+//     порядке: из одновременных обычных правил с баннером / звуком / эффектом срабатывает старшее по приоритету;
 //   - источник `!ready` (мало свечей, рынок закрыт) — условия по нему не проверяются; встроенные сигналы сцены
 //     (`liveSec`, `quietSec`, `clockMin`, `weekday`) — всегда;
 //   - правило с `block` (вложенная сцена, add-scene-composition) проверяется, только когда блок показан.
@@ -50,7 +51,7 @@ export type EngineState = {
 };
 
 /** Срабатывание на такте: действия с данными события (для подстановок). */
-export type Fired = { ruleId: string; index: number; t: number; mode: 'once' | 'while'; urgent: boolean; priority: number; count: number; source: string | null; eventId: string | null; data?: Data; actions: SceneActionV1[] };
+export type Fired = { ruleId: string; index: number; t: number; mode: 'once' | 'while'; urgent: boolean; priority: number; count: number; source: string | null; eventId: string | null; data?: Data; actions: SceneActionV1[]; showcase?: boolean };
 
 /** Активное правило `while` на такте: длительные действия держатся, пока правило в списке. */
 export type ActiveRule = Fired & { since: number };
@@ -205,9 +206,15 @@ function evaluate(ref: Ref & { cond: SceneConditionV1 }, key: string, rs: RuleSt
 
 /**
  * Шаг исполнителя на такте. Возвращает новое состояние (вход не меняется), срабатывания — по приоритету (больше
- * раньше, при равенстве — по списку) — и активные правила `while`.
+ * раньше, при равенстве — по списку) — и активные правила `while`; `fresh` — новые события такта по слоям (их видят
+ * не только правила: «удивлённое возвращение» персонажа, Д8 правило 9).
+ *
+ * Два прохода (ревизия 2026-12-23, Д3 «Приоритет»): сначала каждое правило решает по своим условиям, разогреву и своей
+ * паузе, хочет ли сработать; затем желающие — по приоритету (больше раньше), при равенстве — по списку, каждое событие
+ * правила — по порядку — проходят общую паузу и срабатывают. Так из двух одновременных обычных правил с баннером,
+ * звуком или эффектом срабатывает правило с большим приоритетом, а не стоящее выше в списке.
  */
-export function stepReactions(input: StepInput): { state: EngineState; fired: Fired[]; active: ActiveRule[] } {
+export function stepReactions(input: StepInput): { state: EngineState; fired: Fired[]; active: ActiveRule[]; fresh: Record<string, LayerSignalEvent[]> } {
 	const { reactions } = input;
 	const t = num(input.t) ? input.t : 0;
 	const rules = reactions.rules;
@@ -236,6 +243,8 @@ export function stepReactions(input: StepInput): { state: EngineState; fired: Fi
 	const shown: ReadonlySet<string> = input.shownBlocks ? new Set(input.shownBlocks) : new Set();
 	const fired: Fired[] = [];
 	const active: ActiveRule[] = [];
+	/** Желающие сработать на такте (первый проход): правило, его место, данные события, начало ли это `while`. */
+	const wanted: { rule: SceneRuleV1; index: number; priority: number; cooldown: number; source: string | null; eventId: string | null; data: Data | undefined; starts: boolean }[] = [];
 	/** Один шаг правила: новую память возвращает, входную память не меняет. */
 	const stepRule = (rule: SceneRuleV1, index: number): RuleState => {
 		const block = ruleBlock(rule);
@@ -258,15 +267,10 @@ export function stepReactions(input: StepInput): { state: EngineState; fired: Fi
 			}
 			ok = ok && e.holds;
 		}
-		const fire = (data: Data | undefined): boolean => {
-			if (warm && rule.mode === 'once') return false;
-			if (rs.lastFiredAt !== null && t - rs.lastFiredAt < cooldown - EPS) return false;
-			if (!rule.urgent && globalCd > 0 && loud(rule) && state.lastLoudAt !== null && t - state.lastLoudAt < globalCd - EPS) return false;
-			rs = { ...rs, lastFiredAt: t, count: rs.count + 1 };
-			if (!rule.urgent && loud(rule)) state.lastLoudAt = t;
-			if (withBanner(rule)) state.lastBannerAt = t;
-			fired.push({ ruleId: rule.id, index, t, mode: rule.mode, urgent: rule.urgent === true, priority: num(rule.priority) ? rule.priority : 0, count: rs.count, source, eventId, data: data ? { ...data } : undefined, actions: rule.actions });
-			return true;
+		// Хочет сработать: разогрев — здесь; своя пауза и общая — во втором проходе, по приоритету.
+		const fire = (data: Data | undefined, starts = false): void => {
+			if (warm && rule.mode === 'once') return;
+			wanted.push({ rule, index, priority: num(rule.priority) ? rule.priority : 0, cooldown, source, eventId, data, starts });
 		};
 		// Выдержка: с какого такта условие верно подряд; верно уже `holdSec` — можно срабатывать.
 		const held = (holds: boolean): boolean => {
@@ -296,17 +300,15 @@ export function stepReactions(input: StepInput): { state: EngineState; fired: Fi
 			}
 			return rs;
 		}
-		// `while`: активно, пока условие верно (с выдержкой); событие — верно один такт.
+		// `while`: активно, пока условие верно (с выдержкой); событие — верно один такт. Вход — срабатывание (второй
+		// проход): не прошло паузы — правило не активно и попробует войти на следующем такте.
 		const event = isEvent(rule.when.cond);
 		const readyAfterHold = event || held(ok);
 		const want = ok && readyAfterHold;
 		const wasActive = rs.activeSince !== null;
 		if (want && !wasActive) {
-			const before = fired.length;
-			fire(when.events.length ? when.events[when.events.length - 1].data : undefined);
-			rs = { ...rs, activeSince: fired.length > before ? t : null };
-			if (fired.length > before) active.push({ ...fired[fired.length - 1], since: t });
-			return rs;
+			fire(when.events.length ? when.events[when.events.length - 1].data : undefined, true);
+			return { ...rs, activeSince: null };
 		}
 		if (!want && wasActive) rs = { ...rs, activeSince: null };
 		else if (want && wasActive) active.push({ ruleId: rule.id, index, t, mode: 'while', urgent: rule.urgent === true, priority: num(rule.priority) ? rule.priority : 0, count: rs.count, source, eventId, data: undefined, actions: rule.actions, since: rs.activeSince ?? t });
@@ -315,10 +317,26 @@ export function stepReactions(input: StepInput): { state: EngineState; fired: Fi
 	rules.forEach((rule, index) => {
 		state.rules[rule.id] = stepRule(rule, index);
 	});
+	// Второй проход: по приоритету (больше раньше), при равенстве — по списку, события правила — по порядку (сортировка
+	// устойчивая). Своя пауза — от срабатывания этого же такта тоже (два события подряд при паузе — одно срабатывание).
+	wanted.sort((a, b) => b.priority - a.priority || a.index - b.index);
+	for (const w of wanted) {
+		const { rule } = w;
+		const rs = state.rules[rule.id];
+		if (rs.lastFiredAt !== null && t - rs.lastFiredAt < w.cooldown - EPS) continue;
+		if (!rule.urgent && globalCd > 0 && loud(rule) && state.lastLoudAt !== null && t - state.lastLoudAt < globalCd - EPS) continue;
+		const next: RuleState = { ...rs, lastFiredAt: t, count: rs.count + 1, ...(w.starts ? { activeSince: t } : {}) };
+		state.rules[rule.id] = next;
+		if (!rule.urgent && loud(rule)) state.lastLoudAt = t;
+		if (withBanner(rule)) state.lastBannerAt = t;
+		const f: Fired = { ruleId: rule.id, index: w.index, t, mode: rule.mode, urgent: rule.urgent === true, priority: w.priority, count: next.count, source: w.source, eventId: w.eventId, data: w.data ? { ...w.data } : undefined, actions: rule.actions };
+		fired.push(f);
+		if (w.starts) active.push({ ...f, since: t });
+	}
 	state.rules = { ...state.rules };
 	fired.sort((a, b) => b.priority - a.priority || a.index - b.index);
 	active.sort((a, b) => b.priority - a.priority || a.index - b.index);
-	return { state, fired, active };
+	return { state, fired, active, fresh: freshEvents };
 }
 
 /** Ключ длительного действия: вид + цель (слой, элемент). */

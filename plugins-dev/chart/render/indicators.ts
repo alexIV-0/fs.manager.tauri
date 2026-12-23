@@ -19,8 +19,23 @@ import type { Layout, Rect } from './layout';
 /** Янтарный образца — им янтареет тоннель при «сжатии». */
 export const SQUEEZE_COLOR = '#FFC24B';
 
-/** Пульс сжатия 0…1 (нет сжатия или часов — 0): кромки и заливка ярче; фаза 5 Гц, как у образца. Один расчёт для плоского вида и 3D. */
-export const squeezePulse = (ind: Pick<IndicatorFrame, 'squeeze' | 'clock'>): number => (ind.squeeze && ind.clock !== null && Number.isFinite(ind.clock) ? 0.5 + 0.5 * Math.sin(ind.clock * 5) : 0);
+/** Сколько секунд после начала сжатия пульсирует полоса (решение владельца 2026-12-23; в образце — всё сжатие, а оно длится часами). */
+export const SQUEEZE_PULSE_SEC = 12;
+
+/**
+ * Пульс сжатия 0…1: кромки и заливка ярче — только первые `SQUEEZE_PULSE_SEC` секунд после начала сжатия, дальше
+ * полоса просто янтарная до его конца. Нарастание первые 0,3 с и спад последние 1,5 с — без скачка кромок на входе и
+ * выходе; период тот же, что у образца (5 рад/с). Нет сжатия, часов или времени его начала (`squeezeAt`) — 0.
+ * Один расчёт для плоского вида и 3D.
+ */
+export const squeezePulse = (ind: Pick<IndicatorFrame, 'squeeze' | 'clock' | 'squeezeAt'>): number => {
+	const at = ind.squeezeAt ?? null;
+	if (!ind.squeeze || ind.clock === null || at === null || !Number.isFinite(ind.clock) || !Number.isFinite(at)) return 0;
+	const t = ind.clock - at;
+	if (!(t >= 0) || t >= SQUEEZE_PULSE_SEC) return 0;
+	const ramp = Math.min(1, t / 0.3, (SQUEEZE_PULSE_SEC - t) / 1.5);
+	return ramp * (0.5 - 0.5 * Math.cos(t * 5));
+};
 
 /** Цвет полосы: при «сжатии» янтареет (0,85 к янтарному образца); цвет стиля не разбирается — как есть. */
 export const bandColorOf = (s: Pick<ChartStyle, 'bbColor'>, squeeze: boolean): string => (squeeze ? mixColor(s.bbColor, SQUEEZE_COLOR, 0.85) : null) ?? s.bbColor;
@@ -35,10 +50,12 @@ export type IndicatorFrame = {
 	slow: readonly Maybe[];
 	upper: readonly Maybe[];
 	lower: readonly Maybe[];
-	/** Сжатие: кромки и заливка янтареют и пульсируют. */
+	/** Сжатие: кромки и заливка янтареют; пульсируют — только в начале (см. `squeezePulse`). */
 	squeeze: boolean;
 	/** Часы пульса, секунды: ролик — `t`, живой — `frame.now`; `null` — без пульса. */
 	clock: number | null;
+	/** Начало сжатия в часах пульса, секунды; `null` — неизвестно (сжатие было с первого кадра), без пульса. */
+	squeezeAt?: number | null;
 };
 
 /** Цвет с прозрачностью; не разбирается (именованный цвет) — запасной серый той же прозрачности. */

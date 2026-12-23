@@ -210,6 +210,10 @@ export default async function reactionsCase(t) {
 		const warmWhile = run(reactionsOf([rule('calm', on('weather', { op: 'state', equals: 'calm' }), [], { mode: 'while' })], { warmupSec: 8 }), [{ t: 1, g: sig({ states: { weather: 'calm' } }) }]);
 		const warmFront = run(reactionsOf([rule('hot', on('rsi', { op: 'gt', value: 70 }))], { warmupSec: 8 }), [{ t: 2, g: sig({ values: { rsi: 75 } }) }, { t: 9, g: sig({ values: { rsi: 75 } }) }, { t: 10, g: sig({ values: { rsi: 60 } }) }, { t: 11, g: sig({ values: { rsi: 75 } }) }]);
 		expectEqual(`${where}: (a) разогрев: событие на 3-й секунде не объявляется (и не копится), на 9-й — срабатывает; while считается сразу; фронт числа в разогреве запоминается — после разогрева без повтора, новая смена — срабатывает`, [fires(warm), fires(warmWhile), warmWhile.active.length, fires(warmFront)], [[[9, 'hi', null]], [[1, 'calm', null]], 1, [[11, 'hot', null]]]);
+		// Повтор баннера A — осознанное поведение: срабатывание с баннером обнуляет quietSec, условие становится ложным,
+		// а через следующие 6 с новый фронт once срабатывает снова (Д3), если cooldown это допускает.
+		const bannerRepeat = run(reactionsOf([rule('banner', { scene: 'quietSec', cond: { op: 'gte', value: 6 } })], { warmupSec: 2 }), Array.from({ length: 19 }, (_, t) => ({ t })));
+		expectEqual(`${where}: (a) баннер по quietSec ≥ 6 повторяется по замыслу: 6, 12, 18 с — каждый показ обнуляет тишину и даёт новый фронт once`, fires(bannerRepeat), [[6, 'banner', null], [12, 'banner', null], [18, 'banner', null]]);
 	}
 
 	// ── (a) остальные правила Д3 ───────────────────────────────────────────────────────────────────

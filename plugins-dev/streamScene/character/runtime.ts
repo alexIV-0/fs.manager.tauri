@@ -12,7 +12,7 @@ import { readBox } from '../props';
 import { characterPlayerOf, readCharacterProps } from '../reactions/parse';
 import { RATE, gainOfDb, mixInto } from '../audio';
 import { seedOf, seededRandom } from '../random';
-import { Runtime, newSurface, type Frame, type Surface } from '../runtime';
+import { Runtime, newSurface, type Frame, type SceneLayer, type Surface } from '../runtime';
 import { followVideo, seekExact, waitMedia } from '../video';
 import { initialState, stepPlayer, type Clip, type Playing, type PlayerState, type Reaction } from './player';
 
@@ -24,8 +24,8 @@ const PROBE_PARALLEL = 4;
 type Slot = { el: HTMLVideoElement; state: string | null; index: number | null };
 
 export class CharacterRuntime extends Runtime {
-	/** Свойства слоя (после `load`). */
-	readonly props: SceneCharacterPropsV2 = { card: { cardId: '' }, states: [], base: 'idle', volume: 1, feather: { top: 0, bottom: 0.22 } };
+	/** Свойства слоя (после `load`; `apply` без смены карточки и состояний — новые, `retarget`). */
+	props: SceneCharacterPropsV2 = { card: { cardId: '' }, states: [], base: 'idle', volume: 1, feather: { top: 0, bottom: 0.22 } };
 	private settings!: SceneCharacterPlayerSettings;
 	private items: Record<string, SceneMediaItem[]> = {};
 	private sources: Record<string, (SceneAudioSource | null)[]> = {};
@@ -97,12 +97,35 @@ export class CharacterRuntime extends Runtime {
 			slot.el.load();
 		}
 		this.durations = durations;
-		const camera = new Set(this.props.cameraClips ?? []);
-		this.clips = {};
-		for (const state of states) {
-			this.clips[state] = this.items[state].map((item, index) => ({ index, duration: durations[state][index], camera: camera.has(item.name ?? item.url) })).filter((c) => c.duration > 0);
-		}
+		this.clips = this.clipsOf(states);
 		if (this.core.host.audioSink) await this.loadAudio();
+	}
+
+	/** Клипы по состояниям: длительности из пула, «смотрит в камеру» — по `cameraClips` слоя; непрочитанные — прочь. */
+	private clipsOf(states: readonly string[]): Record<string, Clip[]> {
+		const camera = new Set(this.props.cameraClips ?? []);
+		const out: Record<string, Clip[]> = {};
+		for (const state of states) {
+			const items = this.items[state] ?? [];
+			out[state] = items.map((item, index) => ({ index, duration: this.durations[state]?.[index] ?? 0, camera: camera.has(item.name ?? item.url) })).filter((c) => c.duration > 0);
+		}
+		return out;
+	}
+
+	/**
+	 * `apply` без смены карточки и состояний (их смена — пересоздание слоя, `diff.ts`; ревизия 2026-12-23): новые свойства
+	 * и настройки плеера — со следующего такта, без перезапуска: текущий клип играет дальше, память плеера (что играло,
+	 * паузы, перерыв) держится. Базовое состояние, громкость, растушёвка, «смотрит в камеру», настройки плеера — новые.
+	 */
+	async retarget(next: SceneLayer): Promise<() => void> {
+		const parsed = readCharacterProps(next.props);
+		return () => {
+			this.layer = next;
+			if (!parsed.ok) return;
+			this.props = parsed.value;
+			this.settings = characterPlayerOf(parsed.value);
+			if (Object.keys(this.clips).length) this.clips = this.clipsOf(Object.keys(this.clips));
+		};
 	}
 
 	async loadAudio(): Promise<void> {
@@ -131,7 +154,7 @@ export class CharacterRuntime extends Runtime {
 			clips: this.clips,
 			base: this.core.characterBase(this.layer.id) ?? this.props.base,
 			reactions: this.reactions,
-			surprise: this.core.takeCharacterSurprise(),
+			surprise: this.core.takeCharacterSurprise(this.layer.id),
 			marketOpen: this.core.ruleSourceOpen(),
 			settings: this.settings,
 		};
@@ -150,26 +173,38 @@ export class CharacterRuntime extends Runtime {
 		}
 	}
 
-	/** Клип со звуком играет, слой виден, громкость > 0. */
+	/** Клип со звуком играет, слой виден (с наложениями реакций), громкость > 0. */
 	audible(): boolean {
 		const cur = this.playing;
-		return !!(cur && this.layer.visible && this.props.volume > 0 && this.audioState === 'ready' && this.sources[cur.state]?.[cur.index] && this.items[cur.state]?.[cur.index]?.media?.hasAudio !== false);
+		return !!(cur && this.core.layerVisible(this.layer) && this.props.volume > 0 && this.audioState === 'ready' && this.sources[cur.state]?.[cur.index] && this.items[cur.state]?.[cur.index]?.media?.hasAudio !== false);
 	}
 
-	/** Звук клипа кадра: источник поля с начала клипа × громкость × выравнивание. */
+	/**
+	 * Звук клипа кадра: источник поля с начала клипа × громкость × выравнивание. Блок, начатый раньше клипа, — тишина до
+	 * начала клипа, дальше — файл с нулевого сэмпла (ревизия 2026-12-23: прежде такой блок пропадал целиком, и начало
+	 * клипа не звучало никогда).
+	 */
 	async mixAudio(from: number, count: number): Promise<Float32Array | null> {
 		const cur = this.playing;
 		if (!cur || !this.audible()) return null;
 		const src = this.sources[cur.state][cur.index] as SceneAudioSource;
 		const start = Math.round(cur.startedAt * RATE);
 		const localFrom = from - start;
-		if (localFrom < 0 || localFrom >= src.length) return null;
-		const n = Math.min(count, src.length - localFrom);
-		const block = await src.read(localFrom, n);
+		if (localFrom >= src.length || localFrom + count <= 0) return null;
+		const lead = Math.max(0, -localFrom);
+		const n = Math.min(count - lead, src.length - Math.max(0, localFrom));
+		if (n <= 0) return null;
+		const block = await src.read(Math.max(0, localFrom), n);
 		const out = new Float32Array(count * 2);
 		const gain = this.props.volume * gainOfDb(this.items[cur.state][cur.index]?.media?.gainDb);
-		mixInto(out, block, gain, 0);
+		mixInto(out, block, gain, lead);
 		return out;
+	}
+
+	/** Слой не рисуется (скрыт полем или правилом): клип на паузе, музыка за персонажа не приглушается. */
+	idle(): void {
+		this.current?.el.pause();
+		this.core.setCharacterAudible(this.layer.id, false);
 	}
 
 	/**

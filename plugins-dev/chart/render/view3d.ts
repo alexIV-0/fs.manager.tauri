@@ -92,11 +92,19 @@ export type PriceLabel = { x: number; y: number; value: number };
 const font = (family: string, px: number, weight: string) => `${weight} ${Math.round(px * 10) / 10}px "${family}", monospace`;
 
 /**
- * Подписи цен у правого края линий (как `.ax` образца): слева по точке, по середине высоты; у
- * верхнего и нижнего края кадра (выше 20 %, ниже 90 %) не рисуются — там плашки. Возвращает рамку
- * нарисованного (нет — null).
+ * Столбец шкалы цен в 3D (решение владельца 2026-12-23: «шкала вплотную к цене»): подписи стоят одним столбцом
+ * сразу за ярлыком последней цены, на его глубине — по высоте совпадают со свечами (прежде столбец был у правого
+ * края линий, правее и ниже ярлыка из-за перспективы). `x` — левый край столбца (px кадра); `skip` — рамка ярлыка:
+ * подпись, попавшая под него по высоте, не рисуется (цену показывает сам ярлык).
  */
-export function drawPriceLabels(ctx: LayerContext2D, s: ChartStyle, labels: readonly PriceLabel[], decimals: number, u: number, h: number): Rect | null {
+export type PriceScaleColumn = { x: number; skip?: Rect | null };
+
+/**
+ * Подписи цен одним столбцом (как `.ax` образца): слева по `column.x`, по середине высоты; без столбца — слева
+ * по точке каждой подписи (`x` кадра линий). У верхнего и нижнего края кадра (выше 20 %, ниже 90 %) не рисуются —
+ * там плашки. Возвращает рамку нарисованного (нет — null).
+ */
+export function drawPriceLabels(ctx: LayerContext2D, s: ChartStyle, labels: readonly PriceLabel[], decimals: number, u: number, h: number, column?: PriceScaleColumn): Rect | null {
 	if (!s.showPriceScale || !labels.length) return null;
 	const px = s.scaleSize * u;
 	ctx.font = font(s.scaleFont, px, '500');
@@ -108,16 +116,39 @@ export function drawPriceLabels(ctx: LayerContext2D, s: ChartStyle, labels: read
 	let x1 = -Infinity;
 	let y1 = -Infinity;
 	for (const l of labels) {
-		if (!(l.y > h * 0.2 && l.y < h * 0.9) || !Number.isFinite(l.x)) continue;
+		if (!(l.y > h * 0.2 && l.y < h * 0.9)) continue;
+		const x = column ? column.x : l.x;
+		if (!Number.isFinite(x)) continue;
+		const skip = column?.skip;
+		// Подпись под ярлыком цены (полосы высоты пересекаются) не рисуется: эту цену показывает ярлык.
+		if (skip && l.y + px * 0.7 > skip.y && l.y - px * 0.7 < skip.y + skip.h) continue;
 		const text = formatNumber(l.value, decimals, s.lang);
 		const tw = ctx.measureText(text).width;
-		ctx.fillText(text, l.x, l.y);
-		x0 = Math.min(x0, l.x);
-		x1 = Math.max(x1, l.x + tw);
+		ctx.fillText(text, x, l.y);
+		x0 = Math.min(x0, x);
+		x1 = Math.max(x1, x + tw);
 		y0 = Math.min(y0, l.y - px * 0.7);
 		y1 = Math.max(y1, l.y + px * 0.7);
 	}
 	return x1 > x0 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
+}
+
+/** Зазор между ярлыком цены и столбцом шкалы и поле от шкалы до правого края кадра — в пикселях кегля шкалы (14 → 8 и 24). */
+export const SCALE_GAP = 8 / 14;
+export const SCALE_MARGIN = 24 / 14;
+
+/**
+ * Ширина столбца шкалы от точки ярлыка до правого края кадра, px: сам ярлык (если есть), зазор, самая широкая
+ * подпись и поле. Так камера «держит в кадре» (world.camera.keepInFrame: `priceScale`) ярлык со шкалой целиком,
+ * а живая свеча стоит ближе к правому краю. Без шкалы цен — только ярлык и поле.
+ */
+export function scaleColumnWidth(ctx: LayerContext2D, s: ChartStyle, grid: readonly number[], decimals: number, tagWidth: number, u: number): number {
+	const px = s.scaleSize * u;
+	if (!s.showPriceScale) return tagWidth + SCALE_MARGIN * px;
+	ctx.font = font(s.scaleFont, px, '500');
+	let widest = 0;
+	for (const value of grid) widest = Math.max(widest, ctx.measureText(formatNumber(value, decimals, s.lang)).width);
+	return tagWidth + SCALE_GAP * px + widest + SCALE_MARGIN * px;
 }
 
 /** «m:ss» до закрытия свечи. */
@@ -144,6 +175,22 @@ function roundRect(ctx: LayerContext2D, x: number, y: number, w: number, h: numb
 	ctx.closePath();
 }
 
+/** Размер ярлыка цены, px кадра: цена крупно, под ней — отсчёт до закрытия свечи (если есть). Рисует ярлык `drawPriceTag`. */
+export function priceTagSize(ctx: LayerContext2D, s: ChartStyle, price: number, decimals: number, remain: string | null, u: number): { w: number; h: number } {
+	const px = s.scaleSize * u * (22 / 14);
+	const small = px * 0.6;
+	const padX = px * (13 / 22);
+	const padY = px * (7 / 22);
+	ctx.font = font(s.scaleFont, px, '700');
+	const tw = ctx.measureText(formatNumber(price, decimals, s.lang)).width;
+	let sw = 0;
+	if (remain) {
+		ctx.font = font(s.scaleFont, small, '500');
+		sw = ctx.measureText(remain).width;
+	}
+	return { w: Math.max(tw, sw) + padX * 2, h: padY * 2 + px * 1.05 + (remain ? small * 1.2 + u : 0) };
+}
+
 /**
  * Ярлык цены у живой свечи (как `.tag` образца): цена крупно, под ней — отсчёт до закрытия свечи,
  * плашка цветом свечи со свечением. Слева по точке, по середине высоты. Возвращает рамку.
@@ -159,20 +206,14 @@ export function drawPriceTag(
 	u: number,
 ): Rect | null {
 	if (!s.showLastPrice || !Number.isFinite(at.x) || !Number.isFinite(at.y)) return null;
+	const size = priceTagSize(ctx, s, price, decimals, remain, u);
 	const px = s.scaleSize * u * (22 / 14);
 	const small = px * 0.6;
 	const padX = px * (13 / 22);
 	const padY = px * (7 / 22);
 	const text = formatNumber(price, decimals, s.lang);
-	ctx.font = font(s.scaleFont, px, '700');
-	const tw = ctx.measureText(text).width;
-	let sw = 0;
-	if (remain) {
-		ctx.font = font(s.scaleFont, small, '500');
-		sw = ctx.measureText(remain).width;
-	}
-	const w = Math.max(tw, sw) + padX * 2;
-	const hh = padY * 2 + px * 1.05 + (remain ? small * 1.2 + u : 0);
+	const w = size.w;
+	const hh = size.h;
 	const x = at.x;
 	const y = at.y - hh / 2;
 	ctx.save();

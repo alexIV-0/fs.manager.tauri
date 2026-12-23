@@ -48,6 +48,8 @@ export type PlayerState = {
 	/** Базовое состояние (разрешённое по цепочке) и с какого такта — поздняя скука (правило 6). */
 	baseState: string | null;
 	baseSince: number;
+	/** Нужно показать первый клип новой базы (после допустимого обрыва или конца текущего); дальше действует `mix`. */
+	baseEntry: boolean;
 	/** Сколько случайных чисел взято — зерно слоя + номер решения. */
 	decisions: number;
 };
@@ -88,10 +90,14 @@ function decisionDue(st: PlayerState, cur: Playing, s: SceneCharacterPlayerSetti
 	return rareDue || t + s.cutBeforeEndSec >= st.nextAwayAt - EPS;
 }
 
-/** Можно ли реакцией `r` оборвать текущий клип (правило 3). */
+/**
+ * Можно ли реакцией `r` оборвать текущий клип (правило 3). Обычная реакция обрывает только спокойный клип (`calm`),
+ * отыгравший `minPlayedSec` (ревизия 2026-12-23: прежде — любой не-реакционный, и редкий, и напряжённый); прочие — ждут
+ * в слоте. Срочные и «вход» — как раньше.
+ */
 export function canInterrupt(cur: Playing, r: Reaction, t: number, s: SceneCharacterPlayerSettings): boolean {
 	const age = t - cur.startedAt;
-	if (!cur.reaction) return r.urgent || s.cutsAllButReactions.includes(r.state) || age >= s.minPlayedSec - EPS;
+	if (!cur.reaction) return r.urgent || s.cutsAllButReactions.includes(r.state) || (s.calm.includes(cur.state) && age >= s.minPlayedSec - EPS);
 	if (r.state === cur.state && s.noSelfInterrupt.includes(cur.state)) return false;
 	if (r.urgent) {
 		const after = s.interruptAfter[r.state];
@@ -128,6 +134,7 @@ export const initialState = (t: number, s: SceneCharacterPlayerSettings, base: s
 	nextAwayAt: t + s.away.everyMin * 60,
 	baseState: base,
 	baseSince: t,
+	baseEntry: false,
 	decisions: 0,
 });
 
@@ -164,11 +171,14 @@ export function stepPlayer(prev: PlayerState | null, input: PlayerInput, t: numb
 		const clip = pickClip(at, clips[at], st.lastClip[at] ?? null, st, t, s, draw);
 		return clip ? start(at, clip.index, reaction, sec) : false;
 	};
-	// Базовое состояние сменилось (правило `while` / `base` слоя) — спокойный клип обрывается, реакция доигрывает.
+	// Базовое состояние сменилось (правило `while` / `base` слоя): новую базу нужно показать хотя бы одним клипом.
+	// Уже играющий клип этой базы продолжается; реакция доигрывает. Заряженный клип прошлой базы отменяется.
 	const baseChanged = prev !== null && baseResolved !== prev.baseState;
 	if (baseChanged) {
 		st.baseState = baseResolved;
 		st.baseSince = t;
+		st.baseEntry = baseResolved !== null && (!st.current || st.current.reaction || st.current.state !== baseResolved);
+		if (st.next && st.next.state !== baseResolved) st.next = null;
 	}
 	// За перерыв было крупное событие — возвращается «удивлённым».
 	if (st.away && input.surprise) st.away = { ...st.away, surprised: true };
@@ -177,9 +187,11 @@ export function stepPlayer(prev: PlayerState | null, input: PlayerInput, t: numb
 		const cur = st.current;
 		const over = t >= cur.startedAt + cur.duration - EPS || (cur.until !== null && t >= cur.until - EPS);
 		if (over) st.current = null;
-		else if (!cur.reaction && st.next && !st.pending && t >= cur.startedAt + cur.duration - s.cutBeforeEndSec - EPS && !decisionDue(st, cur, s, t)) start(st.next.state, st.next.index, false);
+		else if (!cur.reaction && st.next && !st.pending && !st.baseEntry && t >= cur.startedAt + cur.duration - s.cutBeforeEndSec - EPS && !decisionDue(st, cur, s, t)) start(st.next.state, st.next.index, false);
 	}
-	if (baseChanged && st.current && !st.current.reaction && !st.away) st.current = null;
+	// Как обычную реакцию (Д8, правило 3), новую базу включаем поверх спокойного клипа только после `minPlayedSec`;
+	// раньше — в его конце. Неспокойный клип и реакцию смена базы не обрывает.
+	if (baseChanged && st.baseEntry && st.current && !st.current.reaction && !st.away && s.calm.includes(st.current.state) && t - st.current.startedAt >= s.minPlayedSec - EPS) st.current = null;
 	// Новые реакции: сразу, если можно оборвать, иначе — в слот ожидания. Перерыв — реакций нет (персонажа нет на месте).
 	for (const r of input.reactions) {
 		if (st.away) continue;
@@ -211,20 +223,24 @@ export function stepPlayer(prev: PlayerState | null, input: PlayerInput, t: numb
 		if (!st.current && !st.away) {
 			let state = baseResolved;
 			if (state !== null) {
-				const mix = s.mix[state];
-				if (mix) state = draw() < (t - st.baseSince >= mix.lateSec - EPS ? mix.lateChance : mix.chance) ? state : mix.otherwise;
-				const rare = s.rare.find((r) => r.from === state);
-				if (rare && t - (st.rareAt[rare.from] ?? -Infinity) >= rare.gapSec - EPS && draw() < rare.chance) {
-					st.rareAt[rare.from] = t;
-					startState(rare.state, false);
+				// Первый клип новой базы обязателен: иначе `mix` мог сразу вернуть прежнее состояние и визуально
+				// перезапустить его клип. Со следующих клипов снова действуют скука, редкие и перерыв.
+				if (!st.baseEntry) {
+					const mix = s.mix[state];
+					if (mix) state = draw() < (t - st.baseSince >= mix.lateSec - EPS ? mix.lateChance : mix.chance) ? state : mix.otherwise;
+					const rare = s.rare.find((r) => r.from === state);
+					if (rare && t - (st.rareAt[rare.from] ?? -Infinity) >= rare.gapSec - EPS && draw() < rare.chance) {
+						st.rareAt[rare.from] = t;
+						startState(rare.state, false);
+					}
+					// Перерыв: из `onlyWhen`, при открытом рынке, не во время реакции (здесь её и нет).
+					if (!st.current && t >= st.nextAwayAt - EPS && s.away.onlyWhen.includes(state) && input.marketOpen) {
+						st.away = { phase: 'out', from: t, surprised: false };
+						st.nextAwayAt = t + s.away.everyMin * 60 * (1 + s.away.jitter * (2 * draw() - 1));
+						startState(s.away.out, false);
+					}
 				}
-				// Перерыв: из `onlyWhen`, при открытом рынке, не во время реакции (здесь её и нет).
-				if (!st.current && t >= st.nextAwayAt - EPS && s.away.onlyWhen.includes(state) && input.marketOpen) {
-					st.away = { phase: 'out', from: t, surprised: false };
-					st.nextAwayAt = t + s.away.everyMin * 60 * (1 + s.away.jitter * (2 * draw() - 1));
-					startState(s.away.out, false);
-				}
-				if (!st.current && !st.away) startState(state, false);
+				if (!st.current && !st.away && startState(state, false)) st.baseEntry = false;
 			}
 		}
 	}
@@ -234,7 +250,7 @@ export function stepPlayer(prev: PlayerState | null, input: PlayerInput, t: numb
 	// Заряд — циклу клипов базового состояния (состояние со «смешением» — без заряда: решение в конце клипа). Если к концу
 	// клипа назрело другое решение (редкий клип, перерыв), заряженный клип не режет — клип кончается сам, решение внизу.
 	const cur0 = st.current;
-	const planned = !!cur0 && !cur0.reaction && cur0.state === baseResolved && !st.away && !st.next && cur0.duration > s.preArmSec && t >= cur0.startedAt + cur0.duration - s.preArmSec - EPS && !s.mix[cur0.state];
+	const planned = !!cur0 && !cur0.reaction && cur0.state === baseResolved && !st.away && !st.baseEntry && !st.next && cur0.duration > s.preArmSec && t >= cur0.startedAt + cur0.duration - s.preArmSec - EPS && !s.mix[cur0.state];
 	if (cur0 && planned) {
 		const clip = pickClip(cur0.state, clips[cur0.state], st.lastClip[cur0.state] ?? null, st, t, s, draw);
 		if (clip) st.next = { state: cur0.state, index: clip.index };
