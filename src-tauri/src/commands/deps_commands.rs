@@ -18,7 +18,8 @@ use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use tauri::{Emitter, Manager};
 
 use super::process_utils::HiddenConsole;
@@ -104,6 +105,18 @@ pub struct TtsModel {
     pub size_label: String,
     pub downloaded: bool,
     pub recommended: bool,
+    /// Модель из каталога загрузок, а не только найденная в папке.
+    pub known: bool,
+    /// Основная модель есть, но парного mmproj нет — пара неполная.
+    pub partial: bool,
+}
+
+/// Найденная в папке основная модель TTS и её mmproj (если он есть и непустой).
+#[derive(Debug, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TtsInstalledModel {
+    pub filename: String,
+    pub mmproj_filename: Option<String>,
 }
 
 #[derive(Debug, Serialize, specta::Type)]
@@ -112,6 +125,18 @@ pub struct TtsEngineStatus {
     pub installed: bool,
     pub version: Option<String>,
     pub path: Option<String>,
+}
+
+/// Снимок активной загрузки — те же поля, что у события `deps-progress`.
+#[derive(Debug, Clone, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DepsDownload {
+    pub id: String,
+    pub phase: String,
+    pub text: String,
+    pub downloaded: u64,
+    pub total: Option<u64>,
+    pub percent: f64,
 }
 
 // ==================== app_data пути ====================
@@ -298,17 +323,136 @@ fn emit_progress(
         Some(t) if t > 0 => (downloaded as f64 / t as f64 * 100.0).min(100.0),
         _ => 0.0,
     };
-    let _ = app.emit(
-        "deps-progress",
-        serde_json::json!({
-            "id": id,
-            "phase": phase,
-            "text": text,
-            "downloaded": downloaded,
-            "total": total,
-            "percent": percent,
-        }),
+    let snapshot = DepsDownload {
+        id: id.to_string(),
+        phase: phase.to_string(),
+        text: text.to_string(),
+        downloaded,
+        total,
+        percent,
+    };
+    if let Ok(mut reg) = download_registry().lock() {
+        if let Some(entry) = reg.active.get_mut(id) {
+            entry.snapshot = snapshot.clone();
+        }
+    }
+    let _ = app.emit("deps-progress", snapshot);
+}
+
+// ==================== Реестр активных загрузок ====================
+
+struct ActiveDownload {
+    snapshot: DepsDownload,
+    cancel: Arc<AtomicBool>,
+}
+
+struct DownloadRegistry {
+    active: HashMap<String, ActiveDownload>,
+}
+
+fn download_registry() -> &'static Mutex<DownloadRegistry> {
+    static REGISTRY: OnceLock<Mutex<DownloadRegistry>> = OnceLock::new();
+    REGISTRY.get_or_init(|| {
+        Mutex::new(DownloadRegistry {
+            active: HashMap::new(),
+        })
+    })
+}
+
+/// Страж активной загрузки: снимает запись при любом выходе из команды.
+struct DownloadGuard {
+    id: String,
+}
+
+impl Drop for DownloadGuard {
+    fn drop(&mut self) {
+        if let Ok(mut reg) = download_registry().lock() {
+            reg.active.remove(&self.id);
+        }
+    }
+}
+
+/// Начинает загрузку с данным `id`; пока она активна, второй запуск с тем же `id`
+/// отклоняется — иначе два потока писали бы в один `.part` и прогресс «скакал».
+fn begin_download(id: &str) -> Result<DownloadGuard, String> {
+    let mut reg = download_registry()
+        .lock()
+        .map_err(|_| "реестр загрузок недоступен".to_string())?;
+    if reg.active.contains_key(id) {
+        return Err(format!("Загрузка «{}» уже идёт", id));
+    }
+    reg.active.insert(
+        id.to_string(),
+        ActiveDownload {
+            snapshot: DepsDownload {
+                id: id.to_string(),
+                phase: "download".to_string(),
+                text: String::new(),
+                downloaded: 0,
+                total: None,
+                percent: 0.0,
+            },
+            cancel: Arc::new(AtomicBool::new(false)),
+        },
     );
+    Ok(DownloadGuard { id: id.to_string() })
+}
+
+fn cancel_flag(id: &str) -> Option<Arc<AtomicBool>> {
+    download_registry()
+        .lock()
+        .ok()?
+        .active
+        .get(id)
+        .map(|entry| entry.cancel.clone())
+}
+
+fn is_cancelled(id: &str) -> bool {
+    cancel_flag(id)
+        .map(|flag| flag.load(Ordering::Relaxed))
+        .unwrap_or(false)
+}
+
+const DOWNLOAD_CANCELLED: &str = "скачивание остановлено";
+
+fn is_download_cancelled(error: &str) -> bool {
+    error == DOWNLOAD_CANCELLED
+}
+
+/// Сообщает окну об остановке и возвращает текст ошибки для команды.
+fn cancelled_error(app: &tauri::AppHandle, id: &str) -> String {
+    emit_progress(app, id, "cancelled", "остановлено", 0, None);
+    DOWNLOAD_CANCELLED.to_string()
+}
+
+/// Активные загрузки — чтобы окно настроек восстановило прогресс после переоткрытия.
+#[tauri::command]
+#[specta::specta]
+pub fn deps_downloads_active() -> Vec<DepsDownload> {
+    download_registry()
+        .lock()
+        .map(|reg| {
+            let mut list: Vec<DepsDownload> = reg.active.values().map(|a| a.snapshot.clone()).collect();
+            list.sort_by(|a, b| a.id.cmp(&b.id));
+            list
+        })
+        .unwrap_or_default()
+}
+
+/// Останавливает активную загрузку по `id`; `false` — такой загрузки уже нет.
+#[tauri::command]
+#[specta::specta]
+pub fn deps_cancel_download(id: String) -> Result<bool, String> {
+    let reg = download_registry()
+        .lock()
+        .map_err(|_| "реестр загрузок недоступен".to_string())?;
+    match reg.active.get(&id) {
+        Some(entry) => {
+            entry.cancel.store(true, Ordering::Relaxed);
+            Ok(true)
+        }
+        None => Ok(false),
+    }
 }
 
 // ==================== Скачивание (reqwest streaming) ====================
@@ -339,6 +483,23 @@ async fn download_to(
     progress_id: &str,
     label: &str,
 ) -> Result<(), String> {
+    download_to_with_progress(app, url, dest, progress_id, label, 0, None).await
+}
+
+/// То же, что `download_to`, но с учётом уже скачанного `offset` и общего `total`
+/// (для пары файлов TTS: полоса идёт монотонно от модели к mmproj).
+async fn download_to_with_progress(
+    app: &tauri::AppHandle,
+    url: &str,
+    dest: &Path,
+    progress_id: &str,
+    label: &str,
+    offset: u64,
+    combined_total: Option<u64>,
+) -> Result<(), String> {
+    if is_cancelled(progress_id) {
+        return Err(cancelled_error(app, progress_id));
+    }
     let client = reqwest::Client::builder()
         .user_agent("fs-manager-tauri")
         .connect_timeout(std::time::Duration::from_secs(15))
@@ -355,9 +516,14 @@ async fn download_to(
         return Err(format!("HTTP {} downloading {}", res.status(), url));
     }
 
-    let total = res.content_length();
+    let file_total = res.content_length();
+    let total = combined_total.or(file_total);
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+
+    if is_cancelled(progress_id) {
+        return Err(cancelled_error(app, progress_id));
     }
 
     let mut part = dest.as_os_str().to_os_string();
@@ -368,7 +534,7 @@ async fn download_to(
     let mut downloaded: u64 = 0;
     let mut last = std::time::Instant::now();
     let mut first = true;
-    emit_progress(app, progress_id, "download", label, 0, total);
+    emit_progress(app, progress_id, "download", label, offset, total);
 
     let stream_result = async {
         while let Some(chunk) = res
@@ -376,12 +542,15 @@ async fn download_to(
             .await
             .map_err(|e| format!("download stream error: {}", e))?
         {
+            if is_cancelled(progress_id) {
+                return Err(DOWNLOAD_CANCELLED.to_string());
+            }
             file.write_all(&chunk).map_err(|e| e.to_string())?;
             downloaded += chunk.len() as u64;
             if first || last.elapsed().as_millis() >= 150 {
                 first = false;
                 last = std::time::Instant::now();
-                emit_progress(app, progress_id, "download", label, downloaded, total);
+                emit_progress(app, progress_id, "download", label, offset + downloaded, total);
             }
         }
         file.flush().map_err(|e| e.to_string())
@@ -390,12 +559,17 @@ async fn download_to(
 
     // Недокачанный `.part` не оставляем: иначе он копится в app_data и путает глаз.
     if let Err(e) = stream_result {
+        drop(file);
         let _ = std::fs::remove_file(&part);
+        if is_download_cancelled(&e) {
+            emit_progress(app, progress_id, "cancelled", "остановлено", offset + downloaded, total);
+        }
         return Err(e);
     }
 
-    if let Some(expected) = total {
+    if let Some(expected) = file_total {
         if downloaded != expected {
+            drop(file);
             let _ = std::fs::remove_file(&part);
             return Err(format!(
                 "загрузка неполная: получено {} из {} байт ({}). Повторите попытку.",
@@ -404,6 +578,7 @@ async fn download_to(
         }
     }
 
+    drop(file);
     std::fs::rename(&part, dest).map_err(|e| format!("не удалось завершить загрузку: {}", e))?;
 
     emit_progress(
@@ -411,8 +586,8 @@ async fn download_to(
         progress_id,
         "download",
         label,
-        downloaded,
-        total.or(Some(downloaded)),
+        offset + downloaded,
+        total.or(Some(offset + downloaded)),
     );
     Ok(())
 }
@@ -636,6 +811,7 @@ pub async fn deps_download_ffmpeg(app: tauri::AppHandle) -> Result<FfmpegInstall
         return Err(format!("нет источников ffmpeg для платформы {}", target));
     }
 
+    let _guard = begin_download("ffmpeg")?;
     let dest_dir = bin_dir(&app)?;
     let ffmpeg_dest = dest_dir.join(exe_name("ffmpeg"));
     let ffprobe_dest = dest_dir.join(exe_name("ffprobe"));
@@ -675,7 +851,9 @@ pub async fn deps_download_ffmpeg(app: tauri::AppHandle) -> Result<FfmpegInstall
         )
         .await
         {
-            emit_progress(&app, "ffmpeg", "error", &e, 0, None);
+            if is_download_cancelled(&e) {
+                return Err(e);
+            }
             continue;
         }
         let same = src.ffprobe_zip == src.ffmpeg_zip;
@@ -689,7 +867,9 @@ pub async fn deps_download_ffmpeg(app: tauri::AppHandle) -> Result<FfmpegInstall
             )
             .await
             {
-                emit_progress(&app, "ffmpeg", "error", &e, 0, None);
+                if is_download_cancelled(&e) {
+                    return Err(e);
+                }
                 continue;
             }
         }
@@ -736,17 +916,7 @@ pub async fn deps_download_ffmpeg(app: tauri::AppHandle) -> Result<FfmpegInstall
 
         let gate = match gate {
             Ok(g) => g,
-            Err(e) => {
-                emit_progress(
-                    &app,
-                    "ffmpeg",
-                    "error",
-                    &format!("{} ({})", e, src.name),
-                    0,
-                    None,
-                );
-                continue;
-            }
+            Err(_) => continue,
         };
 
         let result = FfmpegInstallResult {
@@ -826,7 +996,9 @@ pub async fn deps_download_ffmpeg(app: tauri::AppHandle) -> Result<FfmpegInstall
         );
         return Ok(r);
     }
-    Err("не удалось скачать ни один кандидат ffmpeg".into())
+    let msg = "не удалось скачать ни один кандидат ffmpeg".to_string();
+    emit_progress(&app, "ffmpeg", "error", &msg, 0, None);
+    Err(msg)
 }
 
 // ==================== Команды: whisper-модели ====================
@@ -881,8 +1053,9 @@ fn check_model_filename(filename: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        check_model_filename, count_tts_pairs, extract_binary_from_zip, human_size,
-        parse_capability_names, TTS_MODEL_SPECS,
+        begin_download, check_model_filename, check_tts_model_filename, count_tts_pairs,
+        deps_cancel_download, deps_downloads_active, extract_binary_from_zip, human_size,
+        is_cancelled, parse_capability_names, scan_tts_pairs, TTS_MODEL_SPECS,
     };
     use std::io::Write;
     use std::path::PathBuf;
@@ -907,7 +1080,24 @@ mod tests {
         w.finish().unwrap();
     }
 
-    /// Пара TTS считается только когда есть оба файла и оба непустые.
+    /// Реестр загрузок: дубль по тому же id отклоняется, отмена ставит флаг, страж снимает запись.
+    #[test]
+    fn повторная_загрузка_с_тем_же_id_отклоняется_а_отмена_ставит_флаг() {
+        let id = "test-download-guard";
+        let guard = begin_download(id).unwrap();
+        assert!(begin_download(id).is_err(), "второй запуск с тем же id — ошибка");
+        assert!(deps_cancel_download(id.to_string()).unwrap());
+        assert!(is_cancelled(id));
+        assert!(deps_downloads_active().iter().any(|d| d.id == id));
+        drop(guard);
+        assert!(!is_cancelled(id));
+        assert!(!deps_downloads_active().iter().any(|d| d.id == id));
+        let guard2 = begin_download(id).unwrap();
+        drop(guard2);
+        assert!(!deps_cancel_download(id.to_string()).unwrap());
+    }
+
+    /// Пара TTS считается только когда есть оба файла и оба непустые; `.part` не считается.
     #[test]
     fn пара_tts_считается_по_двум_непустым_файлам() {
         let dir = песочница("tts-pairs");
@@ -919,7 +1109,56 @@ mod tests {
         assert_eq!(count_tts_pairs(&dir), 0);
         std::fs::write(dir.join(spec.mmproj_filename), b"mmproj").unwrap();
         assert_eq!(count_tts_pairs(&dir), 1);
+        std::fs::write(dir.join(format!("{}.part", spec.mmproj_filename)), b"tail").unwrap();
+        assert_eq!(count_tts_pairs(&dir), 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Папка — источник правды: произвольные имена основных моделей и mmproj тоже пары.
+    #[test]
+    fn произвольные_имена_tts_считаются_парами() {
+        let dir = песочница("tts-custom");
+        std::fs::write(dir.join("my-voice-Q8_0.gguf"), b"main").unwrap();
+        std::fs::write(dir.join("mmproj-my-voice-Q8_0.gguf"), b"mm").unwrap();
+        assert_eq!(count_tts_pairs(&dir), 1);
+        let pairs = scan_tts_pairs(&dir);
+        assert_eq!(pairs.len(), 1);
+        assert_eq!(pairs[0].filename, "my-voice-Q8_0.gguf");
+        assert_eq!(
+            pairs[0].mmproj_filename.as_deref(),
+            Some("mmproj-my-voice-Q8_0.gguf")
+        );
+
+        // Один mmproj в папке подходит и модели с другим именем.
+        std::fs::write(dir.join("custom-speech.gguf"), b"main").unwrap();
+        assert_eq!(count_tts_pairs(&dir), 2);
+        // Второй основной модели с произвольным именем тоже достаётся единственный mmproj.
+        std::fs::write(dir.join("lonely-model-Q4_K_M.gguf"), b"main").unwrap();
+        assert_eq!(count_tts_pairs(&dir), 3);
+        // Появился второй mmproj — неоднозначные основные без пары больше не считаются.
+        std::fs::write(dir.join("mmproj-other-bf16.gguf"), b"mm").unwrap();
+        assert_eq!(count_tts_pairs(&dir), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn имя_модели_tts_не_пускает_traversal() {
+        assert!(check_tts_model_filename("my-model.gguf").is_ok());
+        assert!(check_tts_model_filename("mmproj-my-model.gguf").is_ok());
+        for плохое in [
+            "",
+            "../model.gguf",
+            "a/model.gguf",
+            "a\\model.gguf",
+            "model.bin",
+            "model.gguf.part",
+        ] {
+            assert!(
+                check_tts_model_filename(плохое).is_err(),
+                "пропущено: {}",
+                плохое
+            );
+        }
     }
 
     /// Раскладка архива — дело чужой стороны (martin-riedl отдаёт плоский, BtbN —
@@ -1061,6 +1300,7 @@ pub async fn deps_download_whisper_model(
     dir: Option<String>,
 ) -> Result<String, String> {
     check_model_filename(&filename)?;
+    let _guard = begin_download(&filename)?;
 
     let dir = target_models_dir(&app, dir)?;
     let dest = dir.join(&filename);
@@ -1094,13 +1334,18 @@ pub async fn deps_download_whisper_model(
                 return Ok(dest.to_string_lossy().to_string());
             }
             Err(e) => {
+                if is_download_cancelled(&e) {
+                    let _ = std::fs::remove_file(&part);
+                    return Err(e);
+                }
                 last_err = format!("{} → {}", url, e);
-                emit_progress(&app, &filename, "error", &last_err, 0, None);
             }
         }
     }
     let _ = std::fs::remove_file(&part);
-    Err(format!("не удалось скачать {}: {}", filename, last_err))
+    let msg = format!("не удалось скачать {}: {}", filename, last_err);
+    emit_progress(&app, &filename, "error", &msg, 0, None);
+    Err(msg)
 }
 
 /// Удаляет скачанную модель. Модель весит до 3 ГБ, а каталог показывает только
@@ -1139,7 +1384,8 @@ struct TtsModelSpec {
     name: &'static str,
     filename: &'static str,
     mmproj_filename: &'static str,
-    size_bytes: u64,
+    main_bytes: u64,
+    mmproj_bytes: u64,
     recommended: bool,
 }
 
@@ -1150,21 +1396,24 @@ const TTS_MODEL_SPECS: [TtsModelSpec; 3] = [
         name: "Qwen3-TTS 1.7B Base Q8_0",
         filename: "Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf",
         mmproj_filename: "mmproj-Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf",
-        size_bytes: 1_847_874_400 + 446_422_912,
+        main_bytes: 1_847_874_400,
+        mmproj_bytes: 446_422_912,
         recommended: true,
     },
     TtsModelSpec {
         name: "Qwen3-TTS 1.7B Base Q4_K_M",
         filename: "Qwen3-TTS-12Hz-1.7B-Base-Q4_K_M.gguf",
         mmproj_filename: "mmproj-Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf",
-        size_bytes: 1_035_965_280 + 446_422_912,
+        main_bytes: 1_035_965_280,
+        mmproj_bytes: 446_422_912,
         recommended: false,
     },
     TtsModelSpec {
         name: "Qwen3-TTS 1.7B Base bf16",
         filename: "Qwen3-TTS-12Hz-1.7B-Base-bf16.gguf",
         mmproj_filename: "mmproj-Qwen3-TTS-12Hz-1.7B-Base-bf16.gguf",
-        size_bytes: 3_472_593_760 + 669_081_472,
+        main_bytes: 3_472_593_760,
+        mmproj_bytes: 669_081_472,
         recommended: false,
     },
 ];
@@ -1173,6 +1422,129 @@ const TTS_REPO_BASE: [&str; 2] = [
     "https://huggingface.co/ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF/resolve/main",
     "https://hf-mirror.com/ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF/resolve/main",
 ];
+
+/// Пара, найденная в папке TTS (основная модель + подобранный mmproj).
+#[derive(Debug, Clone)]
+pub(crate) struct InstalledTtsPair {
+    pub filename: String,
+    pub mmproj_filename: Option<String>,
+    pub main_bytes: u64,
+    pub mmproj_bytes: u64,
+}
+
+fn is_gguf_name(name: &str) -> bool {
+    name.to_ascii_lowercase().ends_with(".gguf")
+}
+
+fn is_mmproj_name(name: &str) -> bool {
+    is_gguf_name(name) && name.to_ascii_lowercase().starts_with("mmproj")
+}
+
+/// Непустые `.gguf`-файлы папки: имя → размер. `.part` и пустые файлы отбрасываются.
+fn nonempty_gguf_files(dir: &Path) -> Vec<(String, u64)> {
+    let mut files: Vec<(String, u64)> = std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .filter_map(|e| {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    if !is_gguf_name(&name) {
+                        return None;
+                    }
+                    let len = e.metadata().ok()?.len();
+                    (len > 0).then_some((name, len))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    files
+}
+
+fn mmproj_core(name: &str) -> String {
+    let lower = name.to_ascii_lowercase();
+    let stem = lower.strip_suffix(".gguf").unwrap_or(&lower);
+    stem.strip_prefix("mmproj-")
+        .or_else(|| stem.strip_prefix("mmproj_"))
+        .unwrap_or(stem)
+        .to_string()
+}
+
+/// Какой mmproj подходит основной модели: известная пара каталога, затем
+/// `mmproj-<имя>`, затем единственный mmproj в папке, затем совпадение по варианту
+/// (последнему токену имени, например `Q8_0` / `bf16`).
+fn match_mmproj(main: &str, mmprojs: &[(String, u64)]) -> Option<(String, u64)> {
+    if let Some(spec) = TTS_MODEL_SPECS.iter().find(|s| s.filename == main) {
+        if let Some(hit) = mmprojs.iter().find(|(name, _)| name == spec.mmproj_filename) {
+            return Some(hit.clone());
+        }
+    }
+    let direct = format!("mmproj-{}", main);
+    if let Some(hit) = mmprojs.iter().find(|(name, _)| name == &direct) {
+        return Some(hit.clone());
+    }
+    if let Some(hit) = mmprojs.iter().find(|(name, _)| name.eq_ignore_ascii_case(&direct)) {
+        return Some(hit.clone());
+    }
+    if mmprojs.len() == 1 {
+        return Some(mmprojs[0].clone());
+    }
+    let main_lower = main.to_ascii_lowercase();
+    let stem = main_lower.strip_suffix(".gguf").unwrap_or(&main_lower);
+    let variant = stem.rsplit('-').next().unwrap_or("");
+    if !variant.is_empty() {
+        let matches: Vec<&(String, u64)> = mmprojs
+            .iter()
+            .filter(|(name, _)| {
+                let core = mmproj_core(name);
+                core == variant || core.ends_with(&format!("-{}", variant))
+            })
+            .collect();
+        if matches.len() == 1 {
+            return Some(matches[0].clone());
+        }
+    }
+    None
+}
+
+/// Все основные модели `.gguf` в папке (любые имена) с подобранным mmproj.
+/// Сортировка по имени файла. mmproj без основной модели в список не попадает.
+pub(crate) fn scan_tts_pairs(dir: &Path) -> Vec<InstalledTtsPair> {
+    let files = nonempty_gguf_files(dir);
+    let mmprojs: Vec<(String, u64)> = files
+        .iter()
+        .filter(|(name, _)| is_mmproj_name(name))
+        .cloned()
+        .collect();
+    files
+        .into_iter()
+        .filter(|(name, _)| !is_mmproj_name(name))
+        .map(|(filename, main_bytes)| {
+            let matched = match_mmproj(&filename, &mmprojs);
+            let (mmproj_filename, mmproj_bytes) = match matched {
+                Some((name, bytes)) => (Some(name), bytes),
+                None => (None, 0),
+            };
+            InstalledTtsPair {
+                filename,
+                mmproj_filename,
+                main_bytes,
+                mmproj_bytes,
+            }
+        })
+        .collect()
+}
+
+fn check_tts_model_filename(filename: &str) -> Result<(), String> {
+    if filename.is_empty()
+        || !is_gguf_name(filename)
+        || filename.contains('/')
+        || filename.contains('\\')
+        || filename.contains("..")
+    {
+        return Err(format!("недопустимое имя модели TTS: {}", filename));
+    }
+    Ok(())
+}
 
 /// Папка движка llama.cpp в `app_data/bin`.
 pub fn llama_tts_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -1377,6 +1749,7 @@ pub async fn deps_download_tts_engine(app: tauri::AppHandle) -> Result<TtsEngine
             std::env::consts::ARCH
         )
     })?;
+    let _guard = begin_download("tts-engine")?;
     let url = format!(
         "https://github.com/ggml-org/llama.cpp/releases/download/{}/{}",
         LLAMA_TAG, asset
@@ -1391,6 +1764,9 @@ pub async fn deps_download_tts_engine(app: tauri::AppHandle) -> Result<TtsEngine
         None,
     );
     if let Err(e) = download_to(&app, &url, &archive, "tts-engine", &format!("⬇️ {}", asset)).await {
+        if is_download_cancelled(&e) {
+            return Err(e);
+        }
         emit_progress(&app, "tts-engine", "error", &e, 0, None);
         return Err(e);
     }
@@ -1406,11 +1782,18 @@ pub async fn deps_download_tts_engine(app: tauri::AppHandle) -> Result<TtsEngine
     let final_dir = llama_tts_dir(&app)?;
     let archive_for_job = archive.clone();
     let final_for_job = final_dir.clone();
-    let res = tokio::task::spawn_blocking(move || {
+    let res = match tokio::task::spawn_blocking(move || {
         install_llama_archive(&archive_for_job, is_tar_gz, &final_for_job)
     })
     .await
-    .map_err(|e| format!("распаковка llama.cpp: {}", e))?;
+    {
+        Ok(res) => res,
+        Err(e) => {
+            let msg = format!("распаковка llama.cpp: {}", e);
+            emit_progress(&app, "tts-engine", "error", &msg, 0, None);
+            return Err(msg);
+        }
+    };
     let _ = std::fs::remove_file(&archive);
     if let Err(e) = res {
         emit_progress(&app, "tts-engine", "error", &e, 0, None);
@@ -1450,18 +1833,11 @@ pub fn deps_tts_models_dir(app: tauri::AppHandle) -> Result<String, String> {
 }
 
 /// Число полных пар «основная модель + mmproj» в папке моделей TTS (для паспорта).
+/// Считаются любые имена файлов, не только каталог: папка — источник правды.
 pub fn count_tts_pairs(dir: &Path) -> u32 {
-    let entries: HashSet<String> = std::fs::read_dir(dir)
-        .map(|rd| {
-            rd.filter_map(|e| e.ok())
-                .filter(|e| e.metadata().map(|m| m.len() > 0).unwrap_or(false))
-                .map(|e| e.file_name().to_string_lossy().to_string())
-                .collect()
-        })
-        .unwrap_or_default();
-    TTS_MODEL_SPECS
+    scan_tts_pairs(dir)
         .iter()
-        .filter(|s| entries.contains(s.filename) && entries.contains(s.mmproj_filename))
+        .filter(|p| p.mmproj_filename.is_some())
         .count() as u32
 }
 
@@ -1472,25 +1848,65 @@ pub fn deps_list_tts_models(
     dir: Option<String>,
 ) -> Result<Vec<TtsModel>, String> {
     let dir = target_tts_models_dir(&app, dir)?;
-    let existing: HashSet<String> = std::fs::read_dir(&dir)
-        .map(|rd| {
-            rd.filter_map(|e| e.ok())
-                .filter(|e| e.metadata().map(|m| m.len() > 0).unwrap_or(false))
-                .map(|e| e.file_name().to_string_lossy().to_string())
-                .collect()
-        })
-        .unwrap_or_default();
+    let scanned = scan_tts_pairs(&dir);
+    let mut out: Vec<TtsModel> = Vec::new();
 
-    Ok(TTS_MODEL_SPECS
-        .iter()
-        .map(|s| TtsModel {
+    for s in TTS_MODEL_SPECS.iter() {
+        let hit = scanned.iter().find(|p| p.filename == s.filename);
+        let downloaded = hit.map(|p| p.mmproj_filename.is_some()).unwrap_or(false);
+        out.push(TtsModel {
             name: s.name.to_string(),
             filename: s.filename.to_string(),
-            mmproj_filename: s.mmproj_filename.to_string(),
-            size_bytes: s.size_bytes,
-            size_label: human_size(s.size_bytes),
-            downloaded: existing.contains(s.filename) && existing.contains(s.mmproj_filename),
+            mmproj_filename: hit
+                .and_then(|p| p.mmproj_filename.clone())
+                .unwrap_or_else(|| s.mmproj_filename.to_string()),
+            size_bytes: s.main_bytes + s.mmproj_bytes,
+            size_label: human_size(s.main_bytes + s.mmproj_bytes),
+            downloaded,
             recommended: s.recommended,
+            known: true,
+            partial: hit.is_some() && !downloaded,
+        });
+    }
+
+    for p in scanned
+        .iter()
+        .filter(|p| !TTS_MODEL_SPECS.iter().any(|s| s.filename == p.filename))
+    {
+        let bytes = p.main_bytes + p.mmproj_bytes;
+        out.push(TtsModel {
+            name: p.filename.clone(),
+            filename: p.filename.clone(),
+            mmproj_filename: p
+                .mmproj_filename
+                .clone()
+                .unwrap_or_else(|| format!("mmproj-{}", p.filename)),
+            size_bytes: bytes,
+            size_label: human_size(bytes),
+            downloaded: p.mmproj_filename.is_some(),
+            recommended: false,
+            known: false,
+            partial: p.mmproj_filename.is_none(),
+        });
+    }
+
+    Ok(out)
+}
+
+/// Список установленных в папке основных моделей TTS (любые имена) с парным mmproj.
+/// Его же использует словарь `ttsModels` плагинов и исполнение `voiceScenario`.
+#[tauri::command]
+#[specta::specta]
+pub fn deps_tts_installed_models(
+    app: tauri::AppHandle,
+    dir: Option<String>,
+) -> Result<Vec<TtsInstalledModel>, String> {
+    let dir = target_tts_models_dir(&app, dir)?;
+    Ok(scan_tts_pairs(&dir)
+        .into_iter()
+        .map(|p| TtsInstalledModel {
+            filename: p.filename,
+            mmproj_filename: p.mmproj_filename,
         })
         .collect())
 }
@@ -1507,26 +1923,42 @@ pub async fn deps_download_tts_model(
         .iter()
         .find(|s| s.filename == filename)
         .ok_or_else(|| format!("неизвестная модель TTS: {}", filename))?;
+    let _guard = begin_download(&filename)?;
     let dir = target_tts_models_dir(&app, dir)?;
 
-    for (file, what) in [
-        (spec.filename, "модель"),
-        (spec.mmproj_filename, "mmproj"),
-    ] {
+    // Будущие файлы пары: только чего ещё нет на диске. Прогресс считаем от общего
+    // размера пары, чтобы полоса не прыгала назад при переходе от модели к mmproj.
+    let files = [
+        (spec.filename, spec.main_bytes, "модель"),
+        (spec.mmproj_filename, spec.mmproj_bytes, "mmproj"),
+    ];
+    let mut missing: Vec<(&str, u64, &str)> = Vec::new();
+    for (file, bytes, what) in files {
         let dest = dir.join(file);
-        if dest.metadata().map(|m| m.len() > 0).unwrap_or(false) {
-            continue;
+        if !dest.metadata().map(|m| m.len() > 0).unwrap_or(false) {
+            missing.push((file, bytes, what));
         }
+    }
+    let combined_total: u64 = missing.iter().map(|(_, bytes, _)| *bytes).sum();
+    let mut offset: u64 = 0;
+
+    for (file, bytes, what) in missing {
+        if is_cancelled(&filename) {
+            return Err(cancelled_error(&app, &filename));
+        }
+        let dest = dir.join(file);
         let mut last_err = String::new();
         let mut ok = false;
         for base in TTS_REPO_BASE {
             let url = format!("{}/{}", base, file);
-            match download_to(
+            match download_to_with_progress(
                 &app,
                 &url,
                 &dest,
                 &filename,
                 &format!("⬇️ {} ({})", file, what),
+                offset,
+                Some(combined_total),
             )
             .await
             {
@@ -1535,14 +1967,19 @@ pub async fn deps_download_tts_model(
                     break;
                 }
                 Err(e) => {
+                    if is_download_cancelled(&e) {
+                        return Err(e);
+                    }
                     last_err = format!("{} → {}", url, e);
-                    emit_progress(&app, &filename, "error", &last_err, 0, None);
                 }
             }
         }
         if !ok {
-            return Err(format!("не удалось скачать {}: {}", file, last_err));
+            let msg = format!("не удалось скачать {}: {}", file, last_err);
+            emit_progress(&app, &filename, "error", &msg, offset, Some(combined_total));
+            return Err(msg);
         }
+        offset += bytes;
     }
 
     let model_path = dir.join(spec.filename);
@@ -1557,7 +1994,9 @@ pub async fn deps_download_tts_model(
     Ok(model_path.to_string_lossy().to_string())
 }
 
-/// Удаляет пару модели TTS (основную и mmproj) и их `.part`.
+/// Удаляет основную модель TTS (каталога или найденную в папке) и её `.part`; парный
+/// mmproj удаляется, только если его не использует другая оставшаяся модель (иначе Q4_K_M
+/// уносил бы общий mmproj Q8_0 у установленной Q8_0).
 #[tauri::command]
 #[specta::specta]
 pub fn deps_delete_tts_model(
@@ -1565,17 +2004,42 @@ pub fn deps_delete_tts_model(
     filename: String,
     dir: Option<String>,
 ) -> Result<(), String> {
-    let spec = TTS_MODEL_SPECS
-        .iter()
-        .find(|s| s.filename == filename)
-        .ok_or_else(|| format!("неизвестная модель TTS: {}", filename))?;
+    check_tts_model_filename(&filename)?;
+    if is_mmproj_name(&filename) {
+        return Err(format!(
+            "нельзя удалить mmproj отдельно — выберите основную модель: {}",
+            filename
+        ));
+    }
     let dir = target_tts_models_dir(&app, dir)?;
-    for file in [spec.filename, spec.mmproj_filename] {
-        let path = dir.join(file);
+    let scanned = scan_tts_pairs(&dir);
+    let mmproj = scanned
+        .iter()
+        .find(|p| p.filename == filename)
+        .and_then(|p| p.mmproj_filename.clone())
+        .or_else(|| {
+            TTS_MODEL_SPECS
+                .iter()
+                .find(|s| s.filename == filename)
+                .map(|s| s.mmproj_filename.to_string())
+        });
+
+    let remove = |name: &str| -> Result<(), String> {
+        let path = dir.join(name);
         if path.exists() {
-            std::fs::remove_file(&path).map_err(|e| format!("удаление {}: {}", file, e))?;
+            std::fs::remove_file(&path).map_err(|e| format!("удаление {}: {}", name, e))?;
         }
-        let _ = std::fs::remove_file(dir.join(format!("{}.part", file)));
+        let _ = std::fs::remove_file(dir.join(format!("{}.part", name)));
+        Ok(())
+    };
+    remove(&filename)?;
+    if let Some(mmproj) = mmproj {
+        let still_used = scan_tts_pairs(&dir)
+            .iter()
+            .any(|p| p.mmproj_filename.as_deref() == Some(mmproj.as_str()));
+        if !still_used {
+            remove(&mmproj)?;
+        }
     }
     Ok(())
 }
@@ -1608,10 +2072,16 @@ pub async fn deps_download_tg_server(app: tauri::AppHandle) -> Result<String, St
             std::env::consts::ARCH
         )
     })?;
+    let _guard = begin_download("tgserver")?;
     let url = format!("{}/{}", TG_SERVER_RELEASE_BASE, asset);
     let dest = bin_dir(&app)?.join(asset);
 
-    download_to(&app, &url, &dest, "tgserver", "telegram-bot-api").await?;
+    if let Err(e) = download_to(&app, &url, &dest, "tgserver", "telegram-bot-api").await {
+        if !is_download_cancelled(&e) {
+            emit_progress(&app, "tgserver", "error", &e, 0, None);
+        }
+        return Err(e);
+    }
     set_executable(&dest)?;
 
     // macOS: снять карантин, иначе Gatekeeper не даст запустить скачанный неподписанный бинарь.
@@ -1778,6 +2248,7 @@ pub async fn deps_download_font(
 ) -> Result<Vec<String>, String> {
     let family = family.trim().to_string();
     check_font_family(&family)?;
+    let _guard = begin_download("fonts")?;
 
     let dir = fonts_dir(&app)?;
     emit_progress(
@@ -1791,7 +2262,13 @@ pub async fn deps_download_font(
 
     let css = match fetch_gf_css(&family, "ital,wght@0,400;0,700;1,400;1,700").await {
         Ok(css) => css,
-        Err(_) => fetch_gf_css(&family, "").await?,
+        Err(_) => match fetch_gf_css(&family, "").await {
+            Ok(css) => css,
+            Err(e) => {
+                emit_progress(&app, "fonts", "error", &e, 0, None);
+                return Err(e);
+            }
+        },
     };
 
     let faces = parse_gf_css(&css, &family);
@@ -1807,6 +2284,9 @@ pub async fn deps_download_font(
 
     let mut saved: Vec<String> = Vec::new();
     for face in &faces {
+        if is_cancelled("fonts") {
+            return Err(cancelled_error(&app, "fonts"));
+        }
         let (stem, ext) = face
             .stem
             .split_once('|')
@@ -1816,7 +2296,12 @@ pub async fn deps_download_font(
             saved.push(dest.to_string_lossy().to_string());
             continue;
         }
-        download_to(&app, &face.url, &dest, "fonts", &format!("⬇️ {}", stem)).await?;
+        if let Err(e) = download_to(&app, &face.url, &dest, "fonts", &format!("⬇️ {}", stem)).await {
+            if !is_download_cancelled(&e) {
+                emit_progress(&app, "fonts", "error", &e, 0, None);
+            }
+            return Err(e);
+        }
         saved.push(dest.to_string_lossy().to_string());
     }
 

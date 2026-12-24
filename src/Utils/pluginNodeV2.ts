@@ -15,7 +15,7 @@
 //                          (раскладывает runPluginV2: `inputs[id]` и `inputs['<id>#n']`)
 //   выбор / кнопки       → `ddm` (подпись варианта, отличная от значения, — серой подсказкой справа)
 //   выбор с `optionsFrom` / `free` → `autocomplete` с одним значением (`ddm` не умеет словарь и свой ввод);
-//                          учётки, сервисы, модели whisper, сообщества VK — `ddm` с токеном словаря:
+//                          учётки, сервисы, модели whisper/TTS, сообщества VK — `ddm` с токеном словаря:
 //                          его рисуют прежние выпадашки (`TgAccountDDM`, `ServiceAccountDDM`…)
 //   метки (`tags`)       → `autocomplete` с `multiSelect`; `free` — свой ввод
 //                          (словарь — токен перед вариантами: `fileKinds` → `#typeOfFile`, остальные — `#<имя>`)
@@ -185,7 +185,7 @@ function sourceToken(source: OptionsSource): string {
  */
 function isDdmSource(source: OptionsSource | undefined): boolean {
 	if (!source) return false;
-	return source.startsWith('services:') || ['tgAccounts', 'vkAccounts', 'vkGroups', 'youtubeAccounts', 'whisperModels'].includes(source);
+	return source.startsWith('services:') || ['tgAccounts', 'vkAccounts', 'vkGroups', 'youtubeAccounts', 'whisperModels', 'ttsModels'].includes(source);
 }
 
 /** Варианты: словарь хозяина (токен) перед вариантами описания. */

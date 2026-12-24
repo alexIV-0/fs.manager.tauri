@@ -181,7 +181,7 @@ const FORMAT_KINDS = ['range', 'number'];
 const FORMATS = ['integer', 'timecode'];
 const PICKS = ['file', 'folder'];
 /** Словари хозяина (contract.ts, OptionsSource): `fileKinds` — у обоих, остальные — только машина. */
-const OPTIONS_FROM = ['fileKinds', 'folders', 'whisperModels', 'tgAccounts', 'tgChannels', 'vkAccounts', 'vkGroups', 'youtubeAccounts'];
+const OPTIONS_FROM = ['fileKinds', 'folders', 'whisperModels', 'ttsModels', 'tgAccounts', 'tgChannels', 'vkAccounts', 'vkGroups', 'youtubeAccounts'];
 const SITE_OPTIONS_FROM = ['fileKinds'];
 // Семейство services:<слаг> доступно обоим хозяевам (add-plugin-service-calls).
 /** Учётка внешнего сервиса: `services:<слаг>`. */

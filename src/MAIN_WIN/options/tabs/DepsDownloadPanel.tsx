@@ -15,14 +15,14 @@ import { NumberInput } from '@kit/ui/number-input';
 import { Switch } from '@kit/ui/switch';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@kit/ui/tooltip';
 import { listen } from '@tauri-apps/api/event';
-import { CheckCircle2, Download, FolderInput, Loader2, Trash2 } from 'lucide-react';
+import { CheckCircle2, Download, FolderInput, Loader2, Square, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { FfmpegInstallResult, FfmpegStatus, TtsEngineStatus, TtsModel, WhisperModel } from '@/bindings';
 
 // ── Событие прогресса от Rust (deps_commands.rs emit_progress) ──────────────────
 type DepsProgress = {
 	id: string; // "ffmpeg" | имя файла модели
-	phase: 'download' | 'extract' | 'verify' | 'done' | 'error';
+	phase: 'download' | 'extract' | 'verify' | 'done' | 'error' | 'cancelled';
 	text: string;
 	downloaded: number;
 	total: number | null;
@@ -64,32 +64,134 @@ function connectPath(store: typeof programPathPattern_store | typeof folderPath_
 	if (entry) st.updatePatternElementPath(entry.id, [path]);
 }
 
+// ── Общее для загрузок (openspec/changes/fix-deps-downloads) ────────────────────
+const CANCELLED_TEXT = 'скачивание остановлено';
+const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const isCancelledError = (e: unknown) => errorText(e) === CANCELLED_TEXT;
+const isAlreadyDownloadingError = (e: unknown) => errorText(e).includes('уже идёт');
+
+/** Активные загрузки из реестра Rust — чтобы восстановить прогресс после переоткрытия настроек. */
+async function fetchActiveDownloads(): Promise<DepsProgress[]> {
+	try {
+		return (await commands.depsDownloadsActive()) as DepsProgress[];
+	} catch {
+		return [];
+	}
+}
+
+type FinishedPhase = 'done' | 'error' | 'cancelled';
+const isFinishedPhase = (p: DepsProgress) => p.phase === 'done' || p.phase === 'error' || p.phase === 'cancelled';
+
+/**
+ * Состояние одной загрузки по `id`: активность и последний прогресс.
+ * При монтировании восстанавливает активную загрузку из реестра Rust
+ * (закрыли/открыли настройки — прогресс и кнопка остановки на месте).
+ */
+function useDepsDownload(id: string, onFinished?: (p: DepsProgress) => void) {
+	const [active, setActive] = useState(false);
+	const [progress, setProgress] = useState<DepsProgress | null>(null);
+	const finishedRef = useRef(onFinished);
+	finishedRef.current = onFinished;
+
+	useEffect(() => {
+		let alive = true;
+		void fetchActiveDownloads().then((list) => {
+			if (!alive) return;
+			const hit = list.find((d) => d.id === id);
+			if (hit && !isFinishedPhase(hit)) {
+				setActive(true);
+				setProgress(hit);
+			}
+		});
+		const un = listen<DepsProgress>('deps-progress', (e) => {
+			const p = e.payload;
+			if (p.id !== id) return;
+			setProgress(p);
+			if (isFinishedPhase(p)) {
+				setActive(false);
+				finishedRef.current?.(p);
+			}
+		});
+		return () => {
+			alive = false;
+			un.then((f) => f()).catch(() => {});
+		};
+	}, [id]);
+
+	// Повторный запуск той же загрузки Rust отклоняет («уже идёт») — вместо красной
+	// ошибки подхватываем активную загрузку из реестра.
+	const syncActive = async () => {
+		const hit = (await fetchActiveDownloads()).find((d) => d.id === id);
+		if (hit && !isFinishedPhase(hit)) {
+			setActive(true);
+			setProgress(hit);
+			return true;
+		}
+		return false;
+	};
+
+	return { active, setActive, progress, setProgress, syncActive };
+}
+
+/** Кнопка «Остановить» у активной загрузки. */
+function StopDownloadButton({ id }: { id: string }) {
+	return (
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<Button
+					variant='ghost'
+					size='icon'
+					onClick={() => {
+						void commands.depsCancelDownload(id).catch(() => {});
+					}}
+					className={cn(ICON_BUTTON, 'p-1 text-ws-3 hover:text-destructive')}
+				>
+					<Square size={14} />
+				</Button>
+			</TooltipTrigger>
+			<TooltipContent className='text-xs'>Остановить скачивание</TooltipContent>
+		</Tooltip>
+	);
+}
+
 // ════════════════════════════════════════════════════════════════════════════════
 // ffmpeg / ffprobe
 // ════════════════════════════════════════════════════════════════════════════════
 
 export function FfmpegDownloadSection() {
 	const [status, setStatus] = useState<FfmpegStatus | null>(null);
-	const [busy, setBusy] = useState(false);
-	const [progress, setProgress] = useState<DepsProgress | null>(null);
 	const [result, setResult] = useState<FfmpegInstallResult | null>(null);
 
 	const refreshStatus = () => commands.depsFfmpegStatus().then((r) => setStatus(unwrap(r))).catch(() => {});
 
+	const { active: busy, setActive: setBusy, progress, setProgress, syncActive } = useDepsDownload('ffmpeg', (p) => {
+		if (p.phase === 'done') {
+			setProgress(null);
+			void refreshStatus();
+		} else if (p.phase === 'error') {
+			setResult({
+				ok: false,
+				version: null,
+				source: null,
+				ffmpegPath: null,
+				ffprobePath: null,
+				missingRequired: [p.text],
+				missingOptional: [],
+			});
+		} else {
+			setProgress(null);
+		}
+	});
+
 	useEffect(() => {
 		refreshStatus();
-		const un = listen<DepsProgress>('deps-progress', (e) => {
-			if (e.payload.id === 'ffmpeg') setProgress(e.payload);
-		});
-		return () => {
-			un.then((f) => f()).catch(() => {});
-		};
 	}, []);
 
 	const handleDownload = async () => {
 		setBusy(true);
 		setResult(null);
 		setProgress(null);
+		let keepActive = false;
 		try {
 			const res = unwrap(await commands.depsDownloadFfmpeg());
 			setResult(res);
@@ -99,18 +201,26 @@ export function FfmpegDownloadSection() {
 				await refreshStatus();
 			}
 		} catch (e) {
-			setResult({
-				ok: false,
-				version: null,
-				source: null,
-				ffmpegPath: null,
-				ffprobePath: null,
-				missingRequired: [String(e)],
-				missingOptional: [],
-			});
+			if (isCancelledError(e)) {
+				/* остановили — не красная ошибка */
+			} else if (isAlreadyDownloadingError(e)) {
+				keepActive = await syncActive();
+			} else {
+				setResult({
+					ok: false,
+					version: null,
+					source: null,
+					ffmpegPath: null,
+					ffprobePath: null,
+					missingRequired: [errorText(e)],
+					missingOptional: [],
+				});
+			}
 		} finally {
-			setBusy(false);
-			setProgress(null);
+			if (!keepActive) {
+				setBusy(false);
+				setProgress(null);
+			}
 		}
 	};
 
@@ -136,10 +246,13 @@ export function FfmpegDownloadSection() {
 				)}
 			</div>
 
-			{busy && progress && (
+			{busy && (
 				<div className='mt-2'>
-					<span className='text-xs text-ws-3'>{progress.text}</span>
-					<ProgressBar value={progress.percent > 0 ? progress.percent : null} className='mt-1 h-1' />
+					<div className='flex items-center gap-2'>
+						<span className='flex-1 text-xs text-ws-3'>{progress?.text || '…'}</span>
+						<StopDownloadButton id='ffmpeg' />
+					</div>
+					<ProgressBar value={progress && progress.percent > 0 ? progress.percent : null} className='mt-1 h-1' />
 				</div>
 			)}
 
@@ -199,12 +312,40 @@ export function WhisperModelsSection() {
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [targetDir]);
 
+	const restoreActive = async () => {
+		const mine = (await fetchActiveDownloads()).filter((d) => d.id.startsWith('ggml-'));
+		if (!mine.length) return;
+		setDownloading((s) => new Set([...s, ...mine.map((d) => d.id)]));
+		setProgressByFile((prev) => {
+			const n = { ...prev };
+			for (const d of mine) n[d.id] = d;
+			return n;
+		});
+	};
+
 	useEffect(() => {
 		commands.depsWhisperModelsDir().then((r) => setDir(unwrap(r))).catch(() => {});
+		void restoreActive();
 		// Один слушатель на все модели: прогресс роутится по payload.id (= filename).
 		const un = listen<DepsProgress>('deps-progress', (e) => {
 			const p = e.payload;
 			if (!p.id.startsWith('ggml-')) return; // ffmpeg-прогресс обрабатывается отдельно
+			if (isFinishedPhase(p)) {
+				setProgressByFile((prev) => {
+					const n = { ...prev };
+					delete n[p.id];
+					return n;
+				});
+				setDownloading((s) => {
+					if (!s.has(p.id)) return s;
+					const n = new Set(s);
+					n.delete(p.id);
+					return n;
+				});
+				if (p.phase === 'done') void refreshList();
+				if (p.phase === 'error') setErrorByFile((er) => ({ ...er, [p.id]: p.text }));
+				return;
+			}
 			setProgressByFile((prev) => ({ ...prev, [p.id]: p }));
 		});
 		return () => {
@@ -227,6 +368,7 @@ export function WhisperModelsSection() {
 			delete n[m.filename];
 			return n;
 		});
+		let keepActive = false;
 		try {
 			// unwrap ОБЯЗАТЕЛЕН: команды specta при ошибке Rust не бросают, а возвращают
 			// { status:"error" } — без unwrap ошибка проглатывалась и модель «молча» не качалась.
@@ -236,18 +378,27 @@ export function WhisperModelsSection() {
 			if (!targetDir && dir) connectPath(folderPath_store, 'whisper', dir);
 			await refreshList();
 		} catch (e) {
-			setErrorByFile((er) => ({ ...er, [m.filename]: e instanceof Error ? e.message : String(e) }));
+			if (isCancelledError(e)) {
+				/* остановили — не красная ошибка */
+			} else if (isAlreadyDownloadingError(e)) {
+				await restoreActive();
+				keepActive = true;
+			} else {
+				setErrorByFile((er) => ({ ...er, [m.filename]: errorText(e) }));
+			}
 		} finally {
-			setDownloading((s) => {
-				const n = new Set(s);
-				n.delete(m.filename);
-				return n;
-			});
-			setProgressByFile((p) => {
-				const n = { ...p };
-				delete n[m.filename];
-				return n;
-			});
+			if (!keepActive) {
+				setDownloading((s) => {
+					const n = new Set(s);
+					n.delete(m.filename);
+					return n;
+				});
+				setProgressByFile((p) => {
+					const n = { ...p };
+					delete n[m.filename];
+					return n;
+				});
+			}
 		}
 	};
 
@@ -383,8 +534,11 @@ export function WhisperModelsSection() {
 
 							{isActive && (
 								<div className='mt-1'>
+									<div className='flex items-center gap-2'>
+										{prog?.text && <span className='flex-1 text-[0.625rem] text-ws-3'>{prog.text}</span>}
+										<StopDownloadButton id={m.filename} />
+									</div>
 									<ProgressBar value={prog && prog.percent > 0 ? prog.percent : null} className='h-[3px]' />
-									{prog?.text && <span className='text-[0.625rem] text-ws-3'>{prog.text}</span>}
 								</div>
 							)}
 
@@ -403,36 +557,47 @@ export function WhisperModelsSection() {
 
 export function TtsEngineSection() {
 	const [status, setStatus] = useState<TtsEngineStatus | null>(null);
-	const [busy, setBusy] = useState(false);
-	const [progress, setProgress] = useState<DepsProgress | null>(null);
 	const [error, setError] = useState<string | null>(null);
 
 	const refreshStatus = () => commands.depsTtsEngineStatus().then((r) => setStatus(unwrap(r))).catch(() => {});
 
+	const { active: busy, setActive: setBusy, progress, setProgress, syncActive } = useDepsDownload('tts-engine', (p) => {
+		if (p.phase === 'done') {
+			setProgress(null);
+			void refreshStatus();
+		} else if (p.phase === 'error') {
+			setError(p.text);
+		} else {
+			setProgress(null);
+		}
+	});
+
 	useEffect(() => {
 		refreshStatus();
-		const un = listen<DepsProgress>('deps-progress', (e) => {
-			if (e.payload.id === 'tts-engine') setProgress(e.payload);
-		});
-		return () => {
-			un.then((f) => f()).catch(() => {});
-		};
-		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, []);
 
 	const handleDownload = async () => {
 		setBusy(true);
 		setError(null);
 		setProgress(null);
+		let keepActive = false;
 		try {
 			const res = unwrap(await commands.depsDownloadTtsEngine());
 			setStatus(res);
 			if (!res.installed) setError('llama-tts установлен, но не запускается');
 		} catch (e) {
-			setError(e instanceof Error ? e.message : String(e));
+			if (isCancelledError(e)) {
+				/* остановили — не ошибка */
+			} else if (isAlreadyDownloadingError(e)) {
+				keepActive = await syncActive();
+			} else {
+				setError(errorText(e));
+			}
 		} finally {
-			setBusy(false);
-			setProgress(null);
+			if (!keepActive) {
+				setBusy(false);
+				setProgress(null);
+			}
 		}
 	};
 
@@ -461,7 +626,10 @@ export function TtsEngineSection() {
 
 			{busy && (
 				<div className='mt-2'>
-					{progress?.text && <span className='text-xs text-ws-3'>{progress.text}</span>}
+					<div className='flex items-center gap-2'>
+						<span className='flex-1 text-xs text-ws-3'>{progress?.text || '…'}</span>
+						<StopDownloadButton id='tts-engine' />
+					</div>
 					<ProgressBar value={progress && progress.percent > 0 ? progress.percent : null} className='mt-1 h-1' />
 				</div>
 			)}
@@ -486,6 +654,16 @@ export function TtsModelsSection() {
 	const connectedDir = ttsEntry?.path?.[0] ?? '';
 
 	const targetDir = connectedDir.trim() || null;
+	const restoreActive = async () => {
+		const mine = (await fetchActiveDownloads()).filter((d) => idsRef.current.has(d.id));
+		if (!mine.length) return;
+		setDownloading((s) => new Set([...s, ...mine.map((d) => d.id)]));
+		setProgressByFile((prev) => {
+			const n = { ...prev };
+			for (const d of mine) n[d.id] = d;
+			return n;
+		});
+	};
 	const refreshList = () =>
 		commands
 			.depsListTtsModels(targetDir)
@@ -493,6 +671,7 @@ export function TtsModelsSection() {
 				const list = unwrap(r);
 				idsRef.current = new Set(list.map((m) => m.filename));
 				setModels(list);
+				void restoreActive();
 			})
 			.catch(() => {});
 
@@ -503,14 +682,32 @@ export function TtsModelsSection() {
 
 	useEffect(() => {
 		commands.depsTtsModelsDir().then((r) => setDir(unwrap(r))).catch(() => {});
+		void restoreActive();
 		const un = listen<DepsProgress>('deps-progress', (e) => {
 			const p = e.payload;
 			if (!idsRef.current.has(p.id)) return;
+			if (isFinishedPhase(p)) {
+				setProgressByFile((prev) => {
+					const n = { ...prev };
+					delete n[p.id];
+					return n;
+				});
+				setDownloading((s) => {
+					if (!s.has(p.id)) return s;
+					const n = new Set(s);
+					n.delete(p.id);
+					return n;
+				});
+				if (p.phase === 'done') void refreshList();
+				if (p.phase === 'error') setErrorByFile((er) => ({ ...er, [p.id]: p.text }));
+				return;
+			}
 			setProgressByFile((prev) => ({ ...prev, [p.id]: p }));
 		});
 		return () => {
 			un.then((f) => f()).catch(() => {});
 		};
+		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, []);
 
 	const isConnected = !!connectedDir.trim();
@@ -526,23 +723,33 @@ export function TtsModelsSection() {
 			delete n[m.filename];
 			return n;
 		});
+		let keepActive = false;
 		try {
 			unwrap(await commands.depsDownloadTtsModel(m.filename, targetDir));
 			if (!targetDir && dir) connectPath(folderPath_store, 'tts', dir);
 			await refreshList();
 		} catch (e) {
-			setErrorByFile((er) => ({ ...er, [m.filename]: e instanceof Error ? e.message : String(e) }));
+			if (isCancelledError(e)) {
+				/* остановили — не красная ошибка */
+			} else if (isAlreadyDownloadingError(e)) {
+				await restoreActive();
+				keepActive = true;
+			} else {
+				setErrorByFile((er) => ({ ...er, [m.filename]: errorText(e) }));
+			}
 		} finally {
-			setDownloading((s) => {
-				const n = new Set(s);
-				n.delete(m.filename);
-				return n;
-			});
-			setProgressByFile((p) => {
-				const n = { ...p };
-				delete n[m.filename];
-				return n;
-			});
+			if (!keepActive) {
+				setDownloading((s) => {
+					const n = new Set(s);
+					n.delete(m.filename);
+					return n;
+				});
+				setProgressByFile((p) => {
+					const n = { ...p };
+					delete n[m.filename];
+					return n;
+				});
+			}
 		}
 	};
 
@@ -569,7 +776,7 @@ export function TtsModelsSection() {
 	};
 
 	const handleDownloadAll = async () => {
-		const queue = models.filter((m) => !m.downloaded && !downloading.has(m.filename));
+		const queue = models.filter((m) => m.known && !m.downloaded && !downloading.has(m.filename));
 		const workers = Array.from({ length: Math.min(ALL_CONCURRENCY, queue.length) }, async () => {
 			let next: TtsModel | undefined;
 			while ((next = queue.shift())) await downloadOne(next);
@@ -577,7 +784,7 @@ export function TtsModelsSection() {
 		await Promise.all(workers);
 	};
 
-	const pendingCount = models.filter((m) => !m.downloaded).length;
+	const pendingCount = models.filter((m) => m.known && !m.downloaded).length;
 
 	return (
 		<div className='px-2 pb-2'>
@@ -616,66 +823,75 @@ export function TtsModelsSection() {
 								<span className='flex-1 text-sm text-ws-1'>
 									{m.name}
 									{m.recommended && <span className='ml-2 text-[0.6875rem] text-primary'>рекоменд.</span>}
+									{!m.known && <span className='ml-2 text-[0.6875rem] text-ws-4'>в папке</span>}
+									{m.partial && <span className='ml-2 text-[0.6875rem] text-warning'>неполная пара</span>}
 								</span>
 								<span className='min-w-16 text-right text-xs text-ws-4'>{m.sizeLabel}</span>
 
-								{m.downloaded ? (
-									<>
-										<Tooltip>
-											<TooltipTrigger asChild>
-												<span className='inline-flex text-success'>
-													<CheckCircle2 size={18} />
-												</span>
-											</TooltipTrigger>
-											<TooltipContent className='text-xs'>скачано: модель и mmproj</TooltipContent>
-										</Tooltip>
-										{isConfirming ? (
-											<>
-												<Button
-													variant='ghost'
-													size='sm'
-													onClick={() => deleteOne(m)}
-													className='h-auto px-1 py-0 text-[0.6875rem] text-destructive hover:bg-destructive/10 hover:text-destructive'
-												>
-													удалить?
-												</Button>
-												<Button
-													variant='ghost'
-													size='sm'
-													onClick={() => setConfirmDelete(null)}
-													className='h-auto px-1 py-0 text-[0.6875rem] text-ws-3 hover:bg-ws-hover hover:text-ws-1'
-												>
-													нет
-												</Button>
-											</>
-										) : (
-											<Tooltip>
-												<TooltipTrigger asChild>
-													<Button
-														variant='ghost'
-														size='icon'
-														disabled={isDeleting}
-														onClick={() => setConfirmDelete(m.filename)}
-														className={cn(ICON_BUTTON, 'p-0.5')}
-													>
-														{isDeleting ? <Loader2 size={14} className='animate-spin' /> : <Trash2 size={15} />}
-													</Button>
-												</TooltipTrigger>
-												<TooltipContent className='text-xs'>{`Удалить с диска (${m.sizeLabel})`}</TooltipContent>
-											</Tooltip>
-										)}
-									</>
-								) : (
+								{!m.downloaded && m.known && (
 									<Button variant='ghost' size='icon' disabled={isActive} onClick={() => downloadOne(m)} className={cn(ICON_BUTTON, 'p-1 text-ws-2')}>
 										{isActive ? <Loader2 size={16} className='animate-spin text-primary' /> : <Download size={16} />}
 									</Button>
+								)}
+								{(m.downloaded || m.partial || !m.known) && (
+									<>
+										{m.downloaded && (
+											<Tooltip>
+												<TooltipTrigger asChild>
+													<span className='inline-flex text-success'>
+														<CheckCircle2 size={18} />
+													</span>
+												</TooltipTrigger>
+												<TooltipContent className='text-xs'>скачано: модель и mmproj</TooltipContent>
+											</Tooltip>
+										)}
+										{!isActive &&
+											(isConfirming ? (
+												<>
+													<Button
+														variant='ghost'
+														size='sm'
+														onClick={() => deleteOne(m)}
+														className='h-auto px-1 py-0 text-[0.6875rem] text-destructive hover:bg-destructive/10 hover:text-destructive'
+													>
+														удалить?
+													</Button>
+													<Button
+														variant='ghost'
+														size='sm'
+														onClick={() => setConfirmDelete(null)}
+														className='h-auto px-1 py-0 text-[0.6875rem] text-ws-3 hover:bg-ws-hover hover:text-ws-1'
+													>
+														нет
+													</Button>
+												</>
+											) : (
+												<Tooltip>
+													<TooltipTrigger asChild>
+														<Button
+															variant='ghost'
+															size='icon'
+															disabled={isDeleting}
+															onClick={() => setConfirmDelete(m.filename)}
+															className={cn(ICON_BUTTON, 'p-0.5')}
+														>
+															{isDeleting ? <Loader2 size={14} className='animate-spin' /> : <Trash2 size={15} />}
+														</Button>
+													</TooltipTrigger>
+													<TooltipContent className='text-xs'>Удалить с диска</TooltipContent>
+												</Tooltip>
+											))}
+									</>
 								)}
 							</div>
 
 							{isActive && (
 								<div className='mt-1'>
+									<div className='flex items-center gap-2'>
+										{prog?.text && <span className='flex-1 text-[0.625rem] text-ws-3'>{prog.text}</span>}
+										<StopDownloadButton id={m.filename} />
+									</div>
 									<ProgressBar value={prog && prog.percent > 0 ? prog.percent : null} className='h-[3px]' />
-									{prog?.text && <span className='text-[0.625rem] text-ws-3'>{prog.text}</span>}
 								</div>
 							)}
 
@@ -700,8 +916,6 @@ export function FontsSection() {
 	const [dir, setDir] = useState('');
 	const [files, setFiles] = useState<string[]>([]);
 	const [family, setFamily] = useState('');
-	const [busy, setBusy] = useState(false);
-	const [progress, setProgress] = useState<DepsProgress | null>(null);
 	const [msg, setMsg] = useState('');
 
 	const refresh = () =>
@@ -710,15 +924,20 @@ export function FontsSection() {
 			.then((r) => setFiles(unwrap(r)))
 			.catch(() => {});
 
+	const { active: busy, setActive: setBusy, progress, setProgress, syncActive } = useDepsDownload('fonts', (p) => {
+		if (p.phase === 'done') {
+			setProgress(null);
+			void refresh();
+		} else if (p.phase === 'error') {
+			setMsg('❌ ' + p.text);
+		} else {
+			setProgress(null);
+		}
+	});
+
 	useEffect(() => {
 		commands.depsFontsDir().then((r) => setDir(unwrap(r))).catch(() => {});
 		refresh();
-		const un = listen<DepsProgress>('deps-progress', (e) => {
-			if (e.payload.id === 'fonts') setProgress(e.payload);
-		});
-		return () => {
-			un.then((f) => f()).catch(() => {});
-		};
 	}, []);
 
 	const handleDownload = async () => {
@@ -726,16 +945,25 @@ export function FontsSection() {
 		setBusy(true);
 		setMsg('');
 		setProgress(null);
+		let keepActive = false;
 		try {
 			const saved = unwrap(await commands.depsDownloadFont(family.trim()));
 			setMsg(`✅ скачано начертаний: ${saved.length}`);
 			setFamily('');
 			await refresh();
 		} catch (e) {
-			setMsg('❌ ' + String(e));
+			if (isCancelledError(e)) {
+				/* остановили — не ошибка */
+			} else if (isAlreadyDownloadingError(e)) {
+				keepActive = await syncActive();
+			} else {
+				setMsg('❌ ' + errorText(e));
+			}
 		} finally {
-			setBusy(false);
-			setProgress(null);
+			if (!keepActive) {
+				setBusy(false);
+				setProgress(null);
+			}
 		}
 	};
 
@@ -778,10 +1006,13 @@ export function FontsSection() {
 				</Button>
 			</div>
 
-			{progress && progress.phase === 'download' && (
+			{busy && (
 				<div className='mb-2'>
-					<ProgressBar value={progress.total ? progress.percent : null} className='h-1.5' />
-					<span className='text-xs text-ws-4'>{progress.text}</span>
+					<div className='flex items-center gap-2'>
+						<span className='flex-1 text-xs text-ws-4'>{progress?.text || '…'}</span>
+						<StopDownloadButton id='fonts' />
+					</div>
+					<ProgressBar value={progress && progress.total ? progress.percent : null} className='h-1.5' />
 				</div>
 			)}
 
@@ -825,30 +1056,27 @@ type TgServerCfg = {
 const TG_DEFAULT: TgServerCfg = { enabled: false, binPath: '', apiId: '', apiHash: '', port: 8081 };
 
 export function TgServerSection() {
-	const [cfg, setCfg] = useState<TgServerCfg>(TG_DEFAULT);
-	const [busy, setBusy] = useState(false);
-	const [progress, setProgress] = useState<DepsProgress | null>(null);
+	const [cfg, setCfgState] = useState<TgServerCfg>(TG_DEFAULT);
 	const [msg, setMsg] = useState<string>('');
+
+	const { active: busy, setActive: setBusy, progress, setProgress, syncActive } = useDepsDownload('tgserver', (p) => {
+		if (p.phase === 'error') setMsg('❌ ' + p.text);
+		else setProgress(null);
+	});
 
 	useEffect(() => {
 		commands
 			.appSettingsGet()
 			.then((r) => {
 				const t = ((unwrap(r) as any)?.tgServer ?? {}) as Partial<TgServerCfg>;
-				setCfg({ ...TG_DEFAULT, ...t });
+				setCfgState({ ...TG_DEFAULT, ...t });
 			})
 			.catch(() => {});
-		const un = listen<DepsProgress>('deps-progress', (e) => {
-			if (e.payload.id === 'tgserver') setProgress(e.payload);
-		});
-		return () => {
-			un.then((f) => f()).catch(() => {});
-		};
 	}, []);
 
 	// Сохраняем секцию tgServer целиком (patch мержит по верхнему ключу).
 	const save = (patch: Partial<TgServerCfg>) => {
-		setCfg((prev) => {
+		setCfgState((prev) => {
 			const next = { ...prev, ...patch };
 			commands.appSettingsPatch({ tgServer: next } as any).catch(() => {});
 			return next;
@@ -859,15 +1087,24 @@ export function TgServerSection() {
 		setBusy(true);
 		setMsg('');
 		setProgress(null);
+		let keepActive = false;
 		try {
 			const path = unwrap(await commands.depsDownloadTgServer());
 			save({ binPath: path });
 			setMsg('✅ скачано: ' + path);
 		} catch (e) {
-			setMsg('❌ ' + String(e));
+			if (isCancelledError(e)) {
+				/* остановили — не ошибка */
+			} else if (isAlreadyDownloadingError(e)) {
+				keepActive = await syncActive();
+			} else {
+				setMsg('❌ ' + errorText(e));
+			}
 		} finally {
-			setBusy(false);
-			setProgress(null);
+			if (!keepActive) {
+				setBusy(false);
+				setProgress(null);
+			}
 		}
 	};
 
@@ -944,10 +1181,13 @@ export function TgServerSection() {
 				)}
 			</div>
 
-			{busy && progress && (
+			{busy && (
 				<div className='mt-2'>
-					<span className='text-xs text-ws-3'>{progress.text}</span>
-					<ProgressBar value={progress.percent > 0 ? progress.percent : null} className='mt-1 h-1' />
+					<div className='flex items-center gap-2'>
+						<span className='flex-1 text-xs text-ws-3'>{progress?.text || '…'}</span>
+						<StopDownloadButton id='tgserver' />
+					</div>
+					<ProgressBar value={progress && progress.percent > 0 ? progress.percent : null} className='mt-1 h-1' />
 				</div>
 			)}
 

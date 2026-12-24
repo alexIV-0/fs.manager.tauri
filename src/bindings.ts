@@ -1099,6 +1099,18 @@ async depsListTtsModels(dir: string | null) : Promise<Result<TtsModel[], string>
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Список установленных в папке основных моделей TTS (любые имена) с парным mmproj.
+ * Его же использует словарь `ttsModels` плагинов и исполнение `voiceScenario`.
+ */
+async depsTtsInstalledModels(dir: string | null) : Promise<Result<TtsInstalledModel[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("deps_tts_installed_models", { dir }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async depsDownloadTtsModel(filename: string, dir: string | null) : Promise<Result<string, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("deps_download_tts_model", { filename, dir }) };
@@ -1108,11 +1120,30 @@ async depsDownloadTtsModel(filename: string, dir: string | null) : Promise<Resul
 }
 },
 /**
- * Удаляет пару модели TTS (основную и mmproj) и их `.part`.
+ * Удаляет основную модель TTS (каталога или найденную в папке) и её `.part`; парный
+ * mmproj удаляется, только если его не использует другая оставшаяся модель (иначе Q4_K_M
+ * уносил бы общий mmproj Q8_0 у установленной Q8_0).
  */
 async depsDeleteTtsModel(filename: string, dir: string | null) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("deps_delete_tts_model", { filename, dir }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Активные загрузки — чтобы окно настроек восстановило прогресс после переоткрытия.
+ */
+async depsDownloadsActive() : Promise<DepsDownload[]> {
+    return await TAURI_INVOKE("deps_downloads_active");
+},
+/**
+ * Останавливает активную загрузку по `id`; `false` — такой загрузки уже нет.
+ */
+async depsCancelDownload(id: string) : Promise<Result<boolean, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("deps_cancel_download", { id }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -3488,6 +3519,10 @@ export type DeleteStage =
  * в облаке необратимо.
  */
 "needsConfirm"
+/**
+ * Снимок активной загрузки — те же поля, что у события `deps-progress`.
+ */
+export type DepsDownload = { id: string; phase: string; text: string; downloaded: number; total: number | null; percent: number }
 export type DialogFilter = { name: string; extensions: string[] }
 /**
  * Каталог проекта не может переехать: на новом месте уже что-то лежит.
@@ -4670,9 +4705,21 @@ direction: string; name: string; bytesTotal: number | null; bytesDone: number;
 state: string; error: string | null; updatedAt: number }
 export type TtsEngineStatus = { installed: boolean; version: string | null; path: string | null }
 /**
+ * Найденная в папке основная модель TTS и её mmproj (если он есть и непустой).
+ */
+export type TtsInstalledModel = { filename: string; mmprojFilename: string | null }
+/**
  * Пара файлов Qwen3-TTS: основная модель и mmproj (речевой энкодер/проектор).
  */
-export type TtsModel = { name: string; filename: string; mmprojFilename: string; sizeBytes: number; sizeLabel: string; downloaded: boolean; recommended: boolean }
+export type TtsModel = { name: string; filename: string; mmprojFilename: string; sizeBytes: number; sizeLabel: string; downloaded: boolean; recommended: boolean; 
+/**
+ * Модель из каталога загрузок, а не только найденная в папке.
+ */
+known: boolean; 
+/**
+ * Основная модель есть, но парного mmproj нет — пара неполная.
+ */
+partial: boolean }
 export type UploadField = { field: string; value: string }
 export type UploadFile = { field: string; path: string; mime?: string | null; filename?: string | null }
 export type UploadQueueItem = { path: string; name: string; 

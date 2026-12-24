@@ -2,7 +2,7 @@
 // Сборщик выполняет файл при сборке и пишет node.json; только данные и чистые выражения.
 
 import { defineNode } from '../../kit/plugin/define';
-import { DEFAULT_TTS_MODEL, TTS_LANGUAGES, TTS_MODELS } from './models';
+import { DEFAULT_TTS_MODEL, TTS_LANGUAGES } from './models';
 
 const LANGUAGE_LABELS: Record<(typeof TTS_LANGUAGES)[number], { ru: string; en: string }> = {
 	ru: { ru: 'Русский', en: 'Russian' },
@@ -45,14 +45,11 @@ export default defineNode({
 			kind: 'select',
 			label: { ru: 'Модель TTS', en: 'TTS Model' },
 			hint: {
-				ru: 'Фиксированная пара Qwen3-TTS (модель + mmproj) из папки «Озвучка (TTS)». По умолчанию — рекомендуемая Q8_0.',
-				en: 'Fixed Qwen3-TTS pair (model + mmproj) from the Voiceover (TTS) folder. Default is the recommended Q8_0.',
+				ru: 'Модель Qwen3-TTS из папки «Озвучка (TTS)»: список строится по установленным полным парам (модель + mmproj). По умолчанию — рекомендуемая Q8_0.',
+				en: 'Qwen3-TTS model from the Voiceover (TTS) folder: the list is built from installed complete pairs (model + mmproj). Default is the recommended Q8_0.',
 			},
 			default: DEFAULT_TTS_MODEL,
-			options: TTS_MODELS.map((model) => ({
-				value: model.filename,
-				label: { ru: model.name, en: model.name },
-			})),
+			optionsFrom: 'ttsModels',
 		},
 		{
 			id: 'language',

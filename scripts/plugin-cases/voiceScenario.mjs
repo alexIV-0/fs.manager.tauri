@@ -39,7 +39,7 @@ const isRandomWav = (p, scene) =>
 	typeof p === 'string' && new RegExp(`^(.+/)?clip \\(scene-${scene} [A-Za-z0-9_-]{3}\\)\\.wav$`).test(p);
 
 /** Шаг плагина на подменённой машине; возвращает результат machineRun и запись вызовов. */
-function makeStep(t, opts = {}) {
+async function makeStep(t, opts = {}) {
 	const script = opts.script ?? SCRIPT_OK;
 	const initial = new Map([
 		[SCRIPT, script],
@@ -79,10 +79,27 @@ function makeStep(t, opts = {}) {
 	};
 
 	const machine = {
-		invoke: async (command) => {
+		invoke: async (command, args) => {
 			rec.invoke.push(command);
 			if (command === 'deps_tts_engine_status') return engine;
 			if (command === 'deps_tts_models_dir') return importedModelsDir;
+			if (command === 'deps_tts_installed_models') {
+				const dir = typeof args?.dir === 'string' ? args.dir : modelsDir;
+				const mains = [...installed]
+					.filter((name) => !name.toLowerCase().startsWith('mmproj') && name.toLowerCase().endsWith('.gguf') && installedInDir(dir, name))
+					.sort();
+				const mmprojs = [...installed]
+					.filter((name) => name.toLowerCase().startsWith('mmproj') && name.toLowerCase().endsWith('.gguf') && installedInDir(dir, name))
+					.sort();
+				const match = (main) => {
+					if (main === Q4 && mmprojs.includes(MM_Q8)) return MM_Q8;
+					const direct = `mmproj-${main}`;
+					if (mmprojs.includes(direct)) return direct;
+					if (mmprojs.length === 1) return mmprojs[0];
+					return null;
+				};
+				return mains.map((filename) => ({ filename, mmprojFilename: match(filename) }));
+			}
 			throw new Error(`неожиданная команда ${command}`);
 		},
 		exec: async (bin, args, execOpts) => {
@@ -112,7 +129,7 @@ function makeStep(t, opts = {}) {
 			...(opts.import ?? { script: [SCRIPT], speaker: [SPEAKER] }),
 		},
 	};
-	const result = t.harness.machineRun(t, {
+	const result = await t.harness.machineRun(t, {
 		node: opts.node,
 		run: opts.run,
 		execObj,
@@ -160,15 +177,21 @@ export default async function voiceScenarioCase(t) {
 		{ id: 'audio', type: 'audio', list: true },
 	]);
 	const field = (id) => node.fields.find((f) => f.id === id);
-	expectEqual(`${where}: модель — фиксированные пары, по умолчанию Q8_0`, {
+	expectEqual(`${where}: модель — словарь из папки, по умолчанию Q8_0`, {
 		kind: field('model').kind,
+		optionsFrom: field('model').optionsFrom,
 		default: field('model').default,
-		values: field('model').options.map((o) => o.value),
+		options: field('model').options ?? [],
 	}, {
 		kind: 'select',
+		optionsFrom: 'ttsModels',
 		default: Q8,
-		values: [Q8, Q4, BF16],
+		options: [],
 	});
+	const adapter = await t.loadTs('src/Utils/pluginNodeV2.ts', `${ID}-case-adapter`);
+	const ui = adapter.uiNodeFromDescription(node);
+	const props = new Map(ui.data.properties.map((p) => [p.id, p]));
+	expectEqual(`${where}: модель — прежний DDM`, [props.get('model')?.controlType, props.get('model')?.controlProps.options], ['ddm', ['#ttsModels']]);
 	expectEqual(`${where}: язык`, {
 		kind: field('language').kind,
 		default: field('language').default,
@@ -181,14 +204,14 @@ export default async function voiceScenarioCase(t) {
 
 	// Основной сценарий: пустые реплики пропускаются, номера сцен исходные.
 	{
-		const { result: r, rec } = makeStep(t, { node, run });
+		const { result: r, rec } = await makeStep(t, { node, run });
 		expectEqual(`${where}: основная ошибка`, r.error, null);
 		const out = r.output ?? [];
 		expectEqual(`${where}: число выходов`, out.length, 2);
 		check('путь сцены 1', isRandomWav(out[0], '01'), out[0]);
 		check('путь сцены 4', isRandomWav(out[1], '04'), out[1]);
 		check('папка targetPath', out.every((p) => p.startsWith('/out/voice/')), out);
-		expectEqual(`${where}: вызовы invoke`, rec.invoke, ['deps_tts_engine_status']);
+		expectEqual(`${where}: вызовы invoke`, rec.invoke, ['deps_tts_engine_status', 'deps_tts_installed_models']);
 		expectEqual(`${where}: число запусков llama-tts`, rec.exec.length, 2);
 		if (rec.exec.length === 2) {
 			const first = rec.exec[0];
@@ -226,12 +249,13 @@ export default async function voiceScenarioCase(t) {
 
 	// Выбор пары Q4_K_M (mmproj Q8_0), язык en, текст образца.
 	{
-		const { result: r, rec } = makeStep(t, {
+		const { result: r, rec } = await makeStep(t, {
 			node, run, model: Q4, language: 'en', speakerText: 'Текст образца',
 			installedModels: [Q4, MM_Q8],
 		});
 		expectEqual(`${where}: Q4_K_M + en — ошибка`, r.error, null);
-		if (rec.exec.length === 1) {
+		expectEqual(`${where}: Q4_K_M + en — два запуска по числу реплик`, rec.exec.length, 2);
+		if (rec.exec.length === 2) {
 			const args = rec.exec[0].args;
 			expectEqual(`${where}: пара Q4_K_M`, args.slice(0, 4), [
 				'-m', `${MODELS_DIR}/${Q4}`,
@@ -242,14 +266,12 @@ export default async function voiceScenarioCase(t) {
 				'--tts-speaker-file', SPEAKER,
 				'--tts-speaker-text', 'Текст образца',
 			]);
-		} else {
-			fail(where, `Q4_K_M + en: ждали 1 запуск, получено ${rec.exec.length}`);
 		}
 	}
 
 	// Пара bf16.
 	{
-		const { result: r, rec } = makeStep(t, { node, run, model: BF16, installedModels: [BF16, MM_BF16] });
+		const { result: r, rec } = await makeStep(t, { node, run, model: BF16, installedModels: [BF16, MM_BF16] });
 		expectEqual(`${where}: bf16 — ошибка`, r.error, null);
 		expectEqual(`${where}: пара bf16`, rec.exec[0]?.args.slice(0, 4), [
 			'-m', `${MODELS_DIR}/${BF16}`,
@@ -257,11 +279,25 @@ export default async function voiceScenarioCase(t) {
 		]);
 	}
 
+	// Модель с произвольным именем: пара ищется по реальным файлам папки, не по каталогу.
+	{
+		const custom = 'my-voice-Q8_0.gguf';
+		const customMm = 'mmproj-my-voice-Q8_0.gguf';
+		const { result: r, rec } = await makeStep(t, {
+			node, run, model: custom, installedModels: [custom, customMm],
+		});
+		expectEqual(`${where}: произвольное имя — ошибка`, r.error, null);
+		expectEqual(`${where}: произвольное имя — пара`, rec.exec[0]?.args.slice(0, 4), [
+			'-m', `${MODELS_DIR}/${custom}`,
+			'-mm', `${MODELS_DIR}/${customMm}`,
+		]);
+	}
+
 	// Папка моделей из настройки, если description.folderPath.tts[] пуст (fallback invoke).
 	{
-		const { result: r, rec } = makeStep(t, { node, run, folderTts: '' });
+		const { result: r, rec } = await makeStep(t, { node, run, folderTts: '' });
 		expectEqual(`${where}: fallback папки моделей — ошибка`, r.error, null);
-		expectEqual(`${where}: invoke для папки моделей`, rec.invoke, ['deps_tts_engine_status', 'deps_tts_models_dir']);
+		expectEqual(`${where}: invoke для папки моделей`, rec.invoke, ['deps_tts_engine_status', 'deps_tts_models_dir', 'deps_tts_installed_models']);
 		expectEqual(`${where}: модель из invoke-папки`, rec.exec[0]?.args.slice(0, 4), [
 			'-m', `/imported/models/${Q8}`,
 			'-mm', `/imported/models/${MM_Q8}`,
@@ -270,7 +306,7 @@ export default async function voiceScenarioCase(t) {
 
 	// Пустой targetPath — рабочая папка и имя по $clearName.
 	{
-		const { result: r } = makeStep(t, { node, run, targetPath: '' });
+		const { result: r } = await makeStep(t, { node, run, targetPath: '' });
 		const out = r.output ?? [];
 		expectEqual(`${where}: путь по умолчанию — число выходов`, out.length, 2);
 		check('папка по умолчанию', out.every((p) => p.startsWith('/work/Main/Proj/03.12.2026_10-00/')), out);
@@ -281,13 +317,13 @@ export default async function voiceScenarioCase(t) {
 	{
 		const controller = new AbortController();
 		controller.abort();
-		const { result: r, rec } = makeStep(t, { node, run, controller });
+		const { result: r, rec } = await makeStep(t, { node, run, controller });
 		check('отмена до запуска — ошибка', Boolean(r.error), r);
 		expectEqual(`${where}: отмена до запуска — ни одного exec`, rec.exec.length, 0);
 	}
 	{
 		const controller = new AbortController();
-		const { result: r, rec } = makeStep(t, { node, run, controller, signalAfterExec: true });
+		const { result: r, rec } = await makeStep(t, { node, run, controller, signalAfterExec: true });
 		check('отмена после первого запуска — ошибка', Boolean(r.error), r);
 		expectEqual(`${where}: отмена после первого запуска — один exec и без копий`, {
 			exec: rec.exec.length,
@@ -316,7 +352,7 @@ export default async function voiceScenarioCase(t) {
 		{
 			label: 'неизвестная модель',
 			opts: { model: 'unknown.gguf' },
-			match: /Неизвестная модель TTS/,
+			match: /не установлена.*unknown\.gguf/,
 		},
 		{
 			label: 'нет основной модели',
@@ -326,7 +362,7 @@ export default async function voiceScenarioCase(t) {
 		{
 			label: 'нет mmproj',
 			opts: { installedModels: [Q8] },
-			match: new RegExp(`неполностью.*${MM_Q8.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`),
+			match: /неполностью.*mmproj/,
 		},
 		{
 			label: 'сценарий не JSON',
@@ -379,7 +415,7 @@ export default async function voiceScenarioCase(t) {
 		},
 	];
 	for (const item of errorCases) {
-		const { result: r, rec } = makeStep(t, { node, run, ...item.opts });
+		const { result: r, rec } = await makeStep(t, { node, run, ...item.opts });
 		check(`${item.label}: ошибка есть`, typeof r.error === 'string' && r.error.length > 0, r.error);
 		if (typeof r.error === 'string') {
 			if (item.match.test(r.error)) ok();

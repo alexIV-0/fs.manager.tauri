@@ -233,6 +233,7 @@ export type FieldOption = {
  * Дальше — только машина (нода без `site` в `hosts`), списки из настроек программы:
  *   folders          — папки проекта (метки-путь от папки проекта)
  *   whisperModels    — модели whisper из папок моделей
+ *   ttsModels        — установленные модели Qwen3-TTS из папки «Озвучка (TTS)» (полные пары модель + mmproj)
  *   tgAccounts       — боты/аккаунты Telegram;  tgChannels — каналы выбранного аккаунта
  *   vkAccounts       — аккаунты VK;             vkGroups   — сообщества выбранного аккаунта
  *   youtubeAccounts  — каналы YouTube
@@ -242,6 +243,7 @@ export type OptionsSource =
 	| 'fileKinds'
 	| 'folders'
 	| 'whisperModels'
+	| 'ttsModels'
 	| 'tgAccounts'
 	| 'tgChannels'
 	| 'vkAccounts'

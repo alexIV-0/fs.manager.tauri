@@ -168,8 +168,11 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         deps_download_tts_engine,
         deps_tts_models_dir,
         deps_list_tts_models,
+        deps_tts_installed_models,
         deps_download_tts_model,
         deps_delete_tts_model,
+        deps_downloads_active,
+        deps_cancel_download,
         deps_download_tg_server,
         // deps: шрифты — своя папка app_data/fonts + догрузка с Google Fonts
         deps_fonts_dir,

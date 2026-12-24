@@ -8,7 +8,8 @@
 //     в корень по тому же правилу, что `ensureServiceAlive`: любой ответ ниже 500 = жив;
 //   - ffmpeg: нужен почти всем плагинам (и хосту — `withFaststart`), поэтому без него
 //     предупреждаем, если во флоу есть хоть одна плагин-нода;
-//   - whisper: выбранная в ноде модель (`#whisperModels`) должна лежать в папках моделей.
+//   - whisper: выбранная в ноде модель (`#whisperModels`) должна лежать в папках моделей;
+//   - tts: выбранная в ноде модель (`#ttsModels`) должна быть полной парой в папке TTS.
 //
 // Всё — warning: сервис может подняться к прогону, а флоу собирают и без него.
 
@@ -33,9 +34,16 @@ interface WhisperRef {
 	model: string;
 }
 
+interface TtsRef {
+	nodeId: string;
+	nodeLabel: string;
+	model: string;
+}
+
 export interface ServiceRefs {
 	accounts: ServiceRef[];
 	whisper: WhisperRef[];
+	tts: TtsRef[];
 	needsFfmpeg: boolean;
 }
 
@@ -43,7 +51,7 @@ const optionsOf = (p: Property) => (p.controlProps as { options?: string[] } | u
 const valueOf = (p: Property) => (p.controlProps as { value?: unknown } | undefined)?.value;
 
 export function collectServiceRefs(nodes: FlowNode[]): ServiceRefs {
-	const refs: ServiceRefs = { accounts: [], whisper: [], needsFfmpeg: false };
+	const refs: ServiceRefs = { accounts: [], whisper: [], tts: [], needsFfmpeg: false };
 	for (const n of nodes) {
 		if (n.data?.disabled === true) continue;
 		if (n.data?.pluginId) refs.needsFfmpeg = true;
@@ -57,13 +65,21 @@ export function collectServiceRefs(nodes: FlowNode[]): ServiceRefs {
 			if (optionsOf(p)?.includes('#whisperModels') && typeof value === 'string' && value.trim()) {
 				refs.whisper.push({ nodeId: n.id, nodeLabel: label, model: value.trim() });
 			}
+			if (optionsOf(p)?.includes('#ttsModels') && typeof value === 'string' && value.trim()) {
+				refs.tts.push({ nodeId: n.id, nodeLabel: label, model: value.trim() });
+			}
 		}
 	}
 	return refs;
 }
 
 export const serviceRefsSignature = (r: ServiceRefs) =>
-	JSON.stringify([r.needsFfmpeg, r.accounts.map((a) => [a.nodeId, a.slug, a.label]), r.whisper.map((w) => [w.nodeId, w.model])]);
+	JSON.stringify([
+		r.needsFfmpeg,
+		r.accounts.map((a) => [a.nodeId, a.slug, a.label]),
+		r.whisper.map((w) => [w.nodeId, w.model]),
+		r.tts.map((t) => [t.nodeId, t.model]),
+	]);
 
 // Пинг кэшируем на минуту: проверка срабатывает и на фокус окна, а стучаться в сервер на
 // каждое переключение незачем.
@@ -159,6 +175,40 @@ async function whisperIssues(refs: WhisperRef[]): Promise<FlowIssue[]> {
 		}));
 }
 
+async function ttsIssues(refs: TtsRef[]): Promise<FlowIssue[]> {
+	if (!refs.length) return [];
+	// Те же папка и полные пары, что у выпадашки `#ttsModels` (useResolveOptions).
+	const entry = folderPath_store.getState().patternStore.find((e) => e.name === 'tts');
+	let dirs = (entry?.path ?? []).map((p) => p.trim()).filter(Boolean);
+	if (!dirs.length) {
+		try {
+			const fallback = unwrap(await commands.depsTtsModelsDir()).trim();
+			if (fallback) dirs = [fallback];
+		} catch {
+			// папки программы нет
+		}
+	}
+	const have = new Set<string>();
+	for (const dir of dirs) {
+		try {
+			for (const pair of unwrap(await commands.depsTtsInstalledModels(dir))) {
+				if (pair.mmprojFilename) have.add(pair.filename);
+			}
+		} catch {
+			// папка недоступна — пропускаем
+		}
+	}
+	return refs
+		.filter((t) => !have.has(t.model))
+		.map((t) => ({
+			key: `tts-missing:${t.nodeId}:${t.model}`,
+			code: 'tts-missing' as const,
+			level: 'warning' as const,
+			nodeId: t.nodeId,
+			message: `«${t.nodeLabel}»: модели TTS ${t.model} нет в папке моделей — скачай в Settings → Paths → Озвучка (TTS).`,
+		}));
+}
+
 async function ffmpegIssues(needed: boolean): Promise<FlowIssue[]> {
 	if (!needed) return [];
 	try {
@@ -180,6 +230,7 @@ export async function checkServices(refs: ServiceRefs): Promise<FlowIssue[]> {
 	const parts = await Promise.all([
 		accountIssues(refs.accounts).catch(() => []),
 		whisperIssues(refs.whisper).catch(() => []),
+		ttsIssues(refs.tts).catch(() => []),
 		ffmpegIssues(refs.needsFfmpeg).catch(() => []),
 	]);
 	return parts.flat();

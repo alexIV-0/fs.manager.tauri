@@ -219,6 +219,34 @@ export function useResolveOptions(propertyId?: string) {
 							return allFiles;
 						}
 
+						case 'ttsModels': {
+							// Как #whisperModels, но для Qwen3-TTS: список строится по реальным
+							// полным парам «модель + mmproj» в папке «Озвучка (TTS)» (или папке
+							// программы, пока своя не подключена) — имена файлов любые.
+							const entry = folderPath_store.getState().patternStore.find((e) => e.name === 'tts');
+							let dirs = (entry?.path ?? []).map((p) => p.trim()).filter(Boolean);
+							if (!dirs.length) {
+								try {
+									const fallback = unwrap(await commands.depsTtsModelsDir()).trim();
+									if (fallback) dirs = [fallback];
+								} catch {
+									// папки программы нет — список пуст
+								}
+							}
+							const names: string[] = [];
+							for (const dir of dirs) {
+								try {
+									const pairs = unwrap(await commands.depsTtsInstalledModels(dir));
+									for (const p of pairs) {
+										if (p.mmprojFilename) names.push(p.filename);
+									}
+								} catch {
+									// папка недоступна — пропускаем
+								}
+							}
+							return [...new Set(names)];
+						}
+
 						case 'vkAccounts': {
 							if (!path) return [];
 							// path = "…/mainFolder/projectName" → mainFolderName = предпоследний сегмент

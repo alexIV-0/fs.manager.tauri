@@ -1,6 +1,8 @@
 // voiceScenario 0.1 — исполнение v2, только машина.
 // Движок llama.cpp (llama-tts) и пара Qwen3-TTS ищутся там, куда их ставит программа:
 // `deps_tts_engine_status` и папка `folderPath.tts[0]` (иначе `deps_tts_models_dir`).
+// Имена моделей в папке любые: список установленных пар отдаёт `deps_tts_installed_models`
+// (тот же, что строит выпадающий список поля модели в программе).
 //
 // Сценарий — scripts/NN.json как есть: `scenes[].vo_clean`. Пустые реплики пропускаются.
 // На каждую непустую реплику — один запуск llama-tts, временный WAV в ctx.tmp и копия в
@@ -10,7 +12,7 @@ import type node from './node';
 import { defineRun } from '../../kit/plugin/define';
 import { baseName } from '../../kit/utils/fileName';
 import { dirName, joinPath } from '../../kit/utils/filePath';
-import { TTS_LANGUAGES, ttsModelByFilename } from './models';
+import { TTS_LANGUAGES } from './models';
 
 const SETTINGS_HINT = 'Настройки → Пути → Озвучка (TTS)';
 
@@ -103,23 +105,34 @@ export default defineRun<typeof node>(async ({ inputs, params }, ctx) => {
 		throw new Error(`Не задана папка моделей TTS — откройте «${SETTINGS_HINT}» и выберите папку.`);
 	}
 
-	const modelName = typeof params.model === 'string' ? params.model : '';
-	const spec = ttsModelByFilename(modelName);
-	if (!spec) {
+	const modelName = typeof params.model === 'string' ? params.model.trim() : '';
+	const installedRaw = await invoke('deps_tts_installed_models', { dir: modelsDir });
+	const installed: Array<{ filename?: unknown; mmprojFilename?: unknown }> = Array.isArray(installedRaw) ? installedRaw : [];
+	const knownFiles = installed
+		.map((p) => (typeof p?.filename === 'string' ? p.filename : ''))
+		.filter(Boolean);
+	const pair = installed.find((p) => p?.filename === modelName);
+	if (!pair) {
 		throw new Error(
-			`Неизвестная модель TTS «${modelName || 'пусто'}» — выберите одну из фиксированного списка в ноде.`,
+			`Модель TTS «${modelName || 'пусто'}» не установлена: в папке «${modelsDir}» нет файла «${modelName || '…'}». Установите пару (модель + mmproj) в «${SETTINGS_HINT}».${knownFiles.length ? ` Установлены: ${knownFiles.join(', ')}.` : ''}`,
 		);
 	}
-	const modelPath = joinPath(modelsDir, spec.filename);
-	const mmprojPath = joinPath(modelsDir, spec.mmprojFilename);
+	const mmprojName = typeof pair.mmprojFilename === 'string' ? pair.mmprojFilename : '';
+	if (!mmprojName) {
+		throw new Error(
+			`Модель TTS «${modelName}» установлена неполностью: в папке «${modelsDir}» нет парного mmproj (mmproj-*.gguf). Установите пару в «${SETTINGS_HINT}».`,
+		);
+	}
+	const modelPath = joinPath(modelsDir, modelName);
+	const mmprojPath = joinPath(modelsDir, mmprojName);
 	if (!(await fs.existsFile(modelPath))) {
 		throw new Error(
-			`Модель TTS «${spec.name}» не установлена: в папке «${modelsDir}» нет файла «${spec.filename}». Установите пару в «${SETTINGS_HINT}».`,
+			`Модель TTS «${modelName}» не установлена: в папке «${modelsDir}» нет файла «${modelName}». Установите пару в «${SETTINGS_HINT}».`,
 		);
 	}
 	if (!(await fs.existsFile(mmprojPath))) {
 		throw new Error(
-			`Модель TTS «${spec.name}» установлена неполностью: в папке «${modelsDir}» нет файла «${spec.mmprojFilename}». Установите пару в «${SETTINGS_HINT}».`,
+			`Модель TTS «${modelName}» установлена неполностью: в папке «${modelsDir}» нет файла «${mmprojName}». Установите пару в «${SETTINGS_HINT}».`,
 		);
 	}
 

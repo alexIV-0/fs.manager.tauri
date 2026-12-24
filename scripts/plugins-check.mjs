@@ -658,6 +658,7 @@ try {
 				{ id: 'acc', kind: 'select', label: 'Account', optionsFrom: 'tgAccounts' },
 				{ id: 'svc', kind: 'select', label: 'Service', optionsFrom: 'services:comfyui' },
 				{ id: 'model', kind: 'select', label: 'Model', optionsFrom: 'whisperModels', default: 'base' },
+				{ id: 'tts', kind: 'select', label: 'TTS', optionsFrom: 'ttsModels', default: 'q8' },
 				{ id: 'chans', kind: 'tags', label: 'Channels', optionsFrom: 'tgChannels' },
 			],
 		});
@@ -666,6 +667,7 @@ try {
 			acc: ['ddm', ['#tgAccounts'], ''],
 			svc: ['ddm', ['#services:comfyui'], ''],
 			model: ['ddm', ['#whisperModels'], 'base'],
+			tts: ['ddm', ['#ttsModels'], 'q8'],
 			chans: ['autocomplete', ['#tgChannels'], []],
 		});
 		const { errors: dictErrs } = validateNodeDescription({ id: 'x', line: '0.1', title: 'x', hosts: ['machine'], inputs: [], outputs: [], fields: [

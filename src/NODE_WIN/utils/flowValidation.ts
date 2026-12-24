@@ -61,6 +61,7 @@ export type FlowIssueCode =
 	| 'service-account'
 	| 'service-down'
 	| 'whisper-missing'
+	| 'tts-missing'
 	| 'ffmpeg-missing'
 	// `flowDirConflictCheck.ts`: каталог облачного проекта не смог переехать.
 	| 'project-dir-conflict';
